@@ -67,7 +67,8 @@ self.addEventListener('fetch', (event) => {
 	const url = new URL(req.url);
 	if (url.origin !== self.location.origin) return;
 
-	if (req.mode === 'navigate') {
+	// The app's own pages only: Element Call (in an iframe, under /element-call/) is a page of its own.
+	if (req.mode === 'navigate' && !url.pathname.startsWith('/element-call/')) {
 		event.respondWith(
 			(async () => {
 				const shell = await (await caches.open(CACHE)).match(SHELL);
