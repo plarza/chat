@@ -1,0 +1,122 @@
+<script lang="ts" module>
+	interface Open {
+		x: number;
+		y: number;
+		onpick: (emoji: string) => void;
+	}
+	export const picker = $state<{ open?: Open }>({});
+
+	/** Open the picker anchored to an element. */
+	export function pickEmoji(anchor: HTMLElement, onpick: (emoji: string) => void) {
+		const r = anchor.getBoundingClientRect();
+		picker.open = { x: r.right, y: r.top, onpick };
+	}
+</script>
+
+<script lang="ts">
+	import { GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
+
+	const W = 352;
+	const H = 400;
+
+	let all = $state.raw<Emoji[]>([]);
+	let query = $state('');
+	let hovered = $state<Emoji>();
+	let grid = $state<HTMLDivElement>();
+
+	$effect(() => {
+		if (picker.open && !all.length) loadEmoji().then((d) => (all = d));
+	});
+
+	const byGroup = $derived(GROUPS.map((g) => ({ ...g, emoji: all.filter((e) => e.group === g.id) })));
+	const results = $derived(query ? searchEmoji(all, query, 120) : []);
+	const recent = $derived(picker.open ? recentEmoji() : []);
+
+	const pos = $derived.by(() => {
+		const o = picker.open;
+		if (!o) return { x: 0, y: 0 };
+		return { x: Math.max(8, Math.min(o.x - W, innerWidth - W - 8)), y: Math.max(8, Math.min(o.y - H - 8, innerHeight - H - 8)) };
+	});
+
+	function pick(e: string) {
+		useEmoji(e);
+		picker.open?.onpick(e);
+		close();
+	}
+	function close() {
+		picker.open = undefined;
+		query = '';
+	}
+	function jump(id: number) {
+		grid?.querySelector(`[data-group="${id}"]`)?.scrollIntoView({ block: 'start' });
+	}
+</script>
+
+{#if picker.open}
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="fixed inset-0 z-50" onpointerdown={close}></div>
+	<div
+		class="floating animate-pop fixed z-50 flex flex-col overflow-hidden"
+		style="left:{pos.x}px;top:{pos.y}px;width:{W}px;height:{H}px"
+		role="dialog"
+		aria-label="Emoji"
+	>
+		<div class="flex items-center gap-2 border-b border-line p-2">
+			<!-- svelte-ignore a11y_autofocus -->
+			<input
+				class="field h-8 text-sm"
+				placeholder="Search emoji"
+				bind:value={query}
+				autofocus
+				onkeydown={(e) => {
+					if (e.key === 'Escape') close();
+					if (e.key === 'Enter' && results[0]) pick(results[0].unicode);
+				}}
+			/>
+		</div>
+		{#if !query}
+			<div class="flex justify-between border-b border-line px-2 py-1">
+				{#each GROUPS as g (g.id)}
+					<button class="icon-btn size-7" title={g.name} onclick={() => jump(g.id)}><span class="{g.icon} size-4"></span></button>
+				{/each}
+			</div>
+		{/if}
+		<div bind:this={grid} class="scroll min-h-0 flex-1 px-2 pb-2">
+			{#snippet cell(e: Emoji)}
+				<button
+					class="grid size-9 place-items-center rounded-md text-[22px] leading-none hover:bg-hover"
+					title={e.shortcodes[0] ? `:${e.shortcodes[0]}:` : e.label}
+					onclick={() => pick(e.unicode)}
+					onpointerenter={() => (hovered = e)}>{e.unicode}</button
+				>
+			{/snippet}
+			{#if query}
+				<div class="grid grid-cols-9 pt-2">
+					{#each results as e (e.unicode)}{@render cell(e)}{/each}
+				</div>
+				{#if all.length && !results.length}<p class="py-8 text-center text-sm text-subtle">No emoji found</p>{/if}
+			{:else}
+				{#if recent.length}
+					<p class="label sticky top-0 bg-float py-2">Recent</p>
+					<div class="grid grid-cols-9">
+						{#each recent as u (u)}
+							<button class="grid size-9 place-items-center rounded-md text-[22px] leading-none hover:bg-hover" onclick={() => pick(u)}>{u}</button>
+						{/each}
+					</div>
+				{/if}
+				{#each byGroup as g (g.id)}
+					<p class="label sticky top-0 bg-float py-2" data-group={g.id}>{g.name}</p>
+					<div class="grid grid-cols-9" style="content-visibility:auto;contain-intrinsic-size:auto {Math.ceil(g.emoji.length / 9) * 36}px">
+						{#each g.emoji as e (e.unicode)}{@render cell(e)}{/each}
+					</div>
+				{/each}
+			{/if}
+		</div>
+		<div class="flex h-10 items-center gap-2 border-t border-line px-3 text-sm">
+			{#if hovered}
+				<span class="text-xl">{hovered.unicode}</span>
+				<span class="truncate text-muted">{hovered.shortcodes[0] ? `:${hovered.shortcodes[0]}:` : hovered.label}</span>
+			{/if}
+		</div>
+	</div>
+{/if}

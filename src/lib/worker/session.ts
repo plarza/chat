@@ -1,0 +1,335 @@
+// The signed-in client: sign-in (OAuth 2.0 with dynamic client registration, password as a
+// fallback), restoring the session, syncing (simplified sliding sync only) and signing out.
+
+import type { LoginDetails, SessionState } from '#lib/protocol.ts';
+import { emit, errorMessage, handle } from './hub';
+import { deleteDatabase, kv } from './kv';
+import {
+	BackupDownloadStrategy,
+	ClientBuilder,
+	IndexedDbStoreBuilder,
+	loadSdk,
+	PresenceState,
+	RoomListServiceSyncIndicator,
+	SlidingSyncVersion,
+	SlidingSyncVersionBuilder,
+	SyncServiceState,
+	type ClientInterface,
+	type OAuthAuthorizationDataInterface,
+	type RoomListServiceInterface,
+	type Session,
+	type SyncServiceInterface,
+	type TaskHandleInterface
+} from './sdk';
+
+interface Stored {
+	session: Session;
+	storeName: string;
+	passphrase: string;
+}
+
+export const ctx: {
+	client?: ClientInterface;
+	sync?: SyncServiceInterface;
+	roomList?: RoomListServiceInterface;
+	userId?: string;
+} = {};
+
+let state: SessionState = { status: 'booting', sync: 'idle', syncing: false };
+const onReady: ((client: ClientInterface) => void | Promise<void>)[] = [];
+const onStop: (() => void)[] = [];
+const handles: TaskHandleInterface[] = [];
+
+/** Run when a client is signed in and syncing (after restore or sign-in). */
+export function whenReady(fn: (client: ClientInterface) => void | Promise<void>) {
+	onReady.push(fn);
+}
+/** Run when the client stops (sign-out). */
+export function whenStopped(fn: () => void) {
+	onStop.push(fn);
+}
+
+function setState(patch: Partial<SessionState>) {
+	state = { ...state, ...patch };
+	emit('session', state);
+}
+
+export function requireClient(): ClientInterface {
+	if (!ctx.client) throw new Error('Not signed in');
+	return ctx.client;
+}
+
+// The SDK reads and writes the session through this delegate (e.g. after refreshing an
+// OAuth token). It's synchronous, so the current session lives in memory and is persisted
+// asynchronously.
+let current: Stored | undefined;
+const sessionDelegate = {
+	retrieveSessionFromKeychain(userId: string): Session {
+		if (current?.session.userId !== userId) throw new Error(`No session for ${userId}`);
+		return current.session;
+	},
+	saveSessionInKeychain(session: Session) {
+		if (!current) return;
+		current = { ...current, session };
+		void kv.set('session', current);
+	}
+};
+
+function randomSecret(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(32));
+	return btoa(String.fromCharCode(...bytes));
+}
+
+function builder(storeName: string, passphrase: string) {
+	return new ClientBuilder()
+		.indexeddbStore(new IndexedDbStoreBuilder(storeName).passphrase(passphrase))
+		.setSessionDelegate(sessionDelegate)
+		.autoEnableCrossSigning(true)
+		.backupDownloadStrategy(BackupDownloadStrategy.AfterDecryptionFailure)
+		.autoEnableBackups(true)
+		.threadsEnabled(true, false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Boot: restore a saved session, if any.
+// ---------------------------------------------------------------------------------------------
+
+export async function boot() {
+	emit('session', state);
+	await loadSdk();
+	const stored = await kv.get<Stored>('session');
+	if (!stored) return setState({ status: 'signedOut' });
+
+	setState({ status: 'restoring', userId: stored.session.userId, homeserver: stored.session.homeserverUrl });
+	try {
+		current = stored;
+		const client = await builder(stored.storeName, stored.passphrase)
+			.homeserverUrl(stored.session.homeserverUrl)
+			.build();
+		await client.restoreSession(stored.session);
+		await start(client);
+	} catch (e) {
+		console.error('[session] restore failed', e);
+		// A network failure shouldn't sign the user out; a broken store should.
+		const message = errorMessage(e);
+		if (/network|fetch|timed out|connection/i.test(message)) {
+			setState({ status: 'error', error: `Couldn't reach your homeserver: ${message}` });
+		} else {
+			current = undefined;
+			await wipe(stored.storeName);
+			setState({ status: 'signedOut', error: `Your session couldn't be restored: ${message}` });
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sign-in
+// ---------------------------------------------------------------------------------------------
+
+let pending: { client: ClientInterface; storeName: string; passphrase: string; oauth?: OAuthAuthorizationDataInterface } | undefined;
+
+handle('discover', async (server: string): Promise<LoginDetails> => {
+	await loadSdk();
+	if (pending) await discardPending();
+	const storeName = `chat-${crypto.randomUUID()}`;
+	const passphrase = randomSecret();
+	let client: ClientInterface;
+	try {
+		client = await builder(storeName, passphrase)
+			.serverNameOrHomeserverUrl(server.trim())
+			.slidingSyncVersionBuilder(SlidingSyncVersionBuilder.Discover)
+			.build();
+	} catch (e) {
+		await wipe(storeName);
+		const message = errorMessage(e);
+		if (/sliding sync/i.test(message)) {
+			return { homeserver: server, supportsOAuth: false, supportsPassword: false, slidingSync: false };
+		}
+		throw new Error(`Couldn't find a Matrix server at ${server}: ${message}`);
+	}
+	pending = { client, storeName, passphrase };
+	const details = await client.homeserverLoginDetails();
+	return {
+		homeserver: details.url(),
+		supportsOAuth: details.supportsOauthLogin(),
+		supportsPassword: details.supportsPasswordLogin(),
+		slidingSync: details.slidingSyncVersion() !== SlidingSyncVersion.None
+	};
+});
+
+handle('startOAuth', async (args: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }) => {
+	if (!pending) throw new Error('Pick a server first');
+	const oauth = await pending.client.urlForOauth(
+		{
+			clientName: args.clientName,
+			redirectUri: args.redirectUri,
+			clientUri: args.clientUri,
+			logoUri: args.logoUri,
+			tosUri: undefined,
+			policyUri: undefined,
+			staticRegistrations: new Map()
+		},
+		undefined,
+		undefined,
+		undefined,
+		undefined
+	);
+	pending.oauth = oauth;
+	return { url: oauth.loginUrl() };
+});
+
+handle('finishOAuth', async (callbackUrl: string) => {
+	if (!pending) throw new Error('No sign-in in progress');
+	await pending.client.loginWithOauthCallback(callbackUrl);
+	await signedIn();
+});
+
+handle('abortOAuth', async () => {
+	if (pending?.oauth) await pending.client.abortOauthAuth(pending.oauth);
+	if (pending) pending.oauth = undefined;
+});
+
+handle('loginPassword', async (args: { username: string; password: string; deviceName: string }) => {
+	if (!pending) throw new Error('Pick a server first');
+	await pending.client.login(args.username, args.password, args.deviceName, undefined);
+	await signedIn();
+});
+
+async function signedIn() {
+	if (!pending) return;
+	const { client, storeName, passphrase } = pending;
+	pending = undefined;
+	if (client.slidingSyncVersion() === SlidingSyncVersion.None) {
+		throw new Error("This server doesn't support simplified sliding sync (MSC4186).");
+	}
+	current = { session: client.session(), storeName, passphrase };
+	await kv.set('session', current);
+	await start(client);
+}
+
+async function discardPending() {
+	const p = pending;
+	pending = undefined;
+	if (!p) return;
+	await wipe(p.storeName);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Running
+// ---------------------------------------------------------------------------------------------
+
+async function start(client: ClientInterface) {
+	ctx.client = client;
+	ctx.userId = client.userId();
+	setState({
+		status: 'ready',
+		userId: ctx.userId,
+		deviceId: client.deviceId(),
+		homeserver: client.homeserver(),
+		error: undefined
+	});
+
+	const delegate = client.setDelegate({
+		didReceiveAuthError(isSoftLogout: boolean) {
+			console.warn('[session] auth error, soft logout:', isSoftLogout);
+			void signOut(false);
+		},
+		onBackgroundTaskErrorReport(task: string, error: unknown) {
+			console.error(`[session] background task ${task} failed`, error);
+		}
+	});
+	if (delegate) handles.push(delegate);
+
+	client.enableSendQueueUploadProgress(true);
+	client.enableAllSendQueues(true);
+
+	ctx.sync = await client.syncService().withOfflineMode().finish();
+	ctx.roomList = ctx.sync.roomListService();
+
+	handles.push(
+		ctx.sync.state({
+			onUpdate(s: SyncServiceState) {
+				const map: Record<number, SessionState['sync']> = {
+					[SyncServiceState.Idle]: 'idle',
+					[SyncServiceState.Running]: 'running',
+					[SyncServiceState.Terminated]: 'terminated',
+					[SyncServiceState.Error]: 'error',
+					[SyncServiceState.Offline]: 'offline'
+				};
+				setState({ sync: map[s] ?? 'idle' });
+			}
+		}),
+		ctx.roomList.syncIndicator(800, 300, {
+			onUpdate(i: RoomListServiceSyncIndicator) {
+				setState({ syncing: i === RoomListServiceSyncIndicator.Show });
+			}
+		}),
+		client.subscribeToOwnProfile({
+			onUpdate(profile: { displayName?: string; avatarUrl?: string }) {
+				setState({ displayName: profile.displayName, avatarUrl: profile.avatarUrl });
+			}
+		})
+	);
+
+	for (const fn of onReady) {
+		try {
+			await fn(client);
+		} catch (e) {
+			console.error('[session] ready hook failed', e);
+		}
+	}
+	await ctx.sync.start();
+
+	client
+		.displayName()
+		.then((displayName) => setState({ displayName }))
+		.catch(() => {});
+	client
+		.avatarUrl()
+		.then((avatarUrl) => setState({ avatarUrl }))
+		.catch(() => {});
+}
+
+/** Delete every IndexedDB database the SDK made for a store. */
+async function wipe(storeName: string) {
+	const dbs = (await indexedDB.databases?.()) ?? [];
+	await Promise.all(dbs.filter((d) => d.name?.startsWith(storeName)).map((d) => deleteDatabase(d.name!)));
+}
+
+async function signOut(callServer: boolean) {
+	const client = ctx.client;
+	const stored = current;
+	for (const fn of onStop) {
+		try {
+			fn();
+		} catch {}
+	}
+	for (const h of handles.splice(0)) h.cancel();
+	try {
+		await ctx.sync?.stop();
+	} catch {}
+	if (callServer && client) {
+		try {
+			await client.logout();
+		} catch (e) {
+			console.warn('[session] server logout failed', e);
+		}
+	}
+	ctx.client = ctx.sync = ctx.roomList = ctx.userId = undefined;
+	current = undefined;
+	await kv.del('session');
+	if (stored) await wipe(stored.storeName);
+	state = { status: 'signedOut', sync: 'idle', syncing: false };
+	emit('session', state);
+}
+
+handle('logout', () => signOut(true));
+
+handle('accountUrl', async () => (await requireClient().accountUrl(undefined)) ?? undefined);
+handle('setDisplayName', (name: string) => requireClient().setDisplayName(name));
+handle('setAvatar', async (args: { data: ArrayBuffer; mimetype: string }) => {
+	await requireClient().uploadAvatar(args.mimetype, new Uint8Array(args.data) as any);
+});
+handle('setPresence', (args: { online: boolean }) =>
+	requireClient().setPresence(args.online ? PresenceState.Online : PresenceState.Unavailable, false)
+);

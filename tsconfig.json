@@ -1,0 +1,11 @@
+{
+	"extends": "$app/tsconfig",
+	"compilerOptions": {
+		"strict": true,
+		"skipLibCheck": true,
+		"verbatimModuleSyntax": true,
+		"lib": ["es2024", "dom", "dom.iterable", "webworker"]
+	},
+	"include": ["src", "test", "*"],
+	"exclude": ["src/service-worker", "src/lib/sdk/generated"]
+}

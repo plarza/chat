@@ -1,0 +1,500 @@
+// The wire protocol between the UI (any number of tabs) and the SDK worker.
+//
+// uniffi objects can't cross postMessage, so everything here is plain, structured-cloneable
+// data. The worker owns every SDK object and sends the UI snapshots and diffs.
+
+// ---------------------------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------------------------
+
+export type SessionStatus = 'booting' | 'signedOut' | 'restoring' | 'ready' | 'error';
+export type SyncStatus = 'idle' | 'running' | 'offline' | 'error' | 'terminated';
+
+export interface SessionState {
+	status: SessionStatus;
+	userId?: string;
+	deviceId?: string;
+	homeserver?: string;
+	displayName?: string;
+	avatarUrl?: string;
+	sync: SyncStatus;
+	/** The SDK's debounced "something is syncing" signal, for a subtle spinner. */
+	syncing: boolean;
+	error?: string;
+}
+
+export interface LoginDetails {
+	homeserver: string;
+	supportsOAuth: boolean;
+	supportsPassword: boolean;
+	slidingSync: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Encryption
+// ---------------------------------------------------------------------------------------------
+
+export type VerificationStatus = 'unknown' | 'verified' | 'unverified';
+export type RecoveryStatus = 'unknown' | 'enabled' | 'disabled' | 'incomplete';
+export type BackupStatus =
+	| 'unknown'
+	| 'creating'
+	| 'enabling'
+	| 'resuming'
+	| 'enabled'
+	| 'downloading'
+	| 'disabling';
+
+export interface CryptoState {
+	verification: VerificationStatus;
+	recovery: RecoveryStatus;
+	backup: BackupStatus;
+	/** Whether another device could verify this one. */
+	hasOtherDevices?: boolean;
+	/** In-flight setup of recovery (key backup + secret storage). */
+	enabling?: { step: string; done?: number; total?: number };
+}
+
+export interface VerificationRequestInfo {
+	flowId: string;
+	senderId: string;
+	senderName?: string;
+	deviceId: string;
+	deviceName?: string;
+}
+
+export type VerificationFlow =
+	| { step: 'idle' }
+	| { step: 'requesting'; userId?: string }
+	| { step: 'incoming'; request: VerificationRequestInfo }
+	/** Both sides are ready: pick emoji or QR. `qr` is the code to show, if the other side can scan. */
+	| { step: 'ready'; qr?: Uint8Array }
+	| { step: 'sas'; emojis?: { symbol: string; description: string }[]; decimals?: number[] }
+	/** The other device scanned our QR code: ask whether it shows a confirmation. */
+	| { step: 'qrScanned' }
+	| { step: 'waiting' }
+	| { step: 'done' }
+	| { step: 'cancelled'; reason?: string }
+	| { step: 'failed'; reason?: string };
+
+export interface IdentityReset {
+	kind: 'oauth' | 'password';
+	/** For OAuth: where the user approves the reset. */
+	approvalUrl?: string;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rooms and spaces
+// ---------------------------------------------------------------------------------------------
+
+export type Membership = 'invited' | 'joined' | 'left' | 'knocked' | 'banned';
+export type NotificationMode = 'all' | 'mentions' | 'mute';
+
+export interface MessagePreview {
+	senderId: string;
+	senderName?: string;
+	isOwn: boolean;
+	text: string;
+	ts: number;
+	sending?: boolean;
+}
+
+export interface RoomSummary {
+	id: string;
+	name: string;
+	avatarUrl?: string;
+	topic?: string;
+	alias?: string;
+	isDm: boolean;
+	isSpace: boolean;
+	isEncrypted: boolean;
+	isPublic?: boolean;
+	isFavourite: boolean;
+	isLowPriority: boolean;
+	membership: Membership;
+	inviterId?: string;
+	inviterName?: string;
+	/** Other members, for DM names and avatars. */
+	heroes: { userId: string; displayName?: string; avatarUrl?: string }[];
+	memberCount: number;
+	unread: { messages: number; notifications: number; mentions: number; marked: boolean };
+	notificationMode?: NotificationMode;
+	latest?: MessagePreview;
+	call: { active: boolean; participants: string[] };
+	successor?: string;
+}
+
+/** An op on an ordered list of ids, mirroring the SDK's VectorDiff. */
+export type ListOp =
+	| { op: 'append'; ids: string[] }
+	| { op: 'clear' }
+	| { op: 'pushFront'; id: string }
+	| { op: 'pushBack'; id: string }
+	| { op: 'popFront' }
+	| { op: 'popBack' }
+	| { op: 'insert'; index: number; id: string }
+	| { op: 'set'; index: number; id: string }
+	| { op: 'remove'; index: number }
+	| { op: 'truncate'; length: number }
+	| { op: 'reset'; ids: string[] };
+
+export type RoomsEvent =
+	| { kind: 'snapshot'; order: string[]; rooms: RoomSummary[]; loaded: boolean }
+	| { kind: 'delta'; ops: ListOp[]; rooms: RoomSummary[]; loaded: boolean };
+
+export interface Space {
+	id: string;
+	name: string;
+	avatarUrl?: string;
+	topic?: string;
+	/** Nesting depth: 0 for top-level spaces. */
+	level: number;
+	/** Every room and subspace below this space, at any depth. */
+	descendants: string[];
+	memberCount: number;
+}
+
+export interface SpaceChild {
+	id: string;
+	name: string;
+	avatarUrl?: string;
+	topic?: string;
+	isSpace: boolean;
+	memberCount: number;
+	joined: boolean;
+	via: string[];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------------------------
+
+/** A serialized MediaSource (its JSON), for loading media back through the SDK. */
+export type MediaRef = string;
+
+export interface MediaInfo {
+	source: MediaRef;
+	thumbnail?: MediaRef;
+	mimetype?: string;
+	size?: number;
+	width?: number;
+	height?: number;
+	blurhash?: string;
+	durationMs?: number;
+	animated?: boolean;
+}
+
+export type MessageKind = 'text' | 'notice' | 'emote';
+
+export type TContent =
+	| { type: 'text'; kind: MessageKind; body: string; html?: string; mentions?: string[] }
+	| {
+			type: 'media';
+			kind: 'image' | 'video' | 'audio' | 'voice' | 'file' | 'sticker';
+			filename: string;
+			caption?: string;
+			captionHtml?: string;
+			media: MediaInfo;
+			waveform?: number[];
+	  }
+	| { type: 'location'; body: string; geoUri: string }
+	| {
+			type: 'poll';
+			question: string;
+			answers: { id: string; text: string; votes: number; mine: boolean }[];
+			ended: boolean;
+			maxSelections: number;
+	  }
+	| { type: 'redacted'; reason?: string }
+	| { type: 'utd'; cause: string }
+	/** Room state, membership and profile changes, already described in words. */
+	| { type: 'notice'; text: string; userId?: string }
+	| { type: 'call'; text: string; active: boolean }
+	| { type: 'unsupported'; eventType: string };
+
+export interface TReaction {
+	key: string;
+	count: number;
+	senders: string[];
+	mine: boolean;
+}
+
+/** A compact view of another event: the one replied to, or a thread's latest reply. */
+export interface TEmbedded {
+	eventId: string;
+	senderId?: string;
+	senderName?: string;
+	preview: string;
+	state: 'ready' | 'pending' | 'unavailable';
+}
+
+export type SendState =
+	| { state: 'sending'; progress?: { current: number; total: number } }
+	| { state: 'failed'; error: string; recoverable: boolean }
+	| { state: 'sent' };
+
+export interface TEvent {
+	kind: 'event';
+	id: string;
+	eventId?: string;
+	txnId?: string;
+	senderId: string;
+	senderName?: string;
+	senderAvatar?: string;
+	/** Two members share this display name: show the user id too. */
+	nameAmbiguous?: boolean;
+	isOwn: boolean;
+	ts: number;
+	content: TContent;
+	edited: boolean;
+	editable: boolean;
+	canReply: boolean;
+	reactions: TReaction[];
+	/** Users whose read receipt is on this event, most recent first. */
+	readBy: string[];
+	send?: SendState;
+	replyTo?: TEmbedded;
+	threadRoot?: string;
+	thread?: { count: number; latest?: TEmbedded };
+	/** Encryption warning, if any. */
+	shield?: { level: 'red' | 'grey'; reason: string };
+	/** The SDK says the body is only emoji: show it large. */
+	jumbo?: boolean;
+	isLocal: boolean;
+}
+
+export type TVirtual =
+	| { kind: 'day'; id: string; ts: number }
+	| { kind: 'readMarker'; id: string }
+	| { kind: 'start'; id: string };
+
+export type TItem = TEvent | TVirtual;
+
+export type ItemOp =
+	| { op: 'append'; items: TItem[] }
+	| { op: 'clear' }
+	| { op: 'pushFront'; item: TItem }
+	| { op: 'pushBack'; item: TItem }
+	| { op: 'popFront' }
+	| { op: 'popBack' }
+	| { op: 'insert'; index: number; item: TItem }
+	| { op: 'set'; index: number; item: TItem }
+	| { op: 'remove'; index: number }
+	| { op: 'truncate'; length: number }
+	| { op: 'reset'; items: TItem[] };
+
+export type PaginationState = 'idle' | 'loading' | 'start';
+
+export type TimelineEvent =
+	| { kind: 'snapshot'; items: TItem[]; pagination: PaginationState }
+	| { kind: 'diff'; ops: ItemOp[] }
+	| { kind: 'pagination'; state: PaginationState };
+
+export interface Member {
+	userId: string;
+	displayName?: string;
+	avatarUrl?: string;
+	membership: 'join' | 'invite' | 'leave' | 'ban' | 'knock';
+	powerLevel: number;
+	role: 'admin' | 'moderator' | 'user';
+	ambiguous: boolean;
+}
+
+export interface RoomPermissions {
+	canSend: boolean;
+	canRedactOther: boolean;
+	canInvite: boolean;
+	canKick: boolean;
+	canBan: boolean;
+	canPin: boolean;
+	canStartCall: boolean;
+	canChangeName: boolean;
+	canChangeTopic: boolean;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sending
+// ---------------------------------------------------------------------------------------------
+
+export interface OutgoingMessage {
+	roomId: string;
+	/** Send into this thread. */
+	threadRoot?: string;
+	/** Markdown. */
+	body: string;
+	kind?: MessageKind;
+	mentions?: { userIds: string[]; room: boolean };
+	replyTo?: string;
+}
+
+export interface OutgoingAttachment {
+	roomId: string;
+	threadRoot?: string;
+	replyTo?: string;
+	/** Client-side id, to match upload progress to the composer tray. */
+	localId: string;
+	filename: string;
+	mimetype: string;
+	data: ArrayBuffer;
+	caption?: string;
+	kind: 'image' | 'video' | 'audio' | 'file';
+	width?: number;
+	height?: number;
+	durationMs?: number;
+	blurhash?: string;
+	thumbnail?: { data: ArrayBuffer; mimetype: string; width: number; height: number };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Calls
+// ---------------------------------------------------------------------------------------------
+
+export interface CallStart {
+	roomId: string;
+	/** Where the Element Call build is served (absolute URL). */
+	elementCallUrl: string;
+	parentUrl: string;
+	intent: 'start' | 'join';
+	voiceOnly?: boolean;
+	theme: 'light' | 'dark';
+	language: string;
+}
+
+export type CallEvent = { kind: 'toWidget'; message: string } | { kind: 'ended' };
+
+// ---------------------------------------------------------------------------------------------
+// RPC
+// ---------------------------------------------------------------------------------------------
+
+export interface OAuthStart {
+	url: string;
+}
+
+/** Every request the UI can make. Each takes one argument and resolves to the return type. */
+export interface Api {
+	// session
+	discover(server: string): LoginDetails;
+	startOAuth(args: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }): OAuthStart;
+	finishOAuth(callbackUrl: string): void;
+	abortOAuth(): void;
+	loginPassword(args: { username: string; password: string; deviceName: string }): void;
+	logout(): void;
+	accountUrl(): string | undefined;
+	setDisplayName(name: string): void;
+	setAvatar(args: { data: ArrayBuffer; mimetype: string }): void;
+	setPresence(args: { online: boolean }): void;
+
+	// crypto
+	recover(key: string): void;
+	enableRecovery(passphrase?: string): string;
+	resetRecoveryKey(): string;
+	resetIdentity(): IdentityReset | undefined;
+	confirmIdentityReset(args: { password?: string }): void;
+	cancelIdentityReset(): void;
+	requestVerification(userId?: string): void;
+	acceptVerification(): void;
+	startSas(): void;
+	scanQr(data: Uint8Array): void;
+	confirmQr(): void;
+	confirmSas(match: boolean): void;
+	cancelVerification(): void;
+	dismissVerification(): void;
+
+	// rooms
+	joinRoom(args: { idOrAlias: string; via?: string[] }): string;
+	leaveRoom(roomId: string): void;
+	rejectInvite(roomId: string): void;
+	createRoom(args: {
+		name?: string;
+		topic?: string;
+		isPublic: boolean;
+		encrypted: boolean;
+		invite: string[];
+		isDm: boolean;
+		spaceId?: string;
+	}): string;
+	dmRoom(userId: string): string | undefined;
+	markRead(args: { roomId: string; threadRoot?: string }): void;
+	setFavourite(args: { roomId: string; favourite: boolean }): void;
+	setLowPriority(args: { roomId: string; lowPriority: boolean }): void;
+	setMarkedUnread(args: { roomId: string; unread: boolean }): void;
+	setNotificationMode(args: { roomId: string; mode: NotificationMode | 'default' }): void;
+	setRoomName(args: { roomId: string; name: string }): void;
+	setRoomTopic(args: { roomId: string; topic: string }): void;
+	invite(args: { roomId: string; userId: string }): void;
+	kick(args: { roomId: string; userId: string; reason?: string }): void;
+	ban(args: { roomId: string; userId: string; reason?: string }): void;
+	permissions(roomId: string): RoomPermissions;
+	members(roomId: string): Member[];
+	searchUsers(args: { term: string; limit: number }): { userId: string; displayName?: string; avatarUrl?: string }[];
+	profile(userId: string): { userId: string; displayName?: string; avatarUrl?: string };
+	spaceChildren(spaceId: string): SpaceChild[];
+	permalink(args: { roomId: string; eventId?: string }): string;
+	recentEmojis(): string[];
+
+	// timeline
+	paginate(args: { roomId: string; threadRoot?: string; count: number }): void;
+	send(message: OutgoingMessage): void;
+	sendAttachment(attachment: OutgoingAttachment): void;
+	cancelAttachment(localId: string): void;
+	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: { userIds: string[]; room: boolean } }): void;
+	redact(args: { roomId: string; threadRoot?: string; itemId: string; reason?: string }): void;
+	react(args: { roomId: string; threadRoot?: string; itemId: string; key: string }): void;
+	retrySend(args: { roomId: string; threadRoot?: string; itemId: string }): void;
+	typing(args: { roomId: string; typing: boolean }): void;
+	pollVote(args: { roomId: string; pollId: string; answers: string[] }): void;
+	focusEvent(args: { roomId: string; eventId: string }): void;
+
+	// media
+	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean }): { data: ArrayBuffer; mimetype?: string };
+	mxcThumbnail(args: { mxc: string; size: number }): { data: ArrayBuffer };
+
+	// calls
+	startCall(args: CallStart): { callId: string; url: string };
+	callMessage(args: { callId: string; message: string }): void;
+	endCall(callId: string): void;
+}
+
+export type ApiMethod = keyof Api;
+export type ApiArg<M extends ApiMethod> = Parameters<Api[M]>[0];
+export type ApiResult<M extends ApiMethod> = ReturnType<Api[M]>;
+
+/** Topics the UI can subscribe to, and the events each one carries. */
+export interface Topics {
+	session: SessionState;
+	crypto: CryptoState;
+	verification: VerificationFlow;
+	rooms: RoomsEvent;
+	spaces: Space[];
+	/** `timeline:<roomId>` or `timeline:<roomId>|<threadRootId>` */
+	timeline: TimelineEvent;
+	/** `typing:<roomId>`: user ids */
+	typing: string[];
+	/** `call:<callId>` */
+	call: CallEvent;
+	/** `upload:<localId>` */
+	upload: { current: number; total: number; done?: boolean; error?: string };
+}
+
+export type TopicName = keyof Topics;
+export type TopicKey = TopicName | `${TopicName}:${string}`;
+export type TopicData<K extends string> = K extends `${infer N}:${string}`
+	? N extends TopicName
+		? Topics[N]
+		: never
+	: K extends TopicName
+		? Topics[K]
+		: never;
+
+export type ToWorker =
+	| { t: 'hello'; tabId: string }
+	| { t: 'bye' }
+	| { t: 'req'; id: number; method: ApiMethod; arg: unknown }
+	| { t: 'sub'; topic: string }
+	| { t: 'unsub'; topic: string };
+
+export type FromWorker =
+	| { t: 'res'; id: number; ok: true; value: unknown }
+	| { t: 'res'; id: number; ok: false; error: string }
+	| { t: 'ev'; topic: string; data: unknown }
+	| { t: 'log'; level: 'info' | 'warn' | 'error'; message: string };

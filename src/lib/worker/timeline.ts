@@ -1,0 +1,325 @@
+// Timelines: one per open room (live, threaded replies hidden) and per open thread.
+//
+// A timeline is opened by its first subscriber and closed by its last, across tabs. The worker
+// converts every item to plain data once, keeps the converted list for late subscribers, and
+// forwards the SDK's diffs as ops on that list.
+
+import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TItem, TimelineEvent } from '#lib/protocol.ts';
+import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
+import { getRoom } from './rooms';
+import { ctx, requireClient, whenStopped } from './session';
+import { timelineItem } from './convert';
+import {
+	DateDividerMode,
+	EditedContent,
+	EventOrTransactionId,
+	messageEventContentFromMarkdown,
+	messageEventContentFromMarkdownAsEmote,
+	PaginationStatus_Tags,
+	ReceiptType,
+	SendTarget,
+	TimelineDiff_Tags,
+	TimelineFilter,
+	TimelineFocus,
+	TimelineReadReceiptTracking,
+	UploadSource,
+	type RoomMessageEventContentWithoutRelationInterface,
+	type SendAttachmentJoinHandleInterface,
+	type TaskHandleInterface,
+	type TimelineDiff,
+	type TimelineInterface
+} from './sdk';
+
+interface Open {
+	key: string;
+	timeline: TimelineInterface;
+	items: TItem[];
+	pagination: PaginationState;
+	handles: TaskHandleInterface[];
+	queue: Promise<void>;
+}
+
+const open = new Map<string, Open>();
+/** Timelines created for actions on rooms nobody is viewing. */
+const spare = new Map<string, Promise<TimelineInterface>>();
+
+const keyOf = (roomId: string, threadRoot?: string) => (threadRoot ? `${roomId}|${threadRoot}` : roomId);
+
+function create(roomId: string, threadRoot?: string): Promise<TimelineInterface> {
+	const room = getRoom(roomId);
+	return room.timelineWithConfiguration({
+		focus: threadRoot
+			? new TimelineFocus.Thread({ rootEventId: threadRoot })
+			: new TimelineFocus.Live({ hideThreadedEvents: true }),
+		filter: new TimelineFilter.All(),
+		internalIdPrefix: undefined,
+		dateDividerMode: DateDividerMode.Daily,
+		trackReadReceipts: TimelineReadReceiptTracking.AllEvents,
+		reportUtds: false
+	});
+}
+
+/** The timeline for a room or thread, whether or not anyone is viewing it. */
+async function timelineFor(roomId: string, threadRoot?: string): Promise<TimelineInterface> {
+	const key = keyOf(roomId, threadRoot);
+	const o = open.get(key);
+	if (o) return o.timeline;
+	let t = spare.get(key);
+	if (!t) {
+		t = create(roomId, threadRoot);
+		spare.set(key, t);
+		t.catch(() => spare.delete(key));
+	}
+	return t;
+}
+
+function applyOps(items: TItem[], ops: ItemOp[]): TItem[] {
+	let out = items.slice();
+	for (const o of ops) {
+		switch (o.op) {
+			case 'append': out.push(...o.items); break;
+			case 'clear': out = []; break;
+			case 'pushFront': out.unshift(o.item); break;
+			case 'pushBack': out.push(o.item); break;
+			case 'popFront': out.shift(); break;
+			case 'popBack': out.pop(); break;
+			case 'insert': out.splice(o.index, 0, o.item); break;
+			case 'set': out[o.index] = o.item; break;
+			case 'remove': out.splice(o.index, 1); break;
+			case 'truncate': out.length = Math.min(out.length, o.length); break;
+			case 'reset': out = o.items.slice(); break;
+		}
+	}
+	return out;
+}
+
+function toOps(diffs: TimelineDiff[], me: string): ItemOp[] {
+	return diffs.map((d): ItemOp => {
+		switch (d.tag) {
+			case TimelineDiff_Tags.Append: return { op: 'append', items: d.inner.values.map((v) => timelineItem(v, me)) };
+			case TimelineDiff_Tags.Clear: return { op: 'clear' };
+			case TimelineDiff_Tags.PushFront: return { op: 'pushFront', item: timelineItem(d.inner.value, me) };
+			case TimelineDiff_Tags.PushBack: return { op: 'pushBack', item: timelineItem(d.inner.value, me) };
+			case TimelineDiff_Tags.PopFront: return { op: 'popFront' };
+			case TimelineDiff_Tags.PopBack: return { op: 'popBack' };
+			case TimelineDiff_Tags.Insert: return { op: 'insert', index: d.inner.index, item: timelineItem(d.inner.value, me) };
+			case TimelineDiff_Tags.Set: return { op: 'set', index: d.inner.index, item: timelineItem(d.inner.value, me) };
+			case TimelineDiff_Tags.Remove: return { op: 'remove', index: d.inner.index };
+			case TimelineDiff_Tags.Truncate: return { op: 'truncate', length: d.inner.length };
+			case TimelineDiff_Tags.Reset: return { op: 'reset', items: d.inner.values.map((v) => timelineItem(v, me)) };
+		}
+	});
+}
+
+function snapshot(o: Open) {
+	setSnapshot(`timeline:${o.key}`, { kind: 'snapshot', items: o.items, pagination: o.pagination } satisfies TimelineEvent);
+}
+
+topicStarter('timeline', async (topic, rest) => {
+	const [roomId, threadRoot] = rest.split('|');
+	const key = keyOf(roomId, threadRoot);
+	const me = ctx.userId ?? '';
+	const sparePromise = spare.get(key);
+	spare.delete(key);
+	const timeline = await (sparePromise ?? create(roomId, threadRoot));
+	const o: Open = { key, timeline, items: [], pagination: 'idle', handles: [], queue: Promise.resolve() };
+	open.set(key, o);
+
+	let first = true;
+	o.handles.push(
+		await timeline.addListener({
+			onUpdate(diffs: TimelineDiff[]) {
+				const ops = toOps(diffs, me);
+				o.items = applyOps(o.items, ops);
+				if (first) {
+					first = false;
+					emit(topic, { kind: 'snapshot', items: o.items, pagination: o.pagination } satisfies TimelineEvent);
+				} else {
+					emitDelta(topic, { kind: 'diff', ops } satisfies TimelineEvent);
+					snapshot(o);
+				}
+			}
+		})
+	);
+	// An empty timeline gets no initial diff.
+	if (first) {
+		first = false;
+		emit(topic, { kind: 'snapshot', items: [], pagination: o.pagination } satisfies TimelineEvent);
+	}
+
+	try {
+		o.handles.push(
+			await timeline.subscribeToBackPaginationStatus({
+				onUpdate(status: { tag: string; inner?: { hitTimelineStart?: boolean } }) {
+					const state: PaginationState =
+						status.tag === PaginationStatus_Tags.Paginating
+							? 'loading'
+							: status.inner?.hitTimelineStart
+								? 'start'
+								: 'idle';
+					o.pagination = state;
+					emitDelta(topic, { kind: 'pagination', state } satisfies TimelineEvent);
+					snapshot(o);
+				}
+			})
+		);
+	} catch {
+		// Not available for every focus (e.g. threads paginate without a status stream).
+	}
+
+	return () => {
+		for (const h of o.handles) h.cancel();
+		open.delete(key);
+	};
+});
+
+whenStopped(() => {
+	for (const o of open.values()) for (const h of o.handles) h.cancel();
+	open.clear();
+	spare.clear();
+});
+
+// ---------------------------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------------------------
+
+function itemRef(o: Open | undefined, itemId: string): InstanceType<typeof EventOrTransactionId.EventId> | InstanceType<typeof EventOrTransactionId.TransactionId> {
+	const item = o?.items.find((i) => i.id === itemId);
+	if (item?.kind === 'event') {
+		if (item.eventId) return new EventOrTransactionId.EventId({ eventId: item.eventId });
+		if (item.txnId) return new EventOrTransactionId.TransactionId({ transactionId: item.txnId });
+	}
+	// Fall back to treating it as an event id (e.g. from a permalink).
+	return new EventOrTransactionId.EventId({ eventId: itemId });
+}
+
+handle('paginate', async (a: { roomId: string; threadRoot?: string; count: number }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	const o = open.get(keyOf(a.roomId, a.threadRoot));
+	if (o && a.threadRoot) {
+		o.pagination = 'loading';
+		emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: 'loading' } satisfies TimelineEvent);
+	}
+	const hitStart = await t.paginateBackwards(a.count);
+	if (o && a.threadRoot) {
+		o.pagination = hitStart ? 'start' : 'idle';
+		emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: o.pagination } satisfies TimelineEvent);
+		snapshot(o);
+	}
+});
+
+function content(body: string, kind: OutgoingMessage['kind'], mentions?: OutgoingMessage['mentions']): RoomMessageEventContentWithoutRelationInterface {
+	let c = kind === 'emote' ? messageEventContentFromMarkdownAsEmote(body) : messageEventContentFromMarkdown(body);
+	if (mentions) c = c.withMentions({ userIds: mentions.userIds, room: mentions.room });
+	return c;
+}
+
+handle('send', async (m: OutgoingMessage) => {
+	const t = await timelineFor(m.roomId, m.threadRoot);
+	const c = content(m.body, m.kind, m.mentions);
+	if (m.replyTo) await t.sendReply(c, m.replyTo);
+	else await t.send(c);
+});
+
+handle('edit', async (a: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: OutgoingMessage['mentions'] }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	const o = open.get(keyOf(a.roomId, a.threadRoot));
+	await t.edit(itemRef(o, a.itemId), new EditedContent.RoomMessage({ content: content(a.body, 'text', a.mentions) }));
+});
+
+handle('redact', async (a: { roomId: string; threadRoot?: string; itemId: string; reason?: string }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	await t.redactEvent(itemRef(open.get(keyOf(a.roomId, a.threadRoot)), a.itemId), a.reason);
+});
+
+handle('react', async (a: { roomId: string; threadRoot?: string; itemId: string; key: string }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	await t.toggleReaction(itemRef(open.get(keyOf(a.roomId, a.threadRoot)), a.itemId), a.key);
+	void requireClient().addRecentEmoji(a.key).catch(() => {});
+});
+
+handle('retrySend', async (a: { roomId: string; threadRoot?: string; itemId: string }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	await t.retrySend(itemRef(open.get(keyOf(a.roomId, a.threadRoot)), a.itemId), new SendTarget.Event());
+});
+
+handle('markRead', async (a: { roomId: string; threadRoot?: string }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	await t.markAsRead(ReceiptType.Read);
+});
+
+handle('pollVote', async (a: { roomId: string; pollId: string; answers: string[] }) => {
+	const t = await timelineFor(a.roomId);
+	await t.sendPollResponse(a.pollId, a.answers);
+});
+
+handle('typing', (a: { roomId: string; typing: boolean }) => getRoom(a.roomId).typingNotice(a.typing));
+
+handle('recentEmojis', async () => (await requireClient().getRecentEmojis()).map((e: { emoji: string }) => e.emoji));
+
+// Uploads ----------------------------------------------------------------------------------
+
+const uploads = new Map<string, SendAttachmentJoinHandleInterface>();
+
+handle('sendAttachment', async (a: OutgoingAttachment) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	const params = {
+		source: new UploadSource.Data({ bytes: a.data, filename: a.filename }),
+		caption: a.caption || undefined,
+		formattedCaption: undefined,
+		mentions: undefined,
+		inReplyTo: a.replyTo,
+		extraContentJson: undefined
+	};
+	const thumb = a.thumbnail ? new UploadSource.Data({ bytes: a.thumbnail.data, filename: `thumbnail-${a.filename}.jpg` }) : undefined;
+	const size = BigInt(a.data.byteLength);
+	let job: SendAttachmentJoinHandleInterface;
+	switch (a.kind) {
+		case 'image':
+			job = t.sendImage(params, thumb, {
+				height: a.height === undefined ? undefined : BigInt(a.height),
+				width: a.width === undefined ? undefined : BigInt(a.width),
+				mimetype: a.mimetype,
+				size,
+				thumbnailInfo: a.thumbnail
+					? { height: BigInt(a.thumbnail.height), width: BigInt(a.thumbnail.width), mimetype: a.thumbnail.mimetype, size: BigInt(a.thumbnail.data.byteLength) }
+					: undefined,
+				thumbnailSource: undefined,
+				blurhash: a.blurhash,
+				isAnimated: a.mimetype === 'image/gif' ? true : undefined
+			});
+			break;
+		case 'video':
+			job = t.sendVideo(params, thumb, {
+				duration: a.durationMs,
+				height: a.height === undefined ? undefined : BigInt(a.height),
+				width: a.width === undefined ? undefined : BigInt(a.width),
+				mimetype: a.mimetype,
+				size,
+				thumbnailInfo: a.thumbnail
+					? { height: BigInt(a.thumbnail.height), width: BigInt(a.thumbnail.width), mimetype: a.thumbnail.mimetype, size: BigInt(a.thumbnail.data.byteLength) }
+					: undefined,
+				thumbnailSource: undefined,
+				blurhash: a.blurhash,
+				circle: false
+			});
+			break;
+		case 'audio':
+			job = t.sendAudio(params, { duration: a.durationMs, size, mimetype: a.mimetype });
+			break;
+		default:
+			job = t.sendFile(params, { mimetype: a.mimetype, size, thumbnailInfo: undefined, thumbnailSource: undefined });
+	}
+	uploads.set(a.localId, job);
+	// Progress shows on the local echo in the timeline; this resolves once the upload is queued.
+	job
+		.join()
+		.then(() => emit(`upload:${a.localId}`, { current: 1, total: 1, done: true }, { snapshot: false }))
+		.catch((e: unknown) => emit(`upload:${a.localId}`, { current: 0, total: 1, error: String(e) }, { snapshot: false }))
+		.finally(() => uploads.delete(a.localId));
+});
+
+handle('cancelAttachment', (localId: string) => {
+	uploads.get(localId)?.cancel();
+	uploads.delete(localId);
+});

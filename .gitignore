@@ -1,0 +1,11 @@
+node_modules
+/build
+/.svelte-kit
+/sdk/.build
+/src/lib/sdk/generated
+/src/lib/sdk/index.web.ts
+/static/element-call
+/test-results
+/playwright-report
+.DS_Store
+*.log

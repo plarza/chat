@@ -1,0 +1,23 @@
+# uniffi-bindgen-react-native config for the `web` flavour. Run through sdk/build.sh.
+rust:
+  directory: sdk/.build/matrix-rust-sdk
+  manifestPath: bindings/matrix-sdk-ffi/Cargo.toml
+bindings:
+  ts: src/lib/sdk/generated
+web:
+  manifestPath: sdk/.build/matrix-rust-sdk/bindings/wasm/Cargo.toml
+  wasmCrateName: matrix-sdk-wasm
+  workspace: true
+  # The ffi's default features minus what can't run on wasm (bundled-sqlite,
+  # experimental-search, rustls-aws-lc-rs, sentry).
+  features:
+    - js
+    - indexeddb
+    - unstable-msc4274
+    - unstable-msc4354
+    - unstable-msc4536
+    - unstable-msc4546
+    - experimental-element-recent-emojis
+    - experimental-push-secrets
+  defaultFeatures: false
+  entrypoint: src/lib/sdk/index.web.ts

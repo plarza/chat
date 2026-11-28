@@ -1,0 +1,332 @@
+// UI state, fed by the worker's topics.
+
+import type {
+	CryptoState,
+	ItemOp,
+	ListOp,
+	PaginationState,
+	RoomSummary,
+	SessionState,
+	Space,
+	TItem,
+	VerificationFlow
+} from '#lib/protocol.ts';
+import { sdk, subscribe } from './bridge.ts';
+
+// ---------------------------------------------------------------------------------------------
+// Session, encryption, verification
+// ---------------------------------------------------------------------------------------------
+
+export const session = $state<{ value: SessionState }>({ value: { status: 'booting', sync: 'idle', syncing: false } });
+export const crypto = $state<{ value: CryptoState }>({ value: { verification: 'unknown', recovery: 'unknown', backup: 'unknown' } });
+export const verification = $state<{ value: VerificationFlow }>({ value: { step: 'idle' } });
+
+// ---------------------------------------------------------------------------------------------
+// Rooms and spaces
+// ---------------------------------------------------------------------------------------------
+
+class Rooms {
+	order = $state.raw<string[]>([]);
+	byId = $state.raw<Record<string, RoomSummary>>({});
+	loaded = $state(false);
+	/** Joined spaces, with `descendants` made recursive (the SDK lists one level). */
+	spaces = $state.raw<Space[]>([]);
+
+	setSpaces(list: Space[]) {
+		const byId = new Map(list.map((s) => [s.id, s]));
+		const closure = (id: string, seen = new Set<string>()): Set<string> => {
+			if (seen.has(id)) return seen;
+			seen.add(id);
+			for (const d of byId.get(id)?.descendants ?? []) closure(d, seen);
+			return seen;
+		};
+		this.spaces = list.map((s) => {
+			const all = closure(s.id);
+			all.delete(s.id);
+			return { ...s, descendants: [...all] };
+		});
+	}
+
+	get(id: string | undefined): RoomSummary | undefined {
+		return id ? this.byId[id] : undefined;
+	}
+
+	/** Rooms (not spaces), in the SDK's order (most recent first). */
+	all = $derived(this.order.map((id) => this.byId[id]).filter((r): r is RoomSummary => !!r && !r.isSpace));
+	invites = $derived(this.all.filter((r) => r.membership === 'invited'));
+	joined = $derived(this.all.filter((r) => r.membership !== 'invited'));
+	dms = $derived(this.joined.filter((r) => r.isDm));
+
+	/** Every room that's in some joined space. */
+	inSpaces = $derived(new Set(this.spaces.flatMap((s) => s.descendants)));
+	topSpaces = $derived(this.spaces.filter((s) => s.level === 0));
+	/** Rooms not in any space and not DMs: the Home list. */
+	home = $derived(this.joined.filter((r) => !r.isDm && !this.inSpaces.has(r.id)));
+
+	space(id: string) {
+		return this.spaces.find((s) => s.id === id);
+	}
+
+	/** A space's rooms grouped Discord-style: its own rooms, then one category per subspace. */
+	categories(spaceId: string): { id: string; name: string; rooms: RoomSummary[] }[] {
+		const top = this.space(spaceId);
+		if (!top) return [];
+		const subspaces = this.spaces.filter((s) => s.id !== spaceId && top.descendants.includes(s.id));
+		// A room belongs to the deepest subspace containing it.
+		const owner = new Map<string, Space>();
+		for (const s of [...subspaces].sort((a, b) => a.level - b.level)) {
+			for (const id of s.descendants) owner.set(id, s);
+		}
+		const own: RoomSummary[] = [];
+		const bySpace = new Map<string, RoomSummary[]>();
+		const wanted = new Set(top.descendants);
+		for (const r of this.joined) {
+			if (!wanted.has(r.id)) continue;
+			const s = owner.get(r.id);
+			if (!s) own.push(r);
+			else {
+				let list = bySpace.get(s.id);
+				if (!list) bySpace.set(s.id, (list = []));
+				list.push(r);
+			}
+		}
+		const out = [{ id: spaceId, name: '', rooms: own }];
+		for (const s of subspaces) {
+			const list = bySpace.get(s.id);
+			if (list?.length) out.push({ id: s.id, name: s.name, rooms: list });
+		}
+		return out;
+	}
+
+	/** Unread counts for the rail. */
+	badge(rooms: RoomSummary[]): { mentions: number; unread: boolean } {
+		let mentions = 0;
+		let unread = false;
+		for (const r of rooms) {
+			if (r.notificationMode === 'mute') continue;
+			mentions += r.unread.mentions + (r.isDm ? r.unread.notifications - r.unread.mentions : 0);
+			if (r.unread.notifications > 0 || r.unread.marked || (r.notificationMode !== 'mentions' && r.unread.messages > 0)) unread = true;
+		}
+		return { mentions, unread };
+	}
+
+	spaceBadge(spaceId: string) {
+		const s = this.space(spaceId);
+		if (!s) return { mentions: 0, unread: false };
+		const set = new Set(s.descendants);
+		return this.badge(this.joined.filter((r) => set.has(r.id)));
+	}
+}
+
+export const rooms = new Rooms();
+
+function applyIds(list: string[], ops: ListOp[]): string[] {
+	let out = list.slice();
+	for (const o of ops) {
+		switch (o.op) {
+			case 'append': out.push(...o.ids); break;
+			case 'clear': out = []; break;
+			case 'pushFront': out.unshift(o.id); break;
+			case 'pushBack': out.push(o.id); break;
+			case 'popFront': out.shift(); break;
+			case 'popBack': out.pop(); break;
+			case 'insert': out.splice(o.index, 0, o.id); break;
+			case 'set': out[o.index] = o.id; break;
+			case 'remove': out.splice(o.index, 1); break;
+			case 'truncate': out.length = Math.min(out.length, o.length); break;
+			case 'reset': out = o.ids.slice(); break;
+		}
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Selection, persisted per tab in the URL hash and across sessions in localStorage.
+// ---------------------------------------------------------------------------------------------
+
+export type Place = 'home' | 'dms' | string;
+
+function load<T>(key: string, fallback: T): T {
+	try {
+		const v = localStorage.getItem(key);
+		return v ? (JSON.parse(v) as T) : fallback;
+	} catch {
+		return fallback;
+	}
+}
+function save(key: string, value: unknown) {
+	try {
+		localStorage.setItem(key, JSON.stringify(value));
+	} catch {}
+}
+
+class Ui {
+	place = $state<Place>(load('ui.place', 'home'));
+	roomId = $state<string | undefined>(undefined);
+	threadRoot = $state<string | undefined>(undefined);
+	members = $state<boolean>(load('ui.members', true));
+	/** Last room opened in each place. */
+	lastRoom = $state<Record<string, string>>(load('ui.lastRoom', {}));
+	/** On narrow screens: which column shows. */
+	mobileView = $state<'list' | 'room'>('list');
+	callRoom = $state<string | undefined>(undefined);
+	callVoice = $state(false);
+	settings = $state<false | 'account' | 'security' | 'appearance'>(false);
+
+	constructor() {
+		const fromHash = decodeURIComponent(location.hash.slice(1));
+		if (fromHash.startsWith('!')) this.roomId = fromHash;
+		else this.roomId = this.lastRoom[this.place];
+	}
+
+	go(place: Place) {
+		this.place = place;
+		save('ui.place', place);
+		this.open(this.lastRoom[place]);
+		this.mobileView = 'list';
+	}
+
+	open(roomId: string | undefined, opts: { place?: Place } = {}) {
+		if (opts.place) {
+			this.place = opts.place;
+			save('ui.place', opts.place);
+		}
+		if (this.roomId !== roomId) this.threadRoot = undefined;
+		this.roomId = roomId;
+		if (roomId) {
+			this.lastRoom = { ...this.lastRoom, [this.place]: roomId };
+			save('ui.lastRoom', this.lastRoom);
+			this.mobileView = 'room';
+		}
+		history.replaceState(history.state, '', roomId ? `#${encodeURIComponent(roomId)}` : location.pathname);
+	}
+
+	/** Open a room from anywhere, switching to the place it lives in. */
+	reveal(roomId: string) {
+		const r = rooms.get(roomId);
+		let place: Place = this.place;
+		if (r?.isDm) place = 'dms';
+		else {
+			const space = rooms.topSpaces.find((s) => s.descendants.includes(roomId));
+			place = space?.id ?? 'home';
+		}
+		this.open(roomId, { place });
+	}
+
+	openThread(root: string | undefined) {
+		this.threadRoot = root;
+	}
+
+	toggleMembers() {
+		this.members = !this.members;
+		save('ui.members', this.members);
+	}
+}
+
+export const ui = new Ui();
+
+// ---------------------------------------------------------------------------------------------
+// Timelines
+// ---------------------------------------------------------------------------------------------
+
+export class TimelineView {
+	items = $state.raw<TItem[]>([]);
+	pagination = $state<PaginationState>('idle');
+	ready = $state(false);
+	private stop: () => void;
+
+	constructor(
+		public roomId: string,
+		public threadRoot?: string
+	) {
+		const key = (threadRoot ? `timeline:${roomId}|${threadRoot}` : `timeline:${roomId}`) as `timeline:${string}`;
+		this.stop = subscribe(key, (ev) => {
+			switch (ev.kind) {
+				case 'snapshot':
+					this.items = ev.items;
+					this.pagination = ev.pagination;
+					this.ready = true;
+					break;
+				case 'diff':
+					this.items = applyItems(this.items, ev.ops);
+					break;
+				case 'pagination':
+					this.pagination = ev.state;
+					break;
+			}
+		});
+	}
+
+	paginate(count = 40) {
+		if (this.pagination !== 'idle') return;
+		this.pagination = 'loading';
+		sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count }).catch((e) => {
+			console.warn('[timeline] paginate failed', e);
+			this.pagination = 'idle';
+		});
+	}
+
+	destroy() {
+		this.stop();
+	}
+}
+
+function applyItems(items: TItem[], ops: ItemOp[]): TItem[] {
+	let out = items.slice();
+	for (const o of ops) {
+		switch (o.op) {
+			case 'append': out.push(...o.items); break;
+			case 'clear': out = []; break;
+			case 'pushFront': out.unshift(o.item); break;
+			case 'pushBack': out.push(o.item); break;
+			case 'popFront': out.shift(); break;
+			case 'popBack': out.pop(); break;
+			case 'insert': out.splice(o.index, 0, o.item); break;
+			case 'set': out[o.index] = o.item; break;
+			case 'remove': out.splice(o.index, 1); break;
+			case 'truncate': out.length = Math.min(out.length, o.length); break;
+			case 'reset': out = o.items.slice(); break;
+		}
+	}
+	return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wiring
+// ---------------------------------------------------------------------------------------------
+
+export function start() {
+	subscribe('session', (s) => {
+		session.value = s;
+	});
+	subscribe('crypto', (s) => {
+		crypto.value = s;
+	});
+	subscribe('verification', (s) => {
+		verification.value = s;
+	});
+	subscribe('spaces', (s) => rooms.setSpaces(s));
+	subscribe('rooms', (ev) => {
+		if (ev.kind === 'snapshot') {
+			rooms.order = ev.order;
+			const byId: Record<string, RoomSummary> = {};
+			for (const r of ev.rooms) byId[r.id] = r;
+			rooms.byId = byId;
+		} else {
+			if (ev.ops.length) rooms.order = applyIds(rooms.order, ev.ops);
+			if (ev.rooms.length) {
+				const byId = { ...rooms.byId };
+				for (const r of ev.rooms) byId[r.id] = r;
+				rooms.byId = byId;
+			}
+		}
+		rooms.loaded = ev.loaded;
+	});
+}
+
+/** Display name for a user, from the room's heroes or the id's localpart. */
+export function shortName(userId: string) {
+	return userId.replace(/^@/, '').split(':')[0];
+}
+
+if (import.meta.env.DEV) (globalThis as Record<string, unknown>).__chat = { rooms, session, crypto, ui, sdk };

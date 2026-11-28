@@ -1,0 +1,53 @@
+<script lang="ts">
+	import { linkify, sanitize, stripReplyFallback } from '#lib/client/format.ts';
+	import { avatarUrl } from '#lib/client/media.ts';
+	import { session, ui } from '#lib/client/state.svelte.ts';
+	import { sdk } from '#lib/client/bridge.ts';
+
+	let { body, html, jumbo = false, emote, edited = false }: { body: string; html?: string; jumbo?: boolean; emote?: string; edited?: boolean } = $props();
+
+	const rendered = $derived(html ? sanitize(html) : linkify(stripReplyFallback(body)));
+
+	// Wire up what sanitized HTML can't do on its own: pills, spoilers, inline mxc images.
+	function enhance(el: HTMLElement) {
+		const run = () => {
+			const me = session.value.userId;
+			for (const a of el.querySelectorAll<HTMLElement>('a.pill[data-user]')) {
+				if (a.dataset.user === me) a.classList.add('me');
+				if (!a.textContent?.startsWith('@')) a.textContent = `@${a.textContent}`;
+			}
+			for (const img of el.querySelectorAll<HTMLImageElement>('img[data-mxc]')) {
+				const size = img.hasAttribute('data-mx-emoticon') ? 32 : Math.min(Number(img.getAttribute('height')) || 128, 256);
+				avatarUrl(img.dataset.mxc!, size).then((u) => (img.src = u)).catch(() => {});
+			}
+		};
+		run();
+		$effect(() => {
+			void rendered;
+			run();
+		});
+	}
+
+	async function onclick(e: MouseEvent) {
+		const t = e.target as HTMLElement;
+		const spoiler = t.closest<HTMLElement>('[data-mx-spoiler]');
+		if (spoiler) return spoiler.classList.toggle('shown');
+		const room = t.closest<HTMLElement>('a[data-room]');
+		if (room) {
+			e.preventDefault();
+			const target = room.dataset.room!;
+			try {
+				ui.reveal(target.startsWith('!') ? target : await sdk.joinRoom({ idOrAlias: target }));
+			} catch {}
+		}
+	}
+</script>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div
+	class="prose-msg {html ? 'html' : ''} {jumbo ? 'text-[2.6rem] leading-tight' : ''} {emote ? 'italic' : ''}"
+	use:enhance
+	{onclick}
+>
+	{#if emote}<span class="not-italic">* {emote} </span>{/if}{@html rendered}{#if edited}<span class="ml-1 text-[11px] text-subtle select-none">(edited)</span>{/if}
+</div>
