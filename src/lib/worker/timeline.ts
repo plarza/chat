@@ -121,6 +121,9 @@ topicStarter('timeline', async (topic, rest) => {
 	const me = ctx.userId ?? '';
 	const sparePromise = spare.get(key);
 	spare.delete(key);
+	// The room list syncs one event per room, so a burst of messages looks like a gap and the SDK
+	// drops the cached timeline. An open room gets its own subscription with a bigger window.
+	if (!threadRoot) ctx.roomList?.setRoomSubscriptions([roomId]).catch(() => {});
 	const timeline = await (sparePromise ?? create(roomId, threadRoot));
 	const o: Open = { key, timeline, items: [], pagination: 'idle', handles: [], queue: Promise.resolve() };
 	open.set(key, o);
@@ -170,6 +173,11 @@ topicStarter('timeline', async (topic, rest) => {
 	return () => {
 		for (const h of o.handles) h.cancel();
 		open.delete(key);
+		if (!threadRoot) {
+			try {
+				ctx.roomList?.removeRoomSubscriptions([roomId]);
+			} catch {}
+		}
 	};
 });
 
@@ -201,11 +209,13 @@ handle('paginate', async (a: { roomId: string; threadRoot?: string; count: numbe
 		emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: 'loading' } satisfies TimelineEvent);
 	}
 	const hitStart = await t.paginateBackwards(a.count);
-	if (o && a.threadRoot) {
+	// Pages served from the local cache don't go through the status stream, so settle it here.
+	if (o) {
 		o.pagination = hitStart ? 'start' : 'idle';
 		emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: o.pagination } satisfies TimelineEvent);
 		snapshot(o);
 	}
+	return hitStart;
 });
 
 function content(body: string, kind: OutgoingMessage['kind'], mentions?: OutgoingMessage['mentions']): RoomMessageEventContentWithoutRelationInterface {

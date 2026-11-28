@@ -277,10 +277,13 @@ export class TimelineView {
 	paginate(count = 40) {
 		if (this.pagination !== 'idle') return;
 		this.pagination = 'loading';
-		sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count }).catch((e) => {
-			console.warn('[timeline] paginate failed', e);
-			this.pagination = 'idle';
-		});
+		sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(
+			(hitStart) => (this.pagination = hitStart ? 'start' : 'idle'),
+			(e) => {
+				console.warn('[timeline] paginate failed', e);
+				this.pagination = 'idle';
+			}
+		);
 	}
 
 	destroy() {

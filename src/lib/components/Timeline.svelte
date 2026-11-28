@@ -9,16 +9,15 @@
 	let { view, roomId, threadRoot, intro }: { view: TimelineView; roomId: string; threadRoot?: string; intro?: Snippet } = $props();
 
 	let scroller = $state<HTMLDivElement>();
-	let sentinel = $state<HTMLDivElement>();
+	let content = $state<HTMLDivElement>();
+	let list = $state<HTMLDivElement>();
 	let atBottom = $state(true);
 	let typing = $state<string[]>([]);
 
-	// Newest first: the scroller is column-reverse, so the DOM starts at the bottom. That keeps the
-	// view pinned to new messages and makes loading older ones never shift what's on screen.
 	const rows = $derived.by(() => {
 		const items = view.items;
 		const out: { item: TItem; grouped: boolean }[] = [];
-		for (let i = items.length - 1; i >= 0; i--) {
+		for (let i = 0; i < items.length; i++) {
 			const item = items[i];
 			let grouped = false;
 			if (item.kind === 'event') {
@@ -40,28 +39,86 @@
 		return e.content.type !== 'notice' && e.content.type !== 'call';
 	}
 
-	// Load older messages when the top comes into view, and keep loading until the view is full.
+	// Scroll position is kept by hand rather than left to the browser. At the bottom, it stays at
+	// the bottom. Otherwise the row at the top of the view stays exactly where it is, whatever
+	// changes above or below it: older pages, images loading, edits, reactions. Both are applied
+	// from a ResizeObserver, which runs after layout and before paint, so nothing visibly jumps.
+
+	/** Pinned to the newest message. */
+	let stick = true;
+	/** The message at the top of the view, and its distance from the scroller's top edge. */
+	let anchor: { el: Element; offset: number } | undefined;
+	/** Where we last scrolled to ourselves; scroll events landing there aren't the user's. */
+	let ours = -1;
+
+	function measure() {
+		if (!scroller || !list) return;
+		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+		atBottom = stick;
+		anchor = undefined;
+		if (stick) return;
+		const top = scroller.getBoundingClientRect().top;
+		const els = list.children;
+		let lo = 0;
+		let hi = els.length - 1;
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1;
+			if (els[mid].getBoundingClientRect().bottom > top) hi = mid;
+			else lo = mid + 1;
+		}
+		// Anchor on a message, not a day divider: the SDK moves those around while paginating.
+		while (lo < els.length - 1 && !(els[lo] as HTMLElement).dataset.event) lo++;
+		const el = els[lo];
+		if (el) anchor = { el, offset: el.getBoundingClientRect().top - top };
+	}
+
+	function restore() {
+		if (!scroller) return;
+		if (stick) scroller.scrollTop = scroller.scrollHeight;
+		else if (anchor?.el.isConnected) {
+			const drift = anchor.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+			if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
+		}
+		ours = scroller.scrollTop;
+		more();
+	}
+
+	/** Load older messages when near the top (or while the view isn't full yet). */
+	function more() {
+		if (scroller && view.ready && view.pagination === 'idle' && scroller.scrollTop < 1200) view.paginate();
+	}
+
 	$effect(() => {
-		if (!sentinel || !scroller) return;
-		const io = new IntersectionObserver(
-			([e]) => {
-				if (e.isIntersecting && view.ready) view.paginate();
-			},
-			{ root: scroller, rootMargin: '800px 0px 0px 0px' }
-		);
-		io.observe(sentinel);
-		return () => io.disconnect();
+		if (!scroller || !content) return;
+		const ro = new ResizeObserver(restore);
+		ro.observe(content);
+		ro.observe(scroller);
+		return () => ro.disconnect();
 	});
+
+	// A finished page may leave the view short of full: keep going, once it has been laid out
+	// and the scroll position restored (two frames on), so pages aren't requested in a burst.
 	$effect(() => {
-		// Re-check after each page: if the sentinel is still visible, fetch more.
-		void view.items.length;
-		if (view.ready && view.pagination === 'idle' && scroller && scroller.scrollHeight <= scroller.clientHeight + 800) view.paginate();
+		if (!view.ready || view.pagination !== 'idle') return;
+		let f = requestAnimationFrame(() => (f = requestAnimationFrame(more)));
+		return () => cancelAnimationFrame(f);
+	});
+
+	// Sending a message takes you down to it.
+	let lastId: string | undefined;
+	$effect.pre(() => {
+		const last = view.items.at(-1);
+		if (!last || last.id === lastId) return;
+		if (lastId && last.kind === 'event' && last.isOwn && last.isLocal) stick = atBottom = true;
+		lastId = last.id;
 	});
 
 	function onscroll() {
-		if (!scroller) return;
-		// In a column-reverse scroller, 0 is the bottom and it goes negative upwards.
-		atBottom = scroller.scrollTop > -40;
+		// Our own scroll, reported after the content may already have changed again: keep the
+		// current anchor rather than re-measuring against the new layout.
+		if (scroller && Math.abs(scroller.scrollTop - ours) < 1) return;
+		measure();
+		more();
 	}
 
 	// Read receipts: mark read while the newest message is on screen and the tab is focused.
@@ -84,7 +141,8 @@
 	});
 
 	function toBottom() {
-		scroller?.scrollTo({ top: 0, behavior: 'smooth' });
+		ours = -1;
+		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
 	const typingText = $derived.by(() => {
@@ -99,36 +157,38 @@
 <svelte:window onfocus={() => (atBottom = atBottom)} />
 
 <div class="relative min-h-0 flex-1">
-	<div bind:this={scroller} class="scroll flex h-full flex-col-reverse" {onscroll} style="overflow-anchor:none">
-		<div class="h-5 shrink-0"></div>
-		{#each rows as { item, grouped } (item.id)}
-			{#if item.kind === 'event'}
-				<!-- Skipped offscreen; visible while hovered so the toolbar can overhang. -->
-				<div class="[content-visibility:auto] hover:[content-visibility:visible]" style="contain-intrinsic-size:auto {grouped ? 30 : 72}px">
-					<Message {item} {grouped} {roomId} {threadRoot} />
-				</div>
-			{:else if item.kind === 'day'}
-				<div class="mx-4 mt-6 mb-1 flex items-center gap-3" role="separator">
-					<span class="h-px flex-1 bg-line"></span>
-					<span class="text-xs font-medium text-subtle">{day(item.ts)}</span>
-					<span class="h-px flex-1 bg-line"></span>
-				</div>
-			{:else if item.kind === 'readMarker'}
-				<div class="mx-4 my-1.5 flex items-center gap-2" role="separator" aria-label="New messages">
-					<span class="h-px flex-1 bg-danger/60"></span>
-					<span class="text-[11px] font-medium text-danger">New</span>
-				</div>
-			{/if}
-		{/each}
-
-		<div bind:this={sentinel} class="shrink-0">
-			{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
-				{@render intro?.()}
-			{:else}
-				<div class="flex justify-center py-6 text-subtle">
-					<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
-				</div>
-			{/if}
+	<div bind:this={scroller} class="scroll h-full [overflow-anchor:none]" {onscroll}>
+		<div bind:this={content} class="flex min-h-full flex-col justify-end">
+			<div class="shrink-0">
+				{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
+					{@render intro?.()}
+				{:else}
+					<div class="flex justify-center py-6 text-subtle">
+						<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
+					</div>
+				{/if}
+			</div>
+			<div bind:this={list}>
+				{#each rows as { item, grouped } (item.id)}
+					{#if item.kind === 'event'}
+						<div data-event="1"><Message {item} {grouped} {roomId} {threadRoot} /></div>
+					{:else if item.kind === 'day'}
+						<div class="mx-4 mt-6 mb-1 flex items-center gap-3" role="separator">
+							<span class="h-px flex-1 bg-line"></span>
+							<span class="text-xs font-medium text-subtle">{day(item.ts)}</span>
+							<span class="h-px flex-1 bg-line"></span>
+						</div>
+					{:else if item.kind === 'readMarker'}
+						<div class="mx-4 my-1.5 flex items-center gap-2" role="separator" aria-label="New messages">
+							<span class="h-px flex-1 bg-danger/60"></span>
+							<span class="text-[11px] font-medium text-danger">New</span>
+						</div>
+					{:else}
+						<div></div>
+					{/if}
+				{/each}
+			</div>
+			<div class="h-5 shrink-0"></div>
 		</div>
 	</div>
 

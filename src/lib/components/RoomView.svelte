@@ -19,16 +19,23 @@
 	let canSend = $state(true);
 	let joining = $state(false);
 
+	// Only the membership matters here: the room summary changes on every message, and
+	// depending on it would rebuild the timeline each time.
+	const membership = $derived(room?.membership);
+
 	$effect(() => {
-		if (room?.membership === 'invited') return;
+		if (membership === 'invited') return;
 		const v = new TimelineView(roomId);
 		view = v;
-		return () => v.destroy();
+		return () => {
+			v.destroy();
+			view = undefined;
+		};
 	});
 
 	$effect(() => {
 		canSend = true;
-		if (room?.membership === 'joined') sdk.permissions(roomId).then((p) => (canSend = p.canSend)).catch(() => {});
+		if (membership === 'joined') sdk.permissions(roomId).then((p) => (canSend = p.canSend)).catch(() => {});
 	});
 
 	function lastOwn(): TEvent | undefined {

@@ -438,7 +438,8 @@ export interface Api {
 	recentEmojis(): string[];
 
 	// timeline
-	paginate(args: { roomId: string; threadRoot?: string; count: number }): void;
+	/** Resolves true once the start of the room is reached. */
+	paginate(args: { roomId: string; threadRoot?: string; count: number }): boolean;
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	cancelAttachment(localId: string): void;
