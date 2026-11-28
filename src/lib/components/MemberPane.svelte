@@ -72,37 +72,37 @@
 	}
 </script>
 
-<aside class="hidden w-[240px] shrink-0 flex-col border-l border-line bg-main xl:flex" aria-label="Members">
-	<header class="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
-		<h2 class="flex-1 text-[13px] font-semibold">Members <span class="font-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span></h2>
+<aside class="hidden w-[260px] shrink-0 flex-col bg-sidebar xl:flex" aria-label="Members">
+	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
+		<h2 class="flex-1 text-[15px] font-semibold">Members <span class="font-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span></h2>
 		{#if perms.canInvite}
 			<button class="icon-btn" use:tip={{ text: 'Invite', side: 'bottom' }} aria-label="Invite" aria-pressed={showInvite} onclick={() => (showInvite = !showInvite)}>
-				<span class="icon-[lucide--user-plus] size-4"></span>
+				<span class="icon-[lucide--user-plus] size-[18px]"></span>
 			</button>
 		{/if}
 	</header>
 	{#if showInvite}
 		<form class="animate-fade border-b border-line p-2" onsubmit={invite}>
 			<!-- svelte-ignore a11y_autofocus -->
-			<input class="field h-8 text-[13px]" placeholder="@user:server" bind:value={inviting} autofocus />
+			<input class="field h-9 text-sm" placeholder="@user:server" bind:value={inviting} autofocus />
 		</form>
 	{/if}
 
 	<div class="scroll flex-1 px-2 pb-4">
 		{#if loading}
 			{#each { length: 10 } as _, i (i)}
-				<div class="flex h-9 items-center gap-2.5 px-2"><span class="size-7 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>
+				<div class="flex h-11 items-center gap-3 px-2.5"><span class="size-8 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>
 			{/each}
 		{/if}
 		{#each groups as g (g.name)}
-			<h3 class="label mt-4 mb-1 px-2">{g.name}</h3>
+			<h3 class="label mt-4 mb-1 px-2.5">{g.name}</h3>
 			<ul class="space-y-px">
 				{#each g.list as m (m.userId)}
-					<li style="content-visibility:auto;contain-intrinsic-size:auto 36px">
-						<button class="row h-9 w-full gap-2.5 {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => menu(e, m)} oncontextmenu={(e) => menu(e, m)}>
-							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={28} />
+					<li style="content-visibility:auto;contain-intrinsic-size:auto 44px">
+						<button class="row h-11 w-full gap-3 px-2.5 {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => menu(e, m)} oncontextmenu={(e) => menu(e, m)}>
+							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} />
 							<span class="min-w-0 flex-1 text-left">
-								<span class="block truncate text-fg/90">{m.displayName ?? shortName(m.userId)}</span>
+								<span class="block truncate text-[15px] text-fg/90">{m.displayName ?? shortName(m.userId)}</span>
 								{#if m.ambiguous}<span class="block truncate text-xs text-subtle">{m.userId}</span>{/if}
 							</span>
 						</button>

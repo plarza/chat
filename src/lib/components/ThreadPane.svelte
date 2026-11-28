@@ -36,8 +36,8 @@
 {/snippet}
 
 <aside class="animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Thread">
-	<header class="flex h-12 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
-		<h2 class="flex-1 text-[15px] font-semibold tracking-tight">Thread</h2>
+	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
+		<h2 class="flex-1 text-base font-semibold tracking-tight">Thread</h2>
 		<button class="icon-btn" aria-label="Close thread" onclick={() => ui.openThread(undefined)}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>
 	{#if view}

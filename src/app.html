@@ -9,8 +9,13 @@
 		<title>Chat</title>
 		<script>
 			try {
+				const r = document.documentElement;
 				const t = localStorage.getItem('theme');
-				if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
+				if (t === 'dark' || t === 'light') r.dataset.theme = t;
+				const l = localStorage.getItem('theme.light');
+				if (l && l !== 'default') r.dataset.light = l;
+				const d = localStorage.getItem('theme.dark');
+				if (d && d !== 'default') r.dataset.dark = d;
 			} catch {}
 		</script>
 		%sveltekit.head%

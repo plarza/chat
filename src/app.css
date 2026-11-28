@@ -5,36 +5,37 @@
 
 
 /*
-	Design tokens. Every colour is light-dark(light, dark), so a theme is one `color-scheme`.
+	Design tokens. Each colour is light-dark(light palette, dark palette): the mode (system,
+	light, dark) sets `color-scheme`, and the light and dark themes each fill their palette.
 	Surfaces step up from the rail (deepest) to the conversation; floating things sit above.
 */
 @theme {
 	--font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 	--font-mono: 'Geist Mono Variable', ui-monospace, 'SF Mono', Menlo, monospace;
 
-	--color-rail: light-dark(oklch(0.94 0.003 286), oklch(0.13 0.004 286));
-	--color-sidebar: light-dark(oklch(0.97 0.002 286), oklch(0.16 0.004 286));
-	--color-main: light-dark(oklch(1 0 0), oklch(0.185 0.004 286));
-	--color-raised: light-dark(oklch(0.965 0.002 286), oklch(0.215 0.004 286));
-	--color-float: light-dark(oklch(1 0 0), oklch(0.21 0.004 286));
-	--color-sunken: light-dark(oklch(0.975 0.002 286), oklch(0.15 0.004 286));
-	--color-hover: light-dark(oklch(0 0 0 / 0.04), oklch(1 0 0 / 0.045));
-	--color-active: light-dark(oklch(0 0 0 / 0.065), oklch(1 0 0 / 0.075));
-	--color-line: light-dark(oklch(0 0 0 / 0.08), oklch(1 0 0 / 0.07));
-	--color-line-strong: light-dark(oklch(0 0 0 / 0.13), oklch(1 0 0 / 0.12));
+	--color-rail: light-dark(var(--l-rail), var(--d-rail));
+	--color-sidebar: light-dark(var(--l-sidebar), var(--d-sidebar));
+	--color-main: light-dark(var(--l-main), var(--d-main));
+	--color-raised: light-dark(var(--l-raised), var(--d-raised));
+	--color-float: light-dark(var(--l-float), var(--d-float));
+	--color-sunken: light-dark(var(--l-sunken), var(--d-sunken));
+	--color-hover: light-dark(var(--l-hover), var(--d-hover));
+	--color-active: light-dark(var(--l-active), var(--d-active));
+	--color-line: light-dark(var(--l-line), var(--d-line));
+	--color-line-strong: light-dark(var(--l-line-strong), var(--d-line-strong));
 
-	--color-fg: light-dark(oklch(0.21 0.006 286), oklch(0.96 0.002 286));
-	--color-muted: light-dark(oklch(0.47 0.008 286), oklch(0.73 0.006 286));
-	--color-subtle: light-dark(oklch(0.62 0.006 286), oklch(0.55 0.006 286));
+	--color-fg: light-dark(var(--l-fg), var(--d-fg));
+	--color-muted: light-dark(var(--l-muted), var(--d-muted));
+	--color-subtle: light-dark(var(--l-subtle), var(--d-subtle));
 
-	--color-accent: light-dark(oklch(0.53 0.17 268), oklch(0.66 0.15 268));
+	--color-accent: light-dark(var(--l-accent), var(--d-accent));
 	--color-accent-fg: oklch(1 0 0);
-	--color-accent-soft: light-dark(oklch(0.53 0.17 268 / 0.1), oklch(0.66 0.15 268 / 0.16));
-	--color-mention: light-dark(oklch(0.6 0.14 65), oklch(0.82 0.13 80));
-	--color-mention-soft: light-dark(oklch(0.8 0.14 80 / 0.16), oklch(0.82 0.13 80 / 0.08));
-	--color-danger: light-dark(oklch(0.56 0.2 25), oklch(0.68 0.19 22));
-	--color-success: light-dark(oklch(0.56 0.14 155), oklch(0.74 0.15 155));
-	--color-warning: light-dark(oklch(0.62 0.14 65), oklch(0.82 0.13 80));
+	--color-accent-soft: color-mix(in oklab, var(--color-accent) 15%, transparent);
+	--color-mention: light-dark(var(--l-mention), var(--d-mention));
+	--color-mention-soft: color-mix(in oklab, var(--color-mention) 12%, transparent);
+	--color-danger: light-dark(var(--l-danger), var(--d-danger));
+	--color-success: light-dark(var(--l-success), var(--d-success));
+	--color-warning: light-dark(var(--l-warning), var(--d-warning));
 
 	--radius-sm: 6px;
 	--radius-md: 8px;
@@ -42,12 +43,112 @@
 	--radius-xl: 14px;
 
 	--shadow-float:
-		0 0 0 1px light-dark(oklch(0 0 0 / 0.06), oklch(1 0 0 / 0.06)),
-		0 12px 32px -6px light-dark(oklch(0 0 0 / 0.16), oklch(0 0 0 / 0.5)),
+		0 0 0 1px var(--color-line),
+		0 12px 32px -6px light-dark(oklch(0 0 0 / 0.16), oklch(0 0 0 / 0.55)),
 		0 2px 6px light-dark(oklch(0 0 0 / 0.05), oklch(0 0 0 / 0.25));
 	--ease-snap: cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
+/* Light: Default */
+:root {
+	--l-rail: oklch(0.94 0.003 286);
+	--l-sidebar: oklch(0.97 0.002 286);
+	--l-main: oklch(1 0 0);
+	--l-raised: oklch(0.965 0.002 286);
+	--l-float: oklch(1 0 0);
+	--l-sunken: oklch(0.975 0.002 286);
+	--l-hover: oklch(0 0 0 / 0.04);
+	--l-active: oklch(0 0 0 / 0.065);
+	--l-line: oklch(0 0 0 / 0.08);
+	--l-line-strong: oklch(0 0 0 / 0.13);
+	--l-fg: oklch(0.21 0.006 286);
+	--l-muted: oklch(0.47 0.008 286);
+	--l-subtle: oklch(0.6 0.006 286);
+	--l-accent: oklch(0.53 0.17 268);
+	--l-mention: oklch(0.6 0.14 65);
+	--l-danger: oklch(0.56 0.2 25);
+	--l-success: oklch(0.56 0.14 155);
+	--l-warning: oklch(0.62 0.14 65);
+}
+/* Light: Tokyo Night Day */
+:root[data-light='tokyo'] {
+	--l-rail: #c8cad5;
+	--l-sidebar: #d5d7e0;
+	--l-main: #e1e2e7;
+	--l-raised: #d3d5de;
+	--l-float: #e9e9ed;
+	--l-sunken: #d7d8df;
+	--l-hover: rgb(55 96 191 / 0.07);
+	--l-active: rgb(55 96 191 / 0.12);
+	--l-line: rgb(55 96 191 / 0.12);
+	--l-line-strong: rgb(55 96 191 / 0.2);
+	--l-fg: #3760bf;
+	--l-muted: #6172b0;
+	--l-subtle: #8990b3;
+	--l-accent: #2e7de9;
+	--l-mention: #8c6c3e;
+	--l-danger: #f52a65;
+	--l-success: #587539;
+	--l-warning: #8c6c3e;
+}
+
+/* Dark: Default */
+:root {
+	--d-rail: oklch(0.13 0.004 286);
+	--d-sidebar: oklch(0.16 0.004 286);
+	--d-main: oklch(0.185 0.004 286);
+	--d-raised: oklch(0.215 0.004 286);
+	--d-float: oklch(0.21 0.004 286);
+	--d-sunken: oklch(0.15 0.004 286);
+	--d-hover: oklch(1 0 0 / 0.045);
+	--d-active: oklch(1 0 0 / 0.075);
+	--d-line: oklch(1 0 0 / 0.07);
+	--d-line-strong: oklch(1 0 0 / 0.12);
+	--d-fg: oklch(0.96 0.002 286);
+	--d-muted: oklch(0.74 0.006 286);
+	--d-subtle: oklch(0.57 0.006 286);
+	--d-accent: oklch(0.66 0.15 268);
+	--d-mention: oklch(0.82 0.13 80);
+	--d-danger: oklch(0.68 0.19 22);
+	--d-success: oklch(0.74 0.15 155);
+	--d-warning: oklch(0.82 0.13 80);
+}
+/* Dark: OLED, true black so the panel's pixels are off. */
+:root[data-dark='oled'] {
+	--d-rail: #000;
+	--d-sidebar: #000;
+	--d-main: #000;
+	--d-raised: oklch(0.17 0.003 286);
+	--d-float: oklch(0.16 0.003 286);
+	--d-sunken: oklch(0.12 0.003 286);
+	--d-hover: oklch(1 0 0 / 0.06);
+	--d-active: oklch(1 0 0 / 0.1);
+	--d-line: oklch(1 0 0 / 0.1);
+	--d-line-strong: oklch(1 0 0 / 0.16);
+}
+/* Dark: Tokyo Night */
+:root[data-dark='tokyo'] {
+	--d-rail: #121219;
+	--d-sidebar: #16161e;
+	--d-main: #1a1b26;
+	--d-raised: #24283b;
+	--d-float: #1f2335;
+	--d-sunken: #16161e;
+	--d-hover: rgb(192 202 245 / 0.05);
+	--d-active: rgb(192 202 245 / 0.09);
+	--d-line: rgb(169 177 214 / 0.09);
+	--d-line-strong: rgb(169 177 214 / 0.16);
+	--d-fg: #c0caf5;
+	--d-muted: #a9b1d6;
+	--d-subtle: #737aa2;
+	--d-accent: #7aa2f7;
+	--d-mention: #e0af68;
+	--d-danger: #f7768e;
+	--d-success: #9ece6a;
+	--d-warning: #e0af68;
+}
+
+/* Mode: system unless chosen. */
 :root {
 	color-scheme: dark;
 }
@@ -71,8 +172,8 @@
 		background: var(--color-main);
 		color: var(--color-fg);
 		font-family: var(--font-sans);
-		font-size: 14px;
-		line-height: 1.43;
+		font-size: 15px;
+		line-height: 1.45;
 		letter-spacing: -0.006em;
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
@@ -113,7 +214,7 @@
 }
 
 @utility btn {
-	@apply inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-100 select-none disabled:pointer-events-none disabled:opacity-45;
+	@apply inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 text-sm font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-100 select-none disabled:pointer-events-none disabled:opacity-45;
 }
 @utility btn-primary {
 	@apply btn bg-accent text-accent-fg hover:brightness-110 active:brightness-95 disabled:bg-active disabled:text-subtle disabled:opacity-100;
@@ -132,18 +233,18 @@
 	@apply btn bg-danger text-white hover:brightness-110;
 }
 @utility btn-lg {
-	@apply h-10 rounded-[10px] px-4 text-sm;
+	@apply h-11 rounded-[10px] px-4 text-[15px];
 }
 
 @utility icon-btn {
-	@apply inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors duration-75 hover:bg-hover hover:text-fg;
+	@apply inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors duration-75 hover:bg-hover hover:text-fg;
 	&[aria-pressed='true'] {
 		@apply bg-active text-fg;
 	}
 }
 
 @utility field {
-	@apply h-9 w-full rounded-lg border border-line-strong bg-main px-3 text-sm text-fg transition-[border-color,box-shadow] duration-100 outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent/20 disabled:opacity-60;
+	@apply h-10 w-full rounded-lg border border-line-strong bg-main px-3 text-[15px] text-fg transition-[border-color,box-shadow] duration-100 outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent/20 disabled:opacity-60;
 }
 
 @utility floating {
@@ -153,7 +254,7 @@
 
 /* The small heading over a group: settings groups, room categories, member roles. */
 @utility label {
-	@apply text-[11px] font-medium tracking-[0.04em] text-subtle uppercase;
+	@apply text-xs font-medium tracking-[0.04em] text-subtle uppercase;
 }
 
 @utility badge {
@@ -172,7 +273,7 @@
 	}
 }
 @utility setting {
-	@apply flex min-h-[52px] items-center justify-between gap-4 px-4 py-2.5;
+	@apply flex min-h-14 items-center justify-between gap-4 px-4 py-2.5;
 }
 
 @utility scroll {
@@ -181,7 +282,7 @@
 
 /* Message bodies (sanitized HTML from other clients). */
 .prose-msg {
-	font-size: 15px;
+	font-size: 16px;
 	line-height: 1.5;
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
@@ -213,7 +314,7 @@
 }
 .prose-msg pre {
 	font-family: var(--font-mono);
-	font-size: 13px;
+	font-size: 14px;
 	line-height: 1.55;
 	background: var(--color-sunken);
 	border: 1px solid var(--color-line);

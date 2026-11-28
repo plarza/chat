@@ -77,32 +77,32 @@
 		ondragover={(e) => e.preventDefault()}
 		{ondrop}
 	>
-		<header class="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-3">
+		<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
 			<button class="icon-btn -ml-1 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--arrow-left] size-[18px]"></span></button>
 			<span class="mr-1 shrink-0">
 				{#if room?.isDm}
-					<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={24} />
+					<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} />
 				{:else}
-					<span class="icon-[lucide--hash] block size-[18px] text-subtle"></span>
+					<span class="icon-[lucide--hash] block size-5 text-subtle"></span>
 				{/if}
 			</span>
-			<h1 class="shrink-0 truncate text-[15px] font-semibold tracking-tight">{room?.name ?? roomId}</h1>
+			<h1 class="shrink-0 truncate text-base font-semibold tracking-tight">{room?.name ?? roomId}</h1>
 			{#if room?.isEncrypted}<span class="icon-[lucide--lock] ml-0.5 size-3 shrink-0 text-subtle"></span>{/if}
 			{#if room?.topic}
-				<p class="ml-2 min-w-0 flex-1 truncate border-l border-line-strong pl-3 text-[13px] text-muted max-md:hidden" title={room.topic}>{room.topic}</p>
+				<p class="ml-2 min-w-0 flex-1 truncate border-l border-line-strong pl-3 text-sm text-muted max-md:hidden" title={room.topic}>{room.topic}</p>
 				<span class="flex-1 md:hidden"></span>
 			{:else}
 				<span class="flex-1"></span>
 			{/if}
 			{#if room?.membership === 'joined'}
 				<button class="icon-btn" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--phone] size-[18px] {room.call.active ? 'text-success' : ''}"></span>
+					<span class="icon-[lucide--phone] size-5 {room.call.active ? 'text-success' : ''}"></span>
 				</button>
 				<button class="icon-btn" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--video] size-[18px]"></span>
+					<span class="icon-[lucide--video] size-5"></span>
 				</button>
 				<button class="icon-btn" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
-					<span class="icon-[lucide--users] size-[18px]"></span>
+					<span class="icon-[lucide--users] size-5"></span>
 				</button>
 			{/if}
 		</header>

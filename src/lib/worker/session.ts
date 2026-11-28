@@ -333,3 +333,9 @@ handle('setAvatar', async (args: { data: ArrayBuffer; mimetype: string }) => {
 handle('setPresence', (args: { online: boolean }) =>
 	requireClient().setPresence(args.online ? PresenceState.Online : PresenceState.Unavailable, false)
 );
+
+handle('getAccountData', async (type: string) => {
+	const raw = await requireClient().accountData(type);
+	return raw ? JSON.parse(raw) : undefined;
+});
+handle('setAccountData', (a: { type: string; content: unknown }) => requireClient().setAccountData(a.type, JSON.stringify(a.content)));

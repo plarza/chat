@@ -6,6 +6,7 @@
 	import Dialog from './Dialog.svelte';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
+	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 
 	const tabs = [
 		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
@@ -23,7 +24,6 @@
 	let shownKey = $state<string>();
 	let reset = $state<IdentityReset>();
 	let resetPassword = $state('');
-	let theme = $state(localStorage.getItem('theme') ?? 'system');
 	let avatarInput = $state<HTMLInputElement>();
 
 	$effect(() => {
@@ -42,13 +42,6 @@
 		} finally {
 			busy = undefined;
 		}
-	}
-
-	function setTheme(t: string) {
-		theme = t;
-		localStorage.setItem('theme', t);
-		if (t === 'system') delete document.documentElement.dataset.theme;
-		else document.documentElement.dataset.theme = t;
 	}
 
 	function copy(text: string) {
@@ -77,9 +70,7 @@
 </script>
 
 {#snippet status(text: string, tone: Tone)}
-	<span class="pill {tone === 'good' ? 'bg-success/12 text-success' : tone === 'warn' ? 'bg-warning/14 text-warning' : 'bg-active text-muted'}">
-		<span class="size-1.5 rounded-full bg-current"></span>{text}
-	</span>
+	<span class="text-sm {tone === 'good' ? 'text-success' : tone === 'warn' ? 'text-warning' : 'text-muted'}">{text}</span>
 {/snippet}
 
 {#snippet copyable(value: string, mono: boolean)}
@@ -293,21 +284,53 @@
 				{:else}
 					<h2 class="text-lg font-semibold tracking-tight">Appearance</h2>
 
-					<p class="label mt-6 mb-2 px-1">Theme</p>
-					<div class="grid grid-cols-3 gap-3">
-						{#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as [id, label] (id)}
-							<button class="group text-left" onclick={() => setTheme(id)}>
-								<span class="block aspect-[16/10] overflow-hidden rounded-lg border-2 transition-colors {theme === id ? 'border-accent' : 'border-line group-hover:border-line-strong'}">
-									<span class="flex size-full {id === 'system' ? 'bg-[linear-gradient(135deg,#f4f4f5_50%,#1c1c1f_50%)]' : id === 'light' ? 'bg-[#f4f4f5]' : 'bg-[#1c1c1f]'}">
-										<span class="m-1.5 w-1/4 rounded {id === 'dark' ? 'bg-[#2a2a2e]' : 'bg-[#e4e4e7]'}"></span>
-										<span class="my-1.5 mr-1.5 flex flex-1 flex-col justify-end gap-1 rounded p-1.5 {id === 'light' ? 'bg-white' : id === 'dark' ? 'bg-[#232327]' : 'bg-transparent'}">
-											<span class="h-1 w-3/4 rounded-full {id === 'light' ? 'bg-[#d4d4d8]' : 'bg-[#3f3f46]'}"></span>
-											<span class="h-1 w-1/2 rounded-full bg-accent/70"></span>
-										</span>
+					<div class="settings-group mt-6">
+						<div class="setting">
+							<span>Mode</span>
+							<span class="flex rounded-lg bg-raised p-0.5">
+								{#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const as [id, label] (id)}
+									<button
+										class="h-8 rounded-md px-3.5 text-sm font-medium transition-colors {theme.mode === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
+										onclick={() => theme.setMode(id as Mode)}>{label}</button
+									>
+								{/each}
+							</span>
+						</div>
+					</div>
+
+					{#snippet themeCard(t: { id: string; name: string; swatch: readonly string[] }, selected: boolean, pick: () => void)}
+						{@const [rail, side, main, raised, fg, accent] = t.swatch}
+						<button class="group text-left" onclick={pick}>
+							<span class="block overflow-hidden rounded-xl border-2 transition-colors {selected ? 'border-accent' : 'border-line group-hover:border-line-strong'}">
+								<span class="flex aspect-[16/10]" style="background:{main}">
+									<span class="w-[12%]" style="background:{rail}"></span>
+									<span class="flex w-[28%] flex-col gap-1.5 p-2" style="background:{side}">
+										<span class="h-1.5 w-3/4 rounded-full opacity-60" style="background:{fg}"></span>
+										<span class="h-1.5 w-full rounded-full" style="background:{raised}"></span>
+										<span class="h-1.5 w-2/3 rounded-full opacity-35" style="background:{fg}"></span>
+									</span>
+									<span class="flex flex-1 flex-col justify-end gap-1.5 p-2.5">
+										<span class="h-1.5 w-1/2 rounded-full opacity-40" style="background:{fg}"></span>
+										<span class="h-1.5 w-3/4 rounded-full opacity-25" style="background:{fg}"></span>
+										<span class="mt-1 h-3 w-full rounded" style="background:{raised}"><span class="ml-auto block h-full w-3 rounded" style="background:{accent}"></span></span>
 									</span>
 								</span>
-								<span class="mt-2 block px-0.5 text-[13px] {theme === id ? 'font-medium text-fg' : 'text-muted'}">{label}</span>
-							</button>
+							</span>
+							<span class="mt-2 block px-0.5 text-sm {selected ? 'font-medium text-fg' : 'text-muted'}">{t.name}</span>
+						</button>
+					{/snippet}
+
+					<p class="label mt-8 mb-2 px-1">Light theme</p>
+					<div class="grid grid-cols-3 gap-3">
+						{#each LIGHT_THEMES as t (t.id)}
+							{@render themeCard(t, theme.light === t.id, () => theme.setLight(t.id))}
+						{/each}
+					</div>
+
+					<p class="label mt-8 mb-2 px-1">Dark theme</p>
+					<div class="grid grid-cols-3 gap-3">
+						{#each DARK_THEMES as t (t.id)}
+							{@render themeCard(t, theme.dark === t.id, () => theme.setDark(t.id))}
 						{/each}
 					</div>
 				{/if}

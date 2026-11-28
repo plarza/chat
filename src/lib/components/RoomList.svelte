@@ -7,14 +7,13 @@
 	import NewRoom from './NewRoom.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
+	import { composerFor } from '#lib/client/compose.svelte.ts';
 
 	let filter = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
 	let creating = $state<false | 'room' | 'dm'>(false);
 
 	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
-	/** Chats lists conversations with previews; a space lists its rooms compactly. */
-	const rich = $derived(ui.place === 'chats');
 
 	const sections = $derived.by(() => {
 		const q = filter.toLowerCase();
@@ -36,11 +35,7 @@
 	});
 
 	function preview(r: RoomSummary) {
-		const l = r.latest;
-		if (!l) return r.topic ?? '';
-		if (l.isEvent) return l.text;
-		if (l.isOwn) return `You: ${l.text}`;
-		return r.isDm ? l.text : `${l.senderName ?? l.senderId.replace(/^@/, '').split(':')[0]}: ${l.text}`;
+		return r.latest?.text ?? r.topic ?? '';
 	}
 
 	function composeMenu(e: MouseEvent) {
@@ -87,7 +82,7 @@
 
 {#snippet indicator(room: RoomSummary, unread: 'mention' | 'unread' | undefined)}
 	{#if room.call.active}
-		<span class="icon-[lucide--audio-lines] size-3.5 shrink-0 text-success"></span>
+		<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-success"></span>
 	{/if}
 	{#if room.membership === 'invited'}
 		<span class="pill h-5 bg-accent-soft px-1.5 text-[11px] text-accent">Invite</span>
@@ -100,77 +95,82 @@
 	{/if}
 {/snippet}
 
-<aside class="flex w-full shrink-0 flex-col bg-sidebar md:w-[280px]">
-	<header class="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-2">
+<aside class="flex w-full shrink-0 flex-col bg-sidebar md:w-[300px]">
+	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
 		{#if ui.place !== 'chats'}
-			<button class="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-[15px] font-semibold tracking-tight hover:bg-hover" onclick={spaceMenu}>
+			<button class="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 text-base font-semibold tracking-tight hover:bg-hover" onclick={spaceMenu}>
 				<span class="truncate">{title}</span>
 				<span class="icon-[lucide--chevron-down] size-4 shrink-0 text-subtle"></span>
 			</button>
 		{:else}
-			<h2 class="min-w-0 flex-1 truncate px-2 text-[15px] font-semibold tracking-tight">{title}</h2>
+			<h2 class="min-w-0 flex-1 truncate px-2.5 text-base font-semibold tracking-tight">{title}</h2>
 			<button class="icon-btn" use:tip={'New'} aria-label="New" onclick={composeMenu}>
-				<span class="icon-[lucide--square-pen] size-4"></span>
+				<span class="icon-[lucide--square-pen] size-[18px]"></span>
 			</button>
 		{/if}
 	</header>
 
-	<div class="px-2 pt-2">
-		<label class="flex h-8 items-center gap-2 rounded-lg border border-line bg-main px-2.5 text-subtle transition-colors focus-within:border-line-strong focus-within:text-fg">
-			<span class="icon-[lucide--search] size-3.5 shrink-0"></span>
-			<input class="min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={filter} />
+	<div class="px-2.5 pt-2.5 pb-1">
+		<label class="flex h-9 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+			<span class="icon-[lucide--search] size-4 shrink-0"></span>
+			<input class="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={filter} />
 		</label>
 	</div>
 
-	<div class="scroll flex-1 px-2 pt-1.5 pb-3">
+	<div class="scroll flex-1 px-2 pb-3">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
-				<div class="flex h-8 items-center gap-2 px-2">
-					<span class="size-4 animate-pulse rounded bg-hover"></span>
-					<span class="h-3 animate-pulse rounded bg-hover" style="width:{40 + ((i * 37) % 40)}%"></span>
+				<div class="flex h-[60px] items-center gap-3 px-2.5">
+					<span class="size-[42px] shrink-0 animate-pulse rounded-full bg-hover"></span>
+					<span class="flex-1 space-y-2">
+						<span class="block h-3 animate-pulse rounded bg-hover" style="width:{35 + ((i * 37) % 30)}%"></span>
+						<span class="block h-2.5 animate-pulse rounded bg-hover" style="width:{50 + ((i * 23) % 40)}%"></span>
+					</span>
 				</div>
 			{/each}
 		{/if}
 
+		{#if rooms.loaded && filter && sections.length === 0}
+			<p class="px-3 py-10 text-center text-sm text-subtle">No matches</p>
+		{/if}
+
 		{#each sections as section (section.id)}
 			{#if section.name}
-				<button class="label group mt-4 mb-1 flex w-full items-center gap-1 px-2 hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
+				<button class="label group mt-3 mb-1 flex h-7 w-full items-center gap-1 px-2.5 hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
 					{section.name}
-					<span class="icon-[lucide--chevron-down] size-3 opacity-0 transition group-hover:opacity-100 {collapsed[section.id] ? '-rotate-90 opacity-100' : ''}"></span>
+					<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {collapsed[section.id] ? '-rotate-90 opacity-100' : ''}"></span>
 				</button>
+			{:else}
+				<div class="h-1.5"></div>
 			{/if}
 			{#if !collapsed[section.id]}
-				<ul class="space-y-px">
+				<ul class="space-y-0.5">
 					{#each section.rooms as room (room.id)}
 						{@const unread = unreadState(room)}
 						{@const active = ui.roomId === room.id}
-						<li style="content-visibility:auto;contain-intrinsic-size:auto {rich ? 52 : 32}px">
+						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
+						<li style="content-visibility:auto;contain-intrinsic-size:auto 60px">
 							<button
-								class="row w-full {rich ? 'h-[52px] gap-2.5' : 'h-8'} {unread ? 'text-fg' : ''}"
+								class="row h-[60px] w-full gap-3 px-2.5 {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}
 								onclick={() => ui.open(room.id)}
 								oncontextmenu={(e) => roomMenu(e, room)}
 							>
-								{#if rich}
-									<Avatar mxc={room.avatarUrl} name={room.name} id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id} size={36} shape={room.isDm ? 'circle' : 'squircle'} />
-								{:else if room.avatarUrl}
-									<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={18} shape="squircle" />
-								{:else}
-									<span class="icon-[lucide--hash] size-4 shrink-0 {unread ? 'text-muted' : 'text-subtle'}"></span>
-								{/if}
+								<Avatar mxc={room.avatarUrl} name={room.name} id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id} size={42} shape={room.isDm ? 'circle' : 'squircle'} />
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">
-										<span class="min-w-0 flex-1 truncate {unread ? 'font-semibold' : rich ? 'font-medium text-fg/90' : ''}">{room.name}</span>
-										{#if rich && room.latest}<span class="shrink-0 text-[11px] text-subtle tabular-nums">{short(room.latest.ts)}</span>{/if}
+										<span class="min-w-0 flex-1 truncate text-[15px] {unread ? 'font-semibold text-fg' : 'font-medium text-fg/90'}">{room.name}</span>
+										{#if room.latest}<span class="shrink-0 text-xs tabular-nums {unread ? 'text-accent' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
 									</span>
-									{#if rich}
-										<span class="flex items-center gap-2">
-											<span class="min-w-0 flex-1 truncate text-[13px] {unread ? 'text-muted' : 'text-subtle'}">{preview(room)}</span>
-											{@render indicator(room, unread)}
-										</span>
-									{/if}
+									<span class="mt-0.5 flex items-center gap-2">
+										{#if draft}
+											<span class="min-w-0 flex-1 truncate text-sm text-subtle"><span class="font-medium text-danger">Draft:</span> {draft}</span>
+										{:else}
+											<span class="min-w-0 flex-1 truncate text-sm {unread ? 'text-fg/80' : 'text-subtle'}">{preview(room)}</span>
+										{/if}
+										{@render indicator(room, unread)}
+									</span>
 								</span>
-								{#if !rich}{@render indicator(room, unread)}{/if}
 							</button>
 						</li>
 					{/each}
@@ -180,27 +180,27 @@
 	</div>
 
 	{#if crypto.value.verification === 'unverified'}
-		<button class="mx-2 mb-2 flex h-9 items-center gap-2 rounded-lg bg-warning/10 px-2.5 text-left text-[13px] font-medium text-warning transition-colors hover:bg-warning/15" onclick={() => (ui.settings = 'security')}>
-			<span class="icon-[lucide--shield-alert] size-4 shrink-0"></span>
+		<button class="mx-2.5 mb-2 flex h-10 items-center gap-2.5 rounded-lg bg-warning/10 px-3 text-left text-sm font-medium text-warning transition-colors hover:bg-warning/15" onclick={() => (ui.settings = 'security')}>
+			<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
 			<span class="flex-1">Verify this device</span>
 			<span class="icon-[lucide--chevron-right] size-4 opacity-60"></span>
 		</button>
 	{/if}
 
-	<footer class="shrink-0 border-t border-line p-1.5">
-		<button class="group flex h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')}>
+	<footer class="shrink-0 border-t border-line p-2">
+		<button class="group flex h-[52px] w-full items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')}>
 			<span class="relative shrink-0">
-				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={30} />
-				<span class="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
+				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={38} />
+				<span class="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-[2.5px] ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
 			</span>
-			<span class="min-w-0 flex-1 leading-tight">
-				<span class="block truncate text-[13px] font-semibold">{me.displayName ?? me.userId}</span>
-				<span class="block truncate text-xs text-subtle">{syncText ?? me.userId}</span>
+			<span class="min-w-0 flex-1">
+				<span class="block truncate text-[15px] font-medium">{me.displayName ?? me.userId}</span>
+				<span class="block truncate text-sm text-subtle">{syncText ?? me.userId}</span>
 			</span>
 			{#if me.syncing}
-				<span class="icon-[lucide--loader-circle] size-3.5 shrink-0 animate-spin text-subtle"></span>
+				<span class="icon-[lucide--loader-circle] size-4 shrink-0 animate-spin text-subtle"></span>
 			{:else}
-				<span class="icon-[lucide--settings] size-4 shrink-0 text-subtle transition-colors group-hover:text-fg"></span>
+				<span class="icon-[lucide--settings] size-[18px] shrink-0 text-subtle transition-colors group-hover:text-fg"></span>
 			{/if}
 		</button>
 	</footer>

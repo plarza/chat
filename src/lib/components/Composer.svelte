@@ -67,6 +67,11 @@
 		void cs.focus;
 		textarea?.focus();
 	});
+	// Opening a conversation puts the cursor in it (not on touch screens: no surprise keyboard).
+	$effect(() => {
+		void roomId;
+		if (textarea && matchMedia('(pointer: fine)').matches) textarea.focus({ preventScroll: true });
+	});
 
 	// Autosize.
 	$effect(() => {
@@ -273,7 +278,7 @@
 		<ul class="floating animate-pop absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-72 overflow-y-auto p-1" role="listbox">
 			{#each suggestions as s, i (i)}
 				<li role="option" aria-selected={i === selected}>
-					<button class="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] {i === selected ? 'bg-hover' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>
+					<button class="flex h-10 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm {i === selected ? 'bg-hover' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>
 						{#if s.kind === 'member'}
 							<Avatar mxc={s.m.avatarUrl} name={s.m.displayName ?? s.m.userId} id={s.m.userId} size={22} />
 							<span class="truncate font-medium">{s.m.displayName ?? shortName(s.m.userId)}</span>
@@ -294,7 +299,7 @@
 	<div class="overflow-hidden rounded-xl border border-line-strong bg-main shadow-[0_1px_2px_oklch(0_0_0/0.05)] transition-colors focus-within:border-subtle/60">
 		{#if cs.replyTo || cs.editing}
 			{@const target = cs.replyTo ?? cs.editing!}
-			<div class="flex h-8 items-center gap-2 border-b border-line bg-sunken pr-1 pl-3 text-[13px] text-muted">
+			<div class="flex h-9 items-center gap-2 border-b border-line bg-sunken pr-1.5 pl-3.5 text-sm text-muted">
 				<span class="{cs.editing ? 'icon-[lucide--pencil]' : 'icon-[lucide--reply]'} size-3.5 shrink-0"></span>
 				<span class="min-w-0 flex-1 truncate">
 					{#if cs.editing}Editing{:else}Replying to <span class="font-medium text-fg">{target.senderName ?? shortName(target.senderId)}</span>{/if}
@@ -340,14 +345,14 @@
 
 		<div class="flex items-end gap-0.5 p-1.5">
 			<button class="icon-btn" use:tip={'Attach'} aria-label="Attach" onclick={() => picker?.click()} {disabled}>
-				<span class="icon-[lucide--plus] size-[18px]"></span>
+				<span class="icon-[lucide--plus] size-5"></span>
 			</button>
 			<input bind:this={picker} type="file" multiple hidden onchange={(e) => (addFiles(e.currentTarget.files!), (e.currentTarget.value = ''))} />
 			<textarea
 				bind:this={textarea}
 				bind:value={text}
 				rows="1"
-				class="max-h-80 min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[15px] leading-[22px] text-fg outline-none placeholder:text-subtle"
+				class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base leading-6 text-fg outline-none placeholder:text-subtle"
 				placeholder={disabled ? 'Read only' : placeholder}
 				{disabled}
 				{onkeydown}
@@ -363,15 +368,15 @@
 				}}
 			></textarea>
 			<button class="icon-btn" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, insertAtCursor)} {disabled}>
-				<span class="icon-[lucide--smile] size-[18px]"></span>
+				<span class="icon-[lucide--smile] size-5"></span>
 			</button>
 			<button
-				class="grid size-8 shrink-0 place-items-center rounded-lg transition-colors {text.trim() || files.length ? 'bg-accent text-accent-fg hover:brightness-110' : 'text-subtle'}"
+				class="grid size-9 shrink-0 place-items-center rounded-lg transition-colors {text.trim() || files.length ? 'bg-accent text-accent-fg hover:brightness-110' : 'text-subtle'}"
 				aria-label="Send"
 				disabled={!(text.trim() || files.length)}
 				onclick={send}
 			>
-				<span class="icon-[lucide--arrow-up] size-[18px]"></span>
+				<span class="icon-[lucide--arrow-up] size-5"></span>
 			</button>
 		</div>
 	</div>

@@ -385,6 +385,9 @@ export interface Api {
 	setDisplayName(name: string): void;
 	setAvatar(args: { data: ArrayBuffer; mimetype: string }): void;
 	setPresence(args: { online: boolean }): void;
+	/** Global account data, as JSON. */
+	getAccountData(type: string): unknown;
+	setAccountData(args: { type: string; content: unknown }): void;
 
 	// crypto
 	recover(key: string): void;

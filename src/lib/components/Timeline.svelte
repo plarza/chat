@@ -104,13 +104,13 @@
 		{#each rows as { item, grouped } (item.id)}
 			{#if item.kind === 'event'}
 				<!-- Skipped offscreen; visible while hovered so the toolbar can overhang. -->
-				<div class="[content-visibility:auto] hover:[content-visibility:visible]" style="contain-intrinsic-size:auto {grouped ? 28 : 64}px">
+				<div class="[content-visibility:auto] hover:[content-visibility:visible]" style="contain-intrinsic-size:auto {grouped ? 30 : 72}px">
 					<Message {item} {grouped} {roomId} {threadRoot} />
 				</div>
 			{:else if item.kind === 'day'}
 				<div class="mx-4 mt-6 mb-1 flex items-center gap-3" role="separator">
 					<span class="h-px flex-1 bg-line"></span>
-					<span class="text-[11px] font-medium text-subtle">{day(item.ts)}</span>
+					<span class="text-xs font-medium text-subtle">{day(item.ts)}</span>
 					<span class="h-px flex-1 bg-line"></span>
 				</div>
 			{:else if item.kind === 'readMarker'}
@@ -133,7 +133,7 @@
 	</div>
 
 	{#if typingText}
-		<p class="animate-fade absolute bottom-0.5 left-[68px] flex items-center gap-1.5 text-xs text-muted">
+		<p class="animate-fade absolute bottom-0.5 left-[72px] flex items-center gap-1.5 text-[13px] text-muted">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>

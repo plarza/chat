@@ -282,13 +282,13 @@ export function previewText(c: TimelineItemContent): string {
 		case 'text':
 			return t.kind === 'emote' ? `* ${t.body}` : t.body;
 		case 'media':
-			return t.caption || { image: '📷 Photo', video: '🎬 Video', audio: '🎵 Audio', voice: '🎤 Voice message', file: `📎 ${t.filename}`, sticker: 'Sticker' }[t.kind];
+			return t.caption || { image: 'Photo', video: 'Video', audio: 'Audio', voice: 'Voice message', file: t.filename, sticker: 'Sticker' }[t.kind];
 		case 'location':
-			return '📍 Location';
+			return 'Location';
 		case 'poll':
-			return `📊 ${t.question}`;
+			return t.question;
 		case 'redacted':
-			return 'Message deleted';
+			return 'Deleted';
 		case 'utd':
 			return 'Encrypted message';
 		case 'notice':

@@ -25,6 +25,8 @@ export const verification = $state<{ value: VerificationFlow }>({ value: { step:
 // Rooms and spaces
 // ---------------------------------------------------------------------------------------------
 
+const SPACE_ORDER = 'network.aza.chat.space_order';
+
 class Rooms {
 	order = $state.raw<string[]>([]);
 	byId = $state.raw<Record<string, RoomSummary>>({});
@@ -58,7 +60,24 @@ class Rooms {
 
 	/** Every room that's in some joined space. */
 	inSpaces = $derived(new Set(this.spaces.flatMap((s) => s.descendants)));
-	topSpaces = $derived(this.spaces.filter((s) => s.level === 0));
+	/** The user's order for top-level spaces (account data); spaces not in it go last. */
+	spaceOrder = $state.raw<string[]>([]);
+	topSpaces = $derived.by(() => {
+		const rank = new Map(this.spaceOrder.map((id, i) => [id, i]));
+		return this.spaces
+			.filter((s) => s.level === 0)
+			.map((s, i) => ({ s, i }))
+			.sort((a, b) => (rank.get(a.s.id) ?? 1e6 + a.i) - (rank.get(b.s.id) ?? 1e6 + b.i))
+			.map((x) => x.s);
+	});
+
+	moveSpace(id: string, before: string | undefined) {
+		const ids = this.topSpaces.map((s) => s.id).filter((x) => x !== id);
+		const at = before ? ids.indexOf(before) : ids.length;
+		ids.splice(at < 0 ? ids.length : at, 0, id);
+		this.spaceOrder = ids;
+		void sdk.setAccountData({ type: SPACE_ORDER, content: { order: ids } }).catch((e) => console.warn('[spaces] saving order failed', e));
+	}
 
 	space(id: string) {
 		return this.spaces.find((s) => s.id === id);
@@ -294,8 +313,18 @@ function applyItems(items: TItem[], ops: ItemOp[]): TItem[] {
 // ---------------------------------------------------------------------------------------------
 
 export function start() {
+	let orderLoaded = false;
 	subscribe('session', (s) => {
 		session.value = s;
+		if (s.status === 'ready' && !orderLoaded) {
+			orderLoaded = true;
+			sdk.getAccountData(SPACE_ORDER)
+				.then((d) => {
+					const order = (d as { order?: unknown } | undefined)?.order;
+					if (Array.isArray(order)) rooms.spaceOrder = order.filter((x): x is string => typeof x === 'string');
+				})
+				.catch(() => {});
+		}
 	});
 	subscribe('crypto', (s) => {
 		crypto.value = s;
