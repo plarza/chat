@@ -282,8 +282,6 @@ export function refreshRoom(roomId: string) {
 	});
 }
 
-let keep: unknown;
-
 whenReady(async () => {
 	const service = ctx.roomList!;
 	const list = await service.allRooms();
@@ -294,26 +292,33 @@ whenReady(async () => {
 	const onLoading = (s: RoomListLoadingState) => {
 		if (RoomListLoadingState.Loaded.instanceOf(s)) {
 			max = s.inner.maximumNumberOfRooms;
-			if (!loaded) {
-				loaded = true;
-				snapshot();
-				emitDelta('rooms', { kind: 'delta', ops: [], rooms: [], loaded } satisfies RoomsEvent);
-			}
 			// Load every room: the UI filters by space client-side.
 			while (controller && max !== undefined && pages * PAGE < max) {
 				controller.addOnePage();
 				pages++;
 			}
+			// In line behind the updates already queued: the UI reads "loaded" as "the list is
+			// there", and drops a selection it can't find in it.
+			queue = queue.then(() => {
+				if (loaded) return;
+				loaded = true;
+				snapshot();
+				emitDelta('rooms', { kind: 'delta', ops: [], rooms: [], loaded } satisfies RoomsEvent);
+			});
 		}
 	};
 	const loading = list.loadingState({ onUpdate: onLoading });
 	handles.push(loading.stateStream);
 
 	const entries = list.entriesWithDynamicAdapters(PAGE, { onUpdate: apply });
-	// The entries stream borrows the room list held by `entries`: if the garbage collector frees
-	// these wrappers, the SDK drops the list and the stream silently ends.
-	keep = { list, entries, loading };
-	handles.push(entries.entriesStream());
+	// The entries stream borrows the room list that `entries` keeps alive, while the task reading
+	// it is kept alive by its own handle. Should the garbage collector free these wrappers, the
+	// room list goes and the task reads freed memory: the SDK's heap is corrupted and it dies
+	// ("memory access out of bounds"). So they're held by something that's used, the stopping
+	// below: a variable that's only ever written is removed by the minifier, and that's how
+	// this once shipped.
+	const held: unknown[] = [list, entries, loading];
+	handles.push(entries.entriesStream(), { cancel: () => (held.length = 0) } as unknown as TaskHandleInterface);
 	controller = entries.controller();
 	controller.setFilter(
 		new RoomListEntriesDynamicFilterKind.All({
@@ -326,7 +331,6 @@ whenReady(async () => {
 whenStopped(() => {
 	for (const h of handles) h.cancel();
 	handles = [];
-	keep = undefined;
 	rooms.clear();
 	summaries.clear();
 	order = [];
