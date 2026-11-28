@@ -19,8 +19,10 @@ export default defineConfig({
 			// Self-host Element Call: it runs as a widget in an iframe on our own origin.
 			name: 'element-call',
 			async buildStart() {
+				// Less its source maps: 28 MB nobody but devtools asks for.
 				await cp(elementCall, fileURLToPath(new URL('./static/element-call', import.meta.url)), {
-					recursive: true
+					recursive: true,
+					filter: (src) => !src.endsWith('.map')
 				});
 			}
 		}

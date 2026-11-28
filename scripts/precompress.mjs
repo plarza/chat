@@ -8,8 +8,11 @@
 //     PRECOMPRESS_CACHE   directories to look in, separated by ':' (the Nix build passes one made
 //                         ahead of time from just those files); new results go in the first
 //                         writable one, node_modules/.cache/precompress by default.
+//     PRECOMPRESS_LINK=1  a file found in a cache that holds it too is replaced, with its
+//                         compressed copies, by links into the cache. The Nix build does this, so
+//                         a build holds only what changed and a deploy copies megabytes, not 100.
 //   bun scripts/precompress.mjs --seed <out> <file or directory>...
-//     compress large files into <out>, as a cache for later builds.
+//     compress large files into <out>, and keep them there too, as a cache for later builds.
 
 import { createHash } from 'node:crypto';
 import { promises as fs, constants } from 'node:fs';
@@ -20,8 +23,8 @@ import zlib from 'node:zlib';
 const brotli = promisify(zlib.brotliCompress);
 const gzip = promisify(zlib.gzip);
 
-/** What the adapter compressed, and only those. */
-const COMPRESSIBLE = /\.(html|js|mjs|json|css|svg|xml|wasm|txt|map)$/i;
+/** What the adapter compressed, less source maps: they're only fetched by devtools. */
+const COMPRESSIBLE = /\.(html|js|mjs|json|css|svg|xml|wasm|txt)$/i;
 /** Files at least this big go through the cache; smaller ones compress in milliseconds. */
 const LARGE = 256 * 1024;
 
@@ -61,13 +64,28 @@ async function writable(dir) {
 	}
 }
 
+async function exists(p) {
+	try {
+		await fs.access(p);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 async function cached(dirs, k) {
 	for (const dir of dirs) {
 		try {
 			const [br, gz] = await Promise.all([fs.readFile(path.join(dir, `${k}.br`)), fs.readFile(path.join(dir, `${k}.gz`))]);
-			return { br, gz };
+			return { br, gz, dir };
 		} catch {}
 	}
+}
+
+/** Replaces `file` with a link to `target`. */
+async function link(target, file) {
+	await fs.rm(file, { force: true });
+	await fs.symlink(path.resolve(target), file);
 }
 
 async function site(root) {
@@ -77,8 +95,10 @@ async function site(root) {
 		store = dir;
 		break;
 	}
+	const linking = process.env.PRECOMPRESS_LINK === '1';
 	let hits = 0;
 	let made = 0;
+	let linked = 0;
 	const started = performance.now();
 	await Promise.all(
 		(await files(root)).map(async (file) => {
@@ -87,6 +107,13 @@ async function site(root) {
 			if (data.length >= LARGE) {
 				const k = key(data);
 				out = await cached(dirs, k);
+				if (out && linking && (await exists(path.join(out.dir, k)))) {
+					hits++;
+					linked++;
+					const base = path.join(out.dir, k);
+					await Promise.all([link(base, file), link(`${base}.br`, `${file}.br`), link(`${base}.gz`, `${file}.gz`)]);
+					return;
+				}
 				if (out) hits++;
 				else {
 					out = await compress(data);
@@ -97,7 +124,7 @@ async function site(root) {
 			await Promise.all([fs.writeFile(`${file}.br`, out.br), fs.writeFile(`${file}.gz`, out.gz)]);
 		})
 	);
-	console.log(`precompressed ${root} in ${Math.round(performance.now() - started)} ms (large files: ${hits} cached, ${made} compressed)`);
+	console.log(`precompressed ${root} in ${Math.round(performance.now() - started)} ms (large files: ${hits} cached${linking ? `, ${linked} linked` : ''}, ${made} compressed)`);
 }
 
 async function seed(out, targets) {
@@ -109,7 +136,7 @@ async function seed(out, targets) {
 				if (data.length < LARGE) return;
 				const { br, gz } = await compress(data);
 				const k = key(data);
-				await Promise.all([fs.writeFile(path.join(out, `${k}.br`), br), fs.writeFile(path.join(out, `${k}.gz`), gz)]);
+				await Promise.all([fs.writeFile(path.join(out, k), data), fs.writeFile(path.join(out, `${k}.br`), br), fs.writeFile(path.join(out, `${k}.gz`), gz)]);
 			})
 		);
 }

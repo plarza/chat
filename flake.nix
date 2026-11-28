@@ -90,6 +90,8 @@
               ];
               inherit bunDeps;
               PRECOMPRESS_CACHE = "${precompressed}";
+              # The large files that didn't change become links into it.
+              PRECOMPRESS_LINK = "1";
               # Vite's bundler (rolldown) and Tailwind are prebuilt native modules that need
               # libstdc++ and libgcc_s.
               LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
@@ -108,6 +110,8 @@
                 cp -R build $out
                 runHook postInstall
               '';
+              # Static files: nothing to patch or strip, and scanning 100 MB for it is slow.
+              dontFixup = true;
             };
         in
         {
