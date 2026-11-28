@@ -131,7 +131,7 @@
 	<div bind:this={el} class="floating animate-pop fixed z-40 w-72 overflow-hidden outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
 		{#if ext?.banner}<MxcImage mxc={ext.banner} size={600} class="block h-20 w-full object-cover" />{/if}
 		<div class="flex items-center gap-3 border-b border-line p-3">
-			<button class="shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
+			<button class="flex shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
 				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presence={people.presence(o.userId)} ring="ring-float" />
 			</button>
 			<div class="min-w-0 {ext?.banner ? 'self-end' : ''}">

@@ -154,7 +154,7 @@
 					<h2 class="text-lg font-semibold tracking-tight">Account</h2>
 
 					<!-- The profile as others see it: banner, avatar, name. -->
-					<div class="mt-6 overflow-hidden rounded-xl border border-line">
+					<div class="mt-6 overflow-hidden rounded-xl border border-line bg-float">
 						<button class="group relative block h-28 w-full bg-raised" aria-label="Change banner" onclick={() => bannerInput?.click()}>
 							{#if ext?.banner}<MxcImage mxc={ext.banner} size={800} class="size-full object-cover" />{/if}
 							<span class="absolute inset-0 grid place-items-center bg-black/40 text-sm font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
@@ -162,7 +162,7 @@
 							</span>
 						</button>
 						<div class="flex items-end gap-3 px-4 pb-4">
-							<button class="group relative -mt-8 rounded-full ring-4 ring-main" aria-label="Change avatar" onclick={() => avatarInput?.click()}>
+							<button class="group relative -mt-8 flex shrink-0 rounded-full ring-4 ring-float" aria-label="Change avatar" onclick={() => avatarInput?.click()}>
 								<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={72} />
 								<span class="absolute inset-0 grid place-items-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
 									{#if busy === 'avatar'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="icon-[lucide--camera] size-5"></span>{/if}

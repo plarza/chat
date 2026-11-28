@@ -106,6 +106,14 @@ grep -q '"bindings/wasm"' "$SDK/Cargo.toml" || sed -i.bak '/"xtask",/a\
     "bindings/wasm",
 ' "$SDK/Cargo.toml"
 
+# Size over speed: the SDK's workspace leaves the release profile at cargo's defaults (opt-level
+# 3, no LTO, 16 codegen units), the largest binary there is, and every visitor downloads it
+# before the app can start. Whole-program LTO with one codegen unit and size optimisation
+# shrinks it a lot; the final link is single-threaded and slow, which is the trade.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=s
+export CARGO_PROFILE_RELEASE_LTO=fat
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+
 log "Building matrix-sdk-ffi for wasm32 (release)"
 "$UBRN_BIN" build web --config sdk/ubrn.config.yaml --release
 
@@ -121,8 +129,8 @@ rm -rf "$OUT/ubjs-core" && cp -R "$UBRN/typescript/dist/esm" "$OUT/ubjs-core"
 
 WASM="$OUT/wasm-bindgen/index_bg.wasm"
 if command -v wasm-opt >/dev/null; then
-  log "Optimizing $(du -h "$WASM" | cut -f1) of wasm with wasm-opt -O2"
-  wasm-opt -O2 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types "$WASM" -o "$WASM.tmp"
+  log "Optimizing $(du -h "$WASM" | cut -f1) of wasm with wasm-opt -Os"
+  wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types "$WASM" -o "$WASM.tmp"
   mv "$WASM.tmp" "$WASM"
 else
   echo "    wasm-opt not found (brew install binaryen); skipping"

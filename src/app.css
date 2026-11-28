@@ -255,7 +255,7 @@
 }
 
 @utility field {
-	@apply h-10 w-full rounded-lg border border-line-strong bg-main px-3 text-[15px] text-fg transition-[border-color,box-shadow] duration-100 outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent/20 disabled:opacity-60;
+	@apply h-10 w-full rounded-lg border border-line-strong bg-[light-dark(var(--color-main),rgb(255_255_255/0.06))] px-3 text-[15px] text-fg transition-[border-color,box-shadow] duration-100 outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent/20 disabled:opacity-60;
 }
 
 @utility floating {

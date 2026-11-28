@@ -19,6 +19,7 @@
 	let filter = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
 	let creating = $state<false | 'room' | 'dm'>(false);
+	let footerH = $state(76);
 
 	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
 
@@ -108,7 +109,7 @@
 	{/if}
 {/snippet}
 
-<aside class="flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
+<aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
 	<SpaceRail onspacemenu={spaceMenu} />
 
 	<div class="flex items-center gap-2 px-[12px] pt-1 pb-2">
@@ -127,7 +128,7 @@
 		</button>
 	</div>
 
-	<div class="scroll flex-1 px-[12px] pb-3">
+	<div class="scroll flex-1 px-[12px]" style="padding-bottom: calc({footerH}px + 12px)">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
 				<div class="flex h-[58px] items-center gap-3 px-[8px]">
@@ -199,19 +200,19 @@
 		{/each}
 	</div>
 
-	{#if crypto.value.verification === 'unverified'}
-		<button class="mx-2.5 mb-2 flex h-10 items-center gap-2.5 rounded-lg bg-warning/10 px-3 text-left text-sm font-medium text-warning transition-colors hover:bg-warning/15" onclick={() => (ui.settings = 'security')}>
-			<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
-			<span class="flex-1">Verify this device</span>
-			<span class="icon-[lucide--chevron-right] size-4 opacity-60"></span>
-		</button>
-	{/if}
-
-	<footer class="shrink-0 border-t border-line px-[12px] py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] in-data-keyboard:pb-2">
-		<button class="group flex h-[52px] w-full items-center gap-3 rounded-[11px] px-[8px] text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
+	<!-- Floats over the bottom of the list, which scrolls on beneath it. -->
+	<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
+		{#if crypto.value.verification === 'unverified'}
+			<button class="floating flex h-11 items-center gap-2.5 rounded-[14px] px-3.5 text-left text-sm font-medium text-warning transition-colors hover:bg-hover" onclick={() => (ui.settings = 'security')}>
+				<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
+				<span class="flex-1">Verify this device</span>
+				<span class="icon-[lucide--chevron-right] size-4 opacity-60"></span>
+			</button>
+		{/if}
+		<button class="floating group flex h-[60px] w-full items-center gap-3 rounded-[16px] px-[10px] text-left" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
 			<span class="relative flex shrink-0">
 				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={40} />
-				<span class="absolute -right-px -bottom-px size-[12px] rounded-full ring-2 ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
+				<span class="absolute -right-px -bottom-px size-[12px] rounded-full ring-2 ring-float {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
 			</span>
 			<span class="min-w-0 flex-1">
 				<span class="block truncate text-[15px] font-medium">{me.displayName ?? me.userId}</span>
@@ -219,9 +220,11 @@
 			</span>
 			{#if me.syncing}
 				<span class="icon-[lucide--loader-circle] size-4 shrink-0 animate-spin text-subtle"></span>
+			{:else}
+				<span class="icon-[lucide--settings] size-[18px] shrink-0 text-subtle transition-colors group-hover:text-fg"></span>
 			{/if}
 		</button>
-	</footer>
+	</div>
 </aside>
 
 {#if creating}
