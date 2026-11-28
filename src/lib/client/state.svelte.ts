@@ -55,13 +55,10 @@ class Rooms {
 	all = $derived(this.order.map((id) => this.byId[id]).filter((r): r is RoomSummary => !!r && !r.isSpace));
 	invites = $derived(this.all.filter((r) => r.membership === 'invited'));
 	joined = $derived(this.all.filter((r) => r.membership !== 'invited'));
-	dms = $derived(this.joined.filter((r) => r.isDm));
 
 	/** Every room that's in some joined space. */
 	inSpaces = $derived(new Set(this.spaces.flatMap((s) => s.descendants)));
 	topSpaces = $derived(this.spaces.filter((s) => s.level === 0));
-	/** Rooms not in any space and not DMs: the Home list. */
-	home = $derived(this.joined.filter((r) => !r.isDm && !this.inSpaces.has(r.id)));
 
 	space(id: string) {
 		return this.spaces.find((s) => s.id === id);
@@ -144,7 +141,8 @@ function applyIds(list: string[], ops: ListOp[]): string[] {
 // Selection, persisted per tab in the URL hash and across sessions in localStorage.
 // ---------------------------------------------------------------------------------------------
 
-export type Place = 'home' | 'dms' | string;
+/** `chats` (every conversation) or a space's id. */
+export type Place = 'chats' | string;
 
 function load<T>(key: string, fallback: T): T {
 	try {
@@ -160,8 +158,13 @@ function save(key: string, value: unknown) {
 	} catch {}
 }
 
+// Home and Direct messages were merged into Chats.
+function migratePlace(p: string): Place {
+	return p === 'home' || p === 'dms' ? 'chats' : p;
+}
+
 class Ui {
-	place = $state<Place>(load('ui.place', 'home'));
+	place = $state<Place>(migratePlace(load('ui.place', 'chats')));
 	roomId = $state<string | undefined>(undefined);
 	threadRoot = $state<string | undefined>(undefined);
 	members = $state<boolean>(load('ui.members', true));
@@ -203,14 +206,9 @@ class Ui {
 
 	/** Open a room from anywhere, switching to the place it lives in. */
 	reveal(roomId: string) {
-		const r = rooms.get(roomId);
-		let place: Place = this.place;
-		if (r?.isDm) place = 'dms';
-		else {
-			const space = rooms.topSpaces.find((s) => s.descendants.includes(roomId));
-			place = space?.id ?? 'home';
-		}
-		this.open(roomId, { place });
+		// Stay in the current space if the room is in it; Chats has everything.
+		const space = this.place === 'chats' ? undefined : rooms.space(this.place);
+		this.open(roomId, { place: space?.descendants.includes(roomId) ? this.place : 'chats' });
 	}
 
 	openThread(root: string | undefined) {

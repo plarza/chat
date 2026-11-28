@@ -44,7 +44,7 @@
 	async function dm(userId: string) {
 		const existing = await sdk.dmRoom(userId);
 		const id = existing ?? (await sdk.createRoom({ isPublic: false, encrypted: true, invite: [userId], isDm: true }));
-		ui.open(id, { place: 'dms' });
+		ui.open(id, { place: 'chats' });
 	}
 
 	function menu(e: MouseEvent, m: Member) {

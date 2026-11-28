@@ -43,7 +43,7 @@
 			if (kind === 'dm' && picked.length === 1) {
 				const existing = await sdk.dmRoom(picked[0].userId);
 				if (existing) {
-					ui.open(existing, { place: 'dms' });
+					ui.open(existing, { place: 'chats' });
 					return onclose();
 				}
 			}
@@ -54,7 +54,7 @@
 				encrypted: !(kind === 'room' && isPublic),
 				invite: picked.map((p) => p.userId),
 				isDm: kind === 'dm',
-				spaceId: ui.place !== 'home' && ui.place !== 'dms' ? ui.place : undefined
+				spaceId: ui.place !== 'chats' ? ui.place : undefined
 			});
 			ui.open(id);
 			onclose();

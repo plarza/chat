@@ -131,3 +131,15 @@ export function duration(ms?: number): string {
 	const s = Math.round(ms / 1000);
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
+
+const weekdayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+const monthDayFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+
+/** Compact time for lists: the time today, the weekday this week, else the date. */
+export function short(ts: number): string {
+	const d = new Date(ts);
+	const now = new Date();
+	if (d.toDateString() === now.toDateString()) return time(ts);
+	if (now.getTime() - ts < 6 * 864e5) return weekdayFmt.format(d);
+	return d.getFullYear() === now.getFullYear() ? monthDayFmt.format(d) : shortDateFmt.format(d);
+}

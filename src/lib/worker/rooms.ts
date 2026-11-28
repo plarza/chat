@@ -7,7 +7,7 @@
 import type { ListOp, Membership, MessagePreview, NotificationMode, RoomSummary, RoomsEvent } from '#lib/protocol.ts';
 import { emitDelta, handle, setSnapshot } from './hub';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
-import { previewText, profileOf, ts } from './convert';
+import { itemContent, previewText, profileOf, ts } from './convert';
 import {
 	EncryptionState,
 	LatestEventValue_Tags,
@@ -68,7 +68,8 @@ function latest(value: LatestEventValue): MessagePreview | undefined {
 				isOwn: value.tag === LatestEventValue_Tags.Local || (v as { isOwn?: boolean }).isOwn === true,
 				text: previewText(v.content),
 				ts: ts(v.timestamp),
-				sending: value.tag === LatestEventValue_Tags.Local
+				sending: value.tag === LatestEventValue_Tags.Local,
+				isEvent: ['notice', 'call'].includes(itemContent(v.content, profile.name ?? v.sender).type)
 			};
 		}
 		default:

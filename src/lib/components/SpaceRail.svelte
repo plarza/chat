@@ -3,8 +3,7 @@
 	import { tip } from '#lib/client/tooltip.ts';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
 
-	const dmBadge = $derived(rooms.badge(rooms.dms));
-	const homeBadge = $derived(rooms.badge(rooms.home));
+	const chatsBadge = $derived(rooms.badge(rooms.joined));
 	const invites = $derived(rooms.invites.length);
 </script>
 
@@ -33,11 +32,8 @@
 {/snippet}
 
 <nav class="scroll flex w-[60px] shrink-0 flex-col items-center gap-2 bg-rail py-2.5" aria-label="Spaces">
-	{#snippet dmTile()}{@render glyph('icon-[lucide--message-circle]', ui.place === 'dms')}{/snippet}
-	{@render item('Direct messages', ui.place === 'dms', dmBadge, () => ui.go('dms'), dmTile)}
-
-	{#snippet homeTile()}{@render glyph('icon-[lucide--house]', ui.place === 'home')}{/snippet}
-	{@render item('Home', ui.place === 'home', { mentions: homeBadge.mentions + invites, unread: homeBadge.unread }, () => ui.go('home'), homeTile)}
+	{#snippet chatsTile()}{@render glyph('icon-[lucide--message-circle]', ui.place === 'chats')}{/snippet}
+	{@render item('Chats', ui.place === 'chats', { mentions: chatsBadge.mentions + invites, unread: chatsBadge.unread }, () => ui.go('chats'), chatsTile)}
 
 	{#if rooms.topSpaces.length}<div class="my-0.5 h-px w-6 shrink-0 bg-line-strong"></div>{/if}
 

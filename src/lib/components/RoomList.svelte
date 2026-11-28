@@ -6,30 +6,49 @@
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { short } from '#lib/client/format.ts';
 
 	let filter = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
 	let creating = $state<false | 'room' | 'dm'>(false);
 
-	const title = $derived(ui.place === 'home' ? 'Home' : ui.place === 'dms' ? 'Direct messages' : (rooms.space(ui.place)?.name ?? 'Space'));
+	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
+	/** Chats lists conversations with previews; a space lists its rooms compactly. */
+	const rich = $derived(ui.place === 'chats');
 
 	const sections = $derived.by(() => {
-		const match = (r: RoomSummary) => !filter || r.name.toLowerCase().includes(filter.toLowerCase());
-		if (ui.place === 'dms') return [{ id: 'dms', name: '', rooms: rooms.dms.filter(match) }];
-		if (ui.place === 'home') {
-			const favourites = rooms.home.filter((r) => r.isFavourite);
-			const low = rooms.home.filter((r) => r.isLowPriority && !r.isFavourite);
-			const rest = rooms.home.filter((r) => !r.isFavourite && !r.isLowPriority);
+		const q = filter.toLowerCase();
+		const match = (r: RoomSummary) => !q || r.name.toLowerCase().includes(q);
+		if (ui.place === 'chats') {
+			// Every conversation, most recent first, pinned ones on top.
+			const all = rooms.joined.filter(match);
+			const pinned = all.filter((r) => r.isFavourite);
+			const low = all.filter((r) => r.isLowPriority && !r.isFavourite);
+			const rest = all.filter((r) => !r.isFavourite && !r.isLowPriority);
 			return [
 				{ id: 'invites', name: 'Invites', rooms: rooms.invites.filter(match) },
-				{ id: 'favourites', name: 'Favourites', rooms: favourites.filter(match) },
-				{ id: 'rooms', name: favourites.length || low.length ? 'Rooms' : '', rooms: rest.filter(match) },
-				{ id: 'low', name: 'Low priority', rooms: low.filter(match) }
+				{ id: 'pinned', name: 'Pinned', rooms: pinned },
+				{ id: 'recent', name: pinned.length ? 'Recent' : '', rooms: rest },
+				{ id: 'low', name: 'Low priority', rooms: low }
 			].filter((s) => s.rooms.length);
 		}
 		return rooms.categories(ui.place).map((c) => ({ ...c, rooms: c.rooms.filter(match) })).filter((c) => c.rooms.length);
 	});
 
+	function preview(r: RoomSummary) {
+		const l = r.latest;
+		if (!l) return r.topic ?? '';
+		if (l.isEvent) return l.text;
+		if (l.isOwn) return `You: ${l.text}`;
+		return r.isDm ? l.text : `${l.senderName ?? l.senderId.replace(/^@/, '').split(':')[0]}: ${l.text}`;
+	}
+
+	function composeMenu(e: MouseEvent) {
+		openMenu(e, [
+			{ label: 'New message', icon: 'icon-[lucide--message-circle]', action: () => (creating = 'dm') },
+			{ label: 'New room', icon: 'icon-[lucide--hash]', action: () => (creating = 'room') }
+		]);
+	}
 
 	function unreadState(r: RoomSummary): 'mention' | 'unread' | undefined {
 		if (r.membership === 'invited') return 'mention';
@@ -42,7 +61,7 @@
 		const items: MenuItem[] = [
 			{ label: 'Mark as read', icon: 'icon-[lucide--check-check]', action: () => sdk.markRead({ roomId: r.id }), disabled: !unreadState(r) },
 			{ label: 'Mark as unread', icon: 'icon-[lucide--circle-dot]', action: () => sdk.setMarkedUnread({ roomId: r.id, unread: true }) },
-			{ label: 'Favourite', icon: 'icon-[lucide--star]', checked: r.isFavourite, separator: true, action: () => sdk.setFavourite({ roomId: r.id, favourite: !r.isFavourite }) },
+			{ label: r.isFavourite ? 'Unpin' : 'Pin', icon: r.isFavourite ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]', separator: true, action: () => sdk.setFavourite({ roomId: r.id, favourite: !r.isFavourite }) },
 			{ label: 'Low priority', icon: 'icon-[lucide--arrow-down-to-line]', checked: r.isLowPriority, action: () => sdk.setLowPriority({ roomId: r.id, lowPriority: !r.isLowPriority }) },
 			{ label: 'All messages', icon: 'icon-[lucide--bell-ring]', checked: r.notificationMode === 'all', separator: true, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'all' }) },
 			{ label: 'Mentions only', icon: 'icon-[lucide--at-sign]', checked: r.notificationMode === 'mentions', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mentions' }) },
@@ -65,7 +84,7 @@
 	function userMenu(e: MouseEvent) {
 		openMenu(e, [
 			{ label: 'Account', icon: 'icon-[lucide--user]', action: () => (ui.settings = 'account') },
-			{ label: 'Security & encryption', icon: 'icon-[lucide--shield]', action: () => (ui.settings = 'security') },
+			{ label: 'Security', icon: 'icon-[lucide--shield]', action: () => (ui.settings = 'security') },
 			{ label: 'Appearance', icon: 'icon-[lucide--palette]', action: () => (ui.settings = 'appearance') },
 			{ label: 'Sign out', icon: 'icon-[lucide--log-out]', danger: true, separator: true, action: () => sdk.logout() }
 		]);
@@ -75,16 +94,31 @@
 	const syncText = $derived(me.sync === 'offline' ? 'Offline' : me.sync === 'error' ? 'Connection problem' : undefined);
 </script>
 
-<aside class="flex w-full shrink-0 flex-col bg-sidebar md:w-[248px]">
+{#snippet indicator(room: RoomSummary, unread: 'mention' | 'unread' | undefined)}
+	{#if room.call.active}
+		<span class="icon-[lucide--audio-lines] size-3.5 shrink-0 text-success"></span>
+	{/if}
+	{#if room.membership === 'invited'}
+		<span class="pill h-5 bg-accent-soft px-1.5 text-[11px] text-accent">Invite</span>
+	{:else if unread === 'mention'}
+		<span class="badge">{room.isDm ? room.unread.notifications : room.unread.mentions || '!'}</span>
+	{:else if unread === 'unread'}
+		<span class="size-2 shrink-0 rounded-full bg-accent"></span>
+	{:else if room.notificationMode === 'mute'}
+		<span class="icon-[lucide--bell-off] size-3.5 shrink-0 text-subtle"></span>
+	{/if}
+{/snippet}
+
+<aside class="flex w-full shrink-0 flex-col bg-sidebar md:w-[280px]">
 	<header class="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-2">
-		{#if ui.place !== 'home' && ui.place !== 'dms'}
+		{#if ui.place !== 'chats'}
 			<button class="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-[15px] font-semibold tracking-tight hover:bg-hover" onclick={spaceMenu}>
 				<span class="truncate">{title}</span>
 				<span class="icon-[lucide--chevron-down] size-4 shrink-0 text-subtle"></span>
 			</button>
 		{:else}
 			<h2 class="min-w-0 flex-1 truncate px-2 text-[15px] font-semibold tracking-tight">{title}</h2>
-			<button class="icon-btn" use:tip={ui.place === 'dms' ? 'New message' : 'New room'} aria-label={ui.place === 'dms' ? 'New message' : 'New room'} onclick={() => (creating = ui.place === 'dms' ? 'dm' : 'room')}>
+			<button class="icon-btn" use:tip={'New'} aria-label="New" onclick={composeMenu}>
 				<span class="icon-[lucide--square-pen] size-4"></span>
 			</button>
 		{/if}
@@ -119,38 +153,33 @@
 					{#each section.rooms as room (room.id)}
 						{@const unread = unreadState(room)}
 						{@const active = ui.roomId === room.id}
-						<li style="content-visibility:auto;contain-intrinsic-size:auto {room.isDm ? 42 : 32}px">
+						<li style="content-visibility:auto;contain-intrinsic-size:auto {rich ? 52 : 32}px">
 							<button
-								class="row w-full {room.isDm ? 'h-[42px] gap-2.5' : 'h-8'} {unread ? 'text-fg' : ''}"
+								class="row w-full {rich ? 'h-[52px] gap-2.5' : 'h-8'} {unread ? 'text-fg' : ''}"
 								aria-current={active ? 'page' : undefined}
 								onclick={() => ui.open(room.id)}
 								oncontextmenu={(e) => roomMenu(e, room)}
 							>
-								{#if room.isDm}
-									<Avatar mxc={room.avatarUrl} name={room.name} id={room.heroes[0]?.userId ?? room.id} size={28} />
+								{#if rich}
+									<Avatar mxc={room.avatarUrl} name={room.name} id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id} size={36} shape={room.isDm ? 'circle' : 'squircle'} />
 								{:else if room.avatarUrl}
 									<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={18} shape="squircle" />
 								{:else}
 									<span class="icon-[lucide--hash] size-4 shrink-0 {unread ? 'text-muted' : 'text-subtle'}"></span>
 								{/if}
 								<span class="min-w-0 flex-1 text-left">
-									<span class="block truncate {unread ? 'font-semibold' : ''}">{room.name}</span>
-									{#if room.isDm && room.latest}
-										<span class="block truncate text-xs text-subtle">{room.latest.isOwn ? 'You: ' : ''}{room.latest.text}</span>
+									<span class="flex items-baseline gap-2">
+										<span class="min-w-0 flex-1 truncate {unread ? 'font-semibold' : rich ? 'font-medium text-fg/90' : ''}">{room.name}</span>
+										{#if rich && room.latest}<span class="shrink-0 text-[11px] text-subtle tabular-nums">{short(room.latest.ts)}</span>{/if}
+									</span>
+									{#if rich}
+										<span class="flex items-center gap-2">
+											<span class="min-w-0 flex-1 truncate text-[13px] {unread ? 'text-muted' : 'text-subtle'}">{preview(room)}</span>
+											{@render indicator(room, unread)}
+										</span>
 									{/if}
 								</span>
-								{#if room.call.active}
-									<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-success"></span>
-								{/if}
-								{#if room.membership === 'invited'}
-									<span class="pill h-5 bg-accent-soft px-1.5 text-[11px] text-accent">Invite</span>
-								{:else if unread === 'mention'}
-									<span class="badge">{room.isDm ? room.unread.notifications : room.unread.mentions || '!'}</span>
-								{:else if unread === 'unread'}
-									<span class="size-1.5 shrink-0 rounded-full bg-fg"></span>
-								{:else if room.notificationMode === 'mute'}
-									<span class="icon-[lucide--bell-off] size-3.5 shrink-0 text-subtle"></span>
-								{/if}
+								{#if !rich}{@render indicator(room, unread)}{/if}
 							</button>
 						</li>
 					{/each}

@@ -97,6 +97,8 @@ export interface MessagePreview {
 	text: string;
 	ts: number;
 	sending?: boolean;
+	/** A room event (membership, settings) rather than a message: no sender prefix. */
+	isEvent?: boolean;
 }
 
 export interface RoomSummary {
