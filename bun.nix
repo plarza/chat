@@ -41,9 +41,9 @@
     url = "https://registry.npmjs.org/@fontsource-variable/geist-mono/-/geist-mono-5.3.0.tgz";
     hash = "sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw==";
   };
-  "@fontsource-variable/geist@5.3.0" = fetchurl {
-    url = "https://registry.npmjs.org/@fontsource-variable/geist/-/geist-5.3.0.tgz";
-    hash = "sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==";
+  "@fontsource-variable/onest@5.3.1" = fetchurl {
+    url = "https://registry.npmjs.org/@fontsource-variable/onest/-/onest-5.3.1.tgz";
+    hash = "sha512-xaaw6G4HDB2/RczsWLD/2bnib4ykmQlTlBUN3GOEOiyErilZukQWVJG95h9zwAy0i8KY+QzDa+COPfqhI72Acw==";
   };
   "@iconify-json/lucide@1.2.161" = fetchurl {
     url = "https://registry.npmjs.org/@iconify-json/lucide/-/lucide-1.2.161.tgz";

@@ -6,8 +6,8 @@
       "name": "chat",
       "devDependencies": {
         "@element-hq/element-call-embedded": "0.29.0",
-        "@fontsource-variable/geist": "5.3.0",
         "@fontsource-variable/geist-mono": "5.3.0",
+        "@fontsource-variable/onest": "5.3.1",
         "@iconify-json/lucide": "1.2.161",
         "@iconify/tailwind4": "1.2.3",
         "@sveltejs/adapter-static": "4.0.1",
@@ -35,9 +35,9 @@
 
     "@element-hq/element-call-embedded": ["@element-hq/element-call-embedded@0.29.0", "", {}, "sha512-xngVo9Ki5kodpttRXosmgXz3ptChR7j0PkP87A9kHHYCrqYAdybrnXy59CnnZCaQtZ/wX0+YQ4wVWoRO78asiw=="],
 
-    "@fontsource-variable/geist": ["@fontsource-variable/geist@5.3.0", "", {}, "sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA=="],
-
     "@fontsource-variable/geist-mono": ["@fontsource-variable/geist-mono@5.3.0", "", {}, "sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw=="],
+
+    "@fontsource-variable/onest": ["@fontsource-variable/onest@5.3.1", "", {}, "sha512-xaaw6G4HDB2/RczsWLD/2bnib4ykmQlTlBUN3GOEOiyErilZukQWVJG95h9zwAy0i8KY+QzDa+COPfqhI72Acw=="],
 
     "@iconify-json/lucide": ["@iconify-json/lucide@1.2.161", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-vqnIm6PfUnSnfD1boZSS74iJbYOL+ckFczHNIGFKUQTIynz7E4RH8szrehBPjGIUe1SioCaXsRNgnamDeSAmDg=="],
 

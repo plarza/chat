@@ -209,9 +209,9 @@
 
 	<footer class="shrink-0 border-t border-line px-[12px] py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] in-data-keyboard:pb-2">
 		<button class="group flex h-[52px] w-full items-center gap-3 rounded-[11px] px-[8px] text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
-			<span class="relative shrink-0">
-				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={38} />
-				<span class="absolute -right-px -bottom-px size-[11px] rounded-full ring-2 ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
+			<span class="relative flex shrink-0">
+				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={40} />
+				<span class="absolute -right-px -bottom-px size-[12px] rounded-full ring-2 ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
 			</span>
 			<span class="min-w-0 flex-1">
 				<span class="block truncate text-[15px] font-medium">{me.displayName ?? me.userId}</span>
