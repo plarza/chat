@@ -4,6 +4,7 @@
 	import { crypto, session, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
+	import Toggle from './Toggle.svelte';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
 	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
@@ -89,11 +90,10 @@
 {/snippet}
 
 {#snippet toggle(label: string, on: boolean, set: (on: boolean) => void)}
-	<label class="setting cursor-pointer">
+	<div class="setting">
 		<span>{label}</span>
-		<input type="checkbox" role="switch" class="peer sr-only" checked={on} onchange={(e) => set(e.currentTarget.checked)} />
-		<span class="relative h-6 w-10 shrink-0 rounded-full bg-active transition-colors peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-accent/50 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-4"></span>
-	</label>
+		<Toggle checked={on} onchange={set} {label} />
+	</div>
 {/snippet}
 
 {#snippet copyable(value: string, mono: boolean)}

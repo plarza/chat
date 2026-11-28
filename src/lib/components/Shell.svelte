@@ -9,6 +9,8 @@
 	import SpaceRail from './SpaceRail.svelte';
 	import Switcher from './Switcher.svelte';
 	import MessageDialogs from './MessageDialogs.svelte';
+	import RoomSettings, { roomSettings } from './RoomSettings.svelte';
+	import Explore, { explore } from './Explore.svelte';
 	import Verification from './Verification.svelte';
 
 	let switcher = $state(false);
@@ -79,6 +81,8 @@
 
 {#if switcher}<Switcher onclose={() => (switcher = false)} />{/if}
 <MessageDialogs />
+{#if roomSettings.roomId}<RoomSettings />{/if}
+{#if explore.open}<Explore />{/if}
 {#if ui.settings}<Settings />{/if}
 {#if verification.value.step !== 'idle'}<Verification />{/if}
 <EmojiPicker />

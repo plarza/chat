@@ -12,6 +12,7 @@ import './timeline';
 import './social';
 import './crypto';
 import './calls';
+import './api';
 
 declare const self: SharedWorkerGlobalScope & DedicatedWorkerGlobalScope;
 

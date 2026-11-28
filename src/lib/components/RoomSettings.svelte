@@ -1,0 +1,463 @@
+<script lang="ts" module>
+	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'banned' | 'advanced';
+	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'general' });
+	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'general') {
+		roomSettings.roomId = roomId;
+		roomSettings.tab = tab;
+	}
+</script>
+
+<script lang="ts">
+	import type { Member } from '#lib/protocol.ts';
+	import { sdk } from '#lib/client/bridge.ts';
+	import { api, roomState, serverOf, setState, type StateEvent } from '#lib/client/api.ts';
+	import { rooms, session, shortName } from '#lib/client/state.svelte.ts';
+	import Avatar from './Avatar.svelte';
+	import Dialog from './Dialog.svelte';
+	import Switcher from './Switcher.svelte';
+	import Toggle from './Toggle.svelte';
+	import { toast } from './Toast.svelte';
+
+	const roomId = $derived(roomSettings.roomId!);
+	const room = $derived(rooms.get(roomId));
+	const close = () => (roomSettings.roomId = undefined);
+	const enc = encodeURIComponent;
+
+	let events = $state.raw<StateEvent[]>([]);
+	let members = $state.raw<Member[]>([]);
+	let published = $state(false);
+	let loaded = $state(false);
+
+	async function load() {
+		const id = roomId;
+		const [s, m, dir] = await Promise.all([
+			roomState(id),
+			sdk.members(id).catch(() => []),
+			api.get<{ visibility: string }>(`/_matrix/client/v3/directory/list/room/${enc(id)}`).catch(() => ({ visibility: 'private' }))
+		]);
+		if (id !== roomId) return;
+		events = s;
+		members = m;
+		published = dir.visibility === 'public';
+		loaded = true;
+	}
+	$effect(() => {
+		void roomId;
+		loaded = false;
+		load().catch((e) => toast(e.message, 'danger'));
+	});
+
+	const get = (type: string, key = '') => events.find((e) => e.type === type && e.state_key === key)?.content ?? {};
+	const isSpace = $derived(get('m.room.create').type === 'm.space');
+	const pl = $derived(get('m.room.power_levels'));
+	const me = $derived(session.value.userId ?? '');
+	// From room version 12, creators outrank everyone and aren't listed in the power levels.
+	const createEvent = $derived(events.find((e) => e.type === 'm.room.create'));
+	const creators = $derived.by(() => {
+		const v = String(createEvent?.content.room_version ?? '1');
+		const modern = /hydra/.test(v) || (Number.isFinite(Number(v)) && Number(v) >= 12);
+		return new Set(modern && createEvent ? [createEvent.sender, ...((createEvent.content.additional_creators as string[]) ?? [])] : []);
+	});
+	const levelOf = (userId: string): number => (creators.has(userId) ? Infinity : (pl.users?.[userId] ?? pl.users_default ?? 0));
+	const myLevel = $derived(levelOf(me));
+	const canSet = (type: string) => myLevel >= (pl.events?.[type] ?? pl.state_default ?? 50);
+
+	/** Write a state event, then reload from the server. */
+	async function save(type: string, content: unknown, key = '', done?: string) {
+		try {
+			await setState(roomId, type, content, key);
+			await load();
+			if (done) toast(done);
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
+
+	const tabs = $derived(
+		[
+			{ id: 'general', label: 'General', icon: 'icon-[lucide--settings]' },
+			{ id: 'access', label: 'Access', icon: 'icon-[lucide--lock]' },
+			isSpace ? { id: 'rooms', label: 'Rooms', icon: 'icon-[lucide--hash]' } : undefined,
+			{ id: 'roles', label: 'Roles', icon: 'icon-[lucide--shield-check]' },
+			{ id: 'banned', label: 'Banned', icon: 'icon-[lucide--ban]' },
+			{ id: 'advanced', label: 'Advanced', icon: 'icon-[lucide--wrench]' }
+		].filter((t) => !!t) as { id: RoomSettingsTab; label: string; icon: string }[]
+	);
+
+	// ---- general ----
+	let name = $state('');
+	let topic = $state('');
+	let aliasLocal = $state('');
+	$effect(() => {
+		if (!loaded) return;
+		name = get('m.room.name').name ?? '';
+		topic = get('m.room.topic').topic ?? '';
+		aliasLocal = '';
+	});
+	const alias = $derived(get('m.room.canonical_alias').alias as string | undefined);
+	const myServer = $derived(serverOf(me));
+	let avatarInput = $state<HTMLInputElement>();
+
+	async function setAvatar(file: File) {
+		try {
+			const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
+			await save('m.room.avatar', { url }, '', 'Avatar updated');
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
+
+	async function setAlias() {
+		const full = `#${aliasLocal.trim().replace(/^#/, '').replace(/:.*$/, '')}:${myServer}`;
+		try {
+			await api.put(`/_matrix/client/v3/directory/room/${enc(full)}`, { room_id: roomId }).catch((e) => {
+				// Already ours is fine.
+				if (!String(e.message).toLowerCase().includes('exists')) throw e;
+			});
+			const current = get('m.room.canonical_alias');
+			await save('m.room.canonical_alias', { ...current, alias: full }, '', 'Address set');
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
+
+	// ---- access ----
+	const joinRule = $derived((get('m.room.join_rules').join_rule as string) ?? 'invite');
+	const history = $derived((get('m.room.history_visibility').history_visibility as string) ?? 'shared');
+	const encrypted = $derived(!!get('m.room.encryption').algorithm);
+	/** Spaces this room is in: where "space members" can join from. */
+	const parents = $derived(
+		[...new Set([...events.filter((e) => e.type === 'm.space.parent' && e.content.via?.length).map((e) => e.state_key), ...rooms.topSpaces.filter((s) => s.descendants.includes(roomId)).map((s) => s.id)])]
+	);
+	let confirmEncrypt = $state(false);
+
+	function setJoinRule(rule: string) {
+		const content: Record<string, unknown> = { join_rule: rule };
+		if (rule === 'restricted') content.allow = parents.map((id) => ({ type: 'm.room_membership', room_id: id }));
+		void save('m.room.join_rules', content);
+	}
+	async function setPublished(on: boolean) {
+		try {
+			await api.put(`/_matrix/client/v3/directory/list/room/${enc(roomId)}`, { visibility: on ? 'public' : 'private' });
+			published = on;
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
+
+	// ---- roles ----
+	const ROLES = [
+		{ level: 100, label: 'Admin' },
+		{ level: 50, label: 'Moderator' },
+		{ level: 0, label: 'Member' }
+	];
+	const roleOptions = (current: number) =>
+		current === Infinity ? [{ level: current, label: 'Owner' }] : ROLES.some((r) => r.level === current) ? ROLES : [...ROLES, { level: current, label: `Custom (${current})` }];
+	const PERMS: { label: string; get: (p: any) => number; set: (p: any, v: number) => void }[] = [
+		{ label: 'Send messages', get: (p) => p.events_default ?? 0, set: (p, v) => (p.events_default = v) },
+		{ label: 'Invite people', get: (p) => p.invite ?? 0, set: (p, v) => (p.invite = v) },
+		{ label: 'Remove people', get: (p) => p.kick ?? 50, set: (p, v) => (p.kick = v) },
+		{ label: 'Ban people', get: (p) => p.ban ?? 50, set: (p, v) => (p.ban = v) },
+		{ label: 'Delete others’ messages', get: (p) => p.redact ?? 50, set: (p, v) => (p.redact = v) },
+		{ label: 'Pin messages', get: (p) => p.events?.['m.room.pinned_events'] ?? p.state_default ?? 50, set: (p, v) => ((p.events ??= {})['m.room.pinned_events'] = v) },
+		{ label: 'Notify everyone', get: (p) => p.notifications?.room ?? 50, set: (p, v) => ((p.notifications ??= {}).room = v) },
+		{ label: 'Change settings', get: (p) => p.state_default ?? 50, set: (p, v) => (p.state_default = v) },
+		{ label: 'Change roles', get: (p) => p.events?.['m.room.power_levels'] ?? p.state_default ?? 50, set: (p, v) => ((p.events ??= {})['m.room.power_levels'] = v) }
+	];
+	const canEditRoles = $derived(canSet('m.room.power_levels'));
+	let roleQuery = $state('');
+	const people = $derived.by(() => {
+		const q = roleQuery.trim().toLowerCase();
+		return members
+			.filter((m) => m.membership === 'join' && (q ? m.userId.toLowerCase().includes(q) || !!m.displayName?.toLowerCase().includes(q) : levelOf(m.userId) > (pl.users_default ?? 0)))
+			.sort((a, b) => levelOf(b.userId) - levelOf(a.userId) || (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId));
+	});
+	function setUserLevel(userId: string, level: number) {
+		const next = structuredClone($state.snapshot(pl)) as any;
+		next.users ??= {};
+		if (level === (next.users_default ?? 0)) delete next.users[userId];
+		else next.users[userId] = level;
+		void save('m.room.power_levels', next);
+	}
+	function setPerm(p: (typeof PERMS)[number], level: number) {
+		const next = structuredClone($state.snapshot(pl)) as any;
+		p.set(next, level);
+		void save('m.room.power_levels', next);
+	}
+
+	// ---- rooms (spaces) ----
+	const children = $derived(events.filter((e) => e.type === 'm.space.child' && e.content.via?.length).map((e) => e.state_key));
+	let adding = $state(false);
+
+	// ---- banned ----
+	const banned = $derived(events.filter((e) => e.type === 'm.room.member' && e.content.membership === 'ban'));
+	async function unban(userId: string) {
+		try {
+			await api.post(`/_matrix/client/v3/rooms/${enc(roomId)}/unban`, { user_id: userId });
+			await load();
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
+
+	const copy = (v: string) => navigator.clipboard.writeText(v).then(() => toast('Copied'));
+</script>
+
+{#snippet role(current: number, disabled: boolean, set: (level: number) => void)}
+	<select class="field h-9 w-36 shrink-0 cursor-pointer text-sm disabled:cursor-default" {disabled} value={current} onchange={(e) => set(Number(e.currentTarget.value))}>
+		{#each roleOptions(current) as r (r.level)}
+			<option value={r.level} disabled={r.level > myLevel}>{r.label}</option>
+		{/each}
+	</select>
+{/snippet}
+
+{#snippet choice(label: string, hint: string, selected: boolean, disabled: boolean, pick: () => void)}
+	<button class="setting w-full text-left disabled:opacity-60" {disabled} onclick={pick} aria-pressed={selected}>
+		<span class="min-w-0">
+			<span class="block">{label}</span>
+			<span class="block text-sm text-muted">{hint}</span>
+		</span>
+		<span class="grid size-5 shrink-0 place-items-center rounded-full border-2 {selected ? 'border-accent' : 'border-line-strong'}">
+			{#if selected}<span class="size-2.5 rounded-full bg-accent"></span>{/if}
+		</span>
+	</button>
+{/snippet}
+
+<Dialog onclose={close} width={820}>
+	<div class="-m-5 flex h-[min(660px,calc(100dvh-32px))] max-sm:flex-col">
+		<nav class="flex shrink-0 gap-0.5 overflow-x-auto border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r">
+			<p class="label truncate px-2 pt-2 pb-2 max-sm:hidden">{room?.name ?? 'Room'}</p>
+			{#each tabs as t (t.id)}
+				<button class="row h-8 shrink-0" aria-current={roomSettings.tab === t.id ? 'page' : undefined} onclick={() => (roomSettings.tab = t.id)}>
+					<span class="{t.icon} size-4"></span>{t.label}
+				</button>
+			{/each}
+		</nav>
+
+		<div class="relative min-w-0 flex-1 overflow-y-auto">
+			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={close}><span class="icon-[lucide--x] size-[18px]"></span></button>
+
+			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
+				{#if !loaded}
+					<div class="flex justify-center py-20 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
+				{:else if roomSettings.tab === 'general'}
+					<h2 class="text-lg font-semibold tracking-tight">General</h2>
+					<div class="mt-6 flex items-center gap-4">
+						<button class="group relative rounded-2xl disabled:cursor-default" aria-label="Change avatar" disabled={!canSet('m.room.avatar')} onclick={() => avatarInput?.click()}>
+							<Avatar mxc={get('m.room.avatar').url} name={room?.name ?? '?'} id={roomId} size={64} shape="squircle" />
+							{#if canSet('m.room.avatar')}
+								<span class="absolute inset-0 grid place-items-center rounded-2xl bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100"><span class="icon-[lucide--camera] size-5"></span></span>
+							{/if}
+						</button>
+						<input bind:this={avatarInput} type="file" accept="image/*" hidden onchange={(e) => e.currentTarget.files?.[0] && setAvatar(e.currentTarget.files[0])} />
+						{#if get('m.room.avatar').url && canSet('m.room.avatar')}
+							<button class="btn-ghost" onclick={() => save('m.room.avatar', {}, '', 'Avatar removed')}>Remove</button>
+						{/if}
+					</div>
+
+					<form
+						class="mt-6 space-y-4"
+						onsubmit={(e) => {
+							e.preventDefault();
+							if (name !== (get('m.room.name').name ?? '')) void save('m.room.name', { name: name.trim() }, '', 'Saved');
+							if (topic !== (get('m.room.topic').topic ?? '')) void save('m.room.topic', { topic: topic.trim() }, '', 'Saved');
+						}}
+					>
+						<label class="block">
+							<span class="label mb-1.5 block">Name</span>
+							<input class="field" bind:value={name} disabled={!canSet('m.room.name')} />
+						</label>
+						<label class="block">
+							<span class="label mb-1.5 block">Topic</span>
+							<textarea class="field h-24 resize-none py-2" bind:value={topic} disabled={!canSet('m.room.topic')}></textarea>
+						</label>
+						{#if name !== (get('m.room.name').name ?? '') || topic !== (get('m.room.topic').topic ?? '')}
+							<div class="flex justify-end gap-2">
+								<button type="button" class="btn-ghost" onclick={() => ((name = get('m.room.name').name ?? ''), (topic = get('m.room.topic').topic ?? ''))}>Cancel</button>
+								<button class="btn-primary">Save</button>
+							</div>
+						{/if}
+					</form>
+
+					<p class="label mt-8 mb-2 px-1">Address</p>
+					<div class="settings-group">
+						{#if alias}
+							<div class="setting">
+								<span class="truncate">{alias}</span>
+								<button class="icon-btn size-8" aria-label="Copy" onclick={() => copy(alias)}><span class="icon-[lucide--copy] size-4"></span></button>
+							</div>
+						{/if}
+						{#if canSet('m.room.canonical_alias')}
+							<form class="setting" onsubmit={(e) => (e.preventDefault(), setAlias())}>
+								<span class="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-line-strong bg-main px-3 focus-within:border-accent">
+									<span class="text-subtle">#</span>
+									<input class="min-w-0 flex-1 bg-transparent px-0.5 text-[15px] outline-none" bind:value={aliasLocal} placeholder={alias ? 'new-address' : 'room-name'} spellcheck="false" />
+									<span class="shrink-0 text-subtle">:{myServer}</span>
+								</span>
+								<button class="btn-soft" disabled={!aliasLocal.trim()}>{alias ? 'Change' : 'Set'}</button>
+							</form>
+						{/if}
+					</div>
+				{:else if roomSettings.tab === 'access'}
+					<h2 class="text-lg font-semibold tracking-tight">Access</h2>
+					{@const canJoinRule = canSet('m.room.join_rules')}
+					<p class="label mt-6 mb-2 px-1">Who can join</p>
+					<div class="settings-group">
+						{@render choice('Invited people', 'Only people you invite', joinRule === 'invite', !canJoinRule, () => setJoinRule('invite'))}
+						{#if parents.length}
+							{@render choice('Space members', `Anyone in ${parents.map((id) => rooms.get(id)?.name ?? 'its space').join(', ')}`, joinRule === 'restricted', !canJoinRule, () => setJoinRule('restricted'))}
+						{/if}
+						{@render choice('Anyone', 'Anyone with the address can join', joinRule === 'public', !canJoinRule, () => setJoinRule('public'))}
+					</div>
+					{#if joinRule === 'public'}
+						<div class="settings-group mt-3">
+							<div class="setting">
+								<span>List in the room directory</span>
+								<Toggle checked={published} onchange={setPublished} label="List in the room directory" disabled={!canJoinRule} />
+							</div>
+						</div>
+					{/if}
+
+					{#if !isSpace}
+						{@const canHistory = canSet('m.room.history_visibility')}
+						<p class="label mt-8 mb-2 px-1">Who can read history</p>
+						<div class="settings-group">
+							{@render choice('Members', 'All history, once they join', history === 'shared', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'shared' }))}
+							{@render choice('Members, since they were invited', 'Nothing from before their invite', history === 'invited', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'invited' }))}
+							{@render choice('Members, since they joined', 'Nothing from before they joined', history === 'joined', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'joined' }))}
+							{@render choice('Anyone', 'Readable without joining', history === 'world_readable', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'world_readable' }))}
+						</div>
+
+						<p class="label mt-8 mb-2 px-1">Encryption</p>
+						<div class="settings-group">
+							<div class="setting">
+								<span class="min-w-0">
+									<span class="block">End-to-end encryption</span>
+									<span class="block text-sm text-muted">{encrypted ? 'Messages can only be read by members' : 'Can’t be turned off once on'}</span>
+								</span>
+								{#if encrypted}
+									<span class="text-sm text-success">On</span>
+								{:else if confirmEncrypt}
+									<span class="flex gap-1.5">
+										<button class="btn-ghost" onclick={() => (confirmEncrypt = false)}>Cancel</button>
+										<button class="btn-primary" onclick={() => ((confirmEncrypt = false), save('m.room.encryption', { algorithm: 'm.megolm.v1.aes-sha2' }, '', 'Encryption on'))}>Turn on</button>
+									</span>
+								{:else}
+									<button class="btn-soft" disabled={!canSet('m.room.encryption')} onclick={() => (confirmEncrypt = true)}>Turn on</button>
+								{/if}
+							</div>
+						</div>
+					{/if}
+				{:else if roomSettings.tab === 'rooms'}
+					<div class="flex items-center justify-between">
+						<h2 class="text-lg font-semibold tracking-tight">Rooms</h2>
+						{#if canSet('m.space.child')}
+							<button class="btn-soft" onclick={() => (adding = true)}><span class="icon-[lucide--plus] size-4"></span>Add room</button>
+						{/if}
+					</div>
+					<div class="settings-group mt-6">
+						{#each children as id (id)}
+							{@const r = rooms.get(id)}
+							<div class="setting">
+								<span class="flex min-w-0 items-center gap-3">
+									<Avatar mxc={r?.avatarUrl} name={r?.name ?? id} {id} size={32} shape="squircle" />
+									<span class="min-w-0">
+										<span class="block truncate">{r?.name ?? id}</span>
+										{#if !r}<span class="block text-sm text-muted">Not joined</span>{/if}
+									</span>
+								</span>
+								{#if canSet('m.space.child')}
+									<button class="btn-ghost shrink-0" onclick={() => save('m.space.child', {}, id, 'Removed from space')}>Remove</button>
+								{/if}
+							</div>
+						{:else}
+							<p class="px-4 py-8 text-center text-sm text-subtle">No rooms yet</p>
+						{/each}
+					</div>
+				{:else if roomSettings.tab === 'roles'}
+					<h2 class="text-lg font-semibold tracking-tight">Roles</h2>
+					<p class="label mt-6 mb-2 px-1">People</p>
+					<div class="settings-group">
+						<label class="setting">
+							<span class="icon-[lucide--search] size-4 shrink-0 text-subtle"></span>
+							<input class="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle" placeholder="Find someone to change their role" bind:value={roleQuery} />
+						</label>
+						{#each people as m (m.userId)}
+							{@const lvl = levelOf(m.userId)}
+							<div class="setting">
+								<span class="flex min-w-0 items-center gap-3">
+									<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} />
+									<span class="min-w-0">
+										<span class="block truncate">{m.displayName ?? shortName(m.userId)}</span>
+										<span class="block truncate text-sm text-muted">{m.userId}</span>
+									</span>
+								</span>
+								{@render role(lvl, !canEditRoles || lvl === Infinity || (lvl >= myLevel && m.userId !== me), (v) => setUserLevel(m.userId, v))}
+							</div>
+						{:else}
+							<p class="px-4 py-6 text-center text-sm text-subtle">No matches</p>
+						{/each}
+					</div>
+
+					<p class="label mt-8 mb-2 px-1">Who can</p>
+					<div class="settings-group">
+						{#each PERMS as p (p.label)}
+							<div class="setting">
+								<span>{p.label}</span>
+								{@render role(p.get(pl), !canEditRoles || p.get(pl) > myLevel, (v) => setPerm(p, v))}
+							</div>
+						{/each}
+					</div>
+				{:else if roomSettings.tab === 'banned'}
+					<h2 class="text-lg font-semibold tracking-tight">Banned</h2>
+					<div class="settings-group mt-6">
+						{#each banned as b (b.state_key)}
+							<div class="setting">
+								<span class="min-w-0">
+									<span class="block truncate">{b.state_key}</span>
+									{#if b.content.reason}<span class="block truncate text-sm text-muted">{b.content.reason}</span>{/if}
+								</span>
+								{#if myLevel >= (pl.ban ?? 50)}<button class="btn-soft shrink-0" onclick={() => unban(b.state_key)}>Unban</button>{/if}
+							</div>
+						{:else}
+							<p class="px-4 py-8 text-center text-sm text-subtle">Nobody is banned</p>
+						{/each}
+					</div>
+				{:else}
+					<h2 class="text-lg font-semibold tracking-tight">Advanced</h2>
+					<div class="settings-group mt-6">
+						<div class="setting">
+							<span>{isSpace ? 'Space' : 'Room'} ID</span>
+							<span class="flex min-w-0 items-center gap-1">
+								<span class="truncate font-mono text-[13px] text-muted">{roomId}</span>
+								<button class="icon-btn size-7 shrink-0" aria-label="Copy" onclick={() => copy(roomId)}><span class="icon-[lucide--copy] size-3.5"></span></button>
+							</span>
+						</div>
+						<div class="setting">
+							<span>Version</span>
+							<span class="text-muted">{get('m.room.create').room_version ?? '1'}</span>
+						</div>
+					</div>
+					<div class="settings-group mt-6">
+						<div class="setting">
+							<span>Leave {isSpace ? 'space' : 'room'}</span>
+							<button class="btn-danger" onclick={() => (sdk.leaveRoom(roomId), close())}>Leave</button>
+						</div>
+					</div>
+				{/if}
+			</div>
+		</div>
+	</div>
+</Dialog>
+
+{#if adding}
+	<Switcher
+		placeholder="Add a room to this space"
+		only="joined"
+		onclose={() => (adding = false)}
+		onpick={(id) => {
+			adding = false;
+			void save('m.space.child', { via: [serverOf(id)] }, id, `Added ${rooms.get(id)?.name ?? 'room'}`);
+		}}
+	/>
+{/if}

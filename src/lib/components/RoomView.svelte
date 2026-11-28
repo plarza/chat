@@ -9,6 +9,7 @@
 	import Timeline from './Timeline.svelte';
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { openRoomSettings } from './RoomSettings.svelte';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -107,6 +108,9 @@
 				</button>
 				<button class="icon-btn" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--video] size-5"></span>
+				</button>
+				<button class="icon-btn" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" onclick={() => openRoomSettings(roomId)}>
+					<span class="icon-[lucide--settings] size-5"></span>
 				</button>
 				<button class="icon-btn" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
 					<span class="icon-[lucide--users] size-5"></span>

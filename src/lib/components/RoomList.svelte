@@ -5,6 +5,8 @@
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
+	import { openRoomSettings } from './RoomSettings.svelte';
+	import { openExplore } from './Explore.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
@@ -62,7 +64,8 @@
 			{ label: 'Mentions only', icon: 'icon-[lucide--at-sign]', checked: r.notificationMode === 'mentions', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mentions' }) },
 			{ label: 'Mute', icon: 'icon-[lucide--bell-off]', checked: r.notificationMode === 'mute', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mute' }) },
 			{ label: 'Default notifications', icon: 'icon-[lucide--bell]', checked: !r.notificationMode, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'default' }) },
-			{ label: 'Copy link', icon: 'icon-[lucide--link]', separator: true, action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: r.id })) },
+			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(r.id) },
+			{ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: r.id })) },
 			{ label: r.isDm ? 'Close conversation' : 'Leave room', icon: 'icon-[lucide--log-out]', danger: true, action: () => sdk.leaveRoom(r.id) }
 		];
 		openMenu(e, items);
@@ -71,8 +74,11 @@
 	function spaceMenu(e: MouseEvent) {
 		openMenu(e, [
 			{ label: 'New room', icon: 'icon-[lucide--plus]', action: () => (creating = 'room') },
+			{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => openRoomSettings(ui.place, 'rooms') },
+			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(ui.place) },
+			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(ui.place) },
 			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: ui.place })) },
-			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, separator: true, action: () => sdk.leaveRoom(ui.place) }
+			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => sdk.leaveRoom(ui.place) }
 		]);
 	}
 

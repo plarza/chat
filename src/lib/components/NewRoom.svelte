@@ -3,8 +3,9 @@
 	import { ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
+	import Toggle from './Toggle.svelte';
 
-	let { kind, onclose }: { kind: 'room' | 'dm'; onclose: () => void } = $props();
+	let { kind, onclose }: { kind: 'room' | 'space' | 'dm'; onclose: () => void } = $props();
 
 	let name = $state('');
 	let topic = $state('');
@@ -48,15 +49,17 @@
 				}
 			}
 			const id = await sdk.createRoom({
-				name: kind === 'room' ? name.trim() || undefined : undefined,
+				name: kind !== 'dm' ? name.trim() || undefined : undefined,
 				topic: topic.trim() || undefined,
-				isPublic: kind === 'room' && isPublic,
-				encrypted: !(kind === 'room' && isPublic),
+				isPublic: kind !== 'dm' && isPublic,
+				encrypted: kind === 'dm' || (kind === 'room' && !isPublic),
 				invite: picked.map((p) => p.userId),
 				isDm: kind === 'dm',
+				isSpace: kind === 'space',
 				spaceId: ui.place !== 'chats' ? ui.place : undefined
 			});
-			ui.open(id);
+			if (kind === 'space') ui.go(id);
+			else ui.open(id);
 			onclose();
 		} catch (e) {
 			error = (e as Error).message;
@@ -80,23 +83,22 @@
 	}
 </script>
 
-<Dialog title={kind === 'dm' ? 'New message' : 'New room'} {onclose} width={420}>
+<Dialog title={kind === 'dm' ? 'New message' : kind === 'space' ? 'New space' : 'New room'} {onclose} width={420}>
 	<div class="space-y-4">
-		{#if kind === 'room'}
+		{#if kind !== 'dm'}
 			<label class="block">
 				<span class="mb-1.5 block text-[13px] font-medium text-muted">Name</span>
 				<!-- svelte-ignore a11y_autofocus -->
-				<input class="field" bind:value={name} placeholder="general" autofocus />
+				<input class="field" bind:value={name} placeholder={kind === 'space' ? 'Design Club' : 'general'} autofocus />
 			</label>
 			<label class="block">
 				<span class="mb-1.5 block text-[13px] font-medium text-muted">Topic</span>
 				<input class="field" bind:value={topic} />
 			</label>
-			<label class="flex cursor-pointer items-center justify-between gap-3">
+			<div class="flex items-center justify-between gap-3">
 				<span class="text-[13px] font-medium text-muted">Public</span>
-				<input type="checkbox" class="peer sr-only" bind:checked={isPublic} />
-				<span class="relative h-5 w-9 rounded-full bg-line-strong transition-colors peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-accent/40 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:shadow after:transition-transform peer-checked:after:translate-x-4"></span>
-			</label>
+				<Toggle checked={isPublic} onchange={(on) => (isPublic = on)} label="Public" />
+			</div>
 		{/if}
 
 		<div>
@@ -139,7 +141,7 @@
 
 		{#if error}<p class="flex items-start gap-1.5 text-[13px] text-danger"><span class="icon-[lucide--circle-alert] mt-px size-3.5 shrink-0"></span>{error}</p>{/if}
 
-		<button class="btn-primary btn-lg w-full" disabled={busy || (kind === 'dm' && picked.length === 0)} onclick={create}>
+		<button class="btn-primary btn-lg w-full" disabled={busy || (kind === 'dm' && picked.length === 0) || (kind === 'space' && !name.trim())} onclick={create}>
 			{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
 			{kind === 'dm' ? 'Start' : 'Create'}
 		</button>

@@ -418,6 +418,8 @@ export interface Api {
 		encrypted: boolean;
 		invite: string[];
 		isDm: boolean;
+		isSpace?: boolean;
+		/** Add the new room to this space. */
 		spaceId?: string;
 	}): string;
 	dmRoom(userId: string): string | undefined;
@@ -459,6 +461,11 @@ export interface Api {
 	ignoreUser(userId: string): void;
 	unignoreUser(userId: string): void;
 	ignoredUsers(): string[];
+
+	/** Any client-server API request, authenticated as the session. Paths start with /_matrix/. */
+	api(args: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }): any;
+	/** Upload to the media repository; resolves to the mxc:// URI. */
+	uploadMedia(args: { data: ArrayBuffer; mimetype: string }): string;
 
 	// media
 	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean }): { data: ArrayBuffer; mimetype?: string };

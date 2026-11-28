@@ -5,7 +5,7 @@
 // UI derives from that one list.
 
 import type { ListOp, Membership, MessagePreview, NotificationMode, RoomSummary, RoomsEvent } from '#lib/protocol.ts';
-import { emitDelta, handle, setSnapshot } from './hub';
+import { emitDelta, handle, setSnapshot, broadcastLog } from './hub';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
 import { itemContent, previewText, profileOf, ts } from './convert';
 import {
@@ -78,8 +78,17 @@ function latest(value: LatestEventValue): MessagePreview | undefined {
 }
 
 async function summarize(room: RoomInterface): Promise<RoomSummary> {
-	const [info, value] = await Promise.all([room.roomInfo(), room.latestEvent()]);
-	return fromInfo(info, value);
+	const t0 = Date.now();
+	const id = room.id();
+	const timer = setTimeout(() => broadcastLog('warn', `[rooms] summary still pending after 5s ${id}`), 5000);
+	try {
+		const info = await room.roomInfo();
+		const value = await room.latestEvent();
+		return fromInfo(info, value);
+	} finally {
+		clearTimeout(timer);
+		if (Date.now() - t0 > 5000) broadcastLog('warn', `[rooms] summary took ${Date.now() - t0} ${id}`);
+	}
 }
 
 function fromInfo(info: RoomInfo, value: LatestEventValue): RoomSummary {
@@ -221,6 +230,8 @@ export function refreshRoom(roomId: string) {
 	});
 }
 
+let keep: unknown;
+
 whenReady(async () => {
 	const service = ctx.roomList!;
 	const list = await service.allRooms();
@@ -247,6 +258,9 @@ whenReady(async () => {
 	handles.push(loading.stateStream);
 
 	const entries = list.entriesWithDynamicAdapters(PAGE, { onUpdate: apply });
+	// The entries stream borrows the room list held by `entries`: if the garbage collector frees
+	// these wrappers, the SDK drops the list and the stream silently ends.
+	keep = { list, entries, loading };
 	handles.push(entries.entriesStream());
 	controller = entries.controller();
 	controller.setFilter(
@@ -260,6 +274,7 @@ whenReady(async () => {
 whenStopped(() => {
 	for (const h of handles) h.cancel();
 	handles = [];
+	keep = undefined;
 	rooms.clear();
 	summaries.clear();
 	order = [];

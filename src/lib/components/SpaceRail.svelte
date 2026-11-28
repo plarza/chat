@@ -2,6 +2,11 @@
 	import Avatar from './Avatar.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
+	import { openMenu } from './Menu.svelte';
+	import NewRoom from './NewRoom.svelte';
+	import { openExplore } from './Explore.svelte';
+
+	let creating = $state(false);
 
 	const chatsBadge = $derived(rooms.badge(rooms.joined));
 	const invites = $derived(rooms.invites.length);
@@ -92,4 +97,19 @@
 			</li>
 		{/each}
 	</ul>
+
+	<button
+		class="grid size-12 shrink-0 place-items-center rounded-2xl bg-raised text-muted transition-colors hover:bg-accent hover:text-accent-fg"
+		use:tip={{ text: 'Add a space', side: 'right' }}
+		aria-label="Add a space"
+		onclick={(e) =>
+			openMenu(e, [
+				{ label: 'New space', icon: 'icon-[lucide--plus]', action: () => (creating = true) },
+				{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore() }
+			])}
+	>
+		<span class="icon-[lucide--plus] size-6"></span>
+	</button>
 </nav>
+
+{#if creating}<NewRoom kind="space" onclose={() => (creating = false)} />{/if}

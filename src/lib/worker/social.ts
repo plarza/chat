@@ -192,7 +192,7 @@ handle('profile', async (userId: string) => {
 
 handle('dmRoom', (userId: string) => requireClient().getDmRoom(userId)?.id());
 
-handle('createRoom', async (a: { name?: string; topic?: string; isPublic: boolean; encrypted: boolean; invite: string[]; isDm: boolean; spaceId?: string }) => {
+handle('createRoom', async (a: { name?: string; topic?: string; isPublic: boolean; encrypted: boolean; invite: string[]; isDm: boolean; isSpace?: boolean; spaceId?: string }) => {
 	const { RoomPreset, RoomVisibility } = await import('./sdk');
 	const id = await requireClient().createRoom({
 		name: a.name,
@@ -207,7 +207,7 @@ handle('createRoom', async (a: { name?: string; topic?: string; isPublic: boolea
 		joinRuleOverride: undefined,
 		historyVisibilityOverride: undefined,
 		canonicalAlias: undefined,
-		isSpace: false
+		isSpace: !!a.isSpace
 	} as never);
 	// The room exists locally only once the server's sync echoes it back.
 	await requireClient().awaitRoomRemoteEcho(id);
