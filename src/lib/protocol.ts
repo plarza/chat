@@ -479,8 +479,9 @@ export interface Api {
 	/** For timelines around an event: load newer history. Resolves true at the live end. */
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
-	/** Search a room's history on this device (for encrypted rooms). Newest first. */
-	searchRoom(args: { roomId: string; term: string; maxEvents?: number }): { results: TEvent[]; scanned: number; complete: boolean };
+	/** Search a room's history on this device (for encrypted rooms). Progress on `search:<id>`. */
+	searchRoom(args: { id: string; roomId: string; term: string; maxEvents?: number }): void;
+	cancelSearch(id: string): void;
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	cancelAttachment(localId: string): void;
@@ -543,6 +544,8 @@ export interface Topics {
 	upload: { current: number; total: number; done?: boolean; error?: string };
 	/** Something to show as a desktop notification. */
 	notify: Notice;
+	/** `search:<id>`: an on-device search's results so far, newest first. */
+	search: { results: TEvent[]; scanned: number; done: boolean; complete: boolean };
 }
 
 export type TopicName = keyof Topics;

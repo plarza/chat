@@ -1,9 +1,7 @@
 <script lang="ts">
 	import type { TEvent } from '#lib/protocol.ts';
-	import { sdk } from '#lib/client/bridge.ts';
 	import { TimelineView, ui } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
-	import { toast } from './Toast.svelte';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -17,9 +15,6 @@
 	// Most recently pinned first.
 	const pins = $derived((view?.items.filter((i): i is TEvent => i.kind === 'event') ?? []).toReversed());
 
-	function unpin(e: TEvent) {
-		if (e.eventId) sdk.pin({ roomId, eventId: e.eventId, pinned: false }).catch((err) => toast(err.message, 'danger'));
-	}
 </script>
 
 <aside class="animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Pinned messages">
@@ -32,12 +27,12 @@
 			<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
 		{:else}
 			{#each pins as e (e.id)}
-				<div class="group/pin relative mx-2 mb-2 rounded-xl border border-line py-1 [&_article]:mt-1 [&_article]:pr-3">
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div
+					class="mx-2 mb-2 cursor-pointer rounded-xl border border-line py-1 transition-colors hover:border-line-strong [&_article]:mt-1 [&_article]:pr-3 [&_article]:hover:bg-transparent"
+					onclick={(ev) => !(ev.target as HTMLElement).closest('a, button') && e.eventId && ui.jump(roomId, e.eventId)}
+				>
 					<Message item={e} grouped={false} {roomId} threadRoot="pinned" />
-					<div class="flex justify-end gap-1 px-2 pb-1">
-						<button class="btn-ghost h-8 px-2.5 text-[13px]" onclick={() => unpin(e)}>Unpin</button>
-						<button class="btn-soft h-8 px-2.5 text-[13px]" onclick={() => e.eventId && ui.jump(roomId, e.eventId)}>Jump</button>
-					</div>
 				</div>
 			{:else}
 				<p class="px-6 py-16 text-center text-sm text-subtle">Nothing pinned yet</p>

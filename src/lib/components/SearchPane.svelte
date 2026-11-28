@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { TEvent } from '#lib/protocol.ts';
-	import { sdk } from '#lib/client/bridge.ts';
+	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { api } from '#lib/client/api.ts';
 	import { stamp } from '#lib/client/format.ts';
 	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
@@ -29,6 +29,15 @@
 	/** For on-device search: how much history was looked through. */
 	let scanned = $state<{ count: number; complete: boolean }>();
 	let searched = $state('');
+	/** The on-device search in progress, if any. */
+	let running = $state<string>();
+	let cancelRun: (() => void) | undefined;
+	function stop() {
+		cancelRun?.();
+		cancelRun = undefined;
+		running = undefined;
+	}
+	$effect(() => () => stop());
 
 	const local = $derived(scope === 'room' && !!room?.isEncrypted);
 
@@ -49,10 +58,25 @@
 		}
 		try {
 			if (local) {
-				const r = await sdk.searchRoom({ roomId, term: q });
-				hits = r.results.map(fromEvent);
-				scanned = { count: r.scanned, complete: r.complete };
+				stop();
 				next = undefined;
+				searched = q;
+				const id = crypto.randomUUID();
+				running = id;
+				scanned = { count: 0, complete: false };
+				const unsub = subscribe(`search:${id}`, (r) => {
+					if (running !== id) return;
+					hits = r.results.map(fromEvent);
+					scanned = { count: r.scanned, complete: r.complete };
+					if (r.done) running = undefined;
+				});
+				cancelRun = () => {
+					unsub();
+					sdk.cancelSearch(id).catch(() => {});
+				};
+				await sdk.searchRoom({ id, roomId, term: q });
+				unsub();
+				if (running === id) running = undefined;
 			} else {
 				const res = await api.post(`/_matrix/client/v3/search${more && next ? `?next_batch=${encodeURIComponent(next)}` : ''}`, {
 					search_categories: {
@@ -123,14 +147,20 @@
 	</form>
 
 	<div class="scroll flex-1 p-2">
-		{#if loading && !hits.length}
-			<div class="flex flex-col items-center gap-2 py-16 text-sm text-subtle">
-				<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
-				{#if local}Searching on this device…{/if}
+		{#if running && scanned}
+			<!-- On-device search walks the room's history page by page: show how far it's got. -->
+			<div class="mx-1 mb-2 rounded-lg bg-sunken px-3 py-2.5">
+				<div class="flex items-center justify-between gap-3 text-xs text-muted">
+					<span class="tabular-nums">Searching messages on this device · {scanned.count.toLocaleString()} so far</span>
+					<button class="font-medium text-fg hover:underline" onclick={stop}>Stop</button>
+				</div>
+				<div class="mt-2 h-1 overflow-hidden rounded-full bg-hover"><div class="h-full w-1/3 animate-[slide_1.1s_ease-in-out_infinite] rounded-full bg-accent"></div></div>
 			</div>
+		{:else if loading && !hits.length}
+			<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
 		{:else if error}
 			<p class="px-4 py-16 text-center text-sm text-danger">{error}</p>
-		{:else if searched && !hits.length}
+		{:else if searched && !hits.length && !running}
 			<p class="px-4 py-16 text-center text-sm text-subtle">No results</p>
 		{/if}
 
@@ -153,7 +183,7 @@
 		{#if next && !local}
 			<button class="btn-soft mt-2 w-full" disabled={loading} onclick={() => search(true)}>More</button>
 		{/if}
-		{#if scanned && searched}
+		{#if scanned && searched && !running}
 			<p class="px-3 py-4 text-center text-xs text-subtle">
 				Searched {scanned.complete ? 'all' : `the last ${scanned.count.toLocaleString()}`} messages on this device
 			</p>

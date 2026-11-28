@@ -12,7 +12,8 @@
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { untrack } from 'svelte';
-	import { declineInvite } from '#lib/client/actions.ts';
+	import { declineInvite, unignoreUser } from '#lib/client/actions.ts';
+	import { people } from '#lib/client/people.svelte.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { openRoomSettings } from './RoomSettings.svelte';
 
@@ -189,6 +190,13 @@
 			{#key focused ?? view}
 				<Timeline view={focused ?? view} {roomId} {intro} {focus} onpresent={present} />
 			{/key}
+			{#if dmPeer && people.ignored.includes(dmPeer.userId)}
+				<div class="mx-4 mb-2 flex items-center gap-3 rounded-lg bg-warning/10 py-2 pr-2 pl-3 text-sm text-warning">
+					<span class="icon-[lucide--eye-off] size-4 shrink-0"></span>
+					<span class="min-w-0 flex-1">You’re ignoring {dmPeer.displayName ?? shortName(dmPeer.userId)}, so their messages are hidden.</span>
+					<button class="btn-soft h-8 shrink-0 px-3" onclick={() => unignoreUser(dmPeer.userId, roomId)}>Unignore</button>
+				</div>
+			{/if}
 			<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.isDm ? '@' : '#'}${room?.name ?? ''}`} {lastOwn} disabled={!canSend} />
 		{/if}
 

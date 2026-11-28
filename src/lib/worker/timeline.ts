@@ -230,24 +230,38 @@ function itemRef(o: Open | undefined, itemId: string): InstanceType<typeof Event
 
 // Searching an encrypted room: the server can't read it, so walk its history here, decrypted,
 // on a timeline of its own. Pages land in the SDK's event cache, so later searches are quicker.
-handle('searchRoom', async (a: { roomId: string; term: string; maxEvents?: number }) => {
+// Progress and results so far go out on `search:<id>` after every page; `cancelSearch` stops it.
+const searches = new Set<string>();
+
+handle('cancelSearch', (id: string) => void searches.delete(id));
+
+handle('searchRoom', async (a: { id: string; roomId: string; term: string; maxEvents?: number }) => {
 	const me = ctx.userId ?? '';
+	searches.add(a.id);
 	const timeline = await create(a.roomId);
 	let items: TItem[] = [];
 	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => (items = applyOps(items, toOps(diffs, me))) });
+	const words = a.term.toLowerCase().split(/\s+/).filter(Boolean);
+	const text = (e: TItem) => {
+		if (e.kind !== 'event') return '';
+		const c = e.content;
+		return (c.type === 'text' ? c.body : c.type === 'media' ? `${c.caption ?? ''} ${c.filename}` : c.type === 'poll' ? c.question : '').toLowerCase();
+	};
+	const report = (done: boolean, complete: boolean) => {
+		const events = items.filter((e): e is TEvent => e.kind === 'event');
+		const hits = events.filter((e) => !!e.eventId && words.every((w) => text(e).includes(w)));
+		emit(`search:${a.id}`, { results: hits.toReversed().slice(0, 200), scanned: events.length, done, complete }, { snapshot: false });
+	};
 	try {
-		const max = a.maxEvents ?? 2000;
+		const max = a.maxEvents ?? 5000;
 		let complete = false;
-		for (let i = 0; i < 60 && !complete && items.length < max; i++) complete = await timeline.paginateBackwards(100);
-		const words = a.term.toLowerCase().split(/\s+/).filter(Boolean);
-		const text = (e: TItem) => {
-			if (e.kind !== 'event') return '';
-			const c = e.content;
-			return (c.type === 'text' ? c.body : c.type === 'media' ? `${c.caption ?? ''} ${c.filename}` : c.type === 'poll' ? c.question : '').toLowerCase();
-		};
-		const hits = items.filter((e): e is TEvent => e.kind === 'event' && !!e.eventId && words.every((w) => text(e).includes(w)));
-		return { results: hits.toReversed().slice(0, 200), scanned: items.filter((e) => e.kind === 'event').length, complete };
+		while (!complete && searches.has(a.id) && items.length < max) {
+			complete = await timeline.paginateBackwards(100);
+			report(false, complete);
+		}
+		report(true, complete);
 	} finally {
+		searches.delete(a.id);
 		h.cancel();
 	}
 });
