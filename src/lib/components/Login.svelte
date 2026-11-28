@@ -3,7 +3,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session } from '#lib/client/state.svelte.ts';
 
-	let server = $state(localStorage.getItem('login.server') ?? 'matrix.org');
+	let server = $state(localStorage.getItem('login.server') ?? import.meta.env.VITE_HOMESERVER ?? 'matrix.org');
 	let details = $state<LoginDetails | undefined>();
 	let username = $state('');
 	let password = $state('');
@@ -46,7 +46,7 @@
 			// Authorization servers need an https client URI; a loopback origin isn't one. The
 			// loopback redirect is still accepted, as for native apps.
 			clientUri: local ? 'https://aza.network' : origin,
-			logoUri: local ? undefined : `${origin}/favicon.svg`
+			logoUri: undefined
 		};
 	}
 
@@ -134,12 +134,9 @@
 	</div>
 
 	<div class="floating animate-pop relative w-full max-w-[400px] p-7">
-		<div class="mb-6 flex items-center gap-3">
-			<img src="/favicon.svg" alt="" class="size-9" />
-			<div>
-				<h1 class="text-lg font-semibold">Sign in</h1>
-				<p class="text-sm text-muted">to your Matrix account</p>
-			</div>
+		<div class="mb-6">
+			<h1 class="text-lg font-semibold">Sign in</h1>
+			<p class="text-sm text-muted">to your Matrix account</p>
 		</div>
 
 		{#if session.value.status === 'restoring' || session.value.status === 'booting'}

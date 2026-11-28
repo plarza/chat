@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Bun
+        run: npm install --global bun@1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run build
+      # The Nix build installs the dependencies from bun.nix, which must say what
+      # bun.lock says: `bun run nix:lock` after a change.
+      - name: Dependencies for Nix
+        run: bun run nix:lock && git diff --exit-code bun.nix

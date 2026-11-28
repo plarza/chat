@@ -184,6 +184,7 @@
 				</section>
 			{:else}
 				<h2 class="mb-5 text-lg font-semibold">Appearance</h2>
+				<p class="label mb-2">Theme</p>
 				<div class="grid max-w-md grid-cols-3 gap-3">
 					{#each [['system', 'System', 'icon-[lucide--monitor]'], ['dark', 'Dark', 'icon-[lucide--moon]'], ['light', 'Light', 'icon-[lucide--sun]']] as [id, label, icon] (id)}
 						<button class="flex flex-col items-center gap-2 rounded-lg border-2 p-4 transition-colors {theme === id ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong'}" onclick={() => setTheme(id)}>
@@ -191,6 +192,7 @@
 						</button>
 					{/each}
 				</div>
+
 			{/if}
 
 			{#if error}<p class="mt-4 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>{/if}

@@ -17,11 +17,14 @@
     "dev": "vite dev",
     "build": "vite build",
     "preview": "vite preview",
-    "check": "svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.json"
+    "check": "svelte-kit sync && svelte-check --tsgo --tsconfig ./tsconfig.json",
+    "nix:lock": "sed 's/\"lockfileVersion\": 2,/\"lockfileVersion\": 1,/' bun.lock > bun.v1.lock && bunx bun2nix@2.1.2 -l bun.v1.lock -o bun.nix; s=$?; rm -f bun.v1.lock; exit $s"
   },
   "devDependencies": {
     "@element-hq/element-call-embedded": "0.29.0",
-    "@iconify-json/lucide": "1.2.160",
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/geist-mono": "5.3.0",
+    "@iconify-json/lucide": "1.2.161",
     "@iconify/tailwind4": "1.2.3",
     "@sveltejs/adapter-static": "4.0.1",
     "@sveltejs/kit": "3.4.1",
