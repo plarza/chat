@@ -37,6 +37,34 @@
               }
               .${system};
           };
+          bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
+          # The large files' compressed copies, made ahead of the site: the SDK's wasm and
+          # Element Call's change only when they're upgraded, so this is built once per upgrade
+          # and every other build reuses it (scripts/precompress.mjs).
+          precompressed = pkgs.stdenv.mkDerivation {
+            pname = "chat-precompressed";
+            version = "1";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./package.json
+                ./bun.lock
+                ./scripts/precompress.mjs
+                ./src/lib/sdk/generated/wasm-bindgen
+              ];
+            };
+            nativeBuildInputs = [
+              bun
+              bun2nix.packages.${system}.default.hook
+            ];
+            inherit bunDeps;
+            buildPhase = ''
+              runHook preBuild
+              bun scripts/precompress.mjs --seed $out src/lib/sdk/generated/wasm-bindgen node_modules/@element-hq/element-call-embedded/dist
+              runHook postBuild
+            '';
+            dontInstall = true;
+          };
           site =
             { homeserver ? "matrix.org" }:
             pkgs.stdenv.mkDerivation {
@@ -60,7 +88,8 @@
                 bun
                 bun2nix.packages.${system}.default.hook
               ];
-              bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
+              inherit bunDeps;
+              PRECOMPRESS_CACHE = "${precompressed}";
               # Vite's bundler (rolldown) and Tailwind are prebuilt native modules that need
               # libstdc++ and libgcc_s.
               LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
@@ -69,6 +98,9 @@
               buildPhase = ''
                 runHook preBuild
                 bun run build
+                # Its own step: under Bun, a command chained after vite can start before the
+                # adapter has written build/.
+                bun run compress
                 runHook postBuild
               '';
               installPhase = ''

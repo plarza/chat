@@ -13,7 +13,8 @@ export default defineConfig({
 	plugins: [
 		tailwindcss(),
 		// A pure SPA: every route falls back to index.html.
-		sveltekit({ adapter: adapter({ fallback: 'index.html', precompress: true }) }),
+		// Compression is scripts/precompress.mjs, which caches the large files between builds.
+		sveltekit({ adapter: adapter({ fallback: 'index.html' }) }),
 		{
 			// Self-host Element Call: it runs as a widget in an iframe on our own origin.
 			name: 'element-call',

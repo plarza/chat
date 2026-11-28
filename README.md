@@ -9,20 +9,25 @@ Discord-style SvelteKit UI.
 bun install
 bun run dev      # http://localhost:5280
 bun run build    # static SPA in build/
+bun run compress # its .br/.gz copies (large files cached by content)
+VITE_DEMO=1 bun run dev   # the UI on fixture data, no account needed
 bun run sdk      # rebuild the SDK to wasm (~25 min cold), only when bumping or patching it
 ```
 
 The SDK's wasm and generated bindings are committed (`src/lib/sdk/generated`), so building the
 site needs only Bun. `bun run build` writes a static site (every route falls back to
-`index.html`) with `.br`/`.gz` precompressed files; `_app/immutable/` can be cached forever.
+`index.html`); `bun run compress` adds `.br`/`.gz` copies, taking the large files' (the SDK's
+wasm) from a cache keyed by their contents, so it takes seconds rather than a minute.
+`_app/immutable/` can be cached forever.
 `VITE_HOMESERVER` sets the server the sign-in screen suggests.
 
 ## Deployment
 
 chat.aza.network, served by the homelab's front door (`~/repos/homelab`) behind Authelia, open
 to every Authelia user. The flake builds the site (`nix build`); dependencies come from
-`bun.nix`, so run `bun run nix:lock` after changing them. A push to `main` that passes CI is
-picked up by the homelab's input updater and deployed.
+`bun.nix`, so run `bun run nix:lock` after changing them. A push to `main` is live in
+seconds: the homelab builds it and swaps what the front door serves (its `modules/sites.nix`),
+without waiting for CI, which runs alongside. The homelab's pin follows by its usual route.
 
 ## How it fits together
 
