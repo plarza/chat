@@ -6,6 +6,7 @@
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
 	import Sessions from './Sessions.svelte';
+	import NotificationSettings from './NotificationSettings.svelte';
 	import { prefs } from '#lib/client/prefs.svelte.ts';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
@@ -15,6 +16,7 @@
 		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield]' },
 		{ id: 'sessions', label: 'Sessions', icon: 'icon-[lucide--monitor-smartphone]' },
+		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
 		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
 	] as const;
 
@@ -192,6 +194,8 @@
 							<button class="btn-soft" onclick={manageAccount}>Manage<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></button>
 						</div>
 					</div>
+				{:else if ui.settings === 'notifications'}
+					<NotificationSettings />
 				{:else if ui.settings === 'sessions'}
 					<Sessions />
 				{:else if ui.settings === 'security'}

@@ -1,0 +1,51 @@
+// Shows the worker's notifications in this tab, and tells it where this tab's attention is.
+
+import type { Notice } from '#lib/protocol.ts';
+import { sdk, subscribe, tabId } from './bridge.ts';
+import { avatarUrl } from './media.ts';
+import { prefs } from './prefs.svelte.ts';
+import { ui } from './state.svelte.ts';
+
+export function reportFocus() {
+	sdk.tabFocus({ focused: document.visibilityState === 'visible' && document.hasFocus(), roomId: ui.roomId }).catch(() => {});
+}
+
+let audio: AudioContext | undefined;
+/** A soft two-note chime, made on the spot rather than shipped as a file. */
+function chime() {
+	try {
+		audio ??= new AudioContext();
+		const t = audio.currentTime;
+		for (const [i, freq] of [880, 1320].entries()) {
+			const osc = audio.createOscillator();
+			const gain = audio.createGain();
+			osc.type = 'sine';
+			osc.frequency.value = freq;
+			gain.gain.setValueAtTime(0, t + i * 0.09);
+			gain.gain.linearRampToValueAtTime(0.12, t + i * 0.09 + 0.01);
+			gain.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.09 + 0.35);
+			osc.connect(gain).connect(audio.destination);
+			osc.start(t + i * 0.09);
+			osc.stop(t + i * 0.09 + 0.4);
+		}
+	} catch {}
+}
+
+async function show(n: Notice) {
+	if (n.tab && n.tab !== tabId) return;
+	if (prefs.sound) chime();
+	if (!prefs.notifications || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+	const icon = n.icon ? await avatarUrl(n.icon, 96).catch(() => undefined) : undefined;
+	const note = new Notification(n.title, { body: n.body, icon, tag: n.roomId });
+	note.onclick = () => {
+		window.focus();
+		ui.reveal(n.roomId);
+		note.close();
+	};
+}
+
+export function startNotifications() {
+	subscribe('notify', (n) => void show(n));
+	for (const ev of ['focus', 'blur', 'visibilitychange']) window.addEventListener(ev, reportFocus);
+	reportFocus();
+}

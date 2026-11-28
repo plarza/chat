@@ -20,7 +20,11 @@ class Prefs {
 	/** Off by default: the server would see links from encrypted conversations. */
 	linkPreviewsEncrypted = $state(load('prefs.linkPreviewsEncrypted', false));
 
-	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted'>(key: K, value: this[K]) {
+	/** Desktop notifications, once the browser allows them. */
+	notifications = $state(load('prefs.notifications', true));
+	sound = $state(load('prefs.sound', true));
+
+	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'notifications' | 'sound'>(key: K, value: this[K]) {
 		this[key] = value;
 		save(`prefs.${key}`, value);
 	}

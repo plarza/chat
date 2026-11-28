@@ -7,6 +7,7 @@
 import type { ListOp, Membership, MessagePreview, NotificationMode, RoomSummary, RoomsEvent } from '#lib/protocol.ts';
 import { emitDelta, handle, setSnapshot, broadcastLog } from './hub';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
+import { noticeSummary } from './notify';
 import { itemContent, previewText, profileOf, ts } from './convert';
 import {
 	EncryptionState,
@@ -184,7 +185,10 @@ function apply(updates: RoomListEntriesUpdate[]) {
 			)
 		);
 		const updated = fresh.filter((s): s is RoomSummary => !!s);
-		for (const s of updated) summaries.set(s.id, s);
+		for (const s of updated) {
+			summaries.set(s.id, s);
+			noticeSummary(s, loaded);
+		}
 		emitDelta('rooms', { kind: 'delta', ops, rooms: updated, loaded } satisfies RoomsEvent);
 		snapshot();
 	});
@@ -226,6 +230,7 @@ export function refreshRoom(roomId: string) {
 	queue = queue.then(async () => {
 		const s = await summarize(room);
 		summaries.set(s.id, s);
+		noticeSummary(s, loaded);
 		emitDelta('rooms', { kind: 'delta', ops: [], rooms: [s], loaded } satisfies RoomsEvent);
 		snapshot();
 	});

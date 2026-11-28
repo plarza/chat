@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { connect } from '#lib/client/bridge.ts';
 	import { session, start } from '#lib/client/state.svelte.ts';
+	import { startNotifications } from '#lib/client/notifications.ts';
 	import Login from './Login.svelte';
 	import Shell from './Shell.svelte';
 	import Menu from './Menu.svelte';
@@ -15,6 +16,7 @@
 			return;
 		}
 		start();
+		startNotifications();
 	});
 </script>
 

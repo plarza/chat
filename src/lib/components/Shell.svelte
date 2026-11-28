@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { rooms, ui, verification } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
+	import { reportFocus } from '#lib/client/notifications.ts';
 	import EmojiPicker from './EmojiPicker.svelte';
 	import Lightbox from './Lightbox.svelte';
 	import RoomList from './RoomList.svelte';
@@ -50,6 +51,12 @@
 	// The open room was left or forgotten: fall back to the place's list.
 	$effect(() => {
 		if (rooms.loaded && ui.roomId && !rooms.get(ui.roomId)) ui.open(undefined);
+	});
+
+	// The worker shows notifications in the focused tab, and not for the room it's looking at.
+	$effect(() => {
+		void ui.roomId;
+		reportFocus();
 	});
 
 	// Title shows unread mentions.

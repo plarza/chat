@@ -10,7 +10,7 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 const listeners = new Map<string, Set<(data: any) => void>>();
 const lastEvent = new Map<string, unknown>();
 
-const tabId = crypto.randomUUID();
+export const tabId = crypto.randomUUID();
 
 function onMessage(ev: MessageEvent<FromWorker>) {
 	const msg = ev.data;

@@ -101,6 +101,26 @@ export interface MessagePreview {
 	isEvent?: boolean;
 }
 
+export interface NotificationSettingsState {
+	groups: 'all' | 'mentions' | 'mute';
+	dms: 'all' | 'mentions' | 'mute';
+	userMention: boolean;
+	roomMention: boolean;
+	invites: boolean;
+	calls: boolean;
+	keywords: string[];
+}
+
+export interface Notice {
+	/** The tab that should show it. */
+	tab?: string;
+	roomId: string;
+	title: string;
+	body: string;
+	icon?: string;
+	mention: boolean;
+}
+
 export interface RoomSummary {
 	id: string;
 	name: string;
@@ -476,6 +496,11 @@ export interface Api {
 	api(args: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }): any;
 	/** Sign out devices. Says what's needed if the server wants a password, or can't do it here. */
 	deleteDevices(args: { deviceIds: string[]; password?: string }): 'done' | 'password' | 'unsupported';
+	/** This tab gained or lost focus, or changed room: decides which tab shows notifications. */
+	tabFocus(args: { focused: boolean; roomId?: string }): void;
+	notificationSettings(): NotificationSettingsState;
+	setNotificationSetting(args: { key: keyof NotificationSettingsState; value: unknown }): void;
+	setKeyword(args: { keyword: string; on: boolean }): void;
 	/** Upload to the media repository; resolves to the mxc:// URI. */
 	uploadMedia(args: { data: ArrayBuffer; mimetype: string }): string;
 
@@ -508,6 +533,8 @@ export interface Topics {
 	call: CallEvent;
 	/** `upload:<localId>` */
 	upload: { current: number; total: number; done?: boolean; error?: string };
+	/** Something to show as a desktop notification. */
+	notify: Notice;
 }
 
 export type TopicName = keyof Topics;

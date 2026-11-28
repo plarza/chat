@@ -13,6 +13,7 @@ import './social';
 import './crypto';
 import './calls';
 import './api';
+import './notify';
 
 declare const self: SharedWorkerGlobalScope & DedicatedWorkerGlobalScope;
 
