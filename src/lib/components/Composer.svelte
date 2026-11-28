@@ -71,6 +71,17 @@
 		void cs.focus;
 		textarea?.focus();
 	});
+	// A mention picked elsewhere (the profile card).
+	$effect(() => {
+		const m = cs.pendingMention;
+		if (!m) return;
+		cs.pendingMention = undefined;
+		const label = `@${m.name}`;
+		mentioned.set(label, m.userId);
+		const at = textarea?.selectionStart ?? text.length;
+		const space = at > 0 && !/\s$/.test(text.slice(0, at)) ? ' ' : '';
+		insertAtCursor(`${space}${label} `);
+	});
 	// Opening a conversation puts the cursor in it (not on touch screens: no surprise keyboard).
 	$effect(() => {
 		void roomId;
@@ -500,14 +511,7 @@
 			<button class="icon-btn" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? `:${c.shortcode}:` : u), { roomId })} {disabled}>
 				<span class="icon-[lucide--smile] size-5"></span>
 			</button>
-			<button
-				class="grid size-9 shrink-0 place-items-center rounded-lg transition-colors {text.trim() || files.length ? 'bg-accent text-accent-fg hover:brightness-110' : 'text-subtle'}"
-				aria-label="Send"
-				disabled={!(text.trim() || files.length)}
-				onclick={send}
-			>
-				<span class="icon-[lucide--arrow-up] size-5"></span>
-			</button>
+
 		</div>
 	</div>
 </div>

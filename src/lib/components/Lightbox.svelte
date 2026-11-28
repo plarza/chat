@@ -26,7 +26,7 @@
 {#if lightbox.open}
 	{@const o = lightbox.open}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="animate-fade fixed inset-0 z-50 flex flex-col bg-black/90" onclick={close}>
+	<div class="animate-fade fixed inset-0 z-50 flex flex-col bg-black/95 backdrop-blur-sm" onclick={close}>
 		<header class="flex h-14 shrink-0 items-center gap-2 px-4 text-white">
 			<p class="min-w-0 flex-1 truncate text-sm">{o.filename}</p>
 			<button class="icon-btn text-white/80 hover:text-white" title="Download" onclick={(e) => (e.stopPropagation(), download(o.source, o.filename, o.mimetype))}>
@@ -39,7 +39,7 @@
 			<img
 				src={full ?? o.preview}
 				alt={o.filename}
-				class="animate-pop max-h-full max-w-full rounded object-contain {full ? '' : 'blur-sm'}"
+				class="animate-pop max-h-[calc(100dvh-72px)] max-w-[calc(100vw-32px)] rounded object-contain {full ? '' : 'blur-sm'}"
 				style={o.width && o.height ? `aspect-ratio:${o.width}/${o.height}` : ''}
 				onclick={(e) => e.stopPropagation()}
 			/>

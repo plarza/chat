@@ -3,6 +3,7 @@
 	import { avatarUrl } from '#lib/client/media.ts';
 	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
+	import { profileCard } from './ProfileCard.svelte';
 
 	let { body, html, jumbo = false, emote, edited = false }: { body: string; html?: string; jumbo?: boolean; emote?: string; edited?: boolean } = $props();
 
@@ -32,6 +33,12 @@
 		const t = e.target as HTMLElement;
 		const spoiler = t.closest<HTMLElement>('[data-mx-spoiler]');
 		if (spoiler) return spoiler.classList.toggle('shown');
+		const user = t.closest<HTMLElement>('a[data-user]');
+		if (user) {
+			e.preventDefault();
+			profileCard.open = { userId: user.dataset.user!, roomId: ui.roomId, anchor: user.getBoundingClientRect() };
+			return;
+		}
 		const room = t.closest<HTMLElement>('a[data-room]');
 		if (room) {
 			e.preventDefault();

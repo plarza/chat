@@ -8,6 +8,7 @@
 	import { verifyUser } from './Verification.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { toast } from './Toast.svelte';
+	import { openProfile } from './ProfileCard.svelte';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -118,7 +119,7 @@
 			<ul class="space-y-px">
 				{#each g.list as m (m.userId)}
 					<li style="content-visibility:auto;contain-intrinsic-size:auto 44px">
-						<button class="row h-11 w-full gap-3 px-2.5 {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => menu(e, m)} oncontextmenu={(e) => menu(e, m)}>
+						<button class="row h-11 w-full gap-3 px-2.5 {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => openProfile(e, m.userId, roomId)} oncontextmenu={(e) => menu(e, m)}>
 							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} />
 							<span class="min-w-0 flex-1 text-left">
 								<span class="block truncate text-[15px] text-fg/90">{m.displayName ?? shortName(m.userId)}</span>

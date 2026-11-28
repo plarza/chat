@@ -19,6 +19,12 @@ export class ComposerState {
 		this.editing = e;
 		this.focus++;
 	}
+	/** A mention for the composer to insert at the cursor. */
+	pendingMention = $state<{ userId: string; name: string }>();
+	mention(userId: string, name: string) {
+		this.pendingMention = { userId, name };
+		this.focus++;
+	}
 	reset() {
 		this.replyTo = undefined;
 		this.editing = undefined;

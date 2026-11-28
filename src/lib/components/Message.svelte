@@ -14,6 +14,7 @@
 	import { download } from '#lib/client/media.ts';
 	import { prefs } from '#lib/client/prefs.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
+	import { openProfile } from './ProfileCard.svelte';
 	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 
@@ -138,11 +139,11 @@
 		{#if grouped}
 			<time class="absolute top-[3px] left-0 w-[62px] text-right text-[11px] leading-6 text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 		{:else}
-			<div class="absolute left-4 mt-0.5">
+			<button class="absolute left-4 mt-0.5 rounded-full transition-opacity hover:opacity-85" aria-label="{name}’s profile" onclick={(e) => openProfile(e, item.senderId, roomId)}>
 				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={40} />
-			</div>
+			</button>
 			<header class="flex h-[22px] items-baseline gap-2">
-				<span class="truncate text-base font-semibold" style="color:light-dark(oklch(0.5 0.12 {hue}), oklch(0.8 0.09 {hue}))">{name}</span>
+				<button class="truncate text-base font-semibold hover:underline" style="color:light-dark(oklch(0.5 0.12 {hue}), oklch(0.8 0.09 {hue}))" onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}</button>
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
 				<time class="shrink-0 text-[12.5px] text-subtle" title={fullTime(item.ts)}>{stamp(item.ts)}</time>
 				{#if item.shield}

@@ -13,6 +13,7 @@
 	import RoomSettings, { roomSettings } from './RoomSettings.svelte';
 	import Explore, { explore } from './Explore.svelte';
 	import LeftRooms, { leftRooms } from './LeftRooms.svelte';
+	import ProfileCard from './ProfileCard.svelte';
 	import Verification from './Verification.svelte';
 
 	let switcher = $state(false);
@@ -92,6 +93,7 @@
 {#if roomSettings.roomId}<RoomSettings />{/if}
 {#if explore.open}<Explore />{/if}
 {#if leftRooms.open}<LeftRooms />{/if}
+<ProfileCard />
 {#if ui.settings}<Settings />{/if}
 {#if verification.value.step !== 'idle'}<Verification />{/if}
 <EmojiPicker />
