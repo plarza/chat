@@ -46,7 +46,7 @@ const chromePath = (() => {
 	return `${base}/${dir}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
 })();
 const browser = await chromium.launch({ executablePath: chromePath, headless: true, args: ['--enable-precise-memory-info', `--remote-debugging-port=${DEBUG_PORT}`] });
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, serviceWorkers: process.env.NOSW ? 'block' : 'allow' });
 const cdp = await browser.newBrowserCDPSession();
 
 // ---------------------------------------------------------------------------------------------
@@ -457,6 +457,17 @@ await phase('end', async () => {
 	note('end.domNodes', metric('Nodes'));
 	note('end.pageHeapMB', metric('JSHeapUsedSize') / 1e6);
 	note('end.rendererMB', (await processes()).rss / 1e6);
+	// Which process holds it: the page, the SDK's worker, the service worker, the GPU.
+	const { processInfo } = (await cdp.send('SystemInfo.getProcessInfo')) as { processInfo: { type: string; id: number }[] };
+	const each: Record<string, number> = {};
+	for (const p of processInfo) {
+		if (p.type !== 'renderer' && p.type !== 'GPU') continue;
+		try {
+			const mb = Number(execFileSync('ps', ['-o', 'rss=', '-p', String(p.id)]).toString().trim()) / 1024;
+			each[`${p.type}${Object.keys(each).filter((k) => k.startsWith(p.type)).length || ''}`] = Math.round(mb);
+		} catch {}
+	}
+	note('end.processesMB', each);
 });
 note('crashes', crashes);
 

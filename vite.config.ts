@@ -14,7 +14,8 @@ export default defineConfig({
 		tailwindcss(),
 		// A pure SPA: every route falls back to index.html.
 		// Compression is scripts/precompress.mjs, which caches the large files between builds.
-		sveltekit({ adapter: adapter({ fallback: 'index.html' }) }),
+		// No service worker: src/service-worker.ts only removes the one that shipped briefly.
+		sveltekit({ adapter: adapter({ fallback: 'index.html' }), serviceWorker: { register: false } }),
 		{
 			// Self-host Element Call: it runs as a widget in an iframe on our own origin.
 			name: 'element-call',
