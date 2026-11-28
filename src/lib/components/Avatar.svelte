@@ -1,5 +1,7 @@
 <script lang="ts">
-	import { avatarUrl } from '#lib/client/media.ts';
+	import { avatarNow, avatarUrl } from '#lib/client/media.ts';
+	import { whenNear } from '#lib/client/near.ts';
+	import { untrack } from 'svelte';
 
 	let {
 		mxc,
@@ -24,13 +26,23 @@
 	} = $props();
 	const dot = $derived(Math.max(8, Math.round(size * 0.3)));
 
-	let src = $state<string | undefined>();
+	// Already loaded: on the first frame. Otherwise once it's near the screen.
+	let src = $state<string | undefined>(untrack(() => (mxc ? avatarNow(mxc, size) : undefined)));
 	let failed = $state(false);
+	let el = $state<HTMLElement>();
+	let near = $state(false);
 
 	$effect(() => {
-		src = undefined;
+		if (!el || near) return;
+		return whenNear(el, () => (near = true));
+	});
+
+	$effect(() => {
 		failed = false;
-		if (!mxc) return;
+		if (!mxc) return void (src = undefined);
+		const now = avatarNow(mxc, size);
+		src = now;
+		if (now || !near) return;
 		let live = true;
 		avatarUrl(mxc, size)
 			.then((u) => live && (src = u))
@@ -45,6 +57,7 @@
 
 {#snippet face()}
 <span
+	bind:this={el}
 	class="relative inline-flex shrink-0 items-center justify-center overflow-hidden bg-raised font-semibold text-muted select-none {shape === 'circle'
 		? 'rounded-full'
 		: 'rounded-[30%]'} {cls}"

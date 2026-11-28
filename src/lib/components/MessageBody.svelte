@@ -1,5 +1,22 @@
-<script lang="ts">
+<script module lang="ts">
 	import { linkify, sanitize, stripReplyFallback } from '#lib/client/format.ts';
+
+	// Sanitizing is the costly part of showing a message, and the same bodies are shown again
+	// and again (switching rooms, scrolling back, a thread beside its room): keep the results.
+	const memo = new Map<string, string>();
+	function render(body: string, html?: string): string {
+		const key = html === undefined ? `t${body}` : `h${html}`;
+		let out = memo.get(key);
+		if (out === undefined) {
+			out = html === undefined ? linkify(stripReplyFallback(body)) : sanitize(html);
+			if (memo.size >= 3000) memo.delete(memo.keys().next().value!);
+		} else memo.delete(key);
+		memo.set(key, out);
+		return out;
+	}
+</script>
+
+<script lang="ts">
 	import { avatarUrl } from '#lib/client/media.ts';
 	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -7,7 +24,7 @@
 
 	let { body, html, jumbo = false, emote, edited = false }: { body: string; html?: string; jumbo?: boolean; emote?: string; edited?: boolean } = $props();
 
-	const rendered = $derived(html ? sanitize(html) : linkify(stripReplyFallback(body)));
+	const rendered = $derived(render(body, html || undefined));
 
 	// Wire up what sanitized HTML can't do on its own: pills, spoilers, inline mxc images.
 	function enhance(el: HTMLElement) {
