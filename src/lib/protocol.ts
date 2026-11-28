@@ -99,6 +99,8 @@ export interface MessagePreview {
 	sending?: boolean;
 	/** A room event (membership, settings) rather than a message: no sender prefix. */
 	isEvent?: boolean;
+	/** A photo, video or sticker: its thumbnail to show beside the preview. */
+	thumb?: MediaRef;
 }
 
 export interface NotificationSettingsState {
@@ -249,6 +251,8 @@ export interface TEmbedded {
 	senderId?: string;
 	senderName?: string;
 	preview: string;
+	/** A photo, video or sticker: its thumbnail to show beside the preview. */
+	thumb?: MediaRef;
 	state: 'ready' | 'pending' | 'unavailable';
 }
 
@@ -275,7 +279,8 @@ export interface TEvent {
 	canReply: boolean;
 	reactions: TReaction[];
 	/** Users whose read receipt is on this event, most recent first. */
-	readBy: string[];
+	/** Who has read up to here, most recent first, and when. */
+	readBy: { userId: string; ts: number }[];
 	send?: SendState;
 	replyTo?: TEmbedded;
 	threadRoot?: string;

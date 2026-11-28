@@ -146,11 +146,21 @@ topicStarter('timeline', async (topic, rest) => {
 	open.set(key, o);
 
 	let first = true;
+	const asked = new Set<string>();
 	o.handles.push(
 		await timeline.addListener({
 			onUpdate(diffs: TimelineDiff[]) {
 				const ops = toOps(diffs, me);
 				o.items = applyOps(o.items, ops);
+				// Replies only know what they quote once asked: fetch any that aren't loaded.
+				for (const op of ops) {
+					const added = op.op === 'append' || op.op === 'reset' ? op.items : 'item' in op ? [op.item] : [];
+					for (const it of added) {
+						if (it.kind !== 'event' || !it.eventId || !it.replyTo || it.replyTo.state === 'ready' || asked.has(it.eventId)) continue;
+						asked.add(it.eventId);
+						timeline.fetchDetailsForEvent(it.eventId).catch(() => {});
+					}
+				}
 				if (first) {
 					first = false;
 					emit(topic, { kind: 'snapshot', items: o.items, pagination: o.pagination } satisfies TimelineEvent);

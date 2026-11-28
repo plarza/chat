@@ -7,8 +7,22 @@
 		id = name,
 		size = 32,
 		shape = 'circle',
-		class: cls = ''
-	}: { mxc?: string; name: string; id?: string; size?: number; shape?: 'circle' | 'squircle'; class?: string } = $props();
+		class: cls = '',
+		presence,
+		ring = 'ring-sidebar'
+	}: {
+		mxc?: string;
+		name: string;
+		id?: string;
+		size?: number;
+		shape?: 'circle' | 'squircle';
+		class?: string;
+		/** A dot in the corner: green online, amber away. Nothing when offline or unknown. */
+		presence?: 'online' | 'unavailable' | 'offline';
+		/** The ring around the dot: the colour behind the avatar. */
+		ring?: string;
+	} = $props();
+	const dot = $derived(Math.max(8, Math.round(size * 0.3)));
 
 	let src = $state<string | undefined>();
 	let failed = $state(false);
@@ -35,6 +49,7 @@
 	);
 </script>
 
+{#snippet face()}
 <span
 	class="relative inline-flex shrink-0 items-center justify-center overflow-hidden font-semibold text-white select-none {shape === 'circle'
 		? 'rounded-full'
@@ -48,3 +63,17 @@
 		{initial}
 	{/if}
 </span>
+{/snippet}
+
+{#if presence === 'online' || presence === 'unavailable'}
+	<span class="relative inline-flex shrink-0">
+		{@render face()}
+		<span
+			class="absolute -right-px -bottom-px rounded-full ring-2 {ring} {presence === 'online' ? 'bg-success' : 'bg-warning'}"
+			style="width:{dot}px;height:{dot}px"
+			title={presence === 'online' ? 'Online' : 'Away'}
+		></span>
+	</span>
+{:else}
+	{@render face()}
+{/if}

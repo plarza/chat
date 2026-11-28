@@ -3,6 +3,7 @@
 	import { shortcodeFrom, type PackContent, type PackImage, type Usage } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
 	import { toast } from './Toast.svelte';
+	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 
 	let { content, editable, onsave }: { content: PackContent; editable: boolean; onsave: (content: PackContent) => Promise<void> } = $props();
 
@@ -65,7 +66,8 @@
 		void save(next);
 	}
 
-	function remove(code: string) {
+	async function remove(code: string) {
+		if (!(await confirmAction({ title: `Delete :${code}:?`, body: 'Messages that used it keep showing it.', action: 'Delete' }))) return;
 		const next = clone();
 		delete next.images![code];
 		void save(next);

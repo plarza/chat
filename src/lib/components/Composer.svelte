@@ -28,6 +28,8 @@
 	import { COMMANDS, type Command } from '#lib/client/commands.ts';
 	import { emotes, type Emote } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
+	import Thumb from './Thumb.svelte';
+	import { people } from '#lib/client/people.svelte.ts';
 
 	let {
 		roomId,
@@ -318,8 +320,7 @@
 					if (c.name === 'invite') await sdk.invite({ roomId, userId });
 					else if (c.name === 'kick') await sdk.kick({ roomId, userId, reason: reason() });
 					else if (c.name === 'ban') await sdk.ban({ roomId, userId, reason: reason() });
-					else if (c.name === 'ignore') await sdk.ignoreUser(userId);
-					else await sdk.unignoreUser(userId);
+					else await people.setIgnored(userId, c.name === 'ignore');
 					toast(`${c.done} ${shortName(userId)}`);
 					break;
 				}
@@ -429,6 +430,9 @@
 				<span class="min-w-0 flex-1 truncate">
 					{#if cs.editing}Editing{:else}Replying to <span class="font-medium text-fg">{target.senderName ?? shortName(target.senderId)}</span>{/if}
 				</span>
+				{#if !cs.editing && target.content.type === 'media' && ['image', 'video', 'sticker'].includes(target.content.kind) && (target.content.media.thumbnail || target.content.kind !== 'video')}
+					<Thumb source={target.content.media.thumbnail ?? target.content.media.source} size={24} />
+				{/if}
 				<button
 					class="icon-btn size-6 rounded-md"
 					aria-label="Cancel"

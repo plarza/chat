@@ -1,25 +1,19 @@
 <script lang="ts" module>
-	interface Item {
-		id: number;
-		text: string;
-		tone: 'default' | 'danger';
-	}
-	let next = 0;
-	export const toasts = $state<{ items: Item[] }>({ items: [] });
+	export { toast } from '#lib/client/feedback.svelte.ts';
+</script>
 
-	/** Show a short confirmation (or error) at the bottom of the screen. */
-	export function toast(text: string, tone: Item['tone'] = 'default') {
-		const id = next++;
-		toasts.items = [...toasts.items, { id, text, tone }];
-		setTimeout(() => (toasts.items = toasts.items.filter((t) => t.id !== id)), 2600);
-	}
+<script lang="ts">
+	import { dismissToast, toasts } from '#lib/client/feedback.svelte.ts';
 </script>
 
 <div class="pointer-events-none fixed inset-x-0 bottom-6 z-[70] flex flex-col items-center gap-2" aria-live="polite">
 	{#each toasts.items as t (t.id)}
-		<div class="floating animate-pop flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-medium {t.tone === 'danger' ? 'text-danger' : ''}">
+		<div class="floating animate-pop pointer-events-auto flex h-9 items-center gap-2 rounded-full pl-4 text-[13px] font-medium {t.tone === 'danger' ? 'text-danger' : ''} {t.undo ? 'pr-1.5' : 'pr-4'}">
 			<span class="{t.tone === 'danger' ? 'icon-[lucide--circle-alert]' : 'icon-[lucide--check]'} size-4 {t.tone === 'danger' ? '' : 'text-success'}"></span>
 			{t.text}
+			{#if t.undo}
+				<button class="ml-1 h-7 rounded-full px-3 text-accent hover:bg-hover" onclick={() => (t.undo?.(), dismissToast(t.id))}>Undo</button>
+			{/if}
 		</div>
 	{/each}
 </div>

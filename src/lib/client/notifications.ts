@@ -3,7 +3,7 @@
 import type { Notice } from '#lib/protocol.ts';
 import { sdk, subscribe, tabId } from './bridge.ts';
 import { avatarUrl } from './media.ts';
-import { prefs } from './prefs.svelte.ts';
+import { prefs, type Sound } from './prefs.svelte.ts';
 import { ui } from './state.svelte.ts';
 
 export function reportFocus() {
@@ -31,9 +31,20 @@ function chime() {
 	} catch {}
 }
 
+let ping: HTMLAudioElement | undefined;
+/** Play a notification sound (also used to preview one in settings). */
+export function playSound(sound: Sound) {
+	if (sound === 'chime') chime();
+	else if (sound === 'ping') {
+		ping ??= new Audio('/sounds/ping.mp3');
+		ping.currentTime = 0;
+		void ping.play().catch(() => {});
+	}
+}
+
 async function show(n: Notice) {
 	if (n.tab && n.tab !== tabId) return;
-	if (prefs.sound) chime();
+	playSound(prefs.sound);
 	if (!prefs.notifications || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
 	const icon = n.icon ? await avatarUrl(n.icon, 96).catch(() => undefined) : undefined;
 	const note = new Notification(n.title, { body: n.body, icon, tag: n.roomId });

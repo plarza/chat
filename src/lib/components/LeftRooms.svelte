@@ -8,6 +8,7 @@
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
 	import { toast } from './Toast.svelte';
+	import { forgetRoom } from '#lib/client/actions.ts';
 
 	type Left = Awaited<ReturnType<typeof sdk.leftRooms>>[number];
 	let list = $state.raw<Left[]>();
@@ -26,6 +27,7 @@
 				else ui.reveal(id);
 				close();
 			} else {
+				if (!(await forgetRoom(r.name))) return;
 				await sdk.forgetRoom(r.id);
 				await load();
 			}

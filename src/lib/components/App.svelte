@@ -6,6 +6,7 @@
 	import Login from './Login.svelte';
 	import Shell from './Shell.svelte';
 	import Menu from './Menu.svelte';
+	import Confirm from './Confirm.svelte';
 	import Toast from './Toast.svelte';
 
 	let blocked = $state(false);
@@ -30,4 +31,5 @@
 	<Login />
 {/if}
 <Menu />
+<Confirm />
 <Toast />

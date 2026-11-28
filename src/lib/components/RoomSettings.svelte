@@ -18,6 +18,9 @@
 	import Toggle from './Toggle.svelte';
 	import { toast } from './Toast.svelte';
 	import PackEditor from './PackEditor.svelte';
+	import Select from './Select.svelte';
+	import { leaveRoom } from '#lib/client/actions.ts';
+	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { emotes, ROOM_PACK } from '#lib/client/emotes.svelte.ts';
 
 	const roomId = $derived(roomSettings.roomId!);
@@ -207,11 +210,7 @@
 </script>
 
 {#snippet role(current: number, disabled: boolean, set: (level: number) => void)}
-	<select class="field h-9 w-36 shrink-0 cursor-pointer text-sm disabled:cursor-default" {disabled} value={current} onchange={(e) => set(Number(e.currentTarget.value))}>
-		{#each roleOptions(current) as r (r.level)}
-			<option value={r.level} disabled={r.level > myLevel}>{r.label}</option>
-		{/each}
-	</select>
+	<Select value={current} {disabled} options={roleOptions(current).map((r) => ({ value: r.level, label: r.label, disabled: r.level > myLevel }))} onchange={set} />
 {/snippet}
 
 {#snippet choice(label: string, hint: string, selected: boolean, disabled: boolean, pick: () => void)}
@@ -254,7 +253,7 @@
 						</button>
 						<input bind:this={avatarInput} type="file" accept="image/*" hidden onchange={(e) => e.currentTarget.files?.[0] && setAvatar(e.currentTarget.files[0])} />
 						{#if get('m.room.avatar').url && canSet('m.room.avatar')}
-							<button class="btn-ghost" onclick={() => save('m.room.avatar', {}, '', 'Avatar removed')}>Remove</button>
+							<button class="btn-ghost" onclick={async () => (await confirmAction({ title: 'Remove the avatar?', action: 'Remove' })) && save('m.room.avatar', {}, '', 'Avatar removed')}>Remove</button>
 						{/if}
 					</div>
 
@@ -370,7 +369,7 @@
 									</span>
 								</span>
 								{#if canSet('m.space.child')}
-									<button class="btn-ghost shrink-0" onclick={() => save('m.space.child', {}, id, 'Removed from space')}>Remove</button>
+									<button class="btn-ghost shrink-0" onclick={async () => (await confirmAction({ title: `Remove ${r?.name ?? 'this room'} from the space?`, body: 'The room stays; it just won’t be listed here.', action: 'Remove' })) && save('m.space.child', {}, id, 'Removed from space')}>Remove</button>
 								{/if}
 							</div>
 						{:else}
@@ -469,7 +468,7 @@
 					<div class="settings-group mt-6">
 						<div class="setting">
 							<span>Leave {isSpace ? 'space' : 'room'}</span>
-							<button class="btn-danger" onclick={() => (sdk.leaveRoom(roomId), close())}>Leave</button>
+							<button class="btn-danger" onclick={() => leaveRoom(roomId, close)}>Leave</button>
 						</div>
 					</div>
 				{/if}

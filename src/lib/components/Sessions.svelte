@@ -4,6 +4,7 @@
 	import { crypto, session } from '#lib/client/state.svelte.ts';
 	import { short } from '#lib/client/format.ts';
 	import { toast } from './Toast.svelte';
+	import { signOutSessions } from '#lib/client/actions.ts';
 
 	interface Device {
 		device_id: string;
@@ -40,6 +41,7 @@
 	}
 
 	async function signOut(ids: string[], pw?: string) {
+		if (!pw && !(await signOutSessions(ids.length))) return;
 		busy = true;
 		try {
 			const r = await sdk.deleteDevices({ deviceIds: $state.snapshot(ids), password: pw });

@@ -5,6 +5,7 @@
 	import { day } from '#lib/client/format.ts';
 	import { rooms, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
+	import { people } from '#lib/client/people.svelte.ts';
 	import { untrack } from 'svelte';
 
 	let {
@@ -209,7 +210,7 @@
 	}
 
 	const typingText = $derived.by(() => {
-		const names = typing.map((id) => rooms.get(roomId)?.heroes.find((h) => h.userId === id)?.displayName ?? shortName(id));
+		const names = typing.map((id) => people.member(roomId, id)?.displayName ?? shortName(id));
 		if (names.length === 0) return '';
 		if (names.length === 1) return `${names[0]} is typing…`;
 		if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;

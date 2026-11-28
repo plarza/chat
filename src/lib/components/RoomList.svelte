@@ -7,6 +7,9 @@
 	import NewRoom from './NewRoom.svelte';
 	import { openRoomSettings } from './RoomSettings.svelte';
 	import { openExplore } from './Explore.svelte';
+	import { leaveRoom } from '#lib/client/actions.ts';
+	import { people } from '#lib/client/people.svelte.ts';
+	import Thumb from './Thumb.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
@@ -37,7 +40,8 @@
 	});
 
 	function preview(r: RoomSummary) {
-		return r.latest?.text ?? r.topic ?? '';
+		if (r.membership === 'invited') return r.inviterName ? `Invited by ${r.inviterName}` : 'Invite';
+		return r.latest?.text || r.topic || 'No messages yet';
 	}
 
 	function composeMenu(e: MouseEvent) {
@@ -66,7 +70,7 @@
 			{ label: 'Default notifications', icon: 'icon-[lucide--bell]', checked: !r.notificationMode, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'default' }) },
 			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(r.id) },
 			{ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: r.id })) },
-			{ label: r.isDm ? 'Close conversation' : 'Leave room', icon: 'icon-[lucide--log-out]', danger: true, action: () => sdk.leaveRoom(r.id) }
+			{ label: r.isDm ? 'Close conversation' : 'Leave room', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(r.id) }
 		];
 		openMenu(e, items);
 	}
@@ -78,7 +82,7 @@
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(ui.place) },
 			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(ui.place) },
 			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: ui.place })) },
-			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => sdk.leaveRoom(ui.place) }
+			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(ui.place) }
 		]);
 	}
 
@@ -101,7 +105,7 @@
 	{/if}
 {/snippet}
 
-<aside class="flex w-full shrink-0 flex-col bg-sidebar md:w-[300px]">
+<aside class="flex min-w-0 flex-1 flex-col bg-sidebar md:w-[300px] md:flex-none">
 	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
 		{#if ui.place !== 'chats'}
 			<button class="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 text-base font-semibold tracking-tight hover:bg-hover" onclick={spaceMenu}>
@@ -163,7 +167,14 @@
 								onclick={() => ui.open(room.id)}
 								oncontextmenu={(e) => roomMenu(e, room)}
 							>
-								<Avatar mxc={room.avatarUrl} name={room.name} id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id} size={42} shape={room.isDm ? 'circle' : 'squircle'} />
+								<Avatar
+										mxc={room.avatarUrl}
+										name={room.name}
+										id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
+										size={42}
+										shape={room.isDm ? 'circle' : 'squircle'}
+										presence={room.isDm && room.heroes.length === 1 ? people.presence(room.heroes[0].userId) : undefined}
+									/>
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">
 										<span class="min-w-0 flex-1 truncate text-[15px] {unread ? 'font-semibold text-fg' : 'font-medium text-fg/90'}">{room.name}</span>
@@ -173,7 +184,10 @@
 										{#if draft}
 											<span class="min-w-0 flex-1 truncate text-sm text-subtle"><span class="font-medium text-danger">Draft:</span> {draft}</span>
 										{:else}
-											<span class="min-w-0 flex-1 truncate text-sm {unread ? 'text-fg/80' : 'text-subtle'}">{preview(room)}</span>
+											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-sm {unread ? 'text-fg/80' : 'text-subtle'}">
+												{#if room.latest?.thumb}<Thumb source={room.latest.thumb} size={18} />{/if}
+												<span class="truncate">{preview(room)}</span>
+											</span>
 										{/if}
 										{@render indicator(room, unread)}
 									</span>
@@ -195,7 +209,7 @@
 	{/if}
 
 	<footer class="shrink-0 border-t border-line p-2">
-		<button class="group flex h-[52px] w-full items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')}>
+		<button class="group flex h-[52px] w-full items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
 			<span class="relative shrink-0">
 				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={38} />
 				<span class="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-[2.5px] ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
@@ -206,8 +220,6 @@
 			</span>
 			{#if me.syncing}
 				<span class="icon-[lucide--loader-circle] size-4 shrink-0 animate-spin text-subtle"></span>
-			{:else}
-				<span class="icon-[lucide--settings] size-[18px] shrink-0 text-subtle transition-colors group-hover:text-fg"></span>
 			{/if}
 		</button>
 	</footer>

@@ -25,6 +25,9 @@
 	import { lightbox } from './Lightbox.svelte';
 	import { verifyUser } from './Verification.svelte';
 	import { toast } from './Toast.svelte';
+	import { banMember, ignoreUser, removeMember, unignoreUser } from '#lib/client/actions.ts';
+	import { nameColor, people } from '#lib/client/people.svelte.ts';
+	import MxcImage from './MxcImage.svelte';
 
 	interface Action {
 		label: string;
@@ -44,6 +47,7 @@
 	const me = $derived(o?.userId === session.value.userId);
 	const name = $derived(member?.displayName ?? profile?.displayName ?? (o ? shortName(o.userId) : ''));
 	const avatar = $derived(member?.avatarUrl ?? profile?.avatarUrl);
+	const ext = $derived(o ? people.extended(o.userId) : undefined);
 
 	$effect(() => {
 		const open = o;
@@ -91,10 +95,11 @@
 		if (roomId && !me) list.push({ label: 'Mention', icon: 'icon-[lucide--at-sign]', run: () => composerFor(roomId).mention(userId, name) });
 		if (!me) list.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', run: () => verifyUser(userId) });
 		list.push({ label: 'Copy user ID', icon: 'icon-[lucide--copy]', run: () => navigator.clipboard.writeText(userId).then(() => toast('Copied')) });
-		if (!me) list.push({ label: 'Ignore', icon: 'icon-[lucide--eye-off]', run: () => sdk.ignoreUser(userId).then(() => toast(`Ignored ${name}`)) });
+		if (!me && people.ignored.includes(userId)) list.push({ label: 'Unignore', icon: 'icon-[lucide--eye]', run: () => unignoreUser(userId, roomId) });
+		else if (!me) list.push({ label: 'Ignore', icon: 'icon-[lucide--eye-off]', run: () => ignoreUser(userId, roomId) });
 		if (roomId && !me && perms.canKick && member?.membership === 'join')
-			list.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, run: () => sdk.kick({ roomId, userId }) });
-		if (roomId && !me && perms.canBan) list.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, run: () => sdk.ban({ roomId, userId }) });
+			list.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, run: () => removeMember(roomId, userId) });
+		if (roomId && !me && perms.canBan) list.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, run: () => banMember(roomId, userId) });
 		return list;
 	});
 
@@ -124,12 +129,13 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="fixed inset-0 z-40" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
 	<div bind:this={el} class="floating animate-pop fixed z-40 w-72 overflow-hidden outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
+		{#if ext?.banner}<MxcImage mxc={ext.banner} size={600} class="block h-20 w-full object-cover" />{/if}
 		<div class="flex items-center gap-3 border-b border-line p-3">
-			<button class="shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
-				<Avatar mxc={avatar} {name} id={o.userId} size={40} />
+			<button class="shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
+				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presence={people.presence(o.userId)} ring="ring-float" />
 			</button>
-			<div class="min-w-0">
-				<p class="truncate text-[15px] font-semibold">{name}</p>
+			<div class="min-w-0 {ext?.banner ? 'self-end' : ''}">
+				<p class="truncate text-[15px] font-semibold" style="color:{nameColor(o.userId, ext)}">{name}</p>
 				<p class="truncate text-[13px] text-muted">{o.userId}</p>
 			</div>
 		</div>

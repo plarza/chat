@@ -12,6 +12,7 @@
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { untrack } from 'svelte';
+	import { declineInvite } from '#lib/client/actions.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { openRoomSettings } from './RoomSettings.svelte';
 
@@ -177,7 +178,7 @@
 					<h2 class="mt-4 text-xl font-semibold tracking-tight">{room.name}</h2>
 					{#if room.inviterId}<p class="mt-1 text-[13px] text-muted">Invited by {room.inviterName ?? shortName(room.inviterId)}</p>{/if}
 					<div class="mt-6 flex justify-center gap-2">
-						<button class="btn-soft btn-lg" onclick={() => sdk.rejectInvite(roomId)}>Decline</button>
+						<button class="btn-soft btn-lg" onclick={() => declineInvite(roomId)}>Decline</button>
 						<button class="btn-primary btn-lg" disabled={joining} onclick={accept}>
 							{#if joining}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Accept
 						</button>

@@ -1,6 +1,6 @@
 // SDK records -> plain protocol data.
 
-import type { MediaInfo, SendState, TContent, TEmbedded, TEvent, TItem, TReaction } from '#lib/protocol.ts';
+import type { MediaInfo, MediaRef, SendState, TContent, TEmbedded, TEvent, TItem, TReaction } from '#lib/protocol.ts';
 import { errorMessage } from './hub';
 import {
 	EmbeddedEventDetails_Tags,
@@ -300,11 +300,24 @@ export function previewText(c: TimelineItemContent): string {
 	}
 }
 
+/** The thumbnail for a photo, video or sticker, if the content is one. */
+export function thumbOf(c: TContent): MediaRef | undefined {
+	if (c.type !== 'media' || !['image', 'video', 'sticker'].includes(c.kind)) return undefined;
+	return c.media.thumbnail ?? (c.kind === 'video' ? undefined : c.media.source);
+}
+
 function embedded(id: string, d: EmbeddedEventDetails): TEmbedded {
 	switch (d.tag) {
 		case EmbeddedEventDetails_Tags.Ready: {
 			const p = profileOf(d.inner.senderProfile);
-			return { eventId: id, senderId: d.inner.sender, senderName: p.name, preview: previewText(d.inner.content), state: 'ready' };
+			return {
+				eventId: id,
+				senderId: d.inner.sender,
+				senderName: p.name,
+				preview: previewText(d.inner.content),
+				thumb: thumbOf(itemContent(d.inner.content, p.name ?? d.inner.sender)),
+				state: 'ready'
+			};
 		}
 		case EmbeddedEventDetails_Tags.Pending:
 			return { eventId: id, preview: '', state: 'pending' };
@@ -354,7 +367,7 @@ export function eventItem(e: EventTimelineItem, uniqueId: string, me: string): T
 	const receipts = [...(e.readReceipts as Map<string, { timestamp?: bigint }>).entries()]
 		.filter(([user]) => user !== me)
 		.sort((a, b) => ts(b[1].timestamp) - ts(a[1].timestamp))
-		.map(([user]) => user);
+		.map(([userId, r]) => ({ userId, ts: ts(r.timestamp) }));
 
 	let shield: TEvent['shield'];
 	try {

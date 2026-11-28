@@ -5,6 +5,7 @@
 	import { stamp } from '#lib/client/format.ts';
 	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
+	import { people } from '#lib/client/people.svelte.ts';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -69,7 +70,7 @@
 					roomId: x.result.room_id,
 					eventId: x.result.event_id,
 					senderId: x.result.sender,
-					senderName: x.context?.profile_info?.[x.result.sender]?.displayname ?? rooms.get(x.result.room_id)?.heroes.find((h) => h.userId === x.result.sender)?.displayName,
+					senderName: x.context?.profile_info?.[x.result.sender]?.displayname ?? people.member(x.result.room_id, x.result.sender)?.displayName,
 					senderAvatar: x.context?.profile_info?.[x.result.sender]?.avatar_url,
 					ts: x.result.origin_server_ts,
 					body: x.result.content?.body ?? ''
@@ -135,10 +136,10 @@
 
 		{#each hits as h (h.roomId + h.eventId)}
 			<button class="flex w-full gap-3 rounded-lg px-2.5 py-2.5 text-left hover:bg-hover" onclick={() => ui.jump(h.roomId, h.eventId)}>
-				<Avatar mxc={h.senderAvatar} name={h.senderName ?? h.senderId} id={h.senderId} size={32} />
+				<Avatar mxc={h.senderAvatar ?? people.member(h.roomId, h.senderId)?.avatarUrl} name={h.senderName ?? h.senderId} id={h.senderId} size={32} />
 				<span class="min-w-0 flex-1">
 					<span class="flex items-baseline gap-2">
-						<span class="truncate text-sm font-semibold">{h.senderName ?? shortName(h.senderId)}</span>
+						<span class="truncate text-sm font-semibold">{h.senderName ?? people.member(h.roomId, h.senderId)?.displayName ?? shortName(h.senderId)}</span>
 						<span class="shrink-0 text-xs text-subtle">{stamp(h.ts)}</span>
 					</span>
 					{#if scope === 'all'}<span class="block truncate text-xs text-muted">{rooms.get(h.roomId)?.name ?? ''}</span>{/if}

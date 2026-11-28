@@ -1,8 +1,10 @@
 <script lang="ts">
 	import type { NotificationSettingsState } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { prefs } from '#lib/client/prefs.svelte.ts';
+	import { prefs, SOUNDS, type Sound } from '#lib/client/prefs.svelte.ts';
+	import { playSound } from '#lib/client/notifications.ts';
 	import Toggle from './Toggle.svelte';
+	import Select from './Select.svelte';
 	import { toast } from './Toast.svelte';
 
 	let s = $state<NotificationSettingsState>();
@@ -81,7 +83,18 @@
 		setDesktop,
 		permission === 'denied' ? 'Blocked in your browser’s site settings' : permission === 'unsupported' ? 'Not supported in this browser' : undefined
 	)}
-	{@render toggle('Sound', prefs.sound, (on) => prefs.set('sound', on))}
+	<div class="setting">
+		<label for="notification-sound">Sound</label>
+		<Select
+			id="notification-sound"
+			value={prefs.sound}
+			options={SOUNDS.map((s) => ({ value: s.id, label: s.name }))}
+			onchange={(v: Sound) => {
+				prefs.set('sound', v);
+				playSound(v);
+			}}
+		/>
+	</div>
 </div>
 
 {#if !s}

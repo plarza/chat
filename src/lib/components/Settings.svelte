@@ -6,6 +6,9 @@
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
 	import Sessions from './Sessions.svelte';
+	import { signOut, unignoreUser } from '#lib/client/actions.ts';
+	import { BANNER_KEY, COLOR_KEY, nameColor, people } from '#lib/client/people.svelte.ts';
+	import MxcImage from './MxcImage.svelte';
 	import NotificationSettings from './NotificationSettings.svelte';
 	import PackEditor from './PackEditor.svelte';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
@@ -58,10 +61,28 @@
 		toast('Copied');
 	}
 
-	async function manageAccount() {
-		const url = await sdk.accountUrl().catch(() => undefined);
-		if (url) window.open(url, '_blank', 'noopener');
-		else toast('Not available on this server', 'danger');
+	// The OAuth account page, where the server has one (only with OAuth sign-in).
+	let accountUrl = $state<string>();
+	$effect(() => void sdk.accountUrl().then((u) => (accountUrl = u ?? undefined), () => {}));
+
+	// Banner and name colour: extended profile fields.
+	const ext = $derived(me.userId ? people.extended(me.userId) : undefined);
+	let bannerInput = $state<HTMLInputElement>();
+	const SWATCHES = ['#e5484d', '#f76b15', '#ffc53d', '#30a46c', '#12a594', '#0090ff', '#6e56cf', '#d6409f'];
+
+	/** One picked colour as the pair the profile stores: readable on dark and on light. */
+	function legible(hex: string) {
+		const n = parseInt(hex.slice(1), 16);
+		const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+		const mix = (t: number, to: number) => '#' + [r, g, b].map((c) => Math.round(c + (to - c) * t).toString(16).padStart(2, '0')).join('');
+		const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+		return { on_dark: luma < 0.55 ? mix(0.45 - luma * 0.4, 255) : hex, on_light: luma > 0.45 ? mix((luma - 0.35) * 0.9, 0) : hex };
+	}
+	function setColor(hex: string | undefined) {
+		run('color', () => people.setExtended(me.userId!, COLOR_KEY, hex ? legible(hex) : undefined));
+	}
+	function removeBanner() {
+		run('banner', () => people.setExtended(me.userId!, BANNER_KEY, undefined), 'Banner removed');
 	}
 
 	type Tone = 'good' | 'warn' | 'off';
@@ -78,12 +99,10 @@
 	// Privacy: stored in account data, read by the worker when it sends receipts and typing.
 	const PRIVACY = 'network.aza.chat.privacy';
 	let privacy = $state<{ readReceipts?: boolean; typing?: boolean }>({});
-	let ignored = $state<string[]>([]);
-	const loadIgnored = () => sdk.ignoredUsers().then((l) => (ignored = l)).catch(() => {});
 	$effect(() => {
 		if (ui.settings !== 'security') return;
 		sdk.getAccountData(PRIVACY).then((d) => (privacy = (d as typeof privacy) ?? {})).catch(() => {});
-		void loadIgnored();
+		void people.loadIgnored();
 	});
 	function setPrivacy(change: typeof privacy) {
 		privacy = { ...privacy, ...change };
@@ -121,7 +140,7 @@
 				</button>
 			{/each}
 			<span class="flex-1"></span>
-			<button class="row h-8 hover:text-danger" onclick={() => sdk.logout()}>
+			<button class="row h-8 hover:text-danger" onclick={signOut}>
 				<span class="icon-[lucide--log-out] size-4"></span>Sign out
 			</button>
 		</nav>
@@ -133,28 +152,56 @@
 				{#if ui.settings === 'account'}
 					<h2 class="text-lg font-semibold tracking-tight">Account</h2>
 
-					<div class="mt-6 flex items-center gap-4">
-						<button class="group relative rounded-full" aria-label="Change avatar" onclick={() => avatarInput?.click()}>
-							<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={56} />
-							<span class="absolute inset-0 grid place-items-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
-								{#if busy === 'avatar'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="icon-[lucide--camera] size-5"></span>{/if}
+					<!-- The profile as others see it: banner, avatar, name. -->
+					<div class="mt-6 overflow-hidden rounded-xl border border-line">
+						<button class="group relative block h-28 w-full bg-raised" aria-label="Change banner" onclick={() => bannerInput?.click()}>
+							{#if ext?.banner}<MxcImage mxc={ext.banner} size={800} class="size-full object-cover" />{/if}
+							<span class="absolute inset-0 grid place-items-center bg-black/40 text-sm font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+								{#if busy === 'banner'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="flex items-center gap-1.5"><span class="icon-[lucide--image] size-4"></span>{ext?.banner ? 'Change banner' : 'Add a banner'}</span>{/if}
 							</span>
 						</button>
-						<input
-							bind:this={avatarInput}
-							type="file"
-							accept="image/*"
-							hidden
-							onchange={(e) => {
-								const file = e.currentTarget.files?.[0];
-								if (file) run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }), 'Avatar updated');
-							}}
-						/>
-						<div class="min-w-0">
-							<p class="truncate text-base font-semibold">{me.displayName ?? me.userId}</p>
-							<p class="truncate text-[13px] text-muted">{me.userId}</p>
+						<div class="flex items-end gap-3 px-4 pb-4">
+							<button class="group relative -mt-8 rounded-full ring-4 ring-main" aria-label="Change avatar" onclick={() => avatarInput?.click()}>
+								<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={72} />
+								<span class="absolute inset-0 grid place-items-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+									{#if busy === 'avatar'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="icon-[lucide--camera] size-5"></span>{/if}
+								</span>
+							</button>
+							<div class="min-w-0 flex-1 pb-0.5">
+								<p class="truncate text-base font-semibold" style="color:{nameColor(me.userId ?? '', ext)}">{me.displayName ?? me.userId}</p>
+								<p class="truncate text-[13px] text-muted">{me.userId}</p>
+							</div>
+							{#if ext?.banner}
+								<button class="btn-ghost h-8 px-2.5 text-[13px]" onclick={removeBanner}>Remove banner</button>
+							{/if}
 						</div>
 					</div>
+					<input
+						bind:this={avatarInput}
+						type="file"
+						accept="image/*"
+						hidden
+						onchange={(e) => {
+							const file = e.currentTarget.files?.[0];
+							if (file) run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }), 'Avatar updated');
+							e.currentTarget.value = '';
+						}}
+					/>
+					<input
+						bind:this={bannerInput}
+						type="file"
+						accept="image/*"
+						hidden
+						onchange={(e) => {
+							const file = e.currentTarget.files?.[0];
+							if (file)
+								run('banner', async () => {
+									const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
+									await people.setExtended(me.userId!, BANNER_KEY, url);
+								}, 'Banner updated');
+							e.currentTarget.value = '';
+						}}
+					/>
 
 					<p class="label mt-8 mb-2 px-1">Profile</p>
 					<div class="settings-group">
@@ -170,12 +217,32 @@
 						>
 							<label for="display-name" class="shrink-0">Display name</label>
 							<span class="flex min-w-0 items-center gap-2">
-								<input id="display-name" class="field h-8 w-52" bind:value={name} onfocus={() => (editingName = true)} />
+								<input id="display-name" class="field h-8 w-52 max-sm:w-full" bind:value={name} onfocus={() => (editingName = true)} />
 								{#if name.trim() && name !== me.displayName}
 									<button class="btn-primary animate-fade" disabled={busy === 'name'}>Save</button>
 								{/if}
 							</span>
 						</form>
+						<div class="setting">
+							<span>Name colour</span>
+							<span class="flex flex-wrap items-center gap-1.5">
+								{#each SWATCHES as c (c)}
+									<button
+										class="size-6 rounded-full ring-offset-2 ring-offset-main transition-transform hover:scale-110 {ext?.color?.onDark === legible(c).on_dark ? 'ring-2 ring-fg' : ''}"
+										style="background:{c}"
+										aria-label="Use {c}"
+										onclick={() => setColor(c)}
+									></button>
+								{/each}
+								<label class="relative grid size-6 cursor-pointer place-items-center rounded-full border border-dashed border-line-strong text-subtle hover:text-fg" aria-label="Custom colour">
+									<span class="icon-[lucide--plus] size-3.5"></span>
+									<input type="color" class="absolute inset-0 cursor-pointer opacity-0" onchange={(e) => setColor(e.currentTarget.value)} />
+								</label>
+								{#if ext?.color}
+									<button class="ml-1 text-[13px] text-muted hover:text-fg" onclick={() => setColor(undefined)}>Reset</button>
+								{/if}
+							</span>
+						</div>
 						<div class="setting">
 							<span>User ID</span>
 							{@render copyable(me.userId ?? '', false)}
@@ -192,10 +259,12 @@
 							<span>Device</span>
 							{@render copyable(me.deviceId ?? '', true)}
 						</div>
-						<div class="setting">
-							<span>Account and devices</span>
-							<button class="btn-soft" onclick={manageAccount}>Manage<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></button>
-						</div>
+						{#if accountUrl}
+							<div class="setting">
+								<span>Account</span>
+								<a class="btn-soft" href={accountUrl} target="_blank" rel="noopener">Manage<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></a>
+							</div>
+						{/if}
 					</div>
 				{:else if ui.settings === 'emoji'}
 					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
@@ -294,10 +363,10 @@
 						{#if prefs.linkPreviews}
 							{@render toggle('Link previews in encrypted rooms', prefs.linkPreviewsEncrypted, (on) => prefs.set('linkPreviewsEncrypted', on))}
 						{/if}
-						{#each ignored as userId (userId)}
+						{#each people.ignored as userId (userId)}
 							<div class="setting">
 								<span class="min-w-0 truncate">Ignoring <span class="text-muted">{userId}</span></span>
-								<button class="btn-soft" onclick={() => sdk.unignoreUser(userId).then(loadIgnored)}>Unignore</button>
+								<button class="btn-soft" onclick={() => unignoreUser(userId)}>Unignore</button>
 							</div>
 						{/each}
 					</div>

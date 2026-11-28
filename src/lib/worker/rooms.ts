@@ -8,7 +8,7 @@ import type { ListOp, Membership, MessagePreview, NotificationMode, RoomSummary,
 import { emitDelta, handle, setSnapshot, broadcastLog } from './hub';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
 import { noticeSummary } from './notify';
-import { itemContent, previewText, profileOf, ts } from './convert';
+import { thumbOf, itemContent, previewText, profileOf, ts } from './convert';
 import {
 	EncryptionState,
 	LatestEventValue_Tags,
@@ -70,7 +70,8 @@ function latest(value: LatestEventValue): MessagePreview | undefined {
 				text: previewText(v.content),
 				ts: ts(v.timestamp),
 				sending: value.tag === LatestEventValue_Tags.Local,
-				isEvent: ['notice', 'call'].includes(itemContent(v.content, profile.name ?? v.sender).type)
+				isEvent: ['notice', 'call'].includes(itemContent(v.content, profile.name ?? v.sender).type),
+				thumb: thumbOf(itemContent(v.content, profile.name ?? v.sender))
 			};
 		}
 		default:

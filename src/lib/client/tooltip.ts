@@ -12,7 +12,7 @@ function node() {
 		el = document.createElement('div');
 		el.setAttribute('role', 'tooltip');
 		el.className =
-			'floating pointer-events-none fixed z-[80] rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap opacity-0 transition-opacity duration-100';
+			'floating pointer-events-none fixed z-[80] rounded-md px-2 py-1 text-xs leading-5 font-medium whitespace-pre opacity-0 transition-opacity duration-100';
 		document.body.append(el);
 	}
 	return el;

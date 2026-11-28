@@ -9,6 +9,8 @@
 	import { tip } from '#lib/client/tooltip.ts';
 	import { toast } from './Toast.svelte';
 	import { openProfile } from './ProfileCard.svelte';
+	import { banMember, ignoreUser, removeMember, unignoreUser } from '#lib/client/actions.ts';
+	import { people } from '#lib/client/people.svelte.ts';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -60,29 +62,41 @@
 		if (!me) {
 			items.unshift({ label: 'Message', icon: 'icon-[lucide--message-circle]', action: () => dm(m.userId) });
 			items.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', action: () => verifyUser(m.userId) });
-			items.push({
-				label: 'Ignore',
-				icon: 'icon-[lucide--eye-off]',
-				action: () => sdk.ignoreUser(m.userId).then(() => toast(`Ignored ${m.displayName ?? shortName(m.userId)}`), (e) => toast(e.message, 'danger'))
-			});
-			if (perms.canKick && m.membership === 'join') items.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, separator: true, action: () => sdk.kick({ roomId, userId: m.userId }) });
-			if (perms.canBan) items.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, action: () => sdk.ban({ roomId, userId: m.userId }) });
+			if (people.ignored.includes(m.userId)) items.push({ label: 'Unignore', icon: 'icon-[lucide--eye]', action: () => unignoreUser(m.userId, roomId) });
+			else items.push({ label: 'Ignore', icon: 'icon-[lucide--eye-off]', action: () => ignoreUser(m.userId, roomId) });
+			if (perms.canKick && m.membership === 'join') items.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, separator: true, action: () => removeMember(roomId, m.userId) });
+			if (perms.canBan) items.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, action: () => banMember(roomId, m.userId) });
 		}
 		openMenu(e, items);
 	}
 
-	async function invite(e: SubmitEvent) {
-		e.preventDefault();
-		const id = inviting.trim();
-		if (!/^@[^:]+:.+/.test(id)) return;
-		await sdk.invite({ roomId, userId: id });
-		inviting = '';
-		showInvite = false;
-		members = await sdk.members(roomId);
+	// Invite: search the user directory as you type; a full @user:server works too.
+	let found = $state<{ userId: string; displayName?: string; avatarUrl?: string }[]>([]);
+	let searchTimer: ReturnType<typeof setTimeout>;
+	$effect(() => {
+		const q = inviting.trim();
+		clearTimeout(searchTimer);
+		if (q.length < 2) return void (found = []);
+		searchTimer = setTimeout(async () => {
+			const list: { userId: string; displayName?: string; avatarUrl?: string }[] = await sdk.searchUsers({ term: q, limit: 6 }).catch(() => []);
+			if (/^@[^:]+:.+/.test(q) && !list.some((u) => u.userId === q)) list.unshift({ userId: q });
+			found = list.filter((u) => !members.some((m) => m.userId === u.userId && (m.membership === 'join' || m.membership === 'invite')));
+		}, 200);
+	});
+	async function invite(userId: string) {
+		try {
+			await sdk.invite({ roomId, userId });
+			toast(`Invited ${found.find((u) => u.userId === userId)?.displayName ?? shortName(userId)}`);
+			inviting = '';
+			showInvite = false;
+			members = await sdk.members(roomId);
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
 	}
 </script>
 
-<aside class="hidden w-[260px] shrink-0 flex-col bg-sidebar xl:flex" aria-label="Members">
+<aside class="animate-fade flex w-[260px] shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">
 	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
 		<h2 class="flex-1 text-[15px] font-semibold">Members <span class="font-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span></h2>
 		{#if perms.canInvite}
@@ -90,11 +104,22 @@
 				<span class="icon-[lucide--user-plus] size-[18px]"></span>
 			</button>
 		{/if}
+		<button class="icon-btn xl:hidden" aria-label="Close members" onclick={() => ui.toggleMembers()}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>
 	{#if showInvite}
-		<form class="animate-fade border-b border-line p-2" onsubmit={invite}>
+		<form class="animate-fade border-b border-line p-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
 			<!-- svelte-ignore a11y_autofocus -->
-			<input class="field h-9 text-sm" placeholder="@user:server" bind:value={inviting} autofocus />
+			<input class="field h-9 text-sm" placeholder="Name or @user:server" bind:value={inviting} autofocus />
+			{#each found as u (u.userId)}
+				<button type="button" class="row mt-1 h-11 w-full gap-2.5 px-2" onclick={() => invite(u.userId)}>
+					<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={28} />
+					<span class="min-w-0 flex-1 text-left leading-tight">
+						<span class="block truncate text-sm">{u.displayName ?? shortName(u.userId)}</span>
+						<span class="block truncate text-xs text-subtle">{u.userId}</span>
+					</span>
+					<span class="text-xs font-medium text-accent">Invite</span>
+				</button>
+			{/each}
 		</form>
 	{/if}
 
@@ -120,7 +145,7 @@
 				{#each g.list as m (m.userId)}
 					<li style="content-visibility:auto;contain-intrinsic-size:auto 44px">
 						<button class="row h-11 w-full gap-3 px-2.5 {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => openProfile(e, m.userId, roomId)} oncontextmenu={(e) => menu(e, m)}>
-							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} />
+							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} presence={g.name === 'Invited' ? undefined : people.presence(m.userId)} />
 							<span class="min-w-0 flex-1 text-left">
 								<span class="block truncate text-[15px] text-fg/90">{m.displayName ?? shortName(m.userId)}</span>
 								{#if m.ambiguous}<span class="block truncate text-xs text-subtle">{m.userId}</span>{/if}

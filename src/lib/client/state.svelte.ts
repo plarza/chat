@@ -200,6 +200,8 @@ class Ui {
 	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance'>(false);
 
 	constructor() {
+		// Narrow screens show members over the conversation: start with them closed.
+		if (typeof innerWidth === 'number' && innerWidth < 1280) this.members = false;
 		const fromHash = decodeURIComponent(location.hash.slice(1));
 		if (fromHash.startsWith('!')) this.roomId = fromHash;
 		else this.roomId = this.lastRoom[this.place];
@@ -345,6 +347,7 @@ export function start() {
 		if (s.status === 'ready' && !orderLoaded) {
 			orderLoaded = true;
 			void import('./emotes.svelte.ts').then(({ emotes }) => emotes.load()).catch(() => {});
+			void import('./people.svelte.ts').then(({ people }) => people.loadIgnored()).catch(() => {});
 			sdk.getAccountData(SPACE_ORDER)
 				.then((d) => {
 					const order = (d as { order?: unknown } | undefined)?.order;

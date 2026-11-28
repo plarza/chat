@@ -54,6 +54,16 @@
 		if (rooms.loaded && ui.roomId && !rooms.get(ui.roomId)) ui.open(undefined);
 	});
 
+	// On a wide screen there's room for a conversation: never leave it blank, open the first one.
+	$effect(() => {
+		if (!rooms.loaded || ui.roomId || matchMedia('(max-width: 767px)').matches) return;
+		const first = rooms
+			.categories(ui.place)
+			.flatMap((c) => c.rooms)
+			.find((r) => r.membership === 'joined');
+		if (first) ui.open(first.id);
+	});
+
 	// The worker shows notifications in the focused tab, and not for the room it's looking at.
 	$effect(() => {
 		void ui.roomId;

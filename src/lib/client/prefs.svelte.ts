@@ -14,6 +14,13 @@ function save(key: string, value: unknown) {
 	} catch {}
 }
 
+export const SOUNDS = [
+	{ id: 'ping', name: 'Ping' },
+	{ id: 'chime', name: 'Chime' },
+	{ id: 'none', name: 'None' }
+] as const;
+export type Sound = (typeof SOUNDS)[number]['id'];
+
 class Prefs {
 	/** Previews ask the homeserver to fetch the link. */
 	linkPreviews = $state(load('prefs.linkPreviews', true));
@@ -22,7 +29,8 @@ class Prefs {
 
 	/** Desktop notifications, once the browser allows them. */
 	notifications = $state(load('prefs.notifications', true));
-	sound = $state(load('prefs.sound', true));
+	/** The notification sound (older versions stored on/off). */
+	sound = $state<Sound>(((v: unknown) => (v === false ? 'none' : v === true || !SOUNDS.some((s) => s.id === v) ? 'ping' : (v as Sound)))(load('prefs.sound', 'ping')));
 
 	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'notifications' | 'sound'>(key: K, value: this[K]) {
 		this[key] = value;

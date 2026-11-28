@@ -13,8 +13,11 @@
 	import { toast } from './Toast.svelte';
 	import { download } from '#lib/client/media.ts';
 	import { prefs } from '#lib/client/prefs.svelte.ts';
+	import { nameColor, people } from '#lib/client/people.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
 	import { openProfile } from './ProfileCard.svelte';
+	import { deleteMessage } from '#lib/client/actions.ts';
+	import Thumb from './Thumb.svelte';
 	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 
@@ -35,7 +38,6 @@
 	const composer = $derived(composerFor(roomId, threadRoot));
 	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice);
 	const quick = ['👍', '❤️', '😂'];
-	const hue = $derived([...item.senderId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0) % 360);
 
 	function react(key: string) {
 		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => console.warn(e));
@@ -69,7 +71,8 @@
 				icon: 'icon-[lucide--trash-2]',
 				danger: true,
 				separator: !items.some((i) => i.danger),
-				action: () => sdk.redact({ roomId, threadRoot, itemId: item.id })
+				action: () =>
+					item.isLocal && item.send?.state !== 'sent' ? sdk.redact({ roomId, threadRoot, itemId: item.id }) : deleteMessage({ roomId, threadRoot, itemId: item.id })
 			});
 		}
 		openMenu(e, items);
@@ -97,10 +100,12 @@
 	});
 
 	const receipts = $derived(item.readBy.slice(0, 5));
-	const memberAvatar = (userId: string) => {
-		const r = rooms.get(roomId);
-		return r?.heroes.find((h) => h.userId === userId);
-	};
+	const memberAvatar = (userId: string) => people.member(roomId, userId);
+	const nameOf = (userId: string) => people.member(roomId, userId)?.displayName ?? shortName(userId);
+	const readText = $derived(
+		item.readBy.length ? `Seen by\n${item.readBy.map((r) => `${nameOf(r.userId)}  ${r.ts ? stamp(r.ts) : ''}`).join('\n')}` : ''
+	);
+	const color = $derived(nameColor(item.senderId, people.extended(item.senderId)));
 </script>
 
 {#if isNotice}
@@ -129,6 +134,7 @@
 				{#if item.replyTo.state === 'ready'}
 					<Avatar name={item.replyTo.senderName ?? item.replyTo.senderId ?? '?'} id={item.replyTo.senderId} size={16} mxc={item.replyTo.senderId ? memberAvatar(item.replyTo.senderId)?.avatarUrl : undefined} />
 					<span class="shrink-0 font-medium text-fg/85">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
+					{#if item.replyTo.thumb}<Thumb source={item.replyTo.thumb} size={20} />{/if}
 					<span class="truncate">{item.replyTo.preview}</span>
 				{:else}
 					<span class="italic">{item.replyTo.state === 'pending' ? '…' : 'Unavailable'}</span>
@@ -143,7 +149,7 @@
 				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={40} />
 			</button>
 			<header class="flex h-[22px] items-baseline gap-2">
-				<button class="truncate text-base font-semibold hover:underline" style="color:light-dark(oklch(0.5 0.12 {hue}), oklch(0.8 0.09 {hue}))" onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}</button>
+				<button class="truncate text-base font-semibold hover:underline" style="color:{color}" onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}</button>
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
 				<time class="shrink-0 text-[12.5px] text-subtle" title={fullTime(item.ts)}>{stamp(item.ts)}</time>
 				{#if item.shield}
@@ -210,7 +216,7 @@
 				{#each item.reactions as r (r.key)}
 					<button
 						class="flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
-						use:tip={r.senders.map(shortName).join(', ')} aria-label={r.senders.map(shortName).join(', ')}
+						use:tip={r.senders.map(nameOf).join(', ')} aria-label={r.senders.map(nameOf).join(', ')}
 						onclick={() => react(r.key)}
 					>
 						{#if r.key.startsWith('mxc://')}
@@ -239,9 +245,9 @@
 		{/if}
 
 		{#if receipts.length}
-			<div class="absolute right-4 bottom-1 flex -space-x-1" use:tip={item.readBy.map(shortName).join(', ')}>
-				{#each receipts as userId (userId)}
-					<Avatar name={memberAvatar(userId)?.displayName ?? userId} id={userId} mxc={memberAvatar(userId)?.avatarUrl} size={18} class="ring-2 ring-main" />
+			<div class="absolute right-4 bottom-1 flex -space-x-1" use:tip={readText} aria-label={readText}>
+				{#each receipts as r (r.userId)}
+					<Avatar name={nameOf(r.userId)} id={r.userId} mxc={memberAvatar(r.userId)?.avatarUrl} size={18} class="ring-2 ring-main" />
 				{/each}
 				{#if item.readBy.length > 5}<span class="pl-1.5 text-[10px] text-subtle">+{item.readBy.length - 5}</span>{/if}
 			</div>

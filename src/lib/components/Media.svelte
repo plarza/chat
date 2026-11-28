@@ -6,15 +6,16 @@
 
 	let { content, progress }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number } } = $props();
 
-	const MAX_W = 400;
-	const MAX_H = 320;
+	// Shown whole, scaled down to fit: wide screenshots stay wide and tall ones tall, never cropped.
+	const MAX_W = 480;
+	const MAX_H = 360;
 	const m = $derived(content.media);
 	const box = $derived.by(() => {
-		const w = m.width ?? 320;
-		const h = m.height ?? 240;
-		const max = content.kind === 'sticker' ? 200 : MAX_W;
-		const scale = Math.min(1, max / w, (content.kind === 'sticker' ? 200 : MAX_H) / h);
-		return { w: Math.max(64, Math.round(w * scale)), h: Math.max(48, Math.round(h * scale)) };
+		const w = m.width || 320;
+		const h = m.height || 240;
+		const sticker = content.kind === 'sticker';
+		const scale = Math.min(1, (sticker ? 200 : MAX_W) / w, (sticker ? 200 : MAX_H) / h);
+		return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
 	});
 
 	let visible = $state(false);
@@ -91,7 +92,7 @@
 		aria-label="Open {content.filename}"
 	>
 		{#if src}
-			<img {src} alt={content.caption ?? content.filename} class="animate-fade size-full object-cover" draggable="false" />
+			<img {src} alt={content.caption ?? content.filename} class="animate-fade size-full object-contain" draggable="false" />
 		{:else if failed}
 			<span class="grid size-full place-items-center text-subtle"><span class="icon-[lucide--image-off] size-6"></span></span>
 		{:else}
