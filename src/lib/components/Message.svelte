@@ -12,6 +12,8 @@
 	import { openMessageDialog } from './MessageDialogs.svelte';
 	import { toast } from './Toast.svelte';
 	import { download } from '#lib/client/media.ts';
+	import { prefs } from '#lib/client/prefs.svelte.ts';
+	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 
 	let {
@@ -86,6 +88,12 @@
 		}
 	}
 
+	const previewLink = $derived.by(() => {
+		if (c.type !== 'text' || !prefs.linkPreviews || item.send?.state === 'failed') return undefined;
+		if (rooms.get(roomId)?.isEncrypted && !prefs.linkPreviewsEncrypted) return undefined;
+		return previewableLink(c.body);
+	});
+
 	const receipts = $derived(item.readBy.slice(0, 5));
 	const memberAvatar = (userId: string) => {
 		const r = rooms.get(roomId);
@@ -145,6 +153,9 @@
 		<div class={item.send && item.send.state !== 'sent' ? (item.send.state === 'failed' ? 'text-danger' : 'opacity-55') : ''}>
 			{#if c.type === 'text'}
 				<MessageBody body={c.body} html={c.html} jumbo={item.jumbo} emote={c.kind === 'emote' ? name : undefined} edited={item.edited} />
+				{#if previewLink}
+					{#key previewLink}<LinkPreview url={previewLink} />{/key}
+				{/if}
 			{:else if c.type === 'media'}
 				{#if c.caption}<MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} />{/if}
 				<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} />

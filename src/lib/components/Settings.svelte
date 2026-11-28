@@ -6,6 +6,7 @@
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
 	import Sessions from './Sessions.svelte';
+	import { prefs } from '#lib/client/prefs.svelte.ts';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
 	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
@@ -264,6 +265,10 @@
 					<div class="settings-group">
 						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
 						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
+						{@render toggle('Link previews', prefs.linkPreviews, (on) => prefs.set('linkPreviews', on))}
+						{#if prefs.linkPreviews}
+							{@render toggle('Link previews in encrypted rooms', prefs.linkPreviewsEncrypted, (on) => prefs.set('linkPreviewsEncrypted', on))}
+						{/if}
 						{#each ignored as userId (userId)}
 							<div class="setting">
 								<span class="min-w-0 truncate">Ignoring <span class="text-muted">{userId}</span></span>
