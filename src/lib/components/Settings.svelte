@@ -66,11 +66,34 @@
 			} as Record<string, { text: string; tone: Tone } | undefined>
 		)[c.recovery]
 	);
+	// Privacy: stored in account data, read by the worker when it sends receipts and typing.
+	const PRIVACY = 'network.aza.chat.privacy';
+	let privacy = $state<{ readReceipts?: boolean; typing?: boolean }>({});
+	let ignored = $state<string[]>([]);
+	const loadIgnored = () => sdk.ignoredUsers().then((l) => (ignored = l)).catch(() => {});
+	$effect(() => {
+		if (ui.settings !== 'security') return;
+		sdk.getAccountData(PRIVACY).then((d) => (privacy = (d as typeof privacy) ?? {})).catch(() => {});
+		void loadIgnored();
+	});
+	function setPrivacy(change: typeof privacy) {
+		privacy = { ...privacy, ...change };
+		sdk.setAccountData({ type: PRIVACY, content: privacy }).catch((e) => toast(e.message, 'danger'));
+	}
+
 	const needsKey = $derived(c.recovery === 'incomplete' || (c.recovery === 'enabled' && c.verification === 'unverified'));
 </script>
 
 {#snippet status(text: string, tone: Tone)}
 	<span class="text-sm {tone === 'good' ? 'text-success' : tone === 'warn' ? 'text-warning' : 'text-muted'}">{text}</span>
+{/snippet}
+
+{#snippet toggle(label: string, on: boolean, set: (on: boolean) => void)}
+	<label class="setting cursor-pointer">
+		<span>{label}</span>
+		<input type="checkbox" role="switch" class="peer sr-only" checked={on} onchange={(e) => set(e.currentTarget.checked)} />
+		<span class="relative h-6 w-10 shrink-0 rounded-full bg-active transition-colors peer-checked:bg-accent peer-focus-visible:ring-2 peer-focus-visible:ring-accent/50 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:after:translate-x-4"></span>
+	</label>
 {/snippet}
 
 {#snippet copyable(value: string, mono: boolean)}
@@ -231,6 +254,18 @@
 								<p class="mt-2 font-mono text-[13px] leading-relaxed break-all select-all">{shownKey}</p>
 							</div>
 						{/if}
+					</div>
+
+					<p class="label mt-8 mb-2 px-1">Privacy</p>
+					<div class="settings-group">
+						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
+						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
+						{#each ignored as userId (userId)}
+							<div class="setting">
+								<span class="min-w-0 truncate">Ignoring <span class="text-muted">{userId}</span></span>
+								<button class="btn-soft" onclick={() => sdk.unignoreUser(userId).then(loadIgnored)}>Unignore</button>
+							</div>
+						{/each}
 					</div>
 
 					<p class="label mt-8 mb-2 px-1">Identity</p>

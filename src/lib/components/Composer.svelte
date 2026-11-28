@@ -20,10 +20,12 @@
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { pending, prepare, type Pending } from '#lib/client/attachments.ts';
-	import { shortName } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { shortName, ui } from '#lib/client/state.svelte.ts';
+	import { toast } from './Toast.svelte';
+	import { COMMANDS, type Command } from '#lib/client/commands.ts';
 
 	let {
 		roomId,
@@ -100,10 +102,10 @@
 	}
 
 	// ---- autocomplete -------------------------------------------------------------------------
-	type Suggestion = { kind: 'member'; m: Member } | { kind: 'room' } | { kind: 'emoji'; e: Emoji };
+	type Suggestion = { kind: 'member'; m: Member } | { kind: 'room' } | { kind: 'emoji'; e: Emoji } | { kind: 'command'; c: Command };
 	let suggestions = $state<Suggestion[]>([]);
 	let selected = $state(0);
-	let token = $state<{ start: number; end: number; trigger: '@' | ':' } | undefined>();
+	let token = $state<{ start: number; end: number; trigger: '@' | ':' | '/' } | undefined>();
 	let emoji: Emoji[] = [];
 
 	async function updateSuggestions() {
@@ -111,6 +113,14 @@
 		if (!el) return;
 		const caret = el.selectionStart;
 		const before = text.slice(0, caret);
+		const cmd = before.match(/^\/(\w*)$/);
+		if (cmd && !cs.editing) {
+			const q = cmd[1].toLowerCase();
+			token = { start: 0, end: caret, trigger: '/' };
+			suggestions = COMMANDS.filter((c) => c.name.startsWith(q)).map((c) => ({ kind: 'command', c }));
+			selected = 0;
+			return;
+		}
 		const m = before.match(/(?:^|\s)([@:])([^\s@:]*)$/);
 		if (!m) {
 			suggestions = [];
@@ -149,6 +159,8 @@
 			mentioned.set(`@${name}`, s.m.userId);
 		} else if (s.kind === 'room') {
 			insert = '@room ';
+		} else if (s.kind === 'command') {
+			insert = `/${s.c.name} `;
 		} else {
 			insert = s.e.unicode;
 			useEmoji(s.e.unicode);
@@ -206,9 +218,13 @@
 			if (editing) {
 				await sdk.edit({ roomId, threadRoot, itemId: editing.id, body: md, mentions });
 			} else {
-				if (md) {
-					const emote = md.startsWith('/me ');
-					await sdk.send({ roomId, threadRoot, body: emote ? md.slice(4) : md, kind: emote ? 'emote' : 'text', mentions, replyTo });
+				if (md.startsWith('/') && !md.startsWith('//')) {
+					if (!(await command(md, mentions, replyTo))) {
+						text = body;
+						return;
+					}
+				} else if (md) {
+					await sdk.send({ roomId, threadRoot, body: md.startsWith('//') ? md.slice(1) : md, mentions, replyTo });
 				}
 				for (const p of queued) {
 					const a = await prepare(p, { roomId, threadRoot, replyTo: md ? undefined : replyTo });
@@ -222,6 +238,81 @@
 		} finally {
 			sending = false;
 			textarea?.focus();
+		}
+	}
+
+	/** Run a slash command. False leaves the text in the box (unknown command or bad arguments). */
+	async function command(input: string, mentions: { userIds: string[]; room: boolean }, replyTo?: string): Promise<boolean> {
+		const [, name, rest = ''] = input.match(/^\/(\w+)\s*([\s\S]*)$/) ?? [];
+		const c = COMMANDS.find((x) => x.name === name);
+		if (!c) {
+			toast(`Unknown command /${name ?? ''}`, 'danger');
+			return false;
+		}
+		const arg = rest.trim();
+		// A user argument: a full ID, or a name inserted by autocomplete (now a matrix.to link).
+		const user = () => arg.match(/^\[[^\]]*\]\(https:\/\/matrix\.to\/#\/(@[^)\s]+)\)/)?.[1] ?? arg.match(/^@[^\s:]+:\S+/)?.[0];
+		const reason = () => arg.replace(/^\[[^\]]*\]\([^)]*\)\s*|^\S+\s*/, '') || undefined;
+		const need = (v: string | undefined) => {
+			if (!v) toast(`/${c.name} ${c.args}`, 'danger');
+			return v;
+		};
+		try {
+			switch (c.name) {
+				case 'me':
+					if (!need(arg)) return false;
+					await sdk.send({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo });
+					break;
+				case 'plain':
+					if (!need(arg)) return false;
+					await sdk.send({ roomId, threadRoot, body: rest, plain: true, replyTo });
+					break;
+				case 'shrug':
+				case 'tableflip':
+				case 'unflip':
+				case 'lenny':
+					await sdk.send({ roomId, threadRoot, body: arg ? `${arg} ${c.text}` : c.text!, plain: true, replyTo });
+					break;
+				case 'join': {
+					const target = need(arg.split(/\s+/)[0]);
+					if (!target) return false;
+					ui.reveal(await sdk.joinRoom({ idOrAlias: target }));
+					break;
+				}
+				case 'leave':
+					await sdk.leaveRoom(roomId);
+					break;
+				case 'invite':
+				case 'kick':
+				case 'ban':
+				case 'ignore':
+				case 'unignore': {
+					const userId = need(user());
+					if (!userId) return false;
+					if (c.name === 'invite') await sdk.invite({ roomId, userId });
+					else if (c.name === 'kick') await sdk.kick({ roomId, userId, reason: reason() });
+					else if (c.name === 'ban') await sdk.ban({ roomId, userId, reason: reason() });
+					else if (c.name === 'ignore') await sdk.ignoreUser(userId);
+					else await sdk.unignoreUser(userId);
+					toast(`${c.done} ${shortName(userId)}`);
+					break;
+				}
+				case 'topic':
+					await sdk.setRoomTopic({ roomId, topic: arg });
+					break;
+				case 'roomname':
+					if (!need(arg)) return false;
+					await sdk.setRoomName({ roomId, name: arg });
+					break;
+				case 'nick':
+					if (!need(arg)) return false;
+					await sdk.setDisplayName(arg);
+					break;
+			}
+			return true;
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+			return false;
 		}
 	}
 
@@ -283,6 +374,11 @@
 							<Avatar mxc={s.m.avatarUrl} name={s.m.displayName ?? s.m.userId} id={s.m.userId} size={22} />
 							<span class="truncate font-medium">{s.m.displayName ?? shortName(s.m.userId)}</span>
 							<span class="truncate text-subtle">{s.m.userId}</span>
+						{:else if s.kind === 'command'}
+							<span class="w-[22px] text-center font-mono text-subtle">/</span>
+							<span class="shrink-0 font-medium">{s.c.name}</span>
+							{#if s.c.args}<span class="shrink-0 font-mono text-[13px] text-subtle">{s.c.args}</span>{/if}
+							<span class="ml-auto truncate pl-3 text-muted">{s.c.label}</span>
 						{:else if s.kind === 'room'}
 							<span class="grid size-[22px] place-items-center rounded-full bg-warning/15"><span class="icon-[lucide--at-sign] size-3.5 text-warning"></span></span>
 							<span class="font-medium">room</span>

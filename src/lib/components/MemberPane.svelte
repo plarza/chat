@@ -7,6 +7,7 @@
 	import { membersOf } from './Composer.svelte';
 	import { verifyUser } from './Verification.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { toast } from './Toast.svelte';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -15,6 +16,7 @@
 	let perms = $state({ canInvite: false, canKick: false, canBan: false });
 	let inviting = $state('');
 	let showInvite = $state(false);
+	let query = $state('');
 
 	$effect(() => {
 		loading = true;
@@ -31,13 +33,15 @@
 	});
 
 	const groups = $derived.by(() => {
-		const joined = members.filter((m) => m.membership === 'join');
+		const q = query.trim().toLowerCase();
+		const match = (m: Member) => !q || m.userId.toLowerCase().includes(q) || !!m.displayName?.toLowerCase().includes(q);
+		const joined = members.filter((m) => m.membership === 'join' && match(m));
 		const byName = (a: Member, b: Member) => (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId);
 		return [
 			{ name: 'Admins', list: joined.filter((m) => m.role === 'admin').sort(byName) },
 			{ name: 'Moderators', list: joined.filter((m) => m.role === 'moderator').sort(byName) },
 			{ name: 'Members', list: joined.filter((m) => m.role === 'user').sort(byName) },
-			{ name: 'Invited', list: members.filter((m) => m.membership === 'invite').sort(byName) }
+			{ name: 'Invited', list: members.filter((m) => m.membership === 'invite' && match(m)).sort(byName) }
 		].filter((g) => g.list.length);
 	});
 
@@ -55,6 +59,11 @@
 		if (!me) {
 			items.unshift({ label: 'Message', icon: 'icon-[lucide--message-circle]', action: () => dm(m.userId) });
 			items.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', action: () => verifyUser(m.userId) });
+			items.push({
+				label: 'Ignore',
+				icon: 'icon-[lucide--eye-off]',
+				action: () => sdk.ignoreUser(m.userId).then(() => toast(`Ignored ${m.displayName ?? shortName(m.userId)}`), (e) => toast(e.message, 'danger'))
+			});
 			if (perms.canKick && m.membership === 'join') items.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, separator: true, action: () => sdk.kick({ roomId, userId: m.userId }) });
 			if (perms.canBan) items.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, action: () => sdk.ban({ roomId, userId: m.userId }) });
 		}
@@ -88,7 +97,17 @@
 		</form>
 	{/if}
 
+	{#if members.length > 8}
+		<div class="px-2.5 pt-2.5">
+			<label class="flex h-9 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+				<span class="icon-[lucide--search] size-4 shrink-0"></span>
+				<input class="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={query} />
+			</label>
+		</div>
+	{/if}
+
 	<div class="scroll flex-1 px-2 pb-4">
+		{#if query && !groups.length}<p class="px-3 py-10 text-center text-sm text-subtle">No matches</p>{/if}
 		{#if loading}
 			{#each { length: 10 } as _, i (i)}
 				<div class="flex h-11 items-center gap-3 px-2.5"><span class="size-8 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { rooms, ui, verification } from '#lib/client/state.svelte.ts';
+	import { sdk } from '#lib/client/bridge.ts';
 	import EmojiPicker from './EmojiPicker.svelte';
 	import Lightbox from './Lightbox.svelte';
 	import RoomList from './RoomList.svelte';
@@ -7,6 +8,7 @@
 	import Settings from './Settings.svelte';
 	import SpaceRail from './SpaceRail.svelte';
 	import Switcher from './Switcher.svelte';
+	import MessageDialogs from './MessageDialogs.svelte';
 	import Verification from './Verification.svelte';
 
 	let switcher = $state(false);
@@ -16,16 +18,30 @@
 			e.preventDefault();
 			switcher = !switcher;
 		}
-		// Alt+Up/Down moves between rooms in the current list.
+		// Alt+Up/Down moves between rooms in the current list; with Shift, between unread ones.
 		if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-			const list = [...document.querySelectorAll<HTMLButtonElement>('aside li button.row')];
+			const all = [...document.querySelectorAll<HTMLButtonElement>('aside li button.row')];
+			const list = e.shiftKey ? all.filter((b) => b.dataset.unread || b.getAttribute('aria-current') === 'page') : all;
 			const i = list.findIndex((b) => b.getAttribute('aria-current') === 'page');
 			const next = list[i + (e.key === 'ArrowDown' ? 1 : -1)];
 			if (next) {
 				e.preventDefault();
 				next.click();
 			}
+			return;
 		}
+		if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+		const t = e.target as HTMLElement;
+		const inField = t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
+		const composer = document.querySelector<HTMLTextAreaElement>('section textarea');
+		// Escape marks the open room read and returns to the newest message.
+		if (e.key === 'Escape' && !inField && ui.roomId) {
+			sdk.markRead({ roomId: ui.roomId }).catch(() => {});
+			document.querySelector('section [aria-label="Jump to latest"]')?.dispatchEvent(new MouseEvent('click'));
+			return;
+		}
+		// Typing anywhere goes to the composer.
+		if (!inField && composer && !composer.disabled && e.key.length === 1) composer.focus();
 	}
 
 	// The open room was left or forgotten: fall back to the place's list.
@@ -62,6 +78,7 @@
 </div>
 
 {#if switcher}<Switcher onclose={() => (switcher = false)} />{/if}
+<MessageDialogs />
 {#if ui.settings}<Settings />{/if}
 {#if verification.value.step !== 'idle'}<Verification />{/if}
 <EmojiPicker />

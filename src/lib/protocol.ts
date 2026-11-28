@@ -325,6 +325,8 @@ export interface OutgoingMessage {
 	/** Markdown. */
 	body: string;
 	kind?: MessageKind;
+	/** Send the body as it is, without Markdown. */
+	plain?: boolean;
 	mentions?: { userIds: string[]; room: boolean };
 	replyTo?: string;
 }
@@ -450,6 +452,13 @@ export interface Api {
 	typing(args: { roomId: string; typing: boolean }): void;
 	pollVote(args: { roomId: string; pollId: string; answers: string[] }): void;
 	focusEvent(args: { roomId: string; eventId: string }): void;
+	/** The event's JSON as received, and its latest version if it was edited. */
+	eventSource(args: { roomId: string; threadRoot?: string; eventId: string }): { original?: string; latest?: string };
+	forward(args: { roomId: string; threadRoot?: string; eventId: string; to: string }): void;
+	report(args: { roomId: string; eventId: string; reason?: string }): void;
+	ignoreUser(userId: string): void;
+	unignoreUser(userId: string): void;
+	ignoredUsers(): string[];
 
 	// media
 	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean }): { data: ArrayBuffer; mimetype?: string };

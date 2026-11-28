@@ -9,6 +9,8 @@
 	import MessageBody from './MessageBody.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
+	import { openMessageDialog } from './MessageDialogs.svelte';
+	import { download } from '#lib/client/media.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 
 	let {
@@ -41,13 +43,18 @@
 		if (item.isOwn && item.editable && c.type === 'text') items.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
 		if (c.type === 'text') items.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(c.body) });
 		if (item.eventId) items.push({ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
+		if (c.type === 'media') items.push({ label: 'Download', icon: 'icon-[lucide--download]', action: () => download(c.media.source, c.filename, c.media.mimetype) });
+		const target = item.eventId ? { roomId, threadRoot, eventId: item.eventId } : undefined;
+		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) items.push({ label: 'Forward', icon: 'icon-[lucide--forward]', action: () => openMessageDialog('forward', target) });
+		if (target) items.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', action: () => openMessageDialog('source', target) });
+		if (target && !item.isOwn && c.type !== 'redacted') items.push({ label: 'Report', icon: 'icon-[lucide--flag]', danger: true, separator: true, action: () => openMessageDialog('report', target) });
 		if (item.send?.state === 'failed') items.push({ label: 'Retry sending', icon: 'icon-[lucide--rotate-cw]', action: () => sdk.retrySend({ roomId, threadRoot, itemId: item.id }) });
 		if (c.type !== 'redacted' && (item.isOwn || canRedactOther)) {
 			items.push({
 				label: item.isLocal && item.send?.state !== 'sent' ? 'Cancel sending' : 'Delete',
 				icon: 'icon-[lucide--trash-2]',
 				danger: true,
-				separator: true,
+				separator: !items.some((i) => i.danger),
 				action: () => sdk.redact({ roomId, threadRoot, itemId: item.id })
 			});
 		}

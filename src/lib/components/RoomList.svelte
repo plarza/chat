@@ -153,6 +153,7 @@
 							<button
 								class="row h-[60px] w-full gap-3 px-2.5 {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}
+								data-unread={unread ? '' : undefined}
 								onclick={() => ui.open(room.id)}
 								oncontextmenu={(e) => roomMenu(e, room)}
 							>

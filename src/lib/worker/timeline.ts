@@ -15,6 +15,8 @@ import {
 	EventOrTransactionId,
 	messageEventContentFromMarkdown,
 	messageEventContentFromMarkdownAsEmote,
+	messageEventContentNew,
+	MessageType,
 	PaginationStatus_Tags,
 	ReceiptType,
 	SendTarget,
@@ -218,15 +220,19 @@ handle('paginate', async (a: { roomId: string; threadRoot?: string; count: numbe
 	return hitStart;
 });
 
-function content(body: string, kind: OutgoingMessage['kind'], mentions?: OutgoingMessage['mentions']): RoomMessageEventContentWithoutRelationInterface {
-	let c = kind === 'emote' ? messageEventContentFromMarkdownAsEmote(body) : messageEventContentFromMarkdown(body);
+function content(body: string, kind: OutgoingMessage['kind'], mentions?: OutgoingMessage['mentions'], plain = false): RoomMessageEventContentWithoutRelationInterface {
+	let c = plain
+		? messageEventContentNew(kind === 'emote' ? new MessageType.Emote({ content: { body, formatted: undefined } }) : new MessageType.Text({ content: { body, formatted: undefined } }))
+		: kind === 'emote'
+			? messageEventContentFromMarkdownAsEmote(body)
+			: messageEventContentFromMarkdown(body);
 	if (mentions) c = c.withMentions({ userIds: mentions.userIds, room: mentions.room });
 	return c;
 }
 
 handle('send', async (m: OutgoingMessage) => {
 	const t = await timelineFor(m.roomId, m.threadRoot);
-	const c = content(m.body, m.kind, m.mentions);
+	const c = content(m.body, m.kind, m.mentions, m.plain);
 	if (m.replyTo) await t.sendReply(c, m.replyTo);
 	else await t.send(c);
 });
@@ -253,9 +259,19 @@ handle('retrySend', async (a: { roomId: string; threadRoot?: string; itemId: str
 	await t.retrySend(itemRef(open.get(keyOf(a.roomId, a.threadRoot)), a.itemId), new SendTarget.Event());
 });
 
+/** Privacy choices, kept in account data so they follow the account to every device. */
+async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean }> {
+	try {
+		const raw = await requireClient().accountData('network.aza.chat.privacy');
+		return raw ? JSON.parse(raw) : {};
+	} catch {
+		return {};
+	}
+}
+
 handle('markRead', async (a: { roomId: string; threadRoot?: string }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);
-	await t.markAsRead(ReceiptType.Read);
+	await t.markAsRead((await privacy()).readReceipts === false ? ReceiptType.ReadPrivate : ReceiptType.Read);
 });
 
 handle('pollVote', async (a: { roomId: string; pollId: string; answers: string[] }) => {
@@ -263,7 +279,35 @@ handle('pollVote', async (a: { roomId: string; pollId: string; answers: string[]
 	await t.sendPollResponse(a.pollId, a.answers);
 });
 
-handle('typing', (a: { roomId: string; typing: boolean }) => getRoom(a.roomId).typingNotice(a.typing));
+handle('eventSource', async (a: { roomId: string; threadRoot?: string; eventId: string }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	const item = await t.getEventTimelineItemByEventId(a.eventId);
+	return { original: item.lazyProvider.debugInfo().originalJson, latest: item.lazyProvider.latestJson() };
+});
+
+// Forwarding sends the message's content again, as is, without its relations (reply, thread, edit).
+handle('forward', async (a: { roomId: string; threadRoot?: string; eventId: string; to: string }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	const item = await t.getEventTimelineItemByEventId(a.eventId);
+	const json = item.lazyProvider.latestJson() ?? item.lazyProvider.debugInfo().originalJson;
+	if (!json) throw new Error('Message not available');
+	const event = JSON.parse(json) as { type: string; content: Record<string, unknown> };
+	let c = (event.content['m.new_content'] as Record<string, unknown> | undefined) ?? event.content;
+	c = { ...c };
+	delete c['m.relates_to'];
+	delete c['m.new_content'];
+	await getRoom(a.to).sendRaw(event.type === 'm.room.encrypted' ? 'm.room.message' : event.type, JSON.stringify(c), undefined);
+});
+
+handle('report', (a: { roomId: string; eventId: string; reason?: string }) => getRoom(a.roomId).reportContent(a.eventId, a.reason));
+handle('ignoreUser', (userId: string) => requireClient().ignoreUser(userId));
+handle('unignoreUser', (userId: string) => requireClient().unignoreUser(userId));
+handle('ignoredUsers', () => requireClient().ignoredUsers());
+
+handle('typing', async (a: { roomId: string; typing: boolean }) => {
+	if (a.typing && (await privacy()).typing === false) return;
+	await getRoom(a.roomId).typingNotice(a.typing);
+});
 
 handle('recentEmojis', async () => (await requireClient().getRecentEmojis()).map((e: { emoji: string }) => e.emoji));
 

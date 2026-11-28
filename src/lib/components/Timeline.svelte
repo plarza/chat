@@ -14,11 +14,25 @@
 	let atBottom = $state(true);
 	let typing = $state<string[]>([]);
 
+	type Row = { item: TItem; grouped: boolean } | { run: TEvent[]; id: string };
+
+	// Three or more room events in a row (joins, name changes, settings) fold into one line.
+	let expanded = $state<Record<string, boolean>>({});
 	const rows = $derived.by(() => {
 		const items = view.items;
-		const out: { item: TItem; grouped: boolean }[] = [];
+		const out: Row[] = [];
 		for (let i = 0; i < items.length; i++) {
 			const item = items[i];
+			if (item.kind === 'event' && item.content.type === 'notice') {
+				let j = i;
+				while (j + 1 < items.length && items[j + 1].kind === 'event' && (items[j + 1] as TEvent).content.type === 'notice') j++;
+				if (j - i >= 2) {
+					const run = items.slice(i, j + 1) as TEvent[];
+					out.push({ run, id: `run:${run[0].id}` });
+					i = j;
+					continue;
+				}
+			}
 			let grouped = false;
 			if (item.kind === 'event') {
 				const prev = items[i - 1];
@@ -34,6 +48,12 @@
 		}
 		return out;
 	});
+
+	const noticeText = (e: TEvent) => (e.content.type === 'notice' ? e.content.text : '');
+	function summary(run: TEvent[]) {
+		const shown = run.slice(0, 2).map(noticeText).join(', ');
+		return `${shown} and ${run.length - 2} more`;
+	}
 
 	function isMessage(e: TEvent) {
 		return e.content.type !== 'notice' && e.content.type !== 'call';
@@ -72,8 +92,20 @@
 		if (el) anchor = { el, offset: el.getBoundingClientRect().top - top };
 	}
 
+	/** The "New" marker is above the view: offer to jump up to it. */
+	let markerAbove = $state(false);
+	function checkMarker() {
+		const m = list?.querySelector('[data-marker]');
+		markerAbove = !!m && !!scroller && m.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top;
+	}
+	function toMarker() {
+		ours = -1;
+		list?.querySelector('[data-marker]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+	}
+
 	function restore() {
 		if (!scroller) return;
+		checkMarker();
 		if (stick) scroller.scrollTop = scroller.scrollHeight;
 		else if (anchor?.el.isConnected) {
 			const drift = anchor.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
@@ -116,6 +148,7 @@
 	function onscroll() {
 		// Our own scroll, reported after the content may already have changed again: keep the
 		// current anchor rather than re-measuring against the new layout.
+		checkMarker();
 		if (scroller && Math.abs(scroller.scrollTop - ours) < 1) return;
 		measure();
 		more();
@@ -169,17 +202,33 @@
 				{/if}
 			</div>
 			<div bind:this={list}>
-				{#each rows as { item, grouped } (item.id)}
-					{#if item.kind === 'event'}
+				{#each rows as row ('run' in row ? row.id : row.item.id)}
+					{#if 'run' in row}
+						<div data-event="1">
+							<button
+								class="group relative flex min-h-6 w-full items-center gap-2 py-0.5 pr-4 pl-[72px] text-left text-sm text-muted hover:text-fg sm:pr-14"
+								aria-expanded={!!expanded[row.id]}
+								onclick={() => (expanded[row.id] = !expanded[row.id])}
+							>
+								<span class="icon-[lucide--chevron-right] absolute left-[31px] size-4 text-subtle transition-transform {expanded[row.id] ? 'rotate-90' : ''}"></span>
+								<span class="min-w-0 truncate">{expanded[row.id] ? `${row.run.length} changes` : summary(row.run)}</span>
+							</button>
+							{#if expanded[row.id]}
+								{#each row.run as e (e.id)}<Message item={e} grouped={false} {roomId} {threadRoot} />{/each}
+							{/if}
+						</div>
+					{:else if row.item.kind === 'event'}
+						{@const item = row.item}
+						{@const grouped = row.grouped}
 						<div data-event="1"><Message {item} {grouped} {roomId} {threadRoot} /></div>
-					{:else if item.kind === 'day'}
+					{:else if row.item.kind === 'day'}
 						<div class="mx-4 mt-6 mb-1 flex items-center gap-3" role="separator">
 							<span class="h-px flex-1 bg-line"></span>
-							<span class="text-xs font-medium text-subtle">{day(item.ts)}</span>
+							<span class="text-xs font-medium text-subtle">{day(row.item.ts)}</span>
 							<span class="h-px flex-1 bg-line"></span>
 						</div>
-					{:else if item.kind === 'readMarker'}
-						<div class="mx-4 my-1.5 flex items-center gap-2" role="separator" aria-label="New messages">
+					{:else if row.item.kind === 'readMarker'}
+						<div class="mx-4 my-1.5 flex items-center gap-2" role="separator" aria-label="New messages" data-marker>
 							<span class="h-px flex-1 bg-danger/60"></span>
 							<span class="text-[11px] font-medium text-danger">New</span>
 						</div>
@@ -191,6 +240,16 @@
 			<div class="h-5 shrink-0"></div>
 		</div>
 	</div>
+
+	{#if markerAbove}
+		<div class="floating animate-pop absolute top-3 left-1/2 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium">
+			<button class="flex h-full items-center gap-1.5 rounded-l-full pr-2.5 pl-3 text-accent hover:bg-hover" onclick={toMarker}>
+				<span class="icon-[lucide--arrow-up] size-4"></span>New messages
+			</button>
+			<span class="h-4 w-px bg-line"></span>
+			<button class="flex h-full items-center rounded-r-full pr-3 pl-2.5 text-muted hover:bg-hover hover:text-fg" onclick={() => sdk.markRead({ roomId, threadRoot }).catch(() => {})}>Mark read</button>
+		</div>
+	{/if}
 
 	{#if typingText}
 		<p class="animate-fade absolute bottom-0.5 left-[72px] flex items-center gap-1.5 text-[13px] text-muted">
