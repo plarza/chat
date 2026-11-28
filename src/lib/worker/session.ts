@@ -96,11 +96,20 @@ function builder(storeName: string, passphrase: string) {
 
 export async function boot() {
 	emit('session', state);
-	await loadSdk();
+	// The SDK is most of what a first visit downloads. Someone signed out can read the sign-in
+	// screen while it arrives (signing in waits for it), so only a stored session waits here.
+	const sdk = loadSdk();
+	sdk.catch(() => {});
 	const stored = await kv.get<Stored>('session');
 	if (!stored) return setState({ status: 'signedOut' });
 
 	setState({ status: 'restoring', userId: stored.session.userId, homeserver: stored.session.homeserverUrl });
+	// Apart from the restore: an SDK that didn't load says nothing about the stored session.
+	try {
+		await sdk;
+	} catch (e) {
+		return setState({ status: 'error', error: errorMessage(e) });
+	}
 	try {
 		current = stored;
 		const client = await builder(stored.storeName, stored.passphrase)
