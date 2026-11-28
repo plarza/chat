@@ -253,13 +253,13 @@
 						{@const grouped = row.grouped}
 						<div data-event="1"><Message {item} {grouped} {roomId} {threadRoot} /></div>
 					{:else if row.item.kind === 'day'}
-						<div class="mx-4 mt-6 mb-1 flex items-center gap-3" role="separator">
+						<div class="mx-4 mt-6 mb-1 flex items-center gap-3 select-none" role="separator">
 							<span class="h-px flex-1 bg-line"></span>
 							<span class="text-xs font-medium text-subtle">{day(row.item.ts)}</span>
 							<span class="h-px flex-1 bg-line"></span>
 						</div>
 					{:else if row.item.kind === 'readMarker'}
-						<div class="mx-4 my-1.5 flex items-center gap-2" role="separator" aria-label="New messages" data-marker>
+						<div class="mx-4 my-1.5 flex items-center gap-2 select-none" role="separator" aria-label="New messages" data-marker>
 							<span class="h-px flex-1 bg-danger/60"></span>
 							<span class="text-[11px] font-medium text-danger">New</span>
 						</div>

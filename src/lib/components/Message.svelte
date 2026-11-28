@@ -112,7 +112,7 @@
 	<div class="group relative flex min-h-6 items-center gap-2 py-0.5 pr-4 pl-[72px] sm:pr-14 text-sm text-muted" data-event-id={item.eventId}>
 		<span class="{c.type === 'call' ? 'icon-[lucide--phone] text-success' : 'icon-[lucide--circle-dot] text-subtle/70'} absolute left-[31px] size-4"></span>
 		<span class="min-w-0">{c.type === 'notice' || c.type === 'call' ? c.text : ''}</span>
-		<time class="shrink-0 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
+		<time class="select-none shrink-0 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 	</div>
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -143,7 +143,7 @@
 		{/if}
 
 		{#if grouped}
-			<time class="absolute top-[3px] left-0 w-[62px] text-right text-[11px] leading-6 text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
+			<time class="select-none absolute top-[3px] left-0 w-[62px] text-right text-[11px] leading-6 text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 		{:else}
 			<button class="absolute left-4 mt-0.5 rounded-full transition-opacity hover:opacity-85" aria-label="{name}’s profile" onclick={(e) => openProfile(e, item.senderId, roomId)}>
 				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={40} />
@@ -151,7 +151,7 @@
 			<header class="flex h-[22px] items-baseline gap-2">
 				<button class="truncate text-base font-semibold hover:underline" style="color:{color}" onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}</button>
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
-				<time class="shrink-0 text-[12.5px] text-subtle" title={fullTime(item.ts)}>{stamp(item.ts)}</time>
+				<time class="select-none shrink-0 text-[12.5px] text-subtle" title={fullTime(item.ts)}>{stamp(item.ts)}</time>
 				{#if item.shield}
 					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" use:tip={item.shield.reason}></span>
 				{/if}
@@ -212,7 +212,7 @@
 		{/if}
 
 		{#if item.reactions.length}
-			<div class="mt-1.5 flex flex-wrap items-center gap-1">
+			<div class="mt-1.5 flex flex-wrap items-center gap-1 select-none">
 				{#each item.reactions as r (r.key)}
 					<button
 						class="flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"

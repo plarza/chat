@@ -1,0 +1,9 @@
+#!/bin/sh
+# Debug build for a simulator, installed there. SIM is the simulator's UDID (default: booted).
+set -eu
+cd "$(dirname "$0")/.."
+SIM="${SIM:-booted}"
+xcodegen generate >/dev/null
+xcodebuild -project Chat.xcodeproj -scheme Chat -configuration Debug -destination "platform=iOS Simulator,id=$SIM" \
+  -derivedDataPath build/dd build 2>&1 | grep -E 'error:|\*\* BUILD' || true
+xcrun simctl install "$SIM" build/dd/Build/Products/Debug-iphonesimulator/Chat.app
