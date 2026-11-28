@@ -4,10 +4,11 @@
 	import { crypto, session, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
+	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
 
 	const tabs = [
-		{ id: 'account', label: 'Account', icon: 'icon-[lucide--user]' },
+		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield]' },
 		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
 	] as const;
@@ -16,9 +17,8 @@
 	const c = $derived(crypto.value);
 
 	let name = $state(session.value.displayName ?? '');
+	let editingName = $state(false);
 	let busy = $state<string>();
-	let error = $state<string>();
-	let notice = $state<string>();
 	let recoveryKey = $state('');
 	let shownKey = $state<string>();
 	let reset = $state<IdentityReset>();
@@ -26,13 +26,19 @@
 	let theme = $state(localStorage.getItem('theme') ?? 'system');
 	let avatarInput = $state<HTMLInputElement>();
 
-	async function run(label: string, fn: () => Promise<unknown>) {
+	$effect(() => {
+		// Follow the profile when it changes elsewhere, unless the field is being edited.
+		const n = me.displayName ?? '';
+		if (!editingName) name = n;
+	});
+
+	async function run(label: string, fn: () => Promise<unknown>, done?: string) {
 		busy = label;
-		error = notice = undefined;
 		try {
 			await fn();
+			if (done) toast(done);
 		} catch (e) {
-			error = (e as Error).message;
+			toast((e as Error).message, 'danger');
 		} finally {
 			busy = undefined;
 		}
@@ -45,145 +51,267 @@
 		else document.documentElement.dataset.theme = t;
 	}
 
-	async function manageAccount() {
-		const url = await sdk.accountUrl();
-		if (url) window.open(url, '_blank', 'noopener');
+	function copy(text: string) {
+		void navigator.clipboard.writeText(text);
+		toast('Copied');
 	}
 
-	async function uploadAvatar(file: File) {
-		await run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }));
+	async function manageAccount() {
+		const url = await sdk.accountUrl().catch(() => undefined);
+		if (url) window.open(url, '_blank', 'noopener');
+		else toast('Not available on this server', 'danger');
 	}
+
+	type Tone = 'good' | 'warn' | 'off';
+	const recoveryStatus = $derived(
+		(
+			{
+				enabled: { text: 'On', tone: 'good' },
+				incomplete: { text: 'Key needed', tone: 'warn' },
+				disabled: { text: 'Off', tone: 'off' },
+				unknown: undefined
+			} as Record<string, { text: string; tone: Tone } | undefined>
+		)[c.recovery]
+	);
+	const needsKey = $derived(c.recovery === 'incomplete' || (c.recovery === 'enabled' && c.verification === 'unverified'));
 </script>
 
-<Dialog onclose={() => (ui.settings = false)} width={760}>
-	<div class="-mx-5 -mt-5 -mb-5 flex min-h-[520px] max-sm:flex-col">
-		<nav class="flex shrink-0 gap-1 bg-sidebar p-3 sm:w-48 sm:flex-col">
-			<p class="label px-2 pt-1 pb-2 max-sm:hidden">Settings</p>
+{#snippet status(text: string, tone: Tone)}
+	<span class="pill {tone === 'good' ? 'bg-success/12 text-success' : tone === 'warn' ? 'bg-warning/14 text-warning' : 'bg-active text-muted'}">
+		<span class="size-1.5 rounded-full bg-current"></span>{text}
+	</span>
+{/snippet}
+
+{#snippet copyable(value: string, mono: boolean)}
+	<span class="flex min-w-0 items-center gap-1">
+		<span class="truncate text-muted {mono ? 'font-mono text-[13px]' : ''}">{value}</span>
+		<button class="icon-btn size-7" aria-label="Copy" onclick={() => copy(value)}><span class="icon-[lucide--copy] size-3.5"></span></button>
+	</span>
+{/snippet}
+
+<Dialog onclose={() => (ui.settings = false)} width={820}>
+	<div class="-m-5 flex h-[min(620px,calc(100dvh-32px))] max-sm:flex-col">
+		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r">
+			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
 			{#each tabs as t (t.id)}
-				<button class="row h-9" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
+				<button class="row h-8" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
 					<span class="{t.icon} size-4"></span>{t.label}
 				</button>
 			{/each}
 			<span class="flex-1"></span>
-			<button class="row h-9 text-danger hover:text-danger" onclick={() => sdk.logout()}>
+			<button class="row h-8 hover:text-danger" onclick={() => sdk.logout()}>
 				<span class="icon-[lucide--log-out] size-4"></span>Sign out
 			</button>
 		</nav>
 
-		<div class="relative min-w-0 flex-1 p-6">
-			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={() => (ui.settings = false)}><span class="icon-[lucide--x] size-5"></span></button>
+		<div class="relative min-w-0 flex-1 overflow-y-auto">
+			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={() => (ui.settings = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
 
-			{#if ui.settings === 'account'}
-				<h2 class="mb-5 text-lg font-semibold">Account</h2>
-				<div class="flex items-center gap-4">
-					<button class="group relative rounded-full" title="Change avatar" onclick={() => avatarInput?.click()}>
-						<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={72} />
-						<span class="absolute inset-0 grid place-items-center rounded-full bg-black/50 text-white opacity-0 group-hover:opacity-100">
-							<span class="icon-[lucide--camera] size-6"></span>
-						</span>
-					</button>
-					<input bind:this={avatarInput} type="file" accept="image/*" hidden onchange={(e) => e.currentTarget.files?.[0] && uploadAvatar(e.currentTarget.files[0])} />
-					<div class="min-w-0">
-						<p class="truncate text-lg font-semibold">{me.displayName ?? me.userId}</p>
-						<p class="truncate text-sm text-muted">{me.userId}</p>
-					</div>
-				</div>
-				<form class="mt-6 max-w-sm space-y-2" onsubmit={(e) => (e.preventDefault(), run('name', () => sdk.setDisplayName(name.trim())))}>
-					<label class="block text-sm text-muted" for="display-name">Display name</label>
-					<div class="flex gap-2">
-						<input id="display-name" class="field" bind:value={name} />
-						<button class="btn-soft" disabled={busy === 'name' || !name.trim() || name === me.displayName}>Save</button>
-					</div>
-				</form>
-				<div class="mt-6 space-y-1 text-sm text-muted">
-					<p>Homeserver: <span class="text-fg">{me.homeserver}</span></p>
-					<p>Device: <span class="font-mono text-fg">{me.deviceId}</span></p>
-				</div>
-				<button class="btn-soft mt-5" onclick={manageAccount}><span class="icon-[lucide--external-link] size-4"></span> Manage account</button>
-			{:else if ui.settings === 'security'}
-				<h2 class="mb-5 text-lg font-semibold">Security</h2>
+			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
+				{#if ui.settings === 'account'}
+					<h2 class="text-lg font-semibold tracking-tight">Account</h2>
 
-				<section class="rounded-lg border border-line p-4">
-					<div class="flex items-start gap-3">
-						<span class="{c.verification === 'verified' ? 'icon-[lucide--shield-check] text-success' : 'icon-[lucide--shield-alert] text-warning'} mt-0.5 size-6 shrink-0"></span>
-						<div class="flex-1">
-							<p class="font-semibold">{c.verification === 'verified' ? 'Verified' : 'Not verified'}</p>
-							{#if c.verification !== 'verified'}
-								<button class="btn-primary mt-3" disabled={!!busy || c.hasOtherDevices === false} onclick={() => run('verify', verifyDevice)}>
-									<span class="icon-[lucide--smartphone] size-4"></span> Verify
-								</button>
-							{/if}
+					<div class="mt-6 flex items-center gap-4">
+						<button class="group relative rounded-full" aria-label="Change avatar" onclick={() => avatarInput?.click()}>
+							<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={56} />
+							<span class="absolute inset-0 grid place-items-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+								{#if busy === 'avatar'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="icon-[lucide--camera] size-5"></span>{/if}
+							</span>
+						</button>
+						<input
+							bind:this={avatarInput}
+							type="file"
+							accept="image/*"
+							hidden
+							onchange={(e) => {
+								const file = e.currentTarget.files?.[0];
+								if (file) run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }), 'Avatar updated');
+							}}
+						/>
+						<div class="min-w-0">
+							<p class="truncate text-base font-semibold">{me.displayName ?? me.userId}</p>
+							<p class="truncate text-[13px] text-muted">{me.userId}</p>
 						</div>
 					</div>
-				</section>
 
-				<section class="mt-4 rounded-lg border border-line p-4">
-					<p class="flex items-center justify-between font-semibold">
-						Recovery
-						<span class="text-sm font-normal text-muted">{{ enabled: 'On', incomplete: 'Key needed', disabled: 'Off', unknown: '' }[c.recovery]}</span>
-					</p>
-					{#if c.enabling}
-						<p class="mt-2 text-sm text-accent">{c.enabling.step}{c.enabling.total ? ` (${c.enabling.done}/${c.enabling.total})` : ''}…</p>
-					{/if}
-
-					{#if c.recovery === 'incomplete' || c.verification === 'unverified'}
-						<form class="mt-3 flex gap-2" onsubmit={(e) => (e.preventDefault(), run('recover', async () => { await sdk.recover(recoveryKey); recoveryKey = ''; notice = 'Restored'; }))}>
-							<input class="field font-mono text-sm" placeholder="Recovery key" bind:value={recoveryKey} autocomplete="off" spellcheck="false" />
-							<button class="btn-primary" disabled={busy === 'recover' || !recoveryKey.trim()}>
-								{#if busy === 'recover'}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Restore
-							</button>
+					<p class="label mt-8 mb-2 px-1">Profile</p>
+					<div class="settings-group">
+						<form
+							class="setting"
+							onsubmit={(e) => {
+								e.preventDefault();
+								run('name', async () => {
+									await sdk.setDisplayName(name.trim());
+									editingName = false;
+								}, 'Saved');
+							}}
+						>
+							<label for="display-name" class="shrink-0">Display name</label>
+							<span class="flex min-w-0 items-center gap-2">
+								<input id="display-name" class="field h-8 w-52" bind:value={name} onfocus={() => (editingName = true)} />
+								{#if name.trim() && name !== me.displayName}
+									<button class="btn-primary animate-fade" disabled={busy === 'name'}>Save</button>
+								{/if}
+							</span>
 						</form>
-					{/if}
+						<div class="setting">
+							<span>User ID</span>
+							{@render copyable(me.userId ?? '', false)}
+						</div>
+					</div>
 
-					<div class="mt-3 flex flex-wrap gap-2">
-						{#if c.recovery === 'disabled'}
-							<button class="btn-primary" disabled={!!busy} onclick={() => run('enable', async () => (shownKey = await sdk.enableRecovery()))}>Set up</button>
-						{:else if c.recovery === 'enabled'}
-							<button class="btn-soft" disabled={!!busy} onclick={() => run('rotate', async () => (shownKey = await sdk.resetRecoveryKey()))}>New key</button>
+					<p class="label mt-8 mb-2 px-1">Session</p>
+					<div class="settings-group">
+						<div class="setting">
+							<span>Homeserver</span>
+							<span class="truncate text-muted">{me.homeserver?.replace(/^https?:\/\/|\/$/g, '')}</span>
+						</div>
+						<div class="setting">
+							<span>Device</span>
+							{@render copyable(me.deviceId ?? '', true)}
+						</div>
+						<div class="setting">
+							<span>Account and devices</span>
+							<button class="btn-soft" onclick={manageAccount}>Manage<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></button>
+						</div>
+					</div>
+				{:else if ui.settings === 'security'}
+					<h2 class="text-lg font-semibold tracking-tight">Security</h2>
+
+					<p class="label mt-6 mb-2 px-1">This device</p>
+					<div class="settings-group">
+						<div class="setting">
+							<span>Verification</span>
+							<span class="flex items-center gap-2">
+								{#if c.verification === 'verified'}
+									{@render status('Verified', 'good')}
+								{:else if c.verification === 'unverified'}
+									{@render status('Not verified', 'warn')}
+									<button class="btn-primary" disabled={!!busy || c.hasOtherDevices === false} onclick={() => run('verify', verifyDevice)}>Verify</button>
+								{/if}
+							</span>
+						</div>
+					</div>
+
+					<p class="label mt-8 mb-2 px-1">Recovery</p>
+					<div class="settings-group">
+						<div class="setting">
+							<span>Key backup</span>
+							<span class="flex items-center gap-2">
+								{#if c.enabling}
+									<span class="text-[13px] text-muted tabular-nums">{c.enabling.total ? `${c.enabling.done}/${c.enabling.total}` : ''}</span>
+									<span class="icon-[lucide--loader-circle] size-4 animate-spin text-subtle"></span>
+								{:else if recoveryStatus}
+									{@render status(recoveryStatus.text, recoveryStatus.tone)}
+								{/if}
+								{#if c.recovery === 'disabled'}
+									<button class="btn-primary" disabled={!!busy} onclick={() => run('enable', async () => (shownKey = await sdk.enableRecovery()))}>Set up</button>
+								{:else if c.recovery === 'enabled' && !needsKey}
+									<button class="btn-soft" disabled={!!busy} onclick={() => run('rotate', async () => (shownKey = await sdk.resetRecoveryKey()))}>New key</button>
+								{/if}
+							</span>
+						</div>
+						{#if needsKey}
+							<form
+								class="setting"
+								onsubmit={(e) => {
+									e.preventDefault();
+									run('recover', async () => {
+										await sdk.recover(recoveryKey);
+										recoveryKey = '';
+									}, 'Restored');
+								}}
+							>
+								<input class="field h-8 font-mono text-[13px]" type="password" placeholder="Recovery key" bind:value={recoveryKey} autocomplete="off" spellcheck="false" />
+								<button class="btn-primary" disabled={busy === 'recover' || !recoveryKey.trim()}>
+									{#if busy === 'recover'}<span class="icon-[lucide--loader-circle] size-3.5 animate-spin"></span>{/if}Restore
+								</button>
+							</form>
+						{/if}
+						{#if shownKey}
+							<div class="animate-fade bg-sunken px-4 py-3.5">
+								<div class="flex items-center justify-between gap-3">
+									<span class="text-[13px] font-medium">New recovery key</span>
+									<span class="flex gap-1">
+										<button class="btn-soft h-7 px-2.5" onclick={() => copy(shownKey!)}><span class="icon-[lucide--copy] size-3.5"></span>Copy</button>
+										<button class="icon-btn size-7" aria-label="Done" onclick={() => (shownKey = undefined)}><span class="icon-[lucide--x] size-3.5"></span></button>
+									</span>
+								</div>
+								<p class="mt-2 font-mono text-[13px] leading-relaxed break-all select-all">{shownKey}</p>
+							</div>
 						{/if}
 					</div>
 
-					{#if shownKey}
-						<div class="mt-4 rounded-md bg-rail p-3">
-							<p class="font-mono text-sm break-all select-all">{shownKey}</p>
-							<button class="btn-soft mt-3" onclick={() => navigator.clipboard.writeText(shownKey!)}><span class="icon-[lucide--copy] size-4"></span> Copy</button>
+					<p class="label mt-8 mb-2 px-1">Identity</p>
+					<div class="settings-group">
+						<div class="setting">
+							<span>Reset identity</span>
+							{#if !reset}
+								<button
+									class="btn-danger"
+									disabled={!!busy}
+									onclick={() =>
+										run('reset', async () => {
+											reset = await sdk.resetIdentity();
+											if (!reset) toast('Identity reset');
+										})}>Reset</button
+								>
+							{:else if reset.kind === 'oauth'}
+								<span class="flex gap-1.5">
+									<button class="btn-ghost" onclick={() => (sdk.cancelIdentityReset(), (reset = undefined))}>Cancel</button>
+									<a class="btn-soft" href={reset.approvalUrl} target="_blank" rel="noopener">Approve<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></a>
+									<button
+										class="btn-danger-solid"
+										disabled={!!busy}
+										onclick={() =>
+											run('reset', async () => {
+												await sdk.confirmIdentityReset({});
+												reset = undefined;
+											}, 'Identity reset')}
+									>
+										{#if busy === 'reset'}<span class="icon-[lucide--loader-circle] size-3.5 animate-spin"></span>{/if}Confirm
+									</button>
+								</span>
+							{:else}
+								<form
+									class="flex gap-1.5"
+									onsubmit={(e) => {
+										e.preventDefault();
+										run('reset', async () => {
+											await sdk.confirmIdentityReset({ password: resetPassword });
+											reset = undefined;
+											resetPassword = '';
+										}, 'Identity reset');
+									}}
+								>
+									<input class="field h-8 w-44" type="password" placeholder="Password" bind:value={resetPassword} autocomplete="current-password" />
+									<button class="btn-danger-solid" disabled={!!busy || !resetPassword}>Confirm</button>
+								</form>
+							{/if}
 						</div>
-					{/if}
-				</section>
+					</div>
+				{:else}
+					<h2 class="text-lg font-semibold tracking-tight">Appearance</h2>
 
-				<section class="mt-4 rounded-lg border border-danger/30 p-4">
-					{#if !reset}
-						<button class="btn-danger" disabled={!!busy} onclick={() => run('reset', async () => { reset = await sdk.resetIdentity(); if (!reset) notice = 'Identity reset.'; })}>Reset identity</button>
-					{:else if reset.kind === 'oauth'}
-						<div class="flex gap-2">
-							<a class="btn-soft" href={reset.approvalUrl} target="_blank" rel="noopener">Approve</a>
-							<button class="btn-danger" disabled={!!busy} onclick={() => run('reset', async () => { await sdk.confirmIdentityReset({}); reset = undefined; notice = 'Identity reset.'; })}>
-								{#if busy === 'reset'}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Confirm
+					<p class="label mt-6 mb-2 px-1">Theme</p>
+					<div class="grid grid-cols-3 gap-3">
+						{#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as [id, label] (id)}
+							<button class="group text-left" onclick={() => setTheme(id)}>
+								<span class="block aspect-[16/10] overflow-hidden rounded-lg border-2 transition-colors {theme === id ? 'border-accent' : 'border-line group-hover:border-line-strong'}">
+									<span class="flex size-full {id === 'system' ? 'bg-[linear-gradient(135deg,#f4f4f5_50%,#1c1c1f_50%)]' : id === 'light' ? 'bg-[#f4f4f5]' : 'bg-[#1c1c1f]'}">
+										<span class="m-1.5 w-1/4 rounded {id === 'dark' ? 'bg-[#2a2a2e]' : 'bg-[#e4e4e7]'}"></span>
+										<span class="my-1.5 mr-1.5 flex flex-1 flex-col justify-end gap-1 rounded p-1.5 {id === 'light' ? 'bg-white' : id === 'dark' ? 'bg-[#232327]' : 'bg-transparent'}">
+											<span class="h-1 w-3/4 rounded-full {id === 'light' ? 'bg-[#d4d4d8]' : 'bg-[#3f3f46]'}"></span>
+											<span class="h-1 w-1/2 rounded-full bg-accent/70"></span>
+										</span>
+									</span>
+								</span>
+								<span class="mt-2 block px-0.5 text-[13px] {theme === id ? 'font-medium text-fg' : 'text-muted'}">{label}</span>
 							</button>
-							<button class="btn-ghost" onclick={() => (sdk.cancelIdentityReset(), (reset = undefined))}>Cancel</button>
-						</div>
-					{:else}
-						<form class="flex gap-2" onsubmit={(e) => (e.preventDefault(), run('reset', async () => { await sdk.confirmIdentityReset({ password: resetPassword }); reset = undefined; notice = 'Identity reset.'; }))}>
-							<input class="field" type="password" placeholder="Password" bind:value={resetPassword} />
-							<button class="btn-danger" disabled={!!busy}>Confirm</button>
-						</form>
-					{/if}
-				</section>
-			{:else}
-				<h2 class="mb-5 text-lg font-semibold">Appearance</h2>
-				<p class="label mb-2">Theme</p>
-				<div class="grid max-w-md grid-cols-3 gap-3">
-					{#each [['system', 'System', 'icon-[lucide--monitor]'], ['dark', 'Dark', 'icon-[lucide--moon]'], ['light', 'Light', 'icon-[lucide--sun]']] as [id, label, icon] (id)}
-						<button class="flex flex-col items-center gap-2 rounded-lg border-2 p-4 transition-colors {theme === id ? 'border-accent bg-accent-soft' : 'border-line hover:border-line-strong'}" onclick={() => setTheme(id)}>
-							<span class="{icon} size-6"></span><span class="text-sm">{label}</span>
-						</button>
-					{/each}
-				</div>
-
-			{/if}
-
-			{#if error}<p class="mt-4 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>{/if}
-			{#if notice}<p class="mt-4 rounded-md bg-success/10 px-3 py-2 text-sm text-success">{notice}</p>{/if}
+						{/each}
+					</div>
+				{/if}
+			</div>
 		</div>
 	</div>
 </Dialog>

@@ -128,48 +128,53 @@
 	}
 </script>
 
-<main class="grid h-full place-items-center bg-rail p-4">
-	<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-		<div class="absolute -top-40 left-1/2 h-[480px] w-[720px] -translate-x-1/2 rounded-full bg-accent/20 blur-[120px]"></div>
-	</div>
-
-	<div class="floating animate-pop relative w-full max-w-[400px] p-7">
-		<h1 class="mb-5 text-lg font-semibold">Sign in</h1>
-
+<main class="grid h-full place-items-center bg-sidebar p-6">
+	<div class="animate-fade w-full max-w-[340px]">
 		{#if session.value.status === 'restoring' || session.value.status === 'booting'}
-			<div class="grid place-items-center py-6 text-muted">
+			<div class="grid place-items-center text-subtle">
 				<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
 			</div>
-		{:else if !details || details.supportsOAuth}
-			<form onsubmit={discover} class="space-y-3">
-				<label class="block">
-					<span class="mb-1.5 block text-sm text-muted">Homeserver</span>
-					<input class="field" bind:value={server} autocomplete="url" spellcheck="false" autocapitalize="off" required disabled={busy || waitingForPopup} />
-				</label>
-				<button class="btn-primary w-full" disabled={busy || waitingForPopup || !server.trim()}>
-					{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
-					{waitingForPopup ? 'Waiting for sign-in…' : 'Continue'}
-				</button>
-				{#if blockedUrl}
-					<button type="button" class="btn-soft w-full" onclick={openBlocked}>
-						<span class="icon-[lucide--external-link] size-4"></span> Open sign-in window
-					</button>
-				{/if}
-			</form>
 		{:else}
-			<form onsubmit={passwordLogin} class="space-y-3">
-				<input class="field" placeholder="Username" bind:value={username} autocomplete="username" autocapitalize="off" required />
-				<input class="field" type="password" placeholder="Password" bind:value={password} autocomplete="current-password" required />
-				<button class="btn-primary w-full" disabled={busy}>
-					{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
-					Sign in
+			<h1 class="text-[22px] font-semibold tracking-tight">Sign in</h1>
+			{#if details && !details.supportsOAuth}
+				<button class="mt-1 flex items-center gap-1 text-[13px] text-muted hover:text-fg" onclick={() => ((details = undefined), (error = undefined))}>
+					{details.homeserver.replace(/^https?:\/\/|\/$/g, '')}
+					<span class="icon-[lucide--pencil] size-3"></span>
 				</button>
-				<button type="button" class="btn-ghost w-full" onclick={() => (details = undefined)}>Back</button>
-			</form>
-		{/if}
+			{/if}
 
-		{#if error}
-			<p class="mt-4 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger" role="alert">{error}</p>
+			{#if !details || details.supportsOAuth}
+				<form onsubmit={discover} class="mt-6 space-y-3">
+					<label class="block">
+						<span class="mb-1.5 block text-[13px] font-medium text-muted">Homeserver</span>
+						<input class="field h-10" bind:value={server} autocomplete="url" spellcheck="false" autocapitalize="off" required disabled={busy || waitingForPopup} />
+					</label>
+					<button class="btn-primary btn-lg w-full" disabled={busy || waitingForPopup || !server.trim()}>
+						{#if busy || waitingForPopup}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
+						Continue
+					</button>
+					{#if blockedUrl}
+						<button type="button" class="btn-soft btn-lg w-full" onclick={openBlocked}>
+							Open sign-in window<span class="icon-[lucide--arrow-up-right] size-4 text-subtle"></span>
+						</button>
+					{/if}
+				</form>
+			{:else}
+				<form onsubmit={passwordLogin} class="mt-6 space-y-3">
+					<input class="field h-10" placeholder="Username" bind:value={username} autocomplete="username" autocapitalize="off" required />
+					<input class="field h-10" type="password" placeholder="Password" bind:value={password} autocomplete="current-password" required />
+					<button class="btn-primary btn-lg w-full" disabled={busy}>
+						{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
+						Sign in
+					</button>
+				</form>
+			{/if}
+
+			{#if error}
+				<p class="mt-3 flex items-start gap-1.5 text-[13px] text-danger" role="alert">
+					<span class="icon-[lucide--circle-alert] mt-px size-3.5 shrink-0"></span>{error}
+				</p>
+			{/if}
 		{/if}
 	</div>
 </main>

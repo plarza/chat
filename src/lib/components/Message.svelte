@@ -9,6 +9,7 @@
 	import MessageBody from './MessageBody.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
+	import { tip } from '#lib/client/tooltip.ts';
 
 	let {
 		item,
@@ -26,7 +27,8 @@
 	);
 	const composer = $derived(composerFor(roomId, threadRoot));
 	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice);
-	const quick = ['👍', '❤️', '😂', '🎉'];
+	const quick = ['👍', '❤️', '😂'];
+	const hue = $derived([...item.senderId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0) % 360);
 
 	function react(key: string) {
 		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => console.warn(e));
@@ -74,28 +76,31 @@
 </script>
 
 {#if isNotice}
-	<div class="group flex items-center gap-2 py-0.5 pr-4 pl-[72px] text-sm text-muted" data-event-id={item.eventId}>
-		<span class="{c.type === 'call' ? 'icon-[lucide--phone] text-success' : 'icon-[lucide--arrow-right] text-subtle'} -ml-7 size-4 shrink-0"></span>
+	<div class="group relative flex min-h-6 items-center gap-2 py-0.5 pr-4 pl-[68px] sm:pr-14 text-[13px] text-muted" data-event-id={item.eventId}>
+		<span class="{c.type === 'call' ? 'icon-[lucide--phone] text-success' : 'icon-[lucide--circle-dot] text-subtle/70'} absolute left-[29px] size-3.5"></span>
 		<span class="min-w-0">{c.type === 'notice' || c.type === 'call' ? c.text : ''}</span>
-		<time class="shrink-0 text-[11px] text-subtle opacity-0 group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
+		<time class="shrink-0 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 	</div>
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative pr-12 pl-[72px] transition-colors {grouped ? 'py-0.5' : 'mt-3 pt-1 pb-0.5'} {mentionsMe
-			? 'border-l-2 border-mention bg-mention-soft'
+		class="group relative pr-4 pl-[68px] sm:pr-14 {grouped ? 'py-px' : 'mt-3.5 pt-0.5 pb-px'} {mentionsMe
+			? 'bg-mention-soft shadow-[inset_2px_0_0_var(--color-mention)]'
 			: highlight
 				? 'bg-accent-soft'
-				: 'hover:bg-hover'}"
+				: 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
 		onpointerenter={loadPermissions}
 		oncontextmenu={more}
 	>
 		{#if item.replyTo}
-			<button class="relative mb-1 flex max-w-full items-center gap-1.5 text-left text-[13px] text-muted before:absolute before:top-1/2 before:-left-[38px] before:h-3 before:w-8 before:rounded-tl-md before:border-t-2 before:border-l-2 before:border-line-strong hover:text-fg" onclick={() => jumpTo(item.replyTo!.eventId)}>
+			<button
+				class="relative mb-0.5 flex max-w-full items-center gap-1.5 text-left text-[13px] text-muted before:absolute before:top-1/2 before:-left-[34px] before:h-2.5 before:w-7 before:rounded-tl-md before:border-t-[1.5px] before:border-l-[1.5px] before:border-line-strong hover:text-fg"
+				onclick={() => jumpTo(item.replyTo!.eventId)}
+			>
 				{#if item.replyTo.state === 'ready'}
-					<Avatar name={item.replyTo.senderName ?? item.replyTo.senderId ?? '?'} id={item.replyTo.senderId} size={16} mxc={item.replyTo.senderId ? memberAvatar(item.replyTo.senderId)?.avatarUrl : undefined} />
-					<span class="shrink-0 font-medium text-fg/90">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
+					<Avatar name={item.replyTo.senderName ?? item.replyTo.senderId ?? '?'} id={item.replyTo.senderId} size={14} mxc={item.replyTo.senderId ? memberAvatar(item.replyTo.senderId)?.avatarUrl : undefined} />
+					<span class="shrink-0 font-medium text-fg/85">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
 					<span class="truncate">{item.replyTo.preview}</span>
 				{:else}
 					<span class="italic">{item.replyTo.state === 'pending' ? '…' : 'Unavailable'}</span>
@@ -104,115 +109,128 @@
 		{/if}
 
 		{#if grouped}
-			<time class="absolute top-1.5 left-0 w-[64px] pr-1 text-right text-[11px] leading-5 text-subtle opacity-0 group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
+			<time class="absolute top-[5px] left-0 w-[60px] text-right text-[10.5px] leading-5 text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 		{:else}
-			<div class="absolute left-4 mt-0.5">
-				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={40} />
+			<div class="absolute left-4 mt-px">
+				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={36} />
 			</div>
-			<header class="flex items-baseline gap-2">
-				<span class="truncate font-semibold" style="color:oklch(0.78 0.11 {[...item.senderId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0) % 360})">{name}</span>
+			<header class="flex h-5 items-baseline gap-2">
+				<span class="truncate text-[14px] font-semibold" style="color:light-dark(oklch(0.5 0.12 {hue}), oklch(0.8 0.09 {hue}))">{name}</span>
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
 				<time class="shrink-0 text-xs text-subtle" title={fullTime(item.ts)}>{stamp(item.ts)}</time>
 				{#if item.shield}
-					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" title={item.shield.reason}></span>
+					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" use:tip={item.shield.reason}></span>
 				{/if}
 			</header>
 		{/if}
 
-		<div class={item.send && item.send.state !== 'sent' ? (item.send.state === 'failed' ? 'text-danger' : 'opacity-60') : ''}>
+		<div class={item.send && item.send.state !== 'sent' ? (item.send.state === 'failed' ? 'text-danger' : 'opacity-55') : ''}>
 			{#if c.type === 'text'}
 				<MessageBody body={c.body} html={c.html} jumbo={item.jumbo} emote={c.kind === 'emote' ? name : undefined} edited={item.edited} />
 			{:else if c.type === 'media'}
 				{#if c.caption}<MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} />{/if}
 				<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} />
 			{:else if c.type === 'redacted'}
-				<p class="flex items-center gap-1.5 text-sm text-subtle italic"><span class="icon-[lucide--trash-2] size-3.5"></span>Deleted</p>
+				<p class="flex items-center gap-1.5 text-[14px] text-subtle italic"><span class="icon-[lucide--ban] size-3.5"></span>Deleted</p>
 			{:else if c.type === 'utd'}
-				<p class="flex items-center gap-1.5 text-sm text-subtle italic" title={c.cause}><span class="icon-[lucide--lock] size-3.5"></span>{c.cause}</p>
+				<p class="flex items-center gap-1.5 text-[14px] text-subtle italic"><span class="icon-[lucide--lock] size-3.5"></span>{c.cause}</p>
 			{:else if c.type === 'location'}
-				<a class="mt-1 flex items-center gap-2 text-sm text-accent" href={`https://www.openstreetmap.org/?mlat=${c.geoUri.slice(4).split(',')[0]}&mlon=${c.geoUri.slice(4).split(',')[1]?.split(';')[0]}`} target="_blank" rel="noreferrer">
-					<span class="icon-[lucide--map-pin] size-4"></span>{c.body || 'Location'}
+				<a
+					class="mt-1 inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-[13px] font-medium text-fg hover:bg-hover"
+					href={`https://www.openstreetmap.org/?mlat=${c.geoUri.slice(4).split(',')[0]}&mlon=${c.geoUri.slice(4).split(',')[1]?.split(';')[0]}`}
+					target="_blank"
+					rel="noreferrer"
+				>
+					<span class="icon-[lucide--map-pin] size-4 text-accent"></span>{c.body || 'Location'}
 				</a>
 			{:else if c.type === 'poll'}
-				<div class="mt-1 w-full max-w-[400px] rounded-lg border border-line bg-raised p-3">
-					<p class="mb-2 font-semibold">{c.question}</p>
-					{#each c.answers as a (a.id)}
-						{@const total = c.answers.reduce((n, x) => n + x.votes, 0)}
-						<button class="relative mb-1.5 block w-full overflow-hidden rounded-md border border-line px-3 py-1.5 text-left text-sm hover:border-accent disabled:hover:border-line" disabled={c.ended} onclick={() => item.eventId && sdk.pollVote({ roomId, pollId: item.eventId, answers: [a.id] })}>
-							<span class="absolute inset-y-0 left-0 bg-accent-soft" style="width:{total ? (a.votes / total) * 100 : 0}%"></span>
-							<span class="relative flex justify-between"><span>{a.text}</span><span class="text-subtle tabular-nums">{a.votes}</span></span>
-						</button>
-					{/each}
-					{#if c.ended}<p class="text-xs text-subtle">Poll ended</p>{/if}
+				{@const total = c.answers.reduce((n, x) => n + x.votes, 0)}
+				<div class="mt-1.5 w-full max-w-[400px] rounded-xl border border-line p-3">
+					<p class="mb-2.5 font-semibold">{c.question}</p>
+					<div class="space-y-1.5">
+						{#each c.answers as a (a.id)}
+							<button
+								class="relative block h-9 w-full overflow-hidden rounded-lg border border-line px-3 text-left text-[14px] transition-colors hover:border-line-strong disabled:hover:border-line"
+								disabled={c.ended}
+								onclick={() => item.eventId && sdk.pollVote({ roomId, pollId: item.eventId, answers: [a.id] })}
+							>
+								<span class="absolute inset-y-0 left-0 bg-accent-soft transition-[width]" style="width:{total ? (a.votes / total) * 100 : 0}%"></span>
+								<span class="relative flex justify-between"><span>{a.text}</span><span class="text-[13px] text-subtle tabular-nums">{a.votes}</span></span>
+							</button>
+						{/each}
+					</div>
+					{#if c.ended}<p class="mt-2 text-xs text-subtle">Ended</p>{/if}
 				</div>
 			{:else}
-				<p class="text-sm text-subtle italic">Unsupported</p>
+				<p class="text-[14px] text-subtle italic">Unsupported</p>
 			{/if}
 		</div>
 
 		{#if item.send?.state === 'failed'}
-			<p class="mt-0.5 flex items-center gap-2 text-xs text-danger">
-				<span class="icon-[lucide--circle-alert] size-3.5"></span>Not sent.
-				<button class="font-semibold underline-offset-2 hover:underline" onclick={() => sdk.retrySend({ roomId, threadRoot, itemId: item.id })}>Retry</button>
-				<button class="font-semibold underline-offset-2 hover:underline" onclick={() => sdk.redact({ roomId, threadRoot, itemId: item.id })}>Discard</button>
+			<p class="mt-1 flex items-center gap-3 text-xs text-danger">
+				<span class="flex items-center gap-1"><span class="icon-[lucide--circle-alert] size-3.5"></span>Not sent</span>
+				<button class="font-medium hover:underline" onclick={() => sdk.retrySend({ roomId, threadRoot, itemId: item.id })}>Retry</button>
+				<button class="font-medium text-muted hover:underline" onclick={() => sdk.redact({ roomId, threadRoot, itemId: item.id })}>Discard</button>
 			</p>
 		{/if}
 
 		{#if item.reactions.length}
-			<div class="mt-1 flex flex-wrap gap-1">
+			<div class="mt-1.5 flex flex-wrap items-center gap-1">
 				{#each item.reactions as r (r.key)}
 					<button
-						class="flex h-6 items-center gap-1 rounded-md border px-1.5 text-sm transition-colors {r.mine ? 'border-accent bg-accent-soft' : 'border-transparent bg-raised hover:border-line-strong'}"
-						title={r.senders.map(shortName).join(', ')}
+						class="flex h-[26px] items-center gap-1.5 rounded-full border pr-2 pl-1.5 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
+						use:tip={r.senders.map(shortName).join(', ')} aria-label={r.senders.map(shortName).join(', ')}
 						onclick={() => react(r.key)}
 					>
-						<span class="leading-none">{r.key.startsWith('mxc://') ? '🖼' : r.key}</span>
+						<span class="text-[15px] leading-none">{r.key.startsWith('mxc://') ? '🖼' : r.key}</span>
 						<span class="text-xs font-medium tabular-nums {r.mine ? 'text-accent' : 'text-muted'}">{r.count}</span>
 					</button>
 				{/each}
-				<button class="grid h-6 w-7 place-items-center rounded-md bg-raised text-muted opacity-0 group-hover:opacity-100 hover:text-fg" title="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react)}>
+				<button class="grid h-[26px] w-8 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-fg" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react)}>
 					<span class="icon-[lucide--smile-plus] size-4"></span>
 				</button>
 			</div>
 		{/if}
 
 		{#if item.thread && !threadRoot}
-			<button class="mt-1.5 flex max-w-full items-center gap-2 rounded-md border border-line bg-raised px-2.5 py-1.5 text-left text-sm hover:border-line-strong" onclick={() => ui.openThread(item.eventId)}>
-				<span class="icon-[lucide--messages-square] size-4 shrink-0 text-accent"></span>
-				<span class="shrink-0 font-semibold text-accent">{item.thread.count > 0 ? `${item.thread.count} ${item.thread.count === 1 ? 'reply' : 'replies'}` : 'View thread'}</span>
+			<button class="mt-1.5 flex h-8 max-w-full items-center gap-2 rounded-lg border border-line pr-3 pl-2.5 text-left text-[13px] transition-colors hover:border-line-strong hover:bg-hover" onclick={() => ui.openThread(item.eventId)}>
+				<span class="icon-[lucide--messages-square] size-3.5 shrink-0 text-accent"></span>
+				<span class="shrink-0 font-medium text-accent">{item.thread.count > 0 ? `${item.thread.count} ${item.thread.count === 1 ? 'reply' : 'replies'}` : 'Thread'}</span>
 				{#if item.thread.latest?.state === 'ready'}
-					<span class="truncate text-muted"><span class="text-fg/80">{item.thread.latest.senderName ?? shortName(item.thread.latest.senderId ?? '')}:</span> {item.thread.latest.preview}</span>
+					<span class="truncate text-muted"><span class="text-fg/80">{item.thread.latest.senderName ?? shortName(item.thread.latest.senderId ?? '')}</span> {item.thread.latest.preview}</span>
 				{/if}
+				<span class="icon-[lucide--chevron-right] size-3.5 shrink-0 text-subtle"></span>
 			</button>
 		{/if}
 
 		{#if receipts.length}
-			<div class="absolute right-3 bottom-0.5 flex -space-x-1" title="Seen by {item.readBy.map(shortName).join(', ')}">
+			<div class="absolute right-4 bottom-1 flex -space-x-1" use:tip={item.readBy.map(shortName).join(', ')}>
 				{#each receipts as userId (userId)}
-					<Avatar name={memberAvatar(userId)?.displayName ?? userId} id={userId} mxc={memberAvatar(userId)?.avatarUrl} size={14} class="ring-2 ring-main" />
+					<Avatar name={memberAvatar(userId)?.displayName ?? userId} id={userId} mxc={memberAvatar(userId)?.avatarUrl} size={16} class="ring-2 ring-main" />
 				{/each}
 				{#if item.readBy.length > 5}<span class="pl-1.5 text-[10px] text-subtle">+{item.readBy.length - 5}</span>{/if}
 			</div>
 		{/if}
 
 		{#if c.type !== 'redacted'}
-			<div class="floating absolute -top-4 right-4 z-10 hidden items-center p-0.5 group-hover:flex" role="toolbar">
+			<div class="floating absolute -top-3.5 right-3 z-10 hidden items-center gap-px rounded-lg p-0.5 group-hover:flex" role="toolbar">
 				{#if canReact}
 					{#each quick as q (q)}
-						<button class="grid size-8 place-items-center rounded-md text-lg hover:bg-hover" title="React {q}" onclick={() => react(q)}>{q}</button>
+						<button class="grid size-7 place-items-center rounded-md text-[15px] hover:bg-hover" use:tip={`React ${q}`} aria-label={`React ${q}`} onclick={() => react(q)}>{q}</button>
 					{/each}
-					<button class="icon-btn" title="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react)}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
+					<button class="icon-btn size-7 rounded-md" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react)}><span class="icon-[lucide--smile-plus] size-4"></span></button>
+					<span class="mx-0.5 h-4 w-px bg-line"></span>
 				{/if}
 				{#if item.canReply}
-					<button class="icon-btn" title="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
+					<button class="icon-btn size-7 rounded-md" use:tip={'Reply'} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-4"></span></button>
 				{/if}
 				{#if !threadRoot && item.eventId}
-					<button class="icon-btn" title="Reply in thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
+					<button class="icon-btn size-7 rounded-md" use:tip={'Thread'} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-4"></span></button>
 				{/if}
 				{#if item.isOwn && item.editable && c.type === 'text'}
-					<button class="icon-btn" title="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
+					<button class="icon-btn size-7 rounded-md" use:tip={'Edit'} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-4"></span></button>
 				{/if}
-				<button class="icon-btn" title="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
+				<button class="icon-btn size-7 rounded-md" use:tip={'More'} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-4"></span></button>
 			</div>
 		{/if}
 	</article>

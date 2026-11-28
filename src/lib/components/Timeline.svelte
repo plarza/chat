@@ -100,22 +100,23 @@
 
 <div class="relative min-h-0 flex-1">
 	<div bind:this={scroller} class="scroll flex h-full flex-col-reverse" {onscroll} style="overflow-anchor:none">
-		<div class="h-6 shrink-0"></div>
+		<div class="h-5 shrink-0"></div>
 		{#each rows as { item, grouped } (item.id)}
 			{#if item.kind === 'event'}
-				<div style="content-visibility:auto;contain-intrinsic-size:auto {grouped ? 28 : 64}px">
+				<!-- Skipped offscreen; visible while hovered so the toolbar can overhang. -->
+				<div class="[content-visibility:auto] hover:[content-visibility:visible]" style="contain-intrinsic-size:auto {grouped ? 28 : 64}px">
 					<Message {item} {grouped} {roomId} {threadRoot} />
 				</div>
 			{:else if item.kind === 'day'}
-				<div class="relative mx-4 mt-5 mb-1 flex items-center" role="separator">
+				<div class="mx-4 mt-6 mb-1 flex items-center gap-3" role="separator">
 					<span class="h-px flex-1 bg-line"></span>
-					<span class="px-2 text-xs font-semibold text-subtle">{day(item.ts)}</span>
+					<span class="text-[11px] font-medium text-subtle">{day(item.ts)}</span>
 					<span class="h-px flex-1 bg-line"></span>
 				</div>
 			{:else if item.kind === 'readMarker'}
-				<div class="relative mx-4 my-1 flex items-center" role="separator" aria-label="New messages">
-					<span class="h-px flex-1 bg-danger/70"></span>
-					<span class="rounded-sm bg-danger px-1 text-[10px] font-bold text-white uppercase">New</span>
+				<div class="mx-4 my-1.5 flex items-center gap-2" role="separator" aria-label="New messages">
+					<span class="h-px flex-1 bg-danger/60"></span>
+					<span class="text-[11px] font-medium text-danger">New</span>
 				</div>
 			{/if}
 		{/each}
@@ -132,15 +133,15 @@
 	</div>
 
 	{#if typingText}
-		<p class="animate-fade absolute bottom-0 left-4 flex items-center gap-1.5 text-xs text-muted">
+		<p class="animate-fade absolute bottom-0.5 left-[68px] flex items-center gap-1.5 text-xs text-muted">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>
 	{/if}
 
 	{#if !atBottom}
-		<button class="floating animate-pop absolute right-4 bottom-4 flex h-9 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium hover:bg-raised" onclick={toBottom}>
-			<span class="icon-[lucide--arrow-down] size-4"></span> Jump to present
+		<button class="floating animate-pop absolute right-4 bottom-3 grid size-9 place-items-center rounded-full text-muted hover:text-fg" aria-label="Jump to latest" onclick={toBottom}>
+			<span class="icon-[lucide--arrow-down] size-4"></span>
 		</button>
 	{/if}
 </div>

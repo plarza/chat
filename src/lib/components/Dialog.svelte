@@ -19,7 +19,7 @@
 
 <dialog
 	bind:this={dialog}
-	class="floating animate-pop m-auto max-h-[min(720px,calc(100dvh-32px))] w-[calc(100vw-32px)] overflow-hidden p-0 text-fg backdrop:bg-black/60 backdrop:backdrop-blur-[2px]"
+	class="floating animate-pop m-auto max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] overflow-hidden p-0 text-fg backdrop:bg-black/50 backdrop:backdrop-blur-[1px]"
 	style="max-width:{width}px"
 	oncancel={(e) => {
 		e.preventDefault();
@@ -29,12 +29,14 @@
 		if (dismissable && e.target === dialog) onclose();
 	}}
 >
-	<div class="flex max-h-[inherit] flex-col">
+	<!-- Take initial focus here, not on the first control. -->
+	<!-- svelte-ignore a11y_autofocus -->
+	<div class="flex max-h-[inherit] flex-col outline-none" tabindex="-1" autofocus>
 		{#if title}
-			<header class="flex items-center gap-3 px-5 pt-5 pb-3">
-				<h2 class="flex-1 text-lg font-semibold">{title}</h2>
+			<header class="flex h-14 shrink-0 items-center gap-3 pr-3 pl-5">
+				<h2 class="flex-1 text-[15px] font-semibold tracking-tight">{title}</h2>
 				{#if dismissable}
-					<button class="icon-btn -mr-2" aria-label="Close" onclick={onclose}><span class="icon-[lucide--x] size-5"></span></button>
+					<button class="icon-btn" aria-label="Close" onclick={onclose}><span class="icon-[lucide--x] size-[18px]"></span></button>
 				{/if}
 			</header>
 		{/if}
@@ -42,7 +44,7 @@
 			{@render children()}
 		</div>
 		{#if footer}
-			<footer class="flex justify-end gap-2 border-t border-line bg-raised/50 px-5 py-3">
+			<footer class="flex justify-end gap-2 border-t border-line px-5 py-3">
 				{@render footer()}
 			</footer>
 		{/if}

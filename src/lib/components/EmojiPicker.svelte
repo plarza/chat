@@ -61,11 +61,12 @@
 		role="dialog"
 		aria-label="Emoji"
 	>
-		<div class="flex items-center gap-2 border-b border-line p-2">
+		<div class="flex items-center gap-2 border-b border-line px-3">
+			<span class="icon-[lucide--search] size-4 text-subtle"></span>
 			<!-- svelte-ignore a11y_autofocus -->
 			<input
-				class="field h-8 text-sm"
-				placeholder="Search emoji"
+				class="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-subtle"
+				placeholder="Search"
 				bind:value={query}
 				autofocus
 				onkeydown={(e) => {
@@ -75,9 +76,9 @@
 			/>
 		</div>
 		{#if !query}
-			<div class="flex justify-between border-b border-line px-2 py-1">
+			<div class="flex justify-between border-b border-line px-1.5 py-1">
 				{#each GROUPS as g (g.id)}
-					<button class="icon-btn size-7" title={g.name} onclick={() => jump(g.id)}><span class="{g.icon} size-4"></span></button>
+					<button class="icon-btn size-7 rounded-md" aria-label={g.name} onclick={() => jump(g.id)}><span class="{g.icon} size-4"></span></button>
 				{/each}
 			</div>
 		{/if}

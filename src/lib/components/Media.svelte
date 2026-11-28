@@ -116,36 +116,36 @@
 		{@render uploading()}
 	</div>
 {:else if content.kind === 'audio' || content.kind === 'voice'}
-	<div class="mt-1 flex w-full max-w-[400px] items-center gap-3 rounded-lg border border-line bg-raised p-2.5">
+	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-xl border border-line pr-3 pl-2.5">
 		{#if playing}
 			<audio src={playing} controls autoplay class="h-9 w-full"></audio>
 		{:else}
-			<button class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg" onclick={play} aria-label="Play">
+			<button class="grid size-9 shrink-0 place-items-center rounded-full bg-fg text-main transition-transform hover:scale-105" onclick={play} aria-label="Play">
 				{#if loadingFull}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{:else}<span class="icon-[lucide--play] ml-0.5 size-4"></span>{/if}
 			</button>
 			<div class="min-w-0 flex-1">
 				{#if content.waveform?.length}
 					<div class="flex h-7 items-center gap-px">
 						{#each content.waveform.filter((_, i) => i % Math.ceil(content.waveform!.length / 48) === 0) as v, i (i)}
-							<span class="w-1 rounded-full bg-muted/60" style="height:{Math.max(12, Math.min(100, v / 10.24))}%"></span>
+							<span class="w-[3px] rounded-full bg-subtle/70" style="height:{Math.max(12, Math.min(100, v / 10.24))}%"></span>
 						{/each}
 					</div>
 				{:else}
-					<p class="truncate text-sm">{content.kind === 'voice' ? 'Voice message' : content.filename}</p>
+					<p class="truncate text-[13px] font-medium">{content.kind === 'voice' ? 'Voice message' : content.filename}</p>
 				{/if}
 				<p class="text-xs text-subtle tabular-nums">{duration(m.durationMs)} {bytes(m.size) ? `· ${bytes(m.size)}` : ''}</p>
 			</div>
 		{/if}
 	</div>
 {:else}
-	<div class="mt-1 flex w-full max-w-[400px] items-center gap-3 rounded-lg border border-line bg-raised p-3">
-		<span class="icon-[lucide--file-text] size-8 shrink-0 text-accent"></span>
-		<div class="min-w-0 flex-1">
-			<p class="truncate text-sm font-medium text-accent">{content.filename}</p>
-			<p class="text-xs text-subtle">{bytes(m.size)}{pct !== undefined && pct < 100 ? ` · uploading ${pct}%` : ''}</p>
+	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-xl border border-line pr-2 pl-3">
+		<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent"><span class="icon-[lucide--file-text] size-[18px]"></span></span>
+		<div class="min-w-0 flex-1 leading-tight">
+			<p class="truncate text-[13px] font-medium">{content.filename}</p>
+			<p class="mt-0.5 text-xs text-subtle tabular-nums">{bytes(m.size)}{pct !== undefined && pct < 100 ? ` · ${pct}%` : ''}</p>
 		</div>
-		<button class="icon-btn" title="Download" onclick={() => download(m.source, content.filename, m.mimetype)}>
-			<span class="icon-[lucide--download] size-5"></span>
+		<button class="icon-btn" aria-label="Download" onclick={() => download(m.source, content.filename, m.mimetype)}>
+			<span class="icon-[lucide--download] size-4"></span>
 		</button>
 	</div>
 {/if}

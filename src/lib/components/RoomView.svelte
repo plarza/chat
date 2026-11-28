@@ -8,6 +8,7 @@
 	import ThreadPane from './ThreadPane.svelte';
 	import Timeline from './Timeline.svelte';
 	import CallView from './CallView.svelte';
+	import { tip } from '#lib/client/tooltip.ts';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -59,10 +60,10 @@
 
 {#snippet intro()}
 	{#if room}
-		<div class="px-4 pt-16 pb-4">
-			<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={72} shape={room.isDm ? 'circle' : 'squircle'} />
-			<h2 class="mt-3 text-[28px] font-bold">{room.name}</h2>
-			{#if room.topic}<p class="mt-1 text-muted">{room.topic}</p>{/if}
+		<div class="px-5 pt-16 pb-6">
+			<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={64} shape={room.isDm ? 'circle' : 'squircle'} />
+			<h2 class="mt-4 text-2xl font-semibold tracking-tight">{room.name}</h2>
+			{#if room.topic}<p class="mt-1 max-w-xl text-muted">{room.topic}</p>{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -76,29 +77,32 @@
 		ondragover={(e) => e.preventDefault()}
 		{ondrop}
 	>
-		<header class="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3 shadow-[0_1px_0_var(--color-line)]">
-			<button class="icon-btn md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--arrow-left] size-5"></span></button>
-			{#if room?.isDm}
-				<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={24} />
-			{:else}
-				<span class="icon-[lucide--hash] size-5 shrink-0 text-subtle"></span>
-			{/if}
-			<h1 class="shrink-0 truncate font-semibold">{room?.name ?? roomId}</h1>
+		<header class="flex h-12 shrink-0 items-center gap-1 border-b border-line pr-2 pl-3">
+			<button class="icon-btn -ml-1 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--arrow-left] size-[18px]"></span></button>
+			<span class="mr-1 shrink-0">
+				{#if room?.isDm}
+					<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={24} />
+				{:else}
+					<span class="icon-[lucide--hash] block size-[18px] text-subtle"></span>
+				{/if}
+			</span>
+			<h1 class="shrink-0 truncate text-[15px] font-semibold tracking-tight">{room?.name ?? roomId}</h1>
+			{#if room?.isEncrypted}<span class="icon-[lucide--lock] ml-0.5 size-3 shrink-0 text-subtle"></span>{/if}
 			{#if room?.topic}
-				<span class="h-5 w-px shrink-0 bg-line-strong"></span>
-				<p class="min-w-0 flex-1 truncate text-sm text-muted" title={room.topic}>{room.topic}</p>
+				<p class="ml-2 min-w-0 flex-1 truncate border-l border-line-strong pl-3 text-[13px] text-muted max-md:hidden" title={room.topic}>{room.topic}</p>
+				<span class="flex-1 md:hidden"></span>
 			{:else}
 				<span class="flex-1"></span>
 			{/if}
 			{#if room?.membership === 'joined'}
-				<button class="icon-btn" title={room.call.active ? 'Join call' : 'Start voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--phone] size-5 {room.call.active ? 'text-success' : ''}"></span>
+				<button class="icon-btn" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
+					<span class="icon-[lucide--phone] size-[18px] {room.call.active ? 'text-success' : ''}"></span>
 				</button>
-				<button class="icon-btn" title="Start video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--video] size-5"></span>
+				<button class="icon-btn" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
+					<span class="icon-[lucide--video] size-[18px]"></span>
 				</button>
-				<button class="icon-btn" title={ui.members ? 'Hide members' : 'Show members'} aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
-					<span class="icon-[lucide--users] size-5"></span>
+				<button class="icon-btn" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
+					<span class="icon-[lucide--users] size-[18px]"></span>
 				</button>
 			{/if}
 		</header>
@@ -110,12 +114,12 @@
 		{#if room?.membership === 'invited'}
 			<div class="grid flex-1 place-items-center p-6">
 				<div class="max-w-sm text-center">
-					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={80} shape={room.isDm ? 'circle' : 'squircle'} />
-					<h2 class="mt-4 text-xl font-semibold">{room.name}</h2>
-					{#if room.inviterId}<p class="mt-1 text-muted">{room.inviterName ?? shortName(room.inviterId)}</p>{/if}
-					<div class="mt-5 flex justify-center gap-2">
-						<button class="btn-soft" onclick={() => sdk.rejectInvite(roomId)}>Decline</button>
-						<button class="btn-primary" disabled={joining} onclick={accept}>
+					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={64} shape={room.isDm ? 'circle' : 'squircle'} />
+					<h2 class="mt-4 text-xl font-semibold tracking-tight">{room.name}</h2>
+					{#if room.inviterId}<p class="mt-1 text-[13px] text-muted">Invited by {room.inviterName ?? shortName(room.inviterId)}</p>{/if}
+					<div class="mt-6 flex justify-center gap-2">
+						<button class="btn-soft btn-lg" onclick={() => sdk.rejectInvite(roomId)}>Decline</button>
+						<button class="btn-primary btn-lg" disabled={joining} onclick={accept}>
 							{#if joining}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Accept
 						</button>
 					</div>
@@ -129,11 +133,8 @@
 		{/if}
 
 		{#if dragging > 0}
-			<div class="animate-fade pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-main/85">
-				<div class="text-center">
-					<span class="icon-[lucide--upload] size-10 text-accent"></span>
-					
-				</div>
+			<div class="animate-fade pointer-events-none absolute inset-3 z-30 grid place-items-center rounded-xl border-2 border-dashed border-accent/60 bg-main/80 backdrop-blur-[2px]">
+				<span class="icon-[lucide--upload] size-8 text-accent"></span>
 			</div>
 		{/if}
 	</section>

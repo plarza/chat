@@ -98,104 +98,92 @@
 	);
 </script>
 
+{#snippet state(icon: string, tone: 'accent' | 'good' | 'bad', title: string, detail?: string)}
+	<div class="flex flex-col items-center pt-2 text-center">
+		<span class="grid size-12 place-items-center rounded-full {tone === 'good' ? 'bg-success/12 text-success' : tone === 'bad' ? 'bg-danger/12 text-danger' : 'bg-accent-soft text-accent'}">
+			<span class="{icon} size-[22px]"></span>
+		</span>
+		<p class="mt-3 text-[15px] font-semibold">{title}</p>
+		{#if detail}<p class="mt-0.5 text-[13px] text-muted">{detail}</p>{/if}
+	</div>
+{/snippet}
+
 {#if open}
-	<Dialog title={isSelf ? 'Verify device' : 'Verify user'} onclose={close} width={460}>
-		<div class="min-h-40">
+	<Dialog title={isSelf ? 'Verify device' : 'Verify user'} onclose={close} width={420}>
+		<div class="pb-1">
 			{#if flow.step === 'requesting'}
-				<div class="flex flex-col items-center gap-4 py-6 text-center">
-					<span class="icon-[lucide--smartphone] size-12 text-accent"></span>
-					<p class="text-muted">Waiting for {flow.userId ? shortName(flow.userId) : 'your other device'}</p>
-					<span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span>
-				</div>
+				{@render state('icon-[lucide--smartphone]', 'accent', `Waiting for ${flow.userId ? shortName(flow.userId) : 'your other device'}`)}
+				<div class="mt-5 grid place-items-center"><span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span></div>
 			{:else if flow.step === 'incoming'}
-				<div class="flex flex-col items-center gap-2 py-4 text-center">
-					<span class="icon-[lucide--shield-question] size-12 text-accent"></span>
-					<p class="font-semibold">{flow.request.senderId === session.value.userId ? 'Verification request' : `${flow.request.senderName ?? shortName(flow.request.senderId)} wants to verify`}</p>
-					<p class="text-sm text-muted">{flow.request.deviceName ?? 'Unknown device'} · {flow.request.deviceId}</p>
-					<div class="mt-4 flex gap-2">
-						<button class="btn-soft" onclick={close}>Decline</button>
-						<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.acceptVerification())}>Accept</button>
-					</div>
+				{@render state(
+					'icon-[lucide--shield-question]',
+					'accent',
+					flow.request.senderId === session.value.userId ? 'Verification request' : `${flow.request.senderName ?? shortName(flow.request.senderId)} wants to verify`,
+					`${flow.request.deviceName ?? 'Unknown device'} · ${flow.request.deviceId}`
+				)}
+				<div class="mt-6 grid grid-cols-2 gap-2">
+					<button class="btn-soft btn-lg" onclick={close}>Decline</button>
+					<button class="btn-primary btn-lg" disabled={busy} onclick={() => run(() => sdk.acceptVerification())}>Accept</button>
 				</div>
 			{:else if flow.step === 'ready'}
 				{#if scanning}
-					<div class="space-y-3">
-						<!-- svelte-ignore a11y_media_has_caption -->
-						<video bind:this={video} class="aspect-square w-full rounded-lg bg-black object-cover" playsinline muted></video>
-						<button class="btn-ghost w-full" onclick={stopScan}>Cancel</button>
-					</div>
+					<!-- svelte-ignore a11y_media_has_caption -->
+					<video bind:this={video} class="aspect-square w-full rounded-xl bg-black object-cover" playsinline muted></video>
+					<button class="btn-soft btn-lg mt-3 w-full" onclick={stopScan}>Cancel</button>
 				{:else}
-					<div class="space-y-4">
-						{#if qr}
-							<div class="flex flex-col items-center gap-3">
-								<svg viewBox="0 0 {qr.size} {qr.size}" class="size-56 rounded-lg bg-white p-2" shape-rendering="crispEdges" role="img" aria-label="Verification QR code">
-									<path d={qr.path} fill="#000" />
-								</svg>
-							</div>
-							<div class="flex items-center gap-3 text-xs text-subtle"><span class="h-px flex-1 bg-line"></span>or<span class="h-px flex-1 bg-line"></span></div>
-						{/if}
-						<div class="grid gap-2">
-							<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.startSas())}>
-								<span class="icon-[lucide--smile] size-4"></span> Compare emoji
-							</button>
-							{#if canScan}
-								<button class="btn-soft" onclick={startScan}><span class="icon-[lucide--scan-line] size-4"></span> Scan QR code</button>
-							{/if}
+					{#if qr}
+						<div class="grid place-items-center">
+							<svg viewBox="0 0 {qr.size} {qr.size}" class="size-52 rounded-xl bg-white p-3 shadow-[0_0_0_1px_var(--color-line)]" shape-rendering="crispEdges" role="img" aria-label="Verification QR code">
+								<path d={qr.path} fill="#000" />
+							</svg>
 						</div>
+					{/if}
+					<div class="mt-5 grid gap-2 {canScan ? 'grid-cols-2' : ''}">
+						<button class="btn-primary btn-lg" disabled={busy} onclick={() => run(() => sdk.startSas())}>
+							<span class="icon-[lucide--smile] size-4"></span>Compare emoji
+						</button>
+						{#if canScan}
+							<button class="btn-soft btn-lg" onclick={startScan}><span class="icon-[lucide--scan-line] size-4"></span>Scan code</button>
+						{/if}
 					</div>
 				{/if}
 			{:else if flow.step === 'sas'}
 				{#if flow.emojis}
-					<p class="mb-4 text-center text-sm text-muted">Do these match?</p>
-					<div class="grid grid-cols-4 gap-2 sm:grid-cols-7">
+					<div class="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
 						{#each flow.emojis as e, i (i)}
-							<div class="flex flex-col items-center gap-1 rounded-lg bg-raised py-2.5">
-								<span class="text-3xl leading-none">{e.symbol}</span>
-								<span class="text-center text-[11px] text-muted">{e.description}</span>
+							<div class="flex flex-col items-center gap-1.5 rounded-lg bg-sunken px-1 py-3">
+								<span class="text-[28px] leading-none">{e.symbol}</span>
+								<span class="w-full truncate text-center text-[10.5px] text-muted">{e.description}</span>
 							</div>
 						{/each}
 					</div>
 				{:else if flow.decimals}
-					<p class="mb-4 text-center text-sm text-muted">Do these match?</p>
-					<p class="text-center font-mono text-3xl tracking-widest">{flow.decimals.join(' ')}</p>
+					<p class="py-4 text-center font-mono text-3xl tracking-[0.2em]">{flow.decimals.join(' ')}</p>
 				{:else}
-					<div class="grid place-items-center py-10"><span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span></div>
+					<div class="grid place-items-center py-10"><span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span></div>
 				{/if}
 				{#if flow.emojis || flow.decimals}
-					<div class="mt-5 flex justify-center gap-2">
-						<button class="btn-soft" disabled={busy} onclick={() => run(() => sdk.confirmSas(false))}>No</button>
-						<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.confirmSas(true))}>Yes</button>
+					<div class="mt-5 grid grid-cols-2 gap-2">
+						<button class="btn-soft btn-lg" disabled={busy} onclick={() => run(() => sdk.confirmSas(false))}>They don't match</button>
+						<button class="btn-primary btn-lg" disabled={busy} onclick={() => run(() => sdk.confirmSas(true))}>They match</button>
 					</div>
 				{/if}
 			{:else if flow.step === 'qrScanned'}
-				<div class="flex flex-col items-center gap-3 py-4 text-center">
-					<span class="icon-[lucide--scan-line] size-12 text-accent"></span>
-					<p>Confirmed on the other device?</p>
-					<div class="mt-2 flex gap-2">
-						<button class="btn-soft" onclick={close}>No</button>
-						<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.confirmQr())}>Yes</button>
-					</div>
+				{@render state('icon-[lucide--scan-line]', 'accent', 'Confirmed on the other device?')}
+				<div class="mt-6 grid grid-cols-2 gap-2">
+					<button class="btn-soft btn-lg" onclick={close}>No</button>
+					<button class="btn-primary btn-lg" disabled={busy} onclick={() => run(() => sdk.confirmQr())}>Yes</button>
 				</div>
 			{:else if flow.step === 'waiting'}
-				<div class="flex flex-col items-center gap-3 py-8 text-center text-muted">
-					<span class="icon-[lucide--loader-circle] size-6 animate-spin"></span>
-					
-				</div>
+				<div class="grid place-items-center py-10"><span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span></div>
 			{:else if flow.step === 'done'}
-				<div class="flex flex-col items-center gap-3 py-6 text-center">
-					<span class="icon-[lucide--shield-check] size-14 text-success"></span>
-					<p class="font-semibold">Verified</p>
-					<button class="btn-primary mt-2" onclick={close}>Done</button>
-				</div>
+				{@render state('icon-[lucide--check]', 'good', 'Verified')}
+				<button class="btn-primary btn-lg mt-6 w-full" onclick={close}>Done</button>
 			{:else if flow.step === 'cancelled' || flow.step === 'failed'}
-				<div class="flex flex-col items-center gap-3 py-6 text-center">
-					<span class="icon-[lucide--shield-x] size-14 text-danger"></span>
-					<p class="font-semibold">{flow.step === 'cancelled' ? 'Verification cancelled' : 'Verification failed'}</p>
-					{#if flow.reason}<p class="text-sm text-muted">{flow.reason}</p>{/if}
-					<button class="btn-soft mt-2" onclick={close}>Close</button>
-				</div>
+				{@render state('icon-[lucide--x]', 'bad', flow.step === 'cancelled' ? 'Cancelled' : 'Failed', flow.reason)}
+				<button class="btn-soft btn-lg mt-6 w-full" onclick={close}>Close</button>
 			{/if}
-			{#if error}<p class="mt-4 rounded-md bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>{/if}
+			{#if error}<p class="mt-4 flex items-start gap-1.5 text-[13px] text-danger"><span class="icon-[lucide--circle-alert] mt-px size-3.5 shrink-0"></span>{error}</p>{/if}
 		</div>
 	</Dialog>
 {/if}

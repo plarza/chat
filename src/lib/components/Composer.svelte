@@ -23,6 +23,7 @@
 	import { shortName } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
+	import { tip } from '#lib/client/tooltip.ts';
 
 	let {
 		roomId,
@@ -269,21 +270,20 @@
 
 <div class="relative shrink-0 px-4 pb-4">
 	{#if suggestions.length}
-		<ul class="floating animate-pop absolute right-4 bottom-full left-4 z-20 mb-1 max-h-72 overflow-y-auto p-1.5" role="listbox">
-			<li class="label px-2 pt-1 pb-1.5">{token?.trigger === '@' ? 'Members' : 'Emoji'}</li>
+		<ul class="floating animate-pop absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-72 overflow-y-auto p-1" role="listbox">
 			{#each suggestions as s, i (i)}
 				<li role="option" aria-selected={i === selected}>
-					<button class="row h-9 w-full {i === selected ? 'bg-active text-fg' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>
+					<button class="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] {i === selected ? 'bg-hover' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>
 						{#if s.kind === 'member'}
-							<Avatar mxc={s.m.avatarUrl} name={s.m.displayName ?? s.m.userId} id={s.m.userId} size={24} />
-							<span class="truncate text-fg">{s.m.displayName ?? shortName(s.m.userId)}</span>
-							<span class="truncate text-xs text-subtle">{s.m.userId}</span>
+							<Avatar mxc={s.m.avatarUrl} name={s.m.displayName ?? s.m.userId} id={s.m.userId} size={22} />
+							<span class="truncate font-medium">{s.m.displayName ?? shortName(s.m.userId)}</span>
+							<span class="truncate text-subtle">{s.m.userId}</span>
 						{:else if s.kind === 'room'}
-							<span class="icon-[lucide--megaphone] size-5 text-warning"></span>
-							<span class="text-fg">@room</span>
+							<span class="grid size-[22px] place-items-center rounded-full bg-warning/15"><span class="icon-[lucide--at-sign] size-3.5 text-warning"></span></span>
+							<span class="font-medium">room</span>
 						{:else}
-							<span class="text-xl leading-none">{s.e.unicode}</span>
-							<span class="truncate text-fg">:{s.e.shortcodes[0] ?? s.e.label}:</span>
+							<span class="w-[22px] text-center text-lg leading-none">{s.e.unicode}</span>
+							<span class="truncate">:{s.e.shortcodes[0] ?? s.e.label}:</span>
 						{/if}
 					</button>
 				</li>
@@ -291,63 +291,63 @@
 		</ul>
 	{/if}
 
-	<div class="rounded-lg bg-raised focus-within:ring-1 focus-within:ring-line-strong">
+	<div class="overflow-hidden rounded-xl border border-line-strong bg-main shadow-[0_1px_2px_oklch(0_0_0/0.05)] transition-colors focus-within:border-subtle/60">
 		{#if cs.replyTo || cs.editing}
 			{@const target = cs.replyTo ?? cs.editing!}
-			<div class="flex items-center gap-2 border-b border-line px-3 py-2 text-sm text-muted">
-				<span class="{cs.editing ? 'icon-[lucide--pencil]' : 'icon-[lucide--reply]'} size-4 shrink-0"></span>
+			<div class="flex h-8 items-center gap-2 border-b border-line bg-sunken pr-1 pl-3 text-[13px] text-muted">
+				<span class="{cs.editing ? 'icon-[lucide--pencil]' : 'icon-[lucide--reply]'} size-3.5 shrink-0"></span>
 				<span class="min-w-0 flex-1 truncate">
-					{#if cs.editing}Editing message{:else}Replying to <span class="font-semibold text-fg">{target.senderName ?? shortName(target.senderId)}</span>{/if}
+					{#if cs.editing}Editing{:else}Replying to <span class="font-medium text-fg">{target.senderName ?? shortName(target.senderId)}</span>{/if}
 				</span>
 				<button
-					class="icon-btn size-6"
+					class="icon-btn size-6 rounded-md"
 					aria-label="Cancel"
 					onclick={() => {
 						if (cs.editing) text = '';
 						cs.reset();
-					}}><span class="icon-[lucide--x] size-4"></span></button
+					}}><span class="icon-[lucide--x] size-3.5"></span></button
 				>
 			</div>
 		{/if}
 
 		{#if files.length}
-			<div class="flex gap-2 overflow-x-auto border-b border-line p-3">
+			<div class="flex gap-2 overflow-x-auto px-3 pt-3">
 				{#each files as f (f.localId)}
 					<div class="group relative shrink-0">
 						{#if f.preview && f.kind === 'image'}
-							<img src={f.preview} alt={f.file.name} class="size-24 rounded-md bg-rail object-cover" />
+							<img src={f.preview} alt={f.file.name} class="size-20 rounded-lg border border-line object-cover" />
 						{:else if f.preview && f.kind === 'video'}
 							<!-- svelte-ignore a11y_media_has_caption -->
-							<video src={f.preview} class="size-24 rounded-md bg-black object-cover" muted></video>
+							<video src={f.preview} class="size-20 rounded-lg border border-line bg-black object-cover" muted></video>
 						{:else}
-							<div class="flex size-24 flex-col items-center justify-center gap-1 rounded-md bg-rail p-2 text-center">
-								<span class="icon-[lucide--file] size-7 text-accent"></span>
+							<div class="flex size-20 flex-col items-center justify-center gap-1.5 rounded-lg border border-line bg-sunken px-2 text-center">
+								<span class="icon-[lucide--file-text] size-6 text-muted"></span>
 								<span class="w-full truncate text-[11px] text-muted">{f.file.name}</span>
 							</div>
 						{/if}
 						<button
-							class="absolute -top-1.5 -right-1.5 grid size-6 place-items-center rounded-full bg-danger text-white shadow"
+							class="absolute top-1 right-1 grid size-5 place-items-center rounded-full bg-black/65 text-white opacity-0 backdrop-blur transition-opacity group-hover:opacity-100 pointer-coarse:opacity-100"
 							aria-label="Remove {f.file.name}"
 							onclick={() => {
 								if (f.preview) URL.revokeObjectURL(f.preview);
 								files = files.filter((x) => x !== f);
-							}}><span class="icon-[lucide--x] size-3.5"></span></button
+							}}><span class="icon-[lucide--x] size-3"></span></button
 						>
 					</div>
 				{/each}
 			</div>
 		{/if}
 
-		<div class="flex items-end gap-1 px-1.5 py-1.5">
-			<button class="icon-btn size-9" title="Attach files" onclick={() => picker?.click()} {disabled}>
-				<span class="icon-[lucide--circle-plus] size-[22px]"></span>
+		<div class="flex items-end gap-0.5 p-1.5">
+			<button class="icon-btn" use:tip={'Attach'} aria-label="Attach" onclick={() => picker?.click()} {disabled}>
+				<span class="icon-[lucide--plus] size-[18px]"></span>
 			</button>
 			<input bind:this={picker} type="file" multiple hidden onchange={(e) => (addFiles(e.currentTarget.files!), (e.currentTarget.value = ''))} />
 			<textarea
 				bind:this={textarea}
 				bind:value={text}
 				rows="1"
-				class="max-h-80 min-h-9 flex-1 resize-none bg-transparent py-[7px] leading-[22px] text-fg outline-none placeholder:text-subtle"
+				class="max-h-80 min-h-8 flex-1 resize-none bg-transparent px-1.5 py-[5px] text-[15px] leading-[22px] text-fg outline-none placeholder:text-subtle"
 				placeholder={disabled ? 'Read only' : placeholder}
 				{disabled}
 				{onkeydown}
@@ -362,14 +362,17 @@
 					typing(false);
 				}}
 			></textarea>
-			<button class="icon-btn size-9" title="Emoji" onclick={(e) => pickEmoji(e.currentTarget, insertAtCursor)} {disabled}>
-				<span class="icon-[lucide--smile] size-[22px]"></span>
+			<button class="icon-btn" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, insertAtCursor)} {disabled}>
+				<span class="icon-[lucide--smile] size-[18px]"></span>
 			</button>
-			{#if text.trim() || files.length}
-				<button class="animate-pop grid size-9 shrink-0 place-items-center rounded-md bg-accent text-accent-fg hover:brightness-110" title="Send" onclick={send}>
-					<span class="icon-[lucide--send-horizontal] size-5"></span>
-				</button>
-			{/if}
+			<button
+				class="grid size-8 shrink-0 place-items-center rounded-lg transition-colors {text.trim() || files.length ? 'bg-accent text-accent-fg hover:brightness-110' : 'text-subtle'}"
+				aria-label="Send"
+				disabled={!(text.trim() || files.length)}
+				onclick={send}
+			>
+				<span class="icon-[lucide--arrow-up] size-[18px]"></span>
+			</button>
 		</div>
 	</div>
 </div>
