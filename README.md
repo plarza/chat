@@ -11,7 +11,7 @@ bun run dev      # http://localhost:5280
 bun run build    # static SPA in build/
 bun run compress # its .br/.gz copies (large files cached by content)
 VITE_DEMO=1 bun run dev   # the UI on fixture data, no account needed
-bun run sdk      # rebuild the SDK to wasm (~25 min cold), only when bumping or patching it
+bun run sdk      # rebuild the SDK to wasm (~25 min cold, ~3 min with sdk/.build kept), only when bumping or patching it
 ```
 
 The SDK's wasm and generated bindings are committed (`src/lib/sdk/generated`), so building the
