@@ -7,3 +7,5 @@ node_modules
 /playwright-report
 .DS_Store
 *.log
+/bench/.data
+/bench/node_modules
