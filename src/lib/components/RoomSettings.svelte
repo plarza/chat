@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'banned' | 'advanced';
+	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
 	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'general' });
 	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'general') {
 		roomSettings.roomId = roomId;
@@ -17,6 +17,8 @@
 	import Switcher from './Switcher.svelte';
 	import Toggle from './Toggle.svelte';
 	import { toast } from './Toast.svelte';
+	import PackEditor from './PackEditor.svelte';
+	import { emotes, ROOM_PACK } from '#lib/client/emotes.svelte.ts';
 
 	const roomId = $derived(roomSettings.roomId!);
 	const room = $derived(rooms.get(roomId));
@@ -79,6 +81,7 @@
 			{ id: 'access', label: 'Access', icon: 'icon-[lucide--lock]' },
 			isSpace ? { id: 'rooms', label: 'Rooms', icon: 'icon-[lucide--hash]' } : undefined,
 			{ id: 'roles', label: 'Roles', icon: 'icon-[lucide--shield-check]' },
+			{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
 			{ id: 'banned', label: 'Banned', icon: 'icon-[lucide--ban]' },
 			{ id: 'advanced', label: 'Advanced', icon: 'icon-[lucide--wrench]' }
 		].filter((t) => !!t) as { id: RoomSettingsTab; label: string; icon: string }[]
@@ -408,6 +411,31 @@
 							</div>
 						{/each}
 					</div>
+				{:else if roomSettings.tab === 'emoji'}
+					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
+					<p class="mt-1 text-sm text-muted">Everyone in the {isSpace ? 'space' : 'room'} can use these here.</p>
+					<div class="mt-6">
+						<PackEditor
+							content={get(ROOM_PACK)}
+							editable={canSet(ROOM_PACK)}
+							onsave={async (c) => {
+								await setState(roomId, ROOM_PACK, { ...c, pack: { display_name: room?.name, ...c.pack } });
+								await load();
+								await emotes.loadRoom(roomId);
+							}}
+						/>
+					</div>
+					{#if Object.keys(get(ROOM_PACK).images ?? {}).length}
+						<div class="settings-group mt-6">
+							<div class="setting">
+								<span class="min-w-0">
+									<span class="block">Use in all your rooms</span>
+									<span class="block text-sm text-muted">Just for you</span>
+								</span>
+								<Toggle checked={emotes.enabled[roomId]?.[''] !== undefined} onchange={(on) => emotes.setEverywhere(roomId, '', on)} label="Use in all your rooms" />
+							</div>
+						</div>
+					{/if}
 				{:else if roomSettings.tab === 'banned'}
 					<h2 class="text-lg font-semibold tracking-tight">Banned</h2>
 					<div class="settings-group mt-6">

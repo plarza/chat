@@ -26,6 +26,8 @@
 	import { shortName, ui } from '#lib/client/state.svelte.ts';
 	import { toast } from './Toast.svelte';
 	import { COMMANDS, type Command } from '#lib/client/commands.ts';
+	import { emotes, type Emote } from '#lib/client/emotes.svelte.ts';
+	import MxcImage from './MxcImage.svelte';
 
 	let {
 		roomId,
@@ -102,7 +104,7 @@
 	}
 
 	// ---- autocomplete -------------------------------------------------------------------------
-	type Suggestion = { kind: 'member'; m: Member } | { kind: 'room' } | { kind: 'emoji'; e: Emoji } | { kind: 'command'; c: Command };
+	type Suggestion = { kind: 'member'; m: Member } | { kind: 'room' } | { kind: 'emoji'; e: Emoji } | { kind: 'custom'; e: Emote } | { kind: 'command'; c: Command };
 	let suggestions = $state<Suggestion[]>([]);
 	let selected = $state(0);
 	let token = $state<{ start: number; end: number; trigger: '@' | ':' | '/' } | undefined>();
@@ -145,7 +147,8 @@
 				return;
 			}
 			if (!emoji.length) emoji = await loadEmoji();
-			suggestions = searchEmoji(emoji, q, 8).map((e) => ({ kind: 'emoji', e }));
+			const custom = emotes.emoticons(roomId).filter((e) => e.shortcode.toLowerCase().includes(q)).slice(0, 4);
+			suggestions = [...custom.map((e): Suggestion => ({ kind: 'custom', e })), ...searchEmoji(emoji, q, 8 - custom.length).map((e): Suggestion => ({ kind: 'emoji', e }))];
 		}
 		selected = 0;
 	}
@@ -161,6 +164,8 @@
 			insert = '@room ';
 		} else if (s.kind === 'command') {
 			insert = `/${s.c.name} `;
+		} else if (s.kind === 'custom') {
+			insert = `:${s.e.shortcode}: `;
 		} else {
 			insert = s.e.unicode;
 			useEmoji(s.e.unicode);
@@ -186,6 +191,15 @@
 	}
 
 	// ---- sending ------------------------------------------------------------------------------
+
+	/** Custom emoji in the text, by shortcode, so they're sent as images. */
+	function usedEmotes(text: string): Record<string, string> | undefined {
+		const codes = new Set([...text.matchAll(/:([a-z0-9_-]+):/gi)].map((m) => m[1]));
+		if (!codes.size) return undefined;
+		const out: Record<string, string> = {};
+		for (const e of emotes.emoticons(roomId)) if (codes.has(e.shortcode) && !out[e.shortcode]) out[e.shortcode] = e.url;
+		return Object.keys(out).length ? out : undefined;
+	}
 
 	/** Turn inserted mentions into permalinks, and collect who's mentioned. */
 	function withMentions(body: string) {
@@ -216,7 +230,7 @@
 		cs.reset();
 		try {
 			if (editing) {
-				await sdk.edit({ roomId, threadRoot, itemId: editing.id, body: md, mentions });
+				await sdk.edit({ roomId, threadRoot, itemId: editing.id, body: md, mentions, emotes: usedEmotes(md) });
 			} else {
 				if (md.startsWith('/') && !md.startsWith('//')) {
 					if (!(await command(md, mentions, replyTo))) {
@@ -224,7 +238,8 @@
 						return;
 					}
 				} else if (md) {
-					await sdk.send({ roomId, threadRoot, body: md.startsWith('//') ? md.slice(1) : md, mentions, replyTo });
+					const text = md.startsWith('//') ? md.slice(1) : md;
+					await sdk.send({ roomId, threadRoot, body: text, mentions, replyTo, emotes: usedEmotes(text) });
 				}
 				for (const p of queued) {
 					const a = await prepare(p, { roomId, threadRoot, replyTo: md ? undefined : replyTo });
@@ -261,7 +276,7 @@
 			switch (c.name) {
 				case 'me':
 					if (!need(arg)) return false;
-					await sdk.send({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo });
+					await sdk.send({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo, emotes: usedEmotes(arg) });
 					break;
 				case 'plain':
 					if (!need(arg)) return false;
@@ -374,6 +389,9 @@
 							<Avatar mxc={s.m.avatarUrl} name={s.m.displayName ?? s.m.userId} id={s.m.userId} size={22} />
 							<span class="truncate font-medium">{s.m.displayName ?? shortName(s.m.userId)}</span>
 							<span class="truncate text-subtle">{s.m.userId}</span>
+						{:else if s.kind === 'custom'}
+							<MxcImage mxc={s.e.url} size={32} alt=":{s.e.shortcode}:" class="size-[22px] object-contain" />
+							<span class="truncate">:{s.e.shortcode}:</span>
 						{:else if s.kind === 'command'}
 							<span class="w-[22px] text-center font-mono text-subtle">/</span>
 							<span class="shrink-0 font-medium">{s.c.name}</span>
@@ -463,7 +481,23 @@
 					typing(false);
 				}}
 			></textarea>
-			<button class="icon-btn" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, insertAtCursor)} {disabled}>
+			{#if emotes.stickers(roomId).length}
+				<button
+					class="icon-btn"
+					use:tip={'Stickers'}
+					aria-label="Stickers"
+					onclick={(e) =>
+						pickEmoji(
+							e.currentTarget,
+							(url, s) => s && sdk.sendSticker({ roomId, threadRoot, url, body: s.body ?? s.shortcode, info: s.info }).catch((err) => toast(err.message, 'danger')),
+							{ roomId, stickers: true }
+						)}
+					{disabled}
+				>
+					<span class="icon-[lucide--sticker] size-5"></span>
+				</button>
+			{/if}
+			<button class="icon-btn" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? `:${c.shortcode}:` : u), { roomId })} {disabled}>
 				<span class="icon-[lucide--smile] size-5"></span>
 			</button>
 			<button

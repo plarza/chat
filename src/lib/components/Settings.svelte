@@ -7,6 +7,8 @@
 	import Toggle from './Toggle.svelte';
 	import Sessions from './Sessions.svelte';
 	import NotificationSettings from './NotificationSettings.svelte';
+	import PackEditor from './PackEditor.svelte';
+	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { prefs } from '#lib/client/prefs.svelte.ts';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
@@ -17,6 +19,7 @@
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield]' },
 		{ id: 'sessions', label: 'Sessions', icon: 'icon-[lucide--monitor-smartphone]' },
 		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
+		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
 		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
 	] as const;
 
@@ -194,6 +197,24 @@
 							<button class="btn-soft" onclick={manageAccount}>Manage<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></button>
 						</div>
 					</div>
+				{:else if ui.settings === 'emoji'}
+					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
+					<p class="label mt-6 mb-2 px-1">Your emoji and stickers</p>
+					<PackEditor content={emotes.user?.content ?? {}} editable onsave={(c) => emotes.saveUser(c)} />
+					{#if emotes.global.length}
+						<p class="label mt-8 mb-2 px-1">From rooms, in every room</p>
+						<div class="settings-group">
+							{#each emotes.global as p (p.id)}
+								<div class="setting">
+									<span class="min-w-0">
+										<span class="block truncate">{p.name}</span>
+										<span class="block truncate text-sm text-muted">{Object.keys(p.content.images ?? {}).length} images</span>
+									</span>
+									<button class="btn-ghost shrink-0" onclick={() => emotes.setEverywhere(p.roomId!, p.stateKey!, false)}>Remove</button>
+								</div>
+							{/each}
+						</div>
+					{/if}
 				{:else if ui.settings === 'notifications'}
 					<NotificationSettings />
 				{:else if ui.settings === 'sessions'}

@@ -349,6 +349,8 @@ export interface OutgoingMessage {
 	kind?: MessageKind;
 	/** Send the body as it is, without Markdown. */
 	plain?: boolean;
+	/** Custom emoji used in the body, `shortcode -> mxc://`, shown as images. */
+	emotes?: Record<string, string>;
 	mentions?: { userIds: string[]; room: boolean };
 	replyTo?: string;
 }
@@ -477,7 +479,8 @@ export interface Api {
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	cancelAttachment(localId: string): void;
-	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: { userIds: string[]; room: boolean } }): void;
+	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: { userIds: string[]; room: boolean }; emotes?: Record<string, string> }): void;
+	sendSticker(args: { roomId: string; threadRoot?: string; url: string; body: string; info?: Record<string, unknown> }): void;
 	redact(args: { roomId: string; threadRoot?: string; itemId: string; reason?: string }): void;
 	react(args: { roomId: string; threadRoot?: string; itemId: string; key: string }): void;
 	retrySend(args: { roomId: string; threadRoot?: string; itemId: string }): void;

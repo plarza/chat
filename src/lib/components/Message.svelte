@@ -13,6 +13,7 @@
 	import { toast } from './Toast.svelte';
 	import { download } from '#lib/client/media.ts';
 	import { prefs } from '#lib/client/prefs.svelte.ts';
+	import MxcImage from './MxcImage.svelte';
 	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 
@@ -211,11 +212,15 @@
 						use:tip={r.senders.map(shortName).join(', ')} aria-label={r.senders.map(shortName).join(', ')}
 						onclick={() => react(r.key)}
 					>
-						<span class="text-base leading-none">{r.key.startsWith('mxc://') ? '🖼' : r.key}</span>
+						{#if r.key.startsWith('mxc://')}
+							<MxcImage mxc={r.key} size={32} class="size-5 object-contain" />
+						{:else}
+							<span class="text-base leading-none">{r.key}</span>
+						{/if}
 						<span class="text-[13px] font-medium tabular-nums {r.mine ? 'text-accent' : 'text-muted'}">{r.count}</span>
 					</button>
 				{/each}
-				<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-fg" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react)}>
+				<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-fg" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
 					<span class="icon-[lucide--smile-plus] size-4"></span>
 				</button>
 			</div>
@@ -247,7 +252,7 @@
 					{#each quick as q (q)}
 						<button class="grid size-8 place-items-center rounded-md text-[17px] hover:bg-hover" use:tip={`React ${q}`} aria-label={`React ${q}`} onclick={() => react(q)}>{q}</button>
 					{/each}
-					<button class="icon-btn size-8 rounded-md" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react)}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
+					<button class="icon-btn size-8 rounded-md" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
 					<span class="mx-0.5 h-5 w-px bg-line"></span>
 				{/if}
 				{#if item.canReply}

@@ -12,6 +12,7 @@
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { untrack } from 'svelte';
+	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { openRoomSettings } from './RoomSettings.svelte';
 
 	let { roomId }: { roomId: string } = $props();
@@ -66,6 +67,10 @@
 		const own = last.kind === 'event' && last.isOwn && last.isLocal;
 		if (lastLive && own && untrack(() => focused)) present();
 		lastLive = last.id;
+	});
+
+	$effect(() => {
+		if (membership === 'joined') void emotes.loadRoom(roomId);
 	});
 
 	$effect(() => {

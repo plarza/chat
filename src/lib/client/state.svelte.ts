@@ -344,6 +344,7 @@ export function start() {
 		session.value = s;
 		if (s.status === 'ready' && !orderLoaded) {
 			orderLoaded = true;
+			void import('./emotes.svelte.ts').then(({ emotes }) => emotes.load()).catch(() => {});
 			sdk.getAccountData(SPACE_ORDER)
 				.then((d) => {
 					const order = (d as { order?: unknown } | undefined)?.order;

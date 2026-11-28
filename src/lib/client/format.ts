@@ -12,6 +12,14 @@ const ATTRS = ['href', 'target', 'rel', 'color', 'data-mx-bg-color', 'data-mx-co
 	'data-mx-maths', 'data-mxc', 'data-user', 'data-room', 'alt', 'title', 'height', 'width', 'start', 'class'];
 
 const purify = DOMPurify();
+// Inline images are mxc:// only, loaded through authenticated media. Move the source aside before
+// sanitizing, which would drop it as an unknown URL scheme.
+purify.addHook('beforeSanitizeAttributes', (node) => {
+	if (node.tagName !== 'IMG') return;
+	const src = node.getAttribute('src') ?? '';
+	node.removeAttribute('src');
+	if (src.startsWith('mxc://')) node.setAttribute('data-mxc', src);
+});
 purify.addHook('afterSanitizeAttributes', (node) => {
 	if (node.tagName === 'A') {
 		const href = node.getAttribute('href') ?? '';
@@ -34,13 +42,8 @@ purify.addHook('afterSanitizeAttributes', (node) => {
 			node.setAttribute('rel', 'noreferrer noopener');
 		}
 	}
-	if (node.tagName === 'IMG') {
-		// Inline images are mxc:// only, and must go through authenticated media.
-		const src = node.getAttribute('src') ?? '';
-		node.removeAttribute('src');
-		if (src.startsWith('mxc://')) node.setAttribute('data-mxc', src);
-		else node.remove();
-	}
+	// Inline images were given their mxc:// source before sanitizing; anything else goes.
+	if (node.tagName === 'IMG' && !node.getAttribute('data-mxc')) node.remove();
 	if (node.hasAttribute('class')) {
 		const keep = [...node.classList].filter((c) => c.startsWith('language-') || c === 'pill');
 		node.setAttribute('class', keep.join(' '));
@@ -56,7 +59,8 @@ purify.addHook('afterSanitizeAttributes', (node) => {
 export function sanitize(html: string): string {
 	// Drop reply fallbacks: replies are shown from the relation instead.
 	html = html.replace(/<mx-reply>[\s\S]*?<\/mx-reply>/gi, '');
-	return purify.sanitize(html, { ALLOWED_TAGS: TAGS, ALLOWED_ATTR: [...ATTRS, 'style', 'src'], ALLOW_DATA_ATTR: false });
+	// data-mxc holds an mxc:// URI, which DOMPurify would otherwise reject as an unknown scheme.
+	return purify.sanitize(html, { ALLOWED_TAGS: TAGS, ALLOWED_ATTR: [...ATTRS, 'style', 'src'], ALLOW_DATA_ATTR: false, ADD_URI_SAFE_ATTR: ['data-mxc'] });
 }
 
 const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

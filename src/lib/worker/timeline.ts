@@ -11,11 +11,14 @@ import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom } from './rooms';
 import { ctx, requireClient, whenStopped } from './session';
 import { timelineItem } from './convert';
+import { marked } from 'marked';
 import {
 	DateDividerMode,
 	EditedContent,
 	EventOrTransactionId,
 	messageEventContentFromMarkdown,
+	messageEventContentFromHtml,
+	messageEventContentFromHtmlAsEmote,
 	messageEventContentFromMarkdownAsEmote,
 	messageEventContentNew,
 	MessageType,
@@ -267,8 +270,37 @@ handle('paginate', async (a: { roomId: string; threadRoot?: string; count: numbe
 	return hitStart;
 });
 
-function content(body: string, kind: OutgoingMessage['kind'], mentions?: OutgoingMessage['mentions'], plain = false): RoomMessageEventContentWithoutRelationInterface {
-	let c = plain
+const escapeAttr = (s: string) => s.replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[c]!);
+
+/** Markdown to HTML with custom emoji as inline images (the SDK's own Markdown can't add them). */
+function withEmotes(body: string, emotes: Record<string, string>): string | undefined {
+	let used = false;
+	const md = body.replace(/:([a-z0-9_-]+):/gi, (all, code: string) => {
+		const url = emotes[code];
+		if (!url) return all;
+		used = true;
+		return `<img data-mx-emoticon src="${escapeAttr(url)}" alt=":${escapeAttr(code)}:" title=":${escapeAttr(code)}:" height="32" />`;
+	});
+	if (!used) return undefined;
+	const html = (marked.parse(md, { async: false, gfm: true, breaks: true }) as string).trim();
+	// A single paragraph goes without its <p>, as the SDK's own Markdown does.
+	const single = html.match(/^<p>([\s\S]*)<\/p>$/);
+	return single && !single[1].includes('<p>') ? single[1] : html;
+}
+
+function content(
+	body: string,
+	kind: OutgoingMessage['kind'],
+	mentions?: OutgoingMessage['mentions'],
+	plain = false,
+	emotes?: Record<string, string>
+): RoomMessageEventContentWithoutRelationInterface {
+	const html = !plain && emotes ? withEmotes(body, emotes) : undefined;
+	let c = html
+		? kind === 'emote'
+			? messageEventContentFromHtmlAsEmote(body, html)
+			: messageEventContentFromHtml(body, html)
+		: plain
 		? messageEventContentNew(kind === 'emote' ? new MessageType.Emote({ content: { body, formatted: undefined } }) : new MessageType.Text({ content: { body, formatted: undefined } }))
 		: kind === 'emote'
 			? messageEventContentFromMarkdownAsEmote(body)
@@ -279,15 +311,21 @@ function content(body: string, kind: OutgoingMessage['kind'], mentions?: Outgoin
 
 handle('send', async (m: OutgoingMessage) => {
 	const t = await timelineFor(m.roomId, m.threadRoot);
-	const c = content(m.body, m.kind, m.mentions, m.plain);
+	const c = content(m.body, m.kind, m.mentions, m.plain, m.emotes);
 	if (m.replyTo) await t.sendReply(c, m.replyTo);
 	else await t.send(c);
 });
 
-handle('edit', async (a: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: OutgoingMessage['mentions'] }) => {
+handle('edit', async (a: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: OutgoingMessage['mentions']; emotes?: Record<string, string> }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);
 	const o = open.get(keyOf(a.roomId, a.threadRoot));
-	await t.edit(itemRef(o, a.itemId), new EditedContent.RoomMessage({ content: content(a.body, 'text', a.mentions) }));
+	await t.edit(itemRef(o, a.itemId), new EditedContent.RoomMessage({ content: content(a.body, 'text', a.mentions, false, a.emotes) }));
+});
+
+handle('sendSticker', async (a: { roomId: string; threadRoot?: string; url: string; body: string; info?: Record<string, unknown> }) => {
+	const c: Record<string, unknown> = { body: a.body, url: a.url, info: a.info ?? {} };
+	if (a.threadRoot) c['m.relates_to'] = { rel_type: 'm.thread', event_id: a.threadRoot, is_falling_back: true, 'm.in_reply_to': { event_id: a.threadRoot } };
+	await getRoom(a.roomId).sendRaw('m.sticker', JSON.stringify(c), undefined);
 });
 
 handle('redact', async (a: { roomId: string; threadRoot?: string; itemId: string; reason?: string }) => {
