@@ -570,4 +570,6 @@ export type FromWorker =
 	| { t: 'res'; id: number; ok: true; value: unknown }
 	| { t: 'res'; id: number; ok: false; error: string }
 	| { t: 'ev'; topic: string; data: unknown }
-	| { t: 'log'; level: 'info' | 'warn' | 'error'; message: string };
+	| { t: 'log'; level: 'info' | 'warn' | 'error'; message: string }
+	/** The SDK broke beyond repair (a wasm trap or panic): the worker is closing; start another. */
+	| { t: 'fatal'; reason: string; generation: number };

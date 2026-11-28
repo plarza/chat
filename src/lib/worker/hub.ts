@@ -32,6 +32,10 @@ class Topic {
 
 const handlers = new Map<string, Handler>();
 const starters = new Map<string, TopicStarter>();
+/** Topics kept running for a while after their last subscriber leaves, by prefix. */
+const lingers = new Map<string, { ms: number; max: number; only?: (rest: string) => boolean }>();
+/** Topics kept running with nobody subscribed, oldest first, and when they stop. */
+const lingering = new Map<string, ReturnType<typeof setTimeout>>();
 const topics = new Map<string, Topic>();
 const peers = new Set<Peer>();
 
@@ -39,9 +43,14 @@ export function handle<M extends ApiMethod>(method: M, fn: Handler) {
 	handlers.set(method, fn);
 }
 
-/** Register how to start topics named `prefix` or `prefix:<rest>`. */
-export function topicStarter(prefix: string, start: TopicStarter) {
+/**
+ * Register how to start topics named `prefix` or `prefix:<rest>`. With `linger`, a topic keeps
+ * running for `ms` after its last subscriber leaves (at most `max` of them at once), so coming
+ * back to it is instant: its snapshot is still there and still current.
+ */
+export function topicStarter(prefix: string, start: TopicStarter, linger?: { ms: number; max: number; only?: (rest: string) => boolean }) {
 	starters.set(prefix, start);
+	if (linger) lingers.set(prefix, linger);
 }
 
 /** Send an event on a topic. `snapshot` events replace what late subscribers get. */
@@ -79,6 +88,11 @@ export function hasSubscribers(topic: string) {
 	return (topics.get(topic)?.subscribers.size ?? 0) > 0;
 }
 
+/** Tell every tab this worker is done for, and which one to start in its place. */
+export function broadcastFatal(reason: string, generation: number) {
+	for (const peer of peers) peer.post({ t: 'fatal', reason, generation });
+}
+
 export function broadcastLog(level: 'info' | 'warn' | 'error', message: string) {
 	for (const peer of peers) peer.post({ t: 'log', level, message });
 }
@@ -86,6 +100,11 @@ export function broadcastLog(level: 'info' | 'warn' | 'error', message: string) 
 async function subscribe(peer: Peer, name: string) {
 	if (peer.topics.has(name)) return;
 	peer.topics.add(name);
+	const parked = lingering.get(name);
+	if (parked !== undefined) {
+		clearTimeout(parked);
+		lingering.delete(name);
+	}
 	let t = topics.get(name);
 	if (!t) {
 		t = new Topic(name);
@@ -131,7 +150,25 @@ function unsubscribe(peer: Peer, name: string) {
 	const t = topics.get(name);
 	if (!t) return;
 	t.subscribers.delete(peer);
-	if (t.subscribers.size === 0 && starters.has(name.split(':')[0])) release(t);
+	const [prefix, ...rest] = name.split(':');
+	if (t.subscribers.size !== 0 || !starters.has(prefix)) return;
+	const linger = lingers.get(prefix);
+	if (!linger || (linger.only && !linger.only(rest.join(':')))) return release(t);
+	lingering.set(
+		name,
+		setTimeout(() => {
+			lingering.delete(name);
+			if (t.subscribers.size === 0) release(t);
+		}, linger.ms)
+	);
+	// Over the limit: the one left longest ago stops now.
+	const mine = [...lingering.keys()].filter((n) => n.startsWith(`${prefix}:`));
+	for (const old of mine.slice(0, Math.max(0, mine.length - linger.max))) {
+		clearTimeout(lingering.get(old));
+		lingering.delete(old);
+		const o = topics.get(old);
+		if (o && o.subscribers.size === 0) release(o);
+	}
 }
 
 function disconnect(peer: Peer) {

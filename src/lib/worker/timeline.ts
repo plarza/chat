@@ -211,7 +211,8 @@ topicStarter('timeline', async (topic, rest) => {
 			} catch {}
 		}
 	};
-});
+	// A room you just left stays open a while: going back to it (or hovering it first) is instant.
+}, { ms: 3 * 60_000, max: 6, only: (rest) => !rest.includes('|') });
 
 whenStopped(() => {
 	for (const o of open.values()) for (const h of o.handles) h.cancel();
