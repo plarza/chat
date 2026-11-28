@@ -50,15 +50,15 @@
 		if (!inField && composer && !composer.disabled && e.key.length === 1) composer.focus();
 	}
 
-	// The open room was left or forgotten: fall back to the place's list. Only a room that was
-	// there and went: at startup the list can still be filling in after it says it's loaded, and
-	// the room you were in (or a link to one) mustn't be dropped before it arrives.
+	// The open room was left or forgotten: fall back to the place's list. Only a room the worker
+	// listed and then didn't: at startup its list fills in, and the room you were in (or a link to
+	// one) mustn't be dropped before it arrives.
 	let present: string | undefined;
 	$effect(() => {
 		const id = ui.roomId;
 		if (!id) return;
-		if (rooms.get(id)) present = id;
-		else if (present === id) ui.open(undefined);
+		if (rooms.live[id]) present = id;
+		else if (present === id && rooms.loaded) ui.open(undefined);
 	});
 
 	// On a wide screen there's room for a conversation: never leave it blank, open the first one.

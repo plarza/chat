@@ -34,6 +34,8 @@ const SPACE_ORDER = 'network.aza.chat.space_order';
 class Rooms {
 	order = $state.raw<string[]>([]);
 	byId = $state.raw<Record<string, RoomSummary>>({});
+	/** The rooms the worker has listed, as opposed to ones still shown from before it started. */
+	live = $state.raw<Record<string, RoomSummary>>({});
 	loaded = $state(false);
 	/** Joined spaces, with `descendants` made recursive (the SDK lists one level). */
 	spaces = $state.raw<Space[]>([]);
@@ -499,6 +501,8 @@ export function start() {
 	});
 	let liveOrder: string[] = [];
 	let liveById: Record<string, RoomSummary> = {};
+	/** What was on screen when a worker started over (or what was remembered): shown until it has loaded. */
+	let fallback: { order: string[]; byId: Record<string, RoomSummary> } | undefined;
 	subscribe('rooms', (ev) => {
 		if (ev.kind === 'snapshot') {
 			liveOrder = ev.order;
@@ -511,7 +515,16 @@ export function start() {
 				for (const r of ev.rooms) liveById[r.id] = r;
 			}
 		}
-		if (liveOrder.length || ev.loaded || !warm.value) {
+		rooms.live = liveById;
+		if (warm.value && !ev.loaded && !liveOrder.length) fallback ??= { order: rooms.order, byId: rooms.byId };
+		if (fallback && !ev.loaded) {
+			// The worker's list arrives in parts: keep the rest of what's on screen until it's all there,
+			// so the list doesn't shrink and the open room doesn't vanish.
+			const live = new Set(liveOrder);
+			rooms.order = [...liveOrder, ...fallback.order.filter((id) => !live.has(id))];
+			rooms.byId = { ...fallback.byId, ...liveById };
+		} else {
+			fallback = undefined;
 			if (rooms.order !== liveOrder) rooms.order = liveOrder;
 			if (rooms.byId !== liveById) rooms.byId = liveById;
 		}

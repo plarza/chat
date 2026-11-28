@@ -54,12 +54,17 @@ const cdp = await browser.newBrowserCDPSession();
 // ---------------------------------------------------------------------------------------------
 let crashes = 0;
 const watched = new Set<string>();
+// An attached debugger keeps a shared worker alive after its last tab closes, and a new tab then
+// joins that dying worker: detach before closing them all (see freshPage).
+const sockets = new Set<WebSocket>();
 const watcher = setInterval(async () => {
 	try {
 		const list = (await (await fetch(`http://localhost:${DEBUG_PORT}/json/list`)).json()) as { id: string; type: string; webSocketDebuggerUrl: string }[];
 		for (const w of list.filter((t) => t.type === 'shared_worker' && !watched.has(t.id))) {
 			watched.add(w.id);
 			const ws = new WebSocket(w.webSocketDebuggerUrl);
+			sockets.add(ws);
+			ws.onclose = () => sockets.delete(ws);
 			ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.enable' }));
 			ws.onmessage = (ev) => {
 				const m = JSON.parse(String(ev.data));
@@ -128,6 +133,8 @@ async function phase(name: string, fn: () => Promise<void>) {
 
 /** A fresh tab after the last one closed: the worker starts over. */
 async function freshPage(): Promise<Page> {
+	for (const ws of sockets) ws.close();
+	sockets.clear();
 	for (const p of context.pages()) await p.close();
 	await new Promise((r) => setTimeout(r, 1500));
 	return context.newPage();
@@ -293,7 +300,9 @@ await phase('scroll', async () => {
 	note('scroll.jankyFrames', frames.filter((f) => f > 50).length);
 	note('scroll.worstFrameMs', Math.max(...frames));
 	note('scroll.longTaskMs', await page.evaluate(() => (window as unknown as { __long: number }).__long));
-	const m = (await (await page.context().newCDPSession(page)).send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] };
+	const ms = await page.context().newCDPSession(page);
+	await ms.send('Performance.enable');
+	const m = (await ms.send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] };
 	const metric = (n: string) => m.metrics.find((x) => x.name === n)?.value ?? 0;
 	note('scroll.domNodes', metric('Nodes'));
 	note('scroll.pageHeapMB', metric('JSHeapUsedSize') / 1e6);
@@ -430,10 +439,10 @@ await phase('surfaces', async () => {
 	await surface('search', click('section [aria-label=Search]'), `!!document.querySelector('.pane input')`);
 	await page.evaluate((js) => new Function(js)(), pressed('Search'));
 	await settle(page, 400);
-	await surface('settings', click('aside button[aria-label=Settings]'), `!!document.querySelector('[role=dialog]')`);
-	await surface('roomSettings', click('section [aria-label="Room settings"]'), `!!document.querySelector('[role=dialog]')`);
-	await surface('emoji', click('section [aria-label=Emoji]'), `document.querySelectorAll('[role=dialog] button').length > 50`);
-	await surface('switcher', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))`, `document.querySelectorAll('[role=dialog] li, [role=option]').length > 5`);
+	await surface('settings', click('aside button[aria-label=Settings]'), `!!document.querySelector('dialog[open] input, dialog[open] button')`);
+	await surface('roomSettings', click('section [aria-label="Room settings"]'), `!!document.querySelector('dialog[open] input, dialog[open] button')`);
+	await surface('emoji', click('section [aria-label=Emoji]'), `document.querySelectorAll('[role=dialog] button, dialog[open] button').length > 50`);
+	await surface('switcher', `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))`, `document.querySelectorAll('dialog[open] li, dialog[open] [role=option], dialog[open] button').length > 5`);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -441,6 +450,7 @@ await phase('surfaces', async () => {
 // ---------------------------------------------------------------------------------------------
 await phase('end', async () => {
 	const s = await page.context().newCDPSession(page);
+	await s.send('Performance.enable');
 	await s.send('HeapProfiler.collectGarbage').catch(() => {});
 	const m = (await s.send('Performance.getMetrics')) as { metrics: { name: string; value: number }[] };
 	const metric = (n: string) => m.metrics.find((x) => x.name === n)?.value ?? 0;

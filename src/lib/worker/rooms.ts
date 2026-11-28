@@ -30,6 +30,18 @@ const rooms = new Map<string, RoomInterface>();
 const summaries = new Map<string, RoomSummary>();
 let order: string[] = [];
 let loaded = false;
+/** The SDK says the list has loaded; "loaded" goes out once its entries have arrived too. */
+let loadingDone = false;
+let entriesSeen = false;
+
+// The UI reads "loaded" as "the list is there": the SDK's loading state can come before any
+// entries do, so it waits for both.
+function announceLoaded() {
+	if (loaded || !loadingDone || !entriesSeen) return;
+	loaded = true;
+	snapshot();
+	emitDelta('rooms', { kind: 'delta', ops: [], rooms: [], loaded } satisfies RoomsEvent);
+}
 let handles: TaskHandleInterface[] = [];
 let queue: Promise<void> = Promise.resolve();
 
@@ -192,6 +204,8 @@ function apply(updates: RoomListEntriesUpdate[]) {
 		}
 		emitDelta('rooms', { kind: 'delta', ops, rooms: updated, loaded } satisfies RoomsEvent);
 		snapshot();
+		entriesSeen = true;
+		announceLoaded();
 	});
 }
 
@@ -297,14 +311,8 @@ whenReady(async () => {
 				controller.addOnePage();
 				pages++;
 			}
-			// In line behind the updates already queued: the UI reads "loaded" as "the list is
-			// there", and drops a selection it can't find in it.
-			queue = queue.then(() => {
-				if (loaded) return;
-				loaded = true;
-				snapshot();
-				emitDelta('rooms', { kind: 'delta', ops: [], rooms: [], loaded } satisfies RoomsEvent);
-			});
+			loadingDone = true;
+			queue = queue.then(announceLoaded);
 		}
 	};
 	const loading = list.loadingState({ onUpdate: onLoading });
@@ -335,6 +343,8 @@ whenStopped(() => {
 	summaries.clear();
 	order = [];
 	loaded = false;
+	loadingDone = false;
+	entriesSeen = false;
 	setSnapshot('rooms', { kind: 'snapshot', order: [], rooms: [], loaded: false } satisfies RoomsEvent);
 });
 
