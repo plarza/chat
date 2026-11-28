@@ -8,16 +8,29 @@
 	import Menu from './Menu.svelte';
 	import Confirm from './Confirm.svelte';
 	import Toast from './Toast.svelte';
+	import { installLongPress } from '#lib/client/gestures.ts';
+	import { native, ready, reportTheme, touch } from '#lib/client/native.ts';
+	import { toast } from './Toast.svelte';
 
 	let blocked = $state(false);
 
 	onMount(async () => {
+		if (touch) installLongPress();
+		// The app's window follows the page's theme, including the system's when it changes.
+		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => requestAnimationFrame(reportTheme));
+		native?.on('toast', ({ text, tone }: { text: string; tone?: 'danger' }) => toast(text, tone));
 		if (!(await connect())) {
 			blocked = true;
 			return;
 		}
 		start();
 		startNotifications();
+	});
+
+	// Signed out: the sign-in screen is what there is to show.
+	$effect(() => {
+		const s = session.value.status;
+		if (s !== 'booting' && s !== 'restoring' && s !== 'ready') ready();
 	});
 </script>
 

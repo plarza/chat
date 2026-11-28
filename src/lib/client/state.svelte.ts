@@ -265,6 +265,11 @@ export class TimelineView {
 	/** Newer history, for a timeline around an event; `end` once it reaches the present. */
 	forward = $state<'idle' | 'loading' | 'end'>('end');
 	ready = $state(false);
+	/**
+	 * Where you'd read up to (your fully-read marker): the "New" divider goes after it. Placed here
+	 * rather than by the SDK, which misplaces its divider when it fills a gap in the history.
+	 */
+	fullyRead = $state<string>();
 	/** The SDK's list while it's held back (see `diff`): later diffs apply to it. */
 	private held: TItem[] | undefined;
 	private stop: () => void;
@@ -275,6 +280,10 @@ export class TimelineView {
 	) {
 		const key = (threadRoot ? `timeline:${roomId}|${threadRoot}` : `timeline:${roomId}`) as `timeline:${string}`;
 		if (threadRoot?.startsWith('at:')) this.forward = 'idle';
+		if (!threadRoot || threadRoot.startsWith('at:'))
+			sdk.api({ method: 'GET', path: `/_matrix/client/v3/user/${encodeURIComponent(session.value.userId ?? '')}/rooms/${encodeURIComponent(roomId)}/account_data/m.fully_read` })
+				.then((r: { event_id?: string }) => (this.fullyRead ??= r.event_id))
+				.catch(() => {});
 		this.stop = subscribe(key, (ev) => {
 			switch (ev.kind) {
 				case 'snapshot':
@@ -314,7 +323,14 @@ export class TimelineView {
 		);
 	}
 
-	paginateForward(count = 40) {
+	/** Mark everything read, and move the divider out of the way. */
+	markAllRead() {
+		const last = this.items.findLast((i) => i.kind === 'event' && !!i.eventId);
+		if (last?.kind === 'event') this.fullyRead = last.eventId;
+		return sdk.markRead({ roomId: this.roomId, fully: true }).catch(() => {});
+	}
+
+		paginateForward(count = 40) {
 		if (this.forward !== 'idle' || !this.threadRoot) return;
 		this.forward = 'loading';
 		sdk.paginateForward({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(

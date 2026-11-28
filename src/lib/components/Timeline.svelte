@@ -7,6 +7,9 @@
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
 	import { untrack } from 'svelte';
+	import { burst, messageGestures } from '#lib/client/gestures.ts';
+	import { haptic } from '#lib/client/native.ts';
+	import { composerFor } from '#lib/client/compose.svelte.ts';
 
 	let {
 		view,
@@ -31,9 +34,14 @@
 	// Three or more room events in a row (joins, name changes, settings) fold into one line.
 	let expanded = $state<Record<string, boolean>>({});
 	const rows = $derived.by(() => {
-		const items = view.items;
+		// The SDK's own divider is dropped; ours goes after your fully-read event, if anyone else
+		// has written since.
+		const items = view.items.filter((i) => i.kind !== 'readMarker');
+		const readAt = view.fullyRead ? items.findIndex((i) => i.kind === 'event' && i.eventId === view.fullyRead) : -1;
+		const newSince = readAt >= 0 && items.slice(readAt + 1).some((i) => i.kind === 'event' && !i.isOwn && isMessage(i));
 		const out: Row[] = [];
 		for (let i = 0; i < items.length; i++) {
+			if (newSince && i === readAt + 1) out.push({ item: { kind: 'readMarker', id: 'read-marker' }, grouped: false });
 			const item = items[i];
 			if (item.kind === 'event' && item.content.type === 'notice') {
 				let j = i;
@@ -49,6 +57,7 @@
 			if (item.kind === 'event') {
 				const prev = items[i - 1];
 				grouped =
+					!(newSince && i === readAt + 1) &&
 					prev?.kind === 'event' &&
 					prev.senderId === item.senderId &&
 					item.ts - prev.ts < 7 * 60_000 &&
@@ -106,10 +115,27 @@
 
 	/** The "New" marker is above the view: offer to jump up to it. */
 	let markerAbove = $state(false);
-	function checkMarker() {
+	/** The divider has been on screen: no need to point at it any more. */
+	let markerSeen = $state(false);
+	/** `byUser`: the view moved because you scrolled, so a divider on screen has been seen. */
+	function checkMarker(byUser = false) {
 		const m = list?.querySelector('[data-marker]');
-		markerAbove = !!m && !!scroller && m.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top;
+		if (!m || !scroller) return void (markerAbove = false);
+		const r = m.getBoundingClientRect();
+		const s = scroller.getBoundingClientRect();
+		markerAbove = r.bottom < s.top;
+		if (byUser && r.bottom >= s.top && r.top <= s.bottom) markerSeen = true;
 	}
+	function markAllRead() {
+		markerSeen = true;
+		void view.markAllRead();
+	}
+	// Leaving a room you've read to the end moves your fully-read marker there: only if it was on
+	// screen, loaded, for long enough to have been read (not a view rebuilt while opening).
+	const shownAt = Date.now();
+	$effect(() => () => {
+		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && document.visibilityState === 'visible') void view.markAllRead();
+	});
 	function toMarker() {
 		ours = -1;
 		list?.querySelector('[data-marker]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -172,15 +198,20 @@
 	$effect.pre(() => {
 		const last = view.items.at(-1);
 		if (!last || last.id === lastId) return;
-		if (lastId && last.kind === 'event' && last.isOwn && last.isLocal) stick = atBottom = true;
+		if (lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
+			stick = atBottom = true;
+			// Writing means you've caught up: clear the divider.
+			if (untrack(() => rows.some((r) => 'item' in r && r.item.kind === 'readMarker'))) void view.markAllRead();
+		}
 		lastId = last.id;
 	});
 
 	function onscroll() {
 		// Our own scroll, reported after the content may already have changed again: keep the
 		// current anchor rather than re-measuring against the new layout.
-		checkMarker();
-		if (scroller && Math.abs(scroller.scrollTop - ours) < 1) return;
+		const mine = !!scroller && Math.abs(scroller.scrollTop - ours) < 1;
+		checkMarker(!mine);
+		if (mine) return;
 		measure();
 		more();
 	}
@@ -204,6 +235,36 @@
 		return subscribe(`typing:${roomId}`, (ids) => (typing = ids));
 	});
 
+	// Touch: swipe a message left to reply to it, double-tap it to like it.
+	const findEvent = (id: string) => view.items.find((i): i is TEvent => i.kind === 'event' && i.id === id);
+	function reply(id: string) {
+		const item = findEvent(id);
+		if (!item) return;
+		composerFor(roomId, threadRoot).reply(item);
+		// Focus now, while the touch still counts as the user's: iOS only raises the keyboard then.
+		scroller?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+	}
+	function like(id: string, x: number, y: number) {
+		const item = findEvent(id);
+		if (!item) return;
+		burst(x, y);
+		haptic('light');
+		if (!item.reactions.some((r) => r.key === '❤️' && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key: '❤️' }).catch((e) => console.warn(e));
+	}
+
+	// Dragging the conversation down puts the keyboard away, as in Messages.
+	let dragStart: number | undefined;
+	function ontouchstart(e: TouchEvent) {
+		dragStart = document.documentElement.hasAttribute('data-keyboard') ? e.touches[0]?.clientY : undefined;
+	}
+	function ontouchmove(e: TouchEvent) {
+		if (dragStart === undefined) return;
+		if ((e.touches[0]?.clientY ?? 0) - dragStart > 24) {
+			dragStart = undefined;
+			(document.activeElement as HTMLElement | null)?.blur();
+		}
+	}
+
 	function toBottom() {
 		ours = -1;
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
@@ -221,7 +282,8 @@
 <svelte:window onfocus={() => (atBottom = atBottom)} />
 
 <div class="relative min-h-0 flex-1">
-	<div bind:this={scroller} class="scroll h-full [overflow-anchor:none]" {onscroll}>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div bind:this={scroller} class="scroll h-full overflow-x-hidden [overflow-anchor:none]" {onscroll} {ontouchstart} {ontouchmove}>
 		<div bind:this={content} class="flex min-h-full flex-col justify-end">
 			<div class="shrink-0">
 				{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
@@ -232,16 +294,16 @@
 					</div>
 				{/if}
 			</div>
-			<div bind:this={list}>
+			<div bind:this={list} use:messageGestures={{ reply, like }}>
 				{#each rows as row ('run' in row ? row.id : row.item.id)}
 					{#if 'run' in row}
 						<div data-event="1">
 							<button
-								class="group relative flex min-h-6 w-full items-center gap-2 py-0.5 pr-4 pl-[72px] text-left text-sm text-muted hover:text-fg sm:pr-14"
+								class="group relative flex min-h-6 w-full items-center gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] text-left text-sm text-muted hover:text-fg sm:pr-14"
 								aria-expanded={!!expanded[row.id]}
 								onclick={() => (expanded[row.id] = !expanded[row.id])}
 							>
-								<span class="icon-[lucide--chevron-right] absolute left-[31px] size-4 text-subtle transition-transform {expanded[row.id] ? 'rotate-90' : ''}"></span>
+								<span class="icon-[lucide--chevron-right] absolute left-[31px] size-4 max-sm:left-[23px] text-subtle transition-transform {expanded[row.id] ? 'rotate-90' : ''}"></span>
 								<span class="min-w-0 truncate">{expanded[row.id] ? `${row.run.length} changes` : summary(row.run)}</span>
 							</button>
 							{#if expanded[row.id]}
@@ -272,18 +334,18 @@
 		</div>
 	</div>
 
-	{#if markerAbove}
+	{#if markerAbove && !markerSeen}
 		<div class="floating animate-pop absolute top-3 left-1/2 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium">
 			<button class="flex h-full items-center gap-1.5 rounded-l-full pr-2.5 pl-3 text-accent hover:bg-hover" onclick={toMarker}>
 				<span class="icon-[lucide--arrow-up] size-4"></span>New messages
 			</button>
 			<span class="h-4 w-px bg-line"></span>
-			<button class="flex h-full items-center rounded-r-full pr-3 pl-2.5 text-muted hover:bg-hover hover:text-fg" onclick={() => sdk.markRead({ roomId, threadRoot }).catch(() => {})}>Mark read</button>
+			<button class="flex h-full items-center rounded-r-full pr-3 pl-2.5 text-muted hover:bg-hover hover:text-fg" onclick={markAllRead}>Mark read</button>
 		</div>
 	{/if}
 
 	{#if typingText}
-		<p class="animate-fade absolute bottom-0.5 left-[72px] flex items-center gap-1.5 text-[13px] text-muted">
+		<p class="animate-fade absolute bottom-0.5 left-[72px] flex items-center max-sm:left-[60px] gap-1.5 text-[13px] text-muted">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>

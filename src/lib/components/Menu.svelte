@@ -10,7 +10,12 @@
 		separator?: boolean;
 	}
 
-	interface Open {
+	export interface MenuOptions {
+		/** A row of reactions above the items (a message's menu). */
+		reactions?: { quick: string[]; mine: string[]; react: (key: string) => void; more: () => void };
+	}
+
+	interface Open extends MenuOptions {
 		items: MenuItem[];
 		x: number;
 		y: number;
@@ -19,7 +24,7 @@
 	export const menu = $state<{ open?: Open }>({});
 
 	/** Open a menu at the pointer (context menu) or below an element (button). */
-	export function openMenu(e: MouseEvent, items: MenuItem[]) {
+	export function openMenu(e: MouseEvent, items: MenuItem[], opts: MenuOptions = {}) {
 		e.preventDefault();
 		e.stopPropagation();
 		let x = e.clientX;
@@ -29,18 +34,20 @@
 			x = r.left;
 			y = r.bottom + 4;
 		}
-		menu.open = { items, x, y };
+		menu.open = { items, x, y, ...opts };
 	}
 </script>
 
 <script lang="ts">
+	import { haptic, touch } from '#lib/client/native.ts';
+
 	let el = $state<HTMLDivElement>();
 	let pos = $state({ x: 0, y: 0 });
 	let focused = $state(-1);
 
 	$effect(() => {
 		const o = menu.open;
-		if (!o || !el) return;
+		if (!o || !el || touch) return;
 		// Keep the menu inside the viewport.
 		const r = el.getBoundingClientRect();
 		pos = {
@@ -51,13 +58,43 @@
 		el.focus();
 	});
 
+	/** The sheet slides back down before it goes. */
+	let closing = $state(false);
 	function close() {
-		menu.open = undefined;
+		if (!touch || !menu.open) return void (menu.open = undefined);
+		if (closing) return;
+		closing = true;
+		setTimeout(() => {
+			menu.open = undefined;
+			closing = false;
+			dragY = 0;
+		}, 240);
+	}
+
+	// Drag the sheet down to dismiss it.
+	let dragY = $state(0);
+	let dragFrom = $state<number>();
+	function dragStart(e: TouchEvent) {
+		const list = (e.currentTarget as HTMLElement).querySelector('[data-sheet-list]');
+		if (list && list.scrollTop > 0 && list.contains(e.target as Node)) return;
+		dragFrom = e.touches[0].clientY;
+	}
+	function dragMove(e: TouchEvent) {
+		if (dragFrom === undefined) return;
+		dragY = Math.max(0, e.touches[0].clientY - dragFrom);
+	}
+	function dragEnd() {
+		if (dragFrom === undefined) return;
+		dragFrom = undefined;
+		if (dragY > 90) close();
+		else dragY = 0;
 	}
 
 	function run(item: MenuItem) {
 		if (item.disabled) return;
-		close();
+		menu.open = undefined;
+		closing = false;
+		dragY = 0;
 		item.action?.();
 	}
 
@@ -74,9 +111,55 @@
 	}
 </script>
 
-<svelte:window onblur={close} onresize={close} />
+<svelte:window onblur={() => !touch && close()} onresize={() => !touch && close()} />
 
-{#if menu.open}
+{#if menu.open && touch}
+	{@const o = menu.open}
+	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+	<div class="animate-backdrop fixed inset-0 z-50 bg-black/40 transition-opacity duration-200 {closing ? 'opacity-0' : ''}" onclick={close}></div>
+	<div
+		class="animate-sheet fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col px-2 pb-[max(8px,env(safe-area-inset-bottom))] {dragFrom === undefined ? 'transition-transform duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)]' : ''}"
+		style="transform:translateY({closing ? '110%' : `${dragY}px`})"
+		role="menu"
+		tabindex="-1"
+		ontouchstart={dragStart}
+		ontouchmove={dragMove}
+		ontouchend={dragEnd}
+		ontouchcancel={dragEnd}
+	>
+		{#if o.reactions}
+			{@const r = o.reactions}
+			<div class="mb-2 flex items-center justify-between rounded-[22px] bg-float px-2 py-1.5 shadow-[0_8px_24px_oklch(0_0_0/0.2)]">
+				{#each r.quick as q (q)}
+					<button
+						class="grid size-11 place-items-center rounded-full text-[26px] leading-none transition-transform active:scale-125 {r.mine.includes(q) ? 'bg-accent-soft' : ''}"
+						aria-label={`React ${q}`}
+						onclick={() => (haptic('light'), run({ label: q, action: () => r.react(q) }))}>{q}</button
+					>
+				{/each}
+				<button class="grid size-11 place-items-center rounded-full bg-hover text-muted" aria-label="More reactions" onclick={() => run({ label: 'more', action: r.more })}>
+					<span class="icon-[lucide--smile-plus] size-[22px]"></span>
+				</button>
+			</div>
+		{/if}
+		<div data-sheet-list class="scroll min-h-0 overflow-hidden rounded-[18px] bg-float shadow-[0_8px_24px_oklch(0_0_0/0.2)]">
+			{#each o.items as item, i (i)}
+				{#if item.separator && i > 0}<div class="h-2 bg-sunken/80"></div>{:else if i > 0}<div class="ml-[52px] h-px bg-line"></div>{/if}
+				<button
+					role="menuitem"
+					class="flex h-[52px] w-full items-center gap-4 px-4 text-left text-[17px] active:bg-active disabled:opacity-40 {item.danger ? 'text-danger' : 'text-fg'}"
+					disabled={item.disabled}
+					onclick={() => run(item)}
+				>
+					{#if item.icon}<span class="{item.icon} size-[21px] shrink-0 {item.danger ? '' : 'text-muted'}"></span>{/if}
+					<span class="flex-1 truncate">{item.label}</span>
+					{#if item.checked}<span class="icon-[lucide--check] size-5 text-accent"></span>{/if}
+				</button>
+			{/each}
+		</div>
+		<button class="mt-2 h-[52px] w-full shrink-0 rounded-[18px] bg-float text-[17px] font-semibold text-accent shadow-[0_8px_24px_oklch(0_0_0/0.2)] active:bg-active" onclick={close}>Cancel</button>
+	</div>
+{:else if menu.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="fixed inset-0 z-50" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
 	<div

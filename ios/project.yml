@@ -58,6 +58,9 @@ targets:
         NSPhotoLibraryAddUsageDescription: Chat saves photos and videos you choose to your library.
         # A call keeps its audio with the screen off or in another app.
         UIBackgroundModes: [audio]
+        # The web app is served to the web view from inside the app, on localhost.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     entitlements:
       path: Chat/Chat.entitlements
       properties: {}

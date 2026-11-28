@@ -131,8 +131,8 @@
 {/snippet}
 
 <Dialog onclose={() => (ui.settings = false)} width={820}>
-	<div class="-m-5 flex h-[min(620px,calc(100dvh-32px))] max-sm:flex-col">
-		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r">
+	<div class="-m-5 flex h-[min(620px,calc(100dvh-32px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
+		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
 			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
 			{#each tabs as t (t.id)}
 				<button class="row h-8" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>

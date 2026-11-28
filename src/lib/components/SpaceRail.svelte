@@ -49,7 +49,7 @@
 	{/if}
 {/snippet}
 
-<nav class="scroll flex w-[72px] shrink-0 flex-col items-center gap-2 bg-rail py-3" aria-label="Spaces">
+<nav class="scroll flex w-[72px] shrink-0 flex-col items-center gap-2 bg-rail pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" aria-label="Spaces">
 	<div class="group relative flex w-full justify-center">
 		{@render pip(ui.place === 'chats', chatsBadge.unread)}
 		<button

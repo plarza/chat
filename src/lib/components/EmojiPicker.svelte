@@ -23,6 +23,7 @@
 	import { GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
+	import { narrow, touch } from '#lib/client/native.ts';
 
 	const W = 352;
 	const H = 400;
@@ -76,10 +77,11 @@
 
 {#if picker.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="fixed inset-0 z-50" onpointerdown={close}></div>
+	<div class="fixed inset-0 z-50 {narrow() ? 'animate-backdrop bg-black/30' : ''}" onpointerdown={close}></div>
+	{@const sheet = narrow()}
 	<div
-		class="floating animate-pop fixed z-50 flex flex-col overflow-hidden"
-		style="left:{pos.x}px;top:{pos.y}px;width:{W}px;height:{H}px"
+		class="floating fixed z-50 flex flex-col overflow-hidden {sheet ? 'animate-sheet inset-x-0 rounded-b-none pb-[env(safe-area-inset-bottom)]' : 'animate-pop'}"
+		style={sheet ? 'bottom:var(--keyboard,0px);height:min(440px,60dvh)' : `left:${pos.x}px;top:${pos.y}px;width:${W}px;height:${H}px`}
 		role="dialog"
 		aria-label={stickerMode ? 'Stickers' : 'Emoji'}
 	>
@@ -90,7 +92,7 @@
 				class="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-subtle"
 				placeholder="Search"
 				bind:value={query}
-				autofocus
+				autofocus={!touch}
 				onkeydown={(e) => {
 					if (e.key === 'Escape') close();
 					if (e.key === 'Enter') {

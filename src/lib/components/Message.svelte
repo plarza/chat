@@ -75,7 +75,21 @@
 					item.isLocal && item.send?.state !== 'sent' ? sdk.redact({ roomId, threadRoot, itemId: item.id }) : deleteMessage({ roomId, threadRoot, itemId: item.id })
 			});
 		}
-		openMenu(e, items);
+		const anchor = e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement);
+		openMenu(
+			e,
+			items,
+			canReact
+				? {
+						reactions: {
+							quick: ['❤️', '👍', '😂', '😮', '😢', '🙏'],
+							mine: item.reactions.filter((r) => r.mine).map((r) => r.key),
+							react,
+							more: () => pickEmoji(anchor, react, { roomId })
+						}
+					}
+				: {}
+		);
 	}
 
 	let canRedactOther = $state(false);
@@ -109,21 +123,25 @@
 </script>
 
 {#if isNotice}
-	<div class="group relative flex min-h-6 items-center gap-2 py-0.5 pr-4 pl-[72px] sm:pr-14 text-sm text-muted" data-event-id={item.eventId}>
-		<span class="{c.type === 'call' ? 'icon-[lucide--phone] text-success' : 'icon-[lucide--circle-dot] text-subtle/70'} absolute left-[31px] size-4"></span>
+	<div class="group relative flex min-h-6 items-center gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 text-sm text-muted" data-event-id={item.eventId}>
+		<span class="{c.type === 'call' ? 'icon-[lucide--phone] text-success' : 'icon-[lucide--circle-dot] text-subtle/70'} absolute left-[31px] size-4 max-sm:left-[23px]"></span>
 		<span class="min-w-0">{c.type === 'notice' || c.type === 'call' ? c.text : ''}</span>
 		<time class="select-none shrink-0 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 	</div>
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative pr-4 pl-[72px] sm:pr-14 {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {mentionsMe
+		class="group relative pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {mentionsMe
 			? 'bg-mention-soft shadow-[inset_2px_0_0_var(--color-mention)]'
 			: highlight
 				? 'bg-accent-soft'
 				: 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
+		data-item-id={item.id}
+		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
+		data-can-react={canReact ? '' : undefined}
 		onpointerenter={loadPermissions}
+		ontouchstart={loadPermissions}
 		oncontextmenu={more}
 	>
 		{#if item.replyTo}
@@ -143,9 +161,9 @@
 		{/if}
 
 		{#if grouped}
-			<time class="select-none absolute top-[3px] left-0 w-[62px] text-right text-[11px] leading-6 text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
+			<time class="select-none absolute top-[3px] left-0 w-[62px] max-sm:w-[50px] text-right text-[11px] leading-6 text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 		{:else}
-			<button class="absolute left-4 mt-0.5 rounded-full transition-opacity hover:opacity-85" aria-label="{name}’s profile" onclick={(e) => openProfile(e, item.senderId, roomId)}>
+			<button class="absolute left-4 mt-0.5 rounded-full max-sm:left-3 transition-opacity hover:opacity-85" aria-label="{name}’s profile" onclick={(e) => openProfile(e, item.senderId, roomId)}>
 				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={40} />
 			</button>
 			<header class="flex h-[22px] items-baseline gap-2">

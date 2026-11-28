@@ -455,7 +455,8 @@ export interface Api {
 		spaceId?: string;
 	}): string;
 	dmRoom(userId: string): string | undefined;
-	markRead(args: { roomId: string; threadRoot?: string }): void;
+	/** `fully` also moves the fully-read marker (the "New" divider). */
+	markRead(args: { roomId: string; threadRoot?: string; fully?: boolean }): void;
 	setFavourite(args: { roomId: string; favourite: boolean }): void;
 	setLowPriority(args: { roomId: string; lowPriority: boolean }): void;
 	setMarkedUnread(args: { roomId: string; unread: boolean }): void;

@@ -6,9 +6,11 @@
 	import Toggle from './Toggle.svelte';
 	import Select from './Select.svelte';
 	import { toast } from './Toast.svelte';
+	import { native } from '#lib/client/native.ts';
+	import { nativePermission, requestNativeNotifications } from '#lib/client/notifications.ts';
 
 	let s = $state<NotificationSettingsState>();
-	let permission = $state(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+	let permission = $state(native ? nativePermission() : typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 	let keyword = $state('');
 
 	const load = () => sdk.notificationSettings().then((v) => (s = v), (e) => toast(e.message, 'danger'));
@@ -26,7 +28,8 @@
 	}
 
 	async function setDesktop(on: boolean) {
-		if (on && permission === 'default') permission = await Notification.requestPermission();
+		if (on && native) permission = await requestNativeNotifications();
+		else if (on && permission === 'default') permission = await Notification.requestPermission();
 		prefs.set('notifications', on);
 	}
 
@@ -78,10 +81,10 @@
 <p class="label mt-6 mb-2 px-1">This device</p>
 <div class="settings-group">
 	{@render toggle(
-		'Desktop notifications',
+		native ? 'Notifications' : 'Desktop notifications',
 		prefs.notifications && permission === 'granted',
 		setDesktop,
-		permission === 'denied' ? 'Blocked in your browser’s site settings' : permission === 'unsupported' ? 'Not supported in this browser' : undefined
+		permission === 'denied' ? (native ? 'Turned off in iOS Settings' : 'Blocked in your browser’s site settings') : permission === 'unsupported' ? 'Not supported in this browser' : undefined
 	)}
 	<div class="setting">
 		<label for="notification-sound">Sound</label>

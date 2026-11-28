@@ -30,6 +30,7 @@
 	import MxcImage from './MxcImage.svelte';
 	import Thumb from './Thumb.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
+	import { haptic, touch } from '#lib/client/native.ts';
 
 	let {
 		roomId,
@@ -365,7 +366,8 @@
 				return;
 			}
 		}
-		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+		// On a touch keyboard Return starts a new line; the send button sends.
+		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
 			e.preventDefault();
 			void send();
 		} else if (e.key === 'Escape' && (cs.replyTo || cs.editing)) {
@@ -391,7 +393,7 @@
 	let picker = $state<HTMLInputElement>();
 </script>
 
-<div class="relative shrink-0 px-4 pb-4">
+<div class="relative shrink-0 px-4 pb-4 max-md:px-2 max-md:pt-1 max-md:pb-[max(8px,env(safe-area-inset-bottom))] in-data-keyboard:max-md:pb-2">
 	{#if suggestions.length}
 		<ul class="floating animate-pop absolute right-4 bottom-full left-4 z-20 mb-1.5 max-h-72 overflow-y-auto p-1" role="listbox">
 			{#each suggestions as s, i (i)}
@@ -483,6 +485,8 @@
 				rows="1"
 				class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-base leading-6 text-fg outline-none placeholder:text-subtle"
 				placeholder={disabled ? 'Read only' : placeholder}
+				enterkeyhint={touch ? 'enter' : 'send'}
+				autocapitalize="sentences"
 				{disabled}
 				{onkeydown}
 				{onpaste}
@@ -515,6 +519,18 @@
 			<button class="icon-btn" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? `:${c.shortcode}:` : u), { roomId })} {disabled}>
 				<span class="icon-[lucide--smile] size-5"></span>
 			</button>
+			{#if touch && (text.trim() || files.length)}
+				<!-- Sends without taking focus from the box, so the keyboard stays up. -->
+				<button
+					class="animate-pop grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg active:brightness-90"
+					aria-label={cs.editing ? 'Save' : 'Send'}
+					onpointerdown={(e) => e.preventDefault()}
+					onclick={() => (haptic('light'), void send())}
+					{disabled}
+				>
+					<span class="{cs.editing ? 'icon-[lucide--check]' : 'icon-[lucide--arrow-up]'} size-5"></span>
+				</button>
+			{/if}
 
 		</div>
 	</div>

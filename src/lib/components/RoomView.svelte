@@ -16,6 +16,8 @@
 	import { people } from '#lib/client/people.svelte.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { openRoomSettings } from './RoomSettings.svelte';
+	import { openMenu, type MenuItem } from './Menu.svelte';
+	import { touch } from '#lib/client/native.ts';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -104,6 +106,18 @@
 	}
 
 	const dmPeer = $derived(room?.isDm ? room.heroes[0] : undefined);
+
+	/** On a phone the header has room for three buttons; the rest are in this menu. */
+	function moreMenu(e: MouseEvent) {
+		if (!room) return;
+		const items: MenuItem[] = [
+			{ label: 'Video call', icon: 'icon-[lucide--video]', action: () => ((ui.callVoice = false), (ui.callRoom = roomId)) },
+			{ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.toggleMembers() }
+		];
+		if (room.pinned.length) items.push({ label: `Pinned messages (${room.pinned.length})`, icon: 'icon-[lucide--pin]', action: () => ((ui.pins = true), (ui.search = false), (ui.threadRoot = undefined)) });
+		items.push({ label: 'Settings', icon: 'icon-[lucide--settings]', action: () => openRoomSettings(roomId) });
+		openMenu(e, items);
+	}
 	const inCall = $derived(ui.callRoom === roomId);
 </script>
 
@@ -126,17 +140,20 @@
 		ondragover={(e) => e.preventDefault()}
 		{ondrop}
 	>
-		<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
-			<button class="icon-btn -ml-1 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--arrow-left] size-[18px]"></span></button>
-			<span class="mr-1 shrink-0">
-				{#if room?.isDm}
-					<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} />
-				{:else}
-					<span class="icon-[lucide--hash] block size-5 text-subtle"></span>
-				{/if}
-			</span>
-			<h1 class="shrink-0 truncate text-base font-semibold tracking-tight">{room?.name ?? roomId}</h1>
-			{#if room?.isEncrypted}<span class="icon-[lucide--lock] ml-0.5 size-3 shrink-0 text-subtle"></span>{/if}
+		<header class="box-content flex h-14 shrink-0 items-center gap-1 border-b border-line pt-[env(safe-area-inset-top)] pr-2 pl-4 max-md:pl-1">
+			<button class="icon-btn -mr-0.5 w-8 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--chevron-left] size-7 text-accent"></span></button>
+			<button class="flex min-w-0 items-center gap-1 rounded-lg md:pointer-events-none max-md:-my-1 max-md:py-1 max-md:pr-2" onclick={() => room && openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
+				<span class="mr-1 shrink-0">
+					{#if room?.isDm}
+						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presence={dmPeer && room.heroes.length === 1 ? people.presence(dmPeer.userId) : undefined} />
+					{:else if room}
+						<span class="icon-[lucide--hash] block size-5 text-subtle max-md:hidden"></span>
+						<span class="md:hidden"><Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={28} shape="squircle" /></span>
+					{/if}
+				</span>
+				<h1 class="shrink truncate text-base font-semibold tracking-tight">{room?.name ?? roomId}</h1>
+				{#if room?.isEncrypted}<span class="icon-[lucide--lock] ml-0.5 size-3 shrink-0 text-subtle"></span>{/if}
+			</button>
 			{#if room?.topic}
 				<p class="ml-2 min-w-0 flex-1 truncate border-l border-line-strong pl-3 text-sm text-muted max-md:hidden" title={room.topic}>{room.topic}</p>
 				<span class="flex-1 md:hidden"></span>
@@ -147,23 +164,26 @@
 				<button class="icon-btn" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--phone] size-5 {room.call.active ? 'text-success' : ''}"></span>
 				</button>
-				<button class="icon-btn" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
+				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--video] size-5"></span>
 				</button>
 				<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.search} onclick={() => ((ui.search = !ui.search), (ui.pins = false), (ui.threadRoot = undefined))}>
 					<span class="icon-[lucide--search] size-5"></span>
 				</button>
 				{#if room.pinned.length}
-					<button class="icon-btn relative" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pins} onclick={() => ((ui.pins = !ui.pins), (ui.search = false), (ui.threadRoot = undefined))}>
+					<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pins} onclick={() => ((ui.pins = !ui.pins), (ui.search = false), (ui.threadRoot = undefined))}>
 						<span class="icon-[lucide--pin] size-5"></span>
 						<span class="absolute top-1 right-1 min-w-3.5 rounded-full bg-accent px-0.5 text-center text-[10px] leading-3.5 font-semibold text-accent-fg tabular-nums">{room.pinned.length}</span>
 					</button>
 				{/if}
-				<button class="icon-btn" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" onclick={() => openRoomSettings(roomId)}>
+				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" onclick={() => openRoomSettings(roomId)}>
 					<span class="icon-[lucide--settings] size-5"></span>
 				</button>
-				<button class="icon-btn" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
+				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
 					<span class="icon-[lucide--users] size-5"></span>
+				</button>
+				<button class="icon-btn md:hidden" aria-label="More" onclick={moreMenu}>
+					<span class="icon-[lucide--ellipsis] size-5"></span>
 				</button>
 			{/if}
 		</header>

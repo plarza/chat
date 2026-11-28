@@ -1,5 +1,10 @@
 // Appearance: the mode (system, light or dark) and which theme each mode uses.
 
+import { reportTheme } from './native.ts';
+
+/** Tell the iOS app once the new colours are on screen. */
+const report = () => requestAnimationFrame(reportTheme);
+
 export type Mode = 'system' | 'light' | 'dark';
 
 /** Swatches for the settings previews: rail, sidebar, main, raised, text, accent. */
@@ -38,6 +43,7 @@ class Theme {
 		const r = document.documentElement;
 		if (m === 'system') delete r.dataset.theme;
 		else r.dataset.theme = m;
+		report();
 	}
 	setLight(id: string) {
 		this.light = id;
@@ -45,6 +51,7 @@ class Theme {
 		const r = document.documentElement;
 		if (id === 'default') delete r.dataset.light;
 		else r.dataset.light = id;
+		report();
 	}
 	setDark(id: string) {
 		this.dark = id;
@@ -52,6 +59,7 @@ class Theme {
 		const r = document.documentElement;
 		if (id === 'default') delete r.dataset.dark;
 		else r.dataset.dark = id;
+		report();
 	}
 }
 

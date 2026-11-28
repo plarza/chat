@@ -15,6 +15,9 @@
 	import LeftRooms, { leftRooms } from './LeftRooms.svelte';
 	import ProfileCard from './ProfileCard.svelte';
 	import Verification from './Verification.svelte';
+	import { swipeBack, DURATION } from '#lib/client/gestures.ts';
+	import { narrow, native, ready } from '#lib/client/native.ts';
+	import { onMount } from 'svelte';
 
 	let switcher = $state(false);
 
@@ -41,7 +44,7 @@
 		const composer = document.querySelector<HTMLTextAreaElement>('section textarea');
 		// Escape marks the open room read and returns to the newest message.
 		if (e.key === 'Escape' && !inField && ui.roomId) {
-			sdk.markRead({ roomId: ui.roomId }).catch(() => {});
+			sdk.markRead({ roomId: ui.roomId, fully: true }).catch(() => {});
 			document.querySelector('section [aria-label="Jump to latest"]')?.dispatchEvent(new MouseEvent('click'));
 			return;
 		}
@@ -70,23 +73,59 @@
 		reportFocus();
 	});
 
-	// Title shows unread mentions.
+	// Title shows unread mentions; so does the app's icon.
 	$effect(() => {
 		const { mentions } = rooms.badge(rooms.joined);
 		document.title = mentions ? `(${mentions}) Chat` : 'Chat';
+		void native?.post({ kind: 'badge', count: mentions }).catch(() => {});
 	});
+
+	// The app shows once the room list has something in it (the SDK's cache), or has loaded.
+	$effect(() => {
+		if (rooms.loaded || rooms.order.length) ready();
+	});
+
+	// On a phone the room list and the open conversation are a stack, as in iOS: the
+	// conversation slides in over the list, and a swipe right takes it away again.
+	const stacked = $derived(ui.mobileView === 'room' && !!ui.roomId);
+	let list = $state<HTMLDivElement>();
+	/** The conversation stays on screen while it slides out. */
+	let leaving = $state(false);
+	let wasStacked = false;
+	$effect(() => {
+		if (wasStacked && !stacked) {
+			leaving = true;
+			const t = setTimeout(() => (leaving = false), DURATION);
+			wasStacked = stacked;
+			return () => clearTimeout(t);
+		}
+		wasStacked = stacked;
+	});
+	const panelOpen = () => !!(ui.threadRoot || ui.search || ui.pins || (ui.members && innerWidth < 1280));
+
+	// iOS keeps the app in memory: back from the background, focus is reported again.
+	onMount(() => native?.on('open-room', ({ roomId }: { roomId: string }) => roomId && ui.reveal(roomId)));
 </script>
 
 <svelte:window {onkeydown} />
 
-<div class="flex h-dvh overflow-hidden">
-	<div class="flex shrink-0 max-md:w-full {ui.mobileView === 'room' && ui.roomId ? 'max-md:hidden' : ''}">
+<div class="app-height relative flex overflow-hidden bg-rail">
+	<div
+		bind:this={list}
+		class="flex shrink-0 transition-[transform,filter] duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-md:w-full {stacked ? 'max-md:-translate-x-1/4 max-md:brightness-[0.85]' : ''}"
+		inert={narrow() && stacked ? true : undefined}
+	>
 		<SpaceRail />
 		<RoomList />
 	</div>
 
-	<div class="flex min-w-0 flex-1 {ui.mobileView === 'list' || !ui.roomId ? 'max-md:hidden' : ''}">
-		{#if ui.roomId && rooms.get(ui.roomId)}
+	<div
+		class="flex min-w-0 flex-1 max-md:absolute max-md:inset-0 max-md:z-20 max-md:shadow-[-8px_0_24px_oklch(0_0_0/0.18)] max-md:transition-[transform,visibility] max-md:duration-[420ms] max-md:ease-[cubic-bezier(0.32,0.72,0,1)] {stacked
+			? ''
+			: 'max-md:invisible max-md:translate-x-full max-md:shadow-none'}"
+		use:swipeBack={{ enabled: () => narrow() && stacked && !panelOpen(), onback: () => (ui.mobileView = 'list'), under: () => list }}
+	>
+		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !narrow())}
 			{#key ui.roomId}
 				<RoomView roomId={ui.roomId} />
 			{/key}

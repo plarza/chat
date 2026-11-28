@@ -9,6 +9,7 @@
 import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom, openRooms, rememberLatestAgain } from './rooms';
+import { cs } from './api';
 import { ctx, requireClient, whenStopped } from './session';
 import { timelineItem } from './convert';
 import { marked } from 'marked';
@@ -382,9 +383,22 @@ async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean }> 
 	}
 }
 
-handle('markRead', async (a: { roomId: string; threadRoot?: string }) => {
+// A read receipt says what you've seen. `fully` also moves your fully-read marker, which is
+// where the "New" divider sits: done when you mark a room read, or leave it having read it.
+handle('markRead', async (a: { roomId: string; threadRoot?: string; fully?: boolean }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);
 	await t.markAsRead((await privacy()).readReceipts === false ? ReceiptType.ReadPrivate : ReceiptType.Read);
+	if (a.fully && !a.threadRoot) {
+		// The SDK's markAsRead doesn't move the fully-read marker; set it on the newest event.
+		const o = open.get(keyOf(a.roomId));
+		let latest = o?.items.findLast((i) => i.kind === 'event' && !!i.eventId && !i.isLocal);
+		let eventId = latest?.kind === 'event' ? latest.eventId : undefined;
+		if (!eventId) {
+			const page = await cs<{ chunk: { event_id: string }[] }>('GET', `/_matrix/client/v3/rooms/${encodeURIComponent(a.roomId)}/messages?dir=b&limit=1`);
+			eventId = page.chunk[0]?.event_id;
+		}
+		if (eventId) await cs('POST', `/_matrix/client/v3/rooms/${encodeURIComponent(a.roomId)}/read_markers`, { 'm.fully_read': eventId });
+	}
 });
 
 handle('pollVote', async (a: { roomId: string; pollId: string; answers: string[] }) => {

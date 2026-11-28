@@ -2,6 +2,7 @@
 	import type { LoginDetails } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session } from '#lib/client/state.svelte.ts';
+	import { native } from '#lib/client/native.ts';
 
 	let server = $state(localStorage.getItem('login.server') ?? import.meta.env.VITE_HOMESERVER ?? 'matrix.org');
 	let details = $state<LoginDetails | undefined>();
@@ -38,6 +39,9 @@
 	}
 
 	function oauthConfig() {
+		// The iOS app signs in like a native app: a private-use scheme, the reverse of its domain,
+		// which the system's sign-in sheet hands straight back.
+		if (native) return { clientName: 'Chat', redirectUri: 'network.aza.chat:/oauth/callback', clientUri: 'https://chat.aza.network', logoUri: undefined };
 		const origin = location.origin;
 		const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(origin);
 		return {
@@ -55,6 +59,15 @@
 		error = undefined;
 		try {
 			const { url } = await sdk.startOAuth(oauthConfig());
+			if (native) {
+				const callback = (await native.post({ kind: 'authenticate', url })) as string | null;
+				if (!callback) {
+					await sdk.abortOAuth();
+					return;
+				}
+				await sdk.finishOAuth(callback);
+				return;
+			}
 			const popup = window.open(url, 'oauth', 'popup,width=520,height=720');
 			if (!popup) {
 				blockedUrl = url;
@@ -121,6 +134,7 @@
 	}
 
 	function deviceName() {
+		if (native) return 'Chat on iPhone';
 		const ua = navigator.userAgent;
 		const browser = /Firefox\//.test(ua) ? 'Firefox' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
 		const os = /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Linux/.test(ua) ? 'Linux' : '';

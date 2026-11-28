@@ -60,7 +60,7 @@
 
 	function roomMenu(e: MouseEvent, r: RoomSummary) {
 		const items: MenuItem[] = [
-			{ label: 'Mark as read', icon: 'icon-[lucide--check-check]', action: () => sdk.markRead({ roomId: r.id }), disabled: !unreadState(r) },
+			{ label: 'Mark as read', icon: 'icon-[lucide--check-check]', action: () => sdk.markRead({ roomId: r.id, fully: true }), disabled: !unreadState(r) },
 			{ label: 'Mark as unread', icon: 'icon-[lucide--circle-dot]', action: () => sdk.setMarkedUnread({ roomId: r.id, unread: true }) },
 			{ label: r.isFavourite ? 'Unpin' : 'Pin', icon: r.isFavourite ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]', separator: true, action: () => sdk.setFavourite({ roomId: r.id, favourite: !r.isFavourite }) },
 			{ label: 'Low priority', icon: 'icon-[lucide--arrow-down-to-line]', checked: r.isLowPriority, action: () => sdk.setLowPriority({ roomId: r.id, lowPriority: !r.isLowPriority }) },
@@ -106,7 +106,7 @@
 {/snippet}
 
 <aside class="flex min-w-0 flex-1 flex-col bg-sidebar md:w-[300px] md:flex-none">
-	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
+	<header class="box-content flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)]">
 		{#if ui.place !== 'chats'}
 			<button class="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 text-base font-semibold tracking-tight hover:bg-hover" onclick={spaceMenu}>
 				<span class="truncate">{title}</span>
@@ -208,7 +208,7 @@
 		</button>
 	{/if}
 
-	<footer class="shrink-0 border-t border-line p-2">
+	<footer class="shrink-0 border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] in-data-keyboard:pb-2">
 		<button class="group flex h-[52px] w-full items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
 			<span class="relative shrink-0">
 				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={38} />

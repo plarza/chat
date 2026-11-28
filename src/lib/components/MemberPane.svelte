@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
+	import { narrow } from '#lib/client/native.ts';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session, shortName, ui } from '#lib/client/state.svelte.ts';
@@ -94,17 +96,21 @@
 			toast((e as Error).message, 'danger');
 		}
 	}
+
+	let paneEl = $state<HTMLElement>();
+	const closePane = () => ui.toggleMembers();
 </script>
 
-<aside class="animate-fade flex w-[260px] shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">
+<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex w-[260px] shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">
 	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
+		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-accent"></span></button>
 		<h2 class="flex-1 text-[15px] font-semibold">Members <span class="font-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span></h2>
 		{#if perms.canInvite}
 			<button class="icon-btn" use:tip={{ text: 'Invite', side: 'bottom' }} aria-label="Invite" aria-pressed={showInvite} onclick={() => (showInvite = !showInvite)}>
 				<span class="icon-[lucide--user-plus] size-[18px]"></span>
 			</button>
 		{/if}
-		<button class="icon-btn xl:hidden" aria-label="Close members" onclick={() => ui.toggleMembers()}><span class="icon-[lucide--x] size-[18px]"></span></button>
+		<button class="icon-btn xl:hidden max-md:hidden" aria-label="Close members" onclick={() => ui.toggleMembers()}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>
 	{#if showInvite}
 		<form class="animate-fade border-b border-line p-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>

@@ -14,7 +14,6 @@ final class WebController: UIViewController {
 
     override func loadView() {
         let config = WKWebViewConfiguration()
-        config.setURLSchemeHandler(AppFiles(), forURLScheme: AppFiles.scheme)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsAirPlayForMediaPlayback = true
@@ -64,13 +63,19 @@ final class WebController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         webView.hideInputAccessory()
-        webView.load(URLRequest(url: AppFiles.origin))
+        Task {
+            await AppServer.shared.start()
+            webView.load(URLRequest(url: AppServer.origin))
+        }
         #if DEBUG
         DebugHarness.poll(webView)
         #endif
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardChanged), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardChanged), name: UIResponder.keyboardWillHideNotification, object: nil)
+        center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+            Task { await AppServer.shared.start() }
+        }
         UNUserNotificationCenter.current().delegate = bridge
         // In case the page never says it's ready (a crash in it), show it anyway.
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.reveal() }
@@ -134,11 +139,12 @@ final class WebController: UIViewController {
     }
 
     private var auth: ASWebAuthenticationSession?
+    static let callbackScheme = "network.aza.chat"
 
     /// OAuth sign-in in the system's web sheet: it has Safari's saved passwords and passkeys, and
     /// the callback (`network.aza.chat:/oauth/callback`) comes straight back here.
     func authenticate(_ url: URL, reply: @escaping (String?) -> Void) {
-        let session = ASWebAuthenticationSession(url: url, callback: .customScheme(AppFiles.scheme)) { url, _ in
+        let session = ASWebAuthenticationSession(url: url, callback: .customScheme(Self.callbackScheme)) { url, _ in
             reply(url?.absoluteString)
         }
         session.presentationContextProvider = self
@@ -173,7 +179,7 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
         guard let url = action.request.url else { return .cancel }
         if action.shouldPerformDownload { return .download }
         let scheme = url.scheme?.lowercased() ?? ""
-        if scheme == AppFiles.scheme || scheme == "about" || scheme == "blob" || scheme == "data" { return .allow }
+        if Self.isApp(url) || scheme == "about" || scheme == "blob" || scheme == "data" { return .allow }
         // Frames inside the app (calls, widgets) load what they like; the app itself never leaves.
         if action.targetFrame?.isMainFrame == false { return .allow }
         openExternally(url)
@@ -195,8 +201,12 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
     /// `target=_blank` and `window.open`: in Safari.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url, url.scheme?.lowercased() != AppFiles.scheme { openExternally(url) }
+        if let url = action.request.url, !Self.isApp(url) { openExternally(url) }
         return nil
+    }
+
+    static func isApp(_ url: URL) -> Bool {
+        url.scheme == "http" && (url.host == "localhost" || url.host == "127.0.0.1") && url.port == Int(AppServer.port)
     }
 
     /// Calls ask for the camera and microphone; iOS asks the user the first time.
@@ -222,9 +232,13 @@ extension WebController: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        NSLog("[server] navigation failed: \(error)")
+    }
+
     /// The web content process was killed (memory pressure while in the background): start again.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.load(URLRequest(url: AppFiles.origin))
+        webView.load(URLRequest(url: AppServer.origin))
     }
 }
 
