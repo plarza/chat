@@ -260,8 +260,8 @@
 
 @utility floating {
 	@apply rounded-xl;
+	/* Opaque, so nothing behind needs blurring (a blur costs the GPU on every frame). */
 	background: var(--color-material-menu);
-	backdrop-filter: blur(24px) saturate(1.8);
 	box-shadow: var(--shadow-float);
 }
 
@@ -634,8 +634,7 @@ html {
 		border: 0 !important;
 		border-radius: 18px;
 		overflow: hidden;
-		background: color-mix(in oklab, var(--color-sidebar) 94%, transparent) !important;
-		backdrop-filter: blur(28px) saturate(1.8);
+		background: var(--color-sidebar) !important;
 		box-shadow: var(--shadow-float) !important;
 	}
 	.pane[aria-label='Members'] {
