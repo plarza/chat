@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { connect } from '#lib/client/bridge.ts';
-	import { session, start } from '#lib/client/state.svelte.ts';
+	import { rememberedStart, session, start, warm } from '#lib/client/state.svelte.ts';
 	import { startNotifications } from '#lib/client/notifications.ts';
 	import Login from './Login.svelte';
 	import Shell from './Shell.svelte';
@@ -19,10 +19,14 @@
 		// The app's window follows the page's theme, including the system's when it changes.
 		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => requestAnimationFrame(reportTheme));
 		native?.on('toast', ({ text, tone }: { text: string; tone?: 'danger' }) => toast(text, tone));
+		// What this device remembers is read while the worker starts; painting from it doesn't
+		// wait for the SDK.
+		const painted = rememberedStart();
 		if (!(await connect())) {
 			blocked = true;
 			return;
 		}
+		await painted;
 		start();
 		startNotifications();
 	});
@@ -38,7 +42,7 @@
 	<main class="grid h-full place-items-center p-6 text-center text-muted">
 		<p>Open in another tab</p>
 	</main>
-{:else if session.value.status === 'ready'}
+{:else if session.value.status === 'ready' || (warm.value && session.value.status === 'restoring')}
 	<Shell />
 {:else}
 	<Login />

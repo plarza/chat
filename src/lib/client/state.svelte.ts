@@ -13,6 +13,7 @@ import type {
 	VerificationFlow
 } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
+import { forget, remembered, rememberedTimeline, rememberState, rememberTimeline, type Remembered } from './cache.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Session, encryption, verification
@@ -21,6 +22,8 @@ import { sdk, subscribe } from './bridge.ts';
 export const session = $state<{ value: SessionState }>({ value: { status: 'booting', sync: 'idle', syncing: false } });
 export const crypto = $state<{ value: CryptoState }>({ value: { verification: 'unknown', recovery: 'unknown', backup: 'unknown' } });
 export const verification = $state<{ value: VerificationFlow }>({ value: { step: 'idle' } });
+/** Painted from what this device remembered (cache.ts), while the worker catches up. */
+export const warm = $state<{ value: Remembered | undefined }>({ value: undefined });
 
 // ---------------------------------------------------------------------------------------------
 // Rooms and spaces
@@ -312,6 +315,15 @@ export class TimelineView {
 			sdk.api({ method: 'GET', path: `/_matrix/client/v3/user/${encodeURIComponent(me)}/rooms/${encodeURIComponent(roomId)}/account_data/m.fully_read` })
 				.then((r: { event_id?: string }) => (this.fullyRead ??= r.event_id))
 				.catch(() => {});
+		// The room's last messages as this device remembers them, until the worker's arrive.
+		const live = !threadRoot;
+		if (live)
+			void rememberedTimeline(roomId).then((items) => {
+				if (items && !this.ready && !this.stopped) {
+					this.items = items;
+					this.ready = true;
+				}
+			});
 		this.stop = subscribe(key, (ev) => {
 			switch (ev.kind) {
 				case 'snapshot':
@@ -336,8 +348,11 @@ export class TimelineView {
 					this.pagination = ev.state;
 					break;
 			}
+			if (live && ev.kind !== 'pagination') rememberTimeline(roomId, this.items);
 		});
 	}
+
+	private stopped = false;
 
 	paginate(count = 40) {
 		if (this.pagination !== 'idle') return;
@@ -368,8 +383,23 @@ export class TimelineView {
 	}
 
 	destroy() {
+		this.stopped = true;
 		this.stop();
 	}
+}
+
+// Opening a room starts its timeline in the worker, which takes a moment. A room you're about to
+// open (the pointer rests on it, or presses it) gets a head start; the worker keeps it a few
+// minutes after, so a quick look and back is instant too.
+const warming = new Map<string, () => void>();
+export function prefetchRoom(roomId: string) {
+	if (warming.has(roomId) || ui.roomId === roomId) return;
+	const stop = subscribe(`timeline:${roomId}`, () => {});
+	warming.set(roomId, stop);
+	setTimeout(() => {
+		warming.delete(roomId);
+		stop();
+	}, 15_000);
 }
 
 function applyItems(items: TItem[], ops: ItemOp[]): TItem[] {
@@ -396,10 +426,54 @@ function applyItems(items: TItem[], ops: ItemOp[]): TItem[] {
 // Wiring
 // ---------------------------------------------------------------------------------------------
 
+/** Paint from what this device remembered: called before the worker's first word. */
+export async function rememberedStart(): Promise<void> {
+	const r = await remembered();
+	if (!r || session.value.status === 'ready') return;
+	warm.value = r;
+	session.value = { status: 'restoring', userId: r.userId, homeserver: r.homeserver, displayName: r.displayName, avatarUrl: r.avatarUrl, sync: 'idle', syncing: false };
+	rooms.order = r.order;
+	rooms.byId = Object.fromEntries(r.rooms.map((x) => [x.id, x]));
+	rooms.spaces = r.spaces;
+	rooms.spaceOrder = r.spaceOrder;
+}
+
 export function start() {
 	let orderLoaded = false;
+	let remembering = false;
 	subscribe('session', (s) => {
-		session.value = s;
+		const w = warm.value;
+		if (w && s.userId && s.userId !== w.userId) {
+			// Someone else now: what was remembered isn't theirs.
+			warm.value = undefined;
+			void forget();
+		}
+		// While the worker starts it doesn't know who's signed in yet; the remembered user stands in.
+		session.value = warm.value && !s.userId && (s.status === 'booting' || s.status === 'restoring') ? { ...session.value, ...s, userId: warm.value.userId, status: 'restoring' } : s;
+		if (s.status === 'signedOut') {
+			warm.value = undefined;
+			void forget();
+		}
+		// Signed in: should the worker restart, what's on screen stays while it restores.
+		if (s.status === 'ready' && s.userId && !warm.value) warm.value = { userId: s.userId, homeserver: s.homeserver, displayName: s.displayName, avatarUrl: s.avatarUrl, order: [], rooms: [], spaces: [], spaceOrder: [] };
+		if (s.status === 'ready' && !remembering) {
+			remembering = true;
+			$effect.root(() => {
+				$effect(() => {
+					const snapshot: Remembered = {
+						userId: session.value.userId ?? '',
+						homeserver: session.value.homeserver,
+						displayName: session.value.displayName,
+						avatarUrl: session.value.avatarUrl,
+						order: rooms.order,
+						rooms: rooms.order.map((id) => rooms.byId[id]).filter((r): r is RoomSummary => !!r),
+						spaces: rooms.spaces,
+						spaceOrder: rooms.spaceOrder
+					};
+					if (rooms.loaded && snapshot.userId) rememberState(() => snapshot);
+				});
+			});
+		}
 		if (s.status === 'ready' && !orderLoaded) {
 			orderLoaded = true;
 			void import('./emotes.svelte.ts').then(({ emotes }) => emotes.load()).catch(() => {});
@@ -418,20 +492,28 @@ export function start() {
 	subscribe('verification', (s) => {
 		verification.value = s;
 	});
-	subscribe('spaces', (s) => rooms.setSpaces(s));
+	// A worker that has only just started knows no spaces or rooms yet: keep what was remembered
+	// on screen until it has some (or has loaded and there are none).
+	subscribe('spaces', (s) => {
+		if (s.length || !warm.value || rooms.loaded) rooms.setSpaces(s);
+	});
+	let liveOrder: string[] = [];
+	let liveById: Record<string, RoomSummary> = {};
 	subscribe('rooms', (ev) => {
 		if (ev.kind === 'snapshot') {
-			rooms.order = ev.order;
-			const byId: Record<string, RoomSummary> = {};
-			for (const r of ev.rooms) byId[r.id] = r;
-			rooms.byId = byId;
+			liveOrder = ev.order;
+			liveById = {};
+			for (const r of ev.rooms) liveById[r.id] = r;
 		} else {
-			if (ev.ops.length) rooms.order = applyIds(rooms.order, ev.ops);
+			if (ev.ops.length) liveOrder = applyIds(liveOrder, ev.ops);
 			if (ev.rooms.length) {
-				const byId = { ...rooms.byId };
-				for (const r of ev.rooms) byId[r.id] = r;
-				rooms.byId = byId;
+				liveById = { ...liveById };
+				for (const r of ev.rooms) liveById[r.id] = r;
 			}
+		}
+		if (liveOrder.length || ev.loaded || !warm.value) {
+			if (rooms.order !== liveOrder) rooms.order = liveOrder;
+			if (rooms.byId !== liveById) rooms.byId = liveById;
 		}
 		rooms.loaded = ev.loaded;
 	});

@@ -1,0 +1,160 @@
+// What this device remembers between visits, so the app paints at once: the room list, the
+// spaces, and the last messages of the rooms you looked at. A visit starts from it while the
+// worker loads the SDK and restores the session, and the live state replaces it as it arrives.
+//
+// It holds message text, so it's encrypted at rest like the SDK's own store: AES-GCM under a
+// key that can't leave the browser (kept in IndexedDB as a non-extractable CryptoKey). It's
+// written when the browser is idle, and cleared on signing out.
+
+import type { RoomSummary, Space, TItem } from '#lib/protocol.ts';
+
+export interface Remembered {
+	userId: string;
+	homeserver?: string;
+	displayName?: string;
+	avatarUrl?: string;
+	order: string[];
+	rooms: RoomSummary[];
+	spaces: Space[];
+	spaceOrder: string[];
+}
+
+const DB = 'chat-cache';
+const STORE = 'kv';
+/** Rooms whose last messages are kept, most recently viewed first. */
+const ROOMS_KEPT = 12;
+/** Items kept per room: enough to fill a tall screen. */
+const ITEMS_KEPT = 60;
+
+let dbp: Promise<IDBDatabase> | undefined;
+function db(): Promise<IDBDatabase> {
+	dbp ??= new Promise((resolve, reject) => {
+		const req = indexedDB.open(DB, 1);
+		req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+		req.onsuccess = () => resolve(req.result);
+		req.onerror = () => reject(req.error);
+	});
+	return dbp;
+}
+
+async function op<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+	const d = await db();
+	return new Promise((resolve, reject) => {
+		const req = fn(d.transaction(STORE, mode).objectStore(STORE));
+		req.onsuccess = () => resolve(req.result);
+		req.onerror = () => reject(req.error);
+	});
+}
+
+let keyp: Promise<CryptoKey> | undefined;
+function key(): Promise<CryptoKey> {
+	keyp ??= (async () => {
+		const k = await op<CryptoKey | undefined>('readonly', (s) => s.get('key'));
+		if (k) return k;
+		const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+		await op('readwrite', (s) => s.put(made, 'key'));
+		return made;
+	})();
+	return keyp;
+}
+
+async function seal(value: unknown) {
+	const iv = crypto.getRandomValues(new Uint8Array(12));
+	const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), new TextEncoder().encode(JSON.stringify(value)));
+	return { iv, data };
+}
+
+async function open<T>(sealed: { iv: Uint8Array; data: ArrayBuffer } | undefined): Promise<T | undefined> {
+	if (!sealed) return undefined;
+	const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.iv as Uint8Array<ArrayBuffer> }, await key(), sealed.data);
+	return JSON.parse(new TextDecoder().decode(plain)) as T;
+}
+
+/** The remembered state, if there is any (and it can be read). */
+export async function remembered(): Promise<Remembered | undefined> {
+	try {
+		return await open<Remembered>(await op('readonly', (s) => s.get('state')));
+	} catch {
+		return undefined;
+	}
+}
+
+/** A room's remembered last messages. */
+export async function rememberedTimeline(roomId: string): Promise<TItem[] | undefined> {
+	try {
+		return await open<TItem[]>(await op('readonly', (s) => s.get(`tl:${roomId}`)));
+	} catch {
+		return undefined;
+	}
+}
+
+// Writes wait for a quiet moment and coalesce: the room list can change many times a second.
+const idle = (fn: () => void) => ('requestIdleCallback' in globalThis ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 200));
+const dirty = new Map<string, () => unknown>();
+let scheduled: ReturnType<typeof setTimeout> | undefined;
+let cleared = false;
+
+function schedule(name: string, value: () => unknown) {
+	if (cleared) return;
+	dirty.set(name, value);
+	scheduled ??= setTimeout(() => idle(flush), 1500);
+}
+
+// Leaving or hiding the page doesn't wait for a quiet moment: the next visit paints from this.
+if (typeof addEventListener === 'function') {
+	const now = () => {
+		if (!dirty.size) return;
+		clearTimeout(scheduled);
+		void flush();
+	};
+	addEventListener('pagehide', now);
+	addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && now());
+}
+
+async function flush() {
+	scheduled = undefined;
+	const jobs = [...dirty];
+	dirty.clear();
+	for (const [name, value] of jobs) {
+		try {
+			const sealed = await seal(value());
+			if (!cleared) await op('readwrite', (s) => s.put(sealed, name));
+		} catch (e) {
+			console.warn('[cache] write failed', e);
+		}
+	}
+	// Keep the most recently viewed rooms' messages; forget the rest.
+	const viewed = jobs.filter(([name]) => name.startsWith('tl:')).map(([name]) => name.slice(3));
+	if (!viewed.length || cleared) return;
+	try {
+		const recent = (await op<string[] | undefined>('readonly', (s) => s.get('recent'))) ?? [];
+		const next = [...viewed.reverse(), ...recent.filter((id) => !viewed.includes(id))];
+		const dropped = next.splice(ROOMS_KEPT);
+		await op('readwrite', (s) => s.put(next, 'recent'));
+		for (const id of dropped) await op('readwrite', (s) => s.delete(`tl:${id}`));
+	} catch {}
+}
+
+export function rememberState(state: () => Remembered) {
+	cleared = false;
+	schedule('state', state);
+}
+
+export function rememberTimeline(roomId: string, items: TItem[]) {
+	if (!items.some((i) => i.kind === 'event')) return;
+	schedule(`tl:${roomId}`, () => items.slice(-ITEMS_KEPT));
+}
+
+/** Forget everything: signed out, or someone else signed in. */
+export async function forget() {
+	cleared = true;
+	dirty.clear();
+	try {
+		await op('readwrite', (s) => s.clear());
+	} catch {}
+	keyp = undefined;
+	// And the avatars kept beside it (media.ts).
+	try {
+		for (const k of await caches.keys()) if (k.startsWith('chat-avatars-')) await caches.delete(k);
+	} catch {}
+}

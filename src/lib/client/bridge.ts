@@ -5,12 +5,44 @@ import type { Api, ApiArg, ApiMethod, FromWorker, TopicData, ToWorker } from '#l
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
 
 let port: Port | undefined;
+let connected: () => void;
+const whenConnected = new Promise<void>((r) => (connected = r));
 let nextId = 1;
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 const listeners = new Map<string, Set<(data: any) => void>>();
 const lastEvent = new Map<string, unknown>();
 
 export const tabId = crypto.randomUUID();
+
+// The app can be on screen before the worker is: painted from what this device remembers
+// (cache.ts) while the SDK loads and restores the session. Until the session is ready, a
+// room's topics are held here (the worker can't open a room before it has a client) and so
+// are requests that need the client: they go once it's ready, instead of failing.
+
+/** Topics the worker serves from the start. */
+const EARLY = new Set(['session', 'crypto', 'verification', 'rooms', 'spaces', 'notify']);
+/** Requests that don't need a signed-in client. */
+const UNGATED = new Set<ApiMethod>(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus']);
+let ready = false;
+let waiting: (() => void)[] = [];
+/** Subscribed here, not yet sent to the worker. */
+const held = new Set<string>();
+
+function sendSub(topic: string) {
+	if (!port || (!ready && !EARLY.has(topic.split(':')[0]))) return void held.add(topic);
+	port.postMessage({ t: 'sub', topic });
+}
+
+function setReady(now: boolean) {
+	if (now === ready) return;
+	ready = now;
+	if (!now) return;
+	for (const topic of [...held]) {
+		held.delete(topic);
+		sendSub(topic);
+	}
+	for (const go of waiting.splice(0)) go();
+}
 
 function onMessage(ev: MessageEvent<FromWorker>) {
 	const msg = ev.data;
@@ -24,27 +56,69 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 			return;
 		}
 		case 'ev': {
+			if (msg.topic === 'session') setReady((msg.data as { status?: string }).status === 'ready');
 			lastEvent.set(msg.topic, msg.data);
 			for (const fn of listeners.get(msg.topic) ?? []) fn(msg.data);
 			return;
 		}
 		case 'log':
 			console[msg.level]('[worker]', msg.message);
+			return;
+		case 'fatal':
+			restart(msg.generation, msg.reason);
 	}
 }
 
+// The worker's generation: a worker that broke closes and the tabs start the next one. Every
+// tab must talk to the same one (two clients on one store corrupt it), so it's kept where they
+// all see it.
+const GENERATION = 'worker.generation';
+function generation(): number {
+	try {
+		return Number(localStorage.getItem(GENERATION)) || 0;
+	} catch {
+		return 0;
+	}
+}
+let dedicated: Worker | undefined;
+
 function createWorker(): Port {
+	const g = generation();
+	const name = g ? `matrix:${g}` : 'matrix';
 	if (typeof SharedWorker !== 'undefined') {
-		const w = new SharedWorker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name: 'matrix' });
+		const w = new SharedWorker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name });
 		w.port.onmessage = onMessage;
 		w.port.start();
 		w.onerror = (e) => console.error('[bridge] worker error', e);
 		return w.port;
 	}
 	// No SharedWorker (Chrome on Android): one dedicated worker, in the tab holding the lock.
-	const w = new Worker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name: 'matrix' });
-	w.onmessage = onMessage;
-	return w;
+	dedicated?.terminate();
+	dedicated = new Worker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name });
+	dedicated.onmessage = onMessage;
+	return dedicated;
+}
+
+/** Restarts, recently: a worker that keeps breaking is left broken rather than spun forever. */
+const restarts: number[] = [];
+
+function restart(next: number, reason: string) {
+	const now = Date.now();
+	while (restarts.length && now - restarts[0] > 10 * 60_000) restarts.shift();
+	if (restarts.length >= 5) return console.error('[bridge] the worker keeps breaking; not restarting it again', reason);
+	restarts.push(now);
+	console.warn('[bridge] the worker broke; starting another:', reason);
+	try {
+		if (next > generation()) localStorage.setItem(GENERATION, String(next));
+	} catch {}
+	for (const [id, p] of pending) {
+		pending.delete(id);
+		p.reject(new Error('The connection to the client restarted'));
+	}
+	ready = false;
+	port = createWorker();
+	port.postMessage({ t: 'hello', tabId });
+	for (const topic of listeners.keys()) sendSub(topic);
 }
 
 /** Connect to the worker. Resolves to false if another tab owns the client (no SharedWorker). */
@@ -52,6 +126,11 @@ export async function connect(): Promise<boolean> {
 	if (port) return true;
 	if (import.meta.env.VITE_DEMO === '1') {
 		port = (await import('#lib/demo/demo.ts')).createDemoPort(onMessage);
+		for (const topic of [...held]) {
+			held.delete(topic);
+			sendSub(topic);
+		}
+		connected();
 		return true;
 	}
 	if (typeof SharedWorker === 'undefined' && navigator.locks) {
@@ -71,6 +150,11 @@ export async function connect(): Promise<boolean> {
 	window.addEventListener('pagehide', (e) => {
 		if (!e.persisted) port?.postMessage({ t: 'bye' });
 	});
+	for (const topic of [...held]) {
+		held.delete(topic);
+		sendSub(topic);
+	}
+	connected();
 	return true;
 }
 
@@ -96,11 +180,13 @@ function plain(v: unknown): unknown {
 	return out;
 }
 
-export function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awaited<ReturnType<Api[M]>>> {
-	if (!port) return Promise.reject(new Error('Not connected'));
+export async function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awaited<ReturnType<Api[M]>>> {
+	// Copied now: the caller's state may change while this waits.
 	arg = plain(arg) as ApiArg<M>;
+	if (!port) await whenConnected;
+	if (!ready && !UNGATED.has(method)) await new Promise<void>((r) => waiting.push(r));
 	const id = nextId++;
-	return new Promise((resolve, reject) => {
+	return new Promise<Awaited<ReturnType<Api[M]>>>((resolve, reject) => {
 		pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
 		port!.postMessage({ t: 'req', id, method, arg }, transferablesOf(arg));
 	});
@@ -121,14 +207,14 @@ export function subscribe<K extends string>(topic: K, fn: (data: TopicData<K>) =
 	}
 	const first = set.size === 0;
 	set.add(fn);
-	if (first) port?.postMessage({ t: 'sub', topic });
+	if (first) sendSub(topic);
 	else if (lastEvent.has(topic)) queueMicrotask(() => fn(lastEvent.get(topic) as TopicData<K>));
 	return () => {
 		set!.delete(fn);
 		if (set!.size === 0) {
 			listeners.delete(topic);
 			lastEvent.delete(topic);
-			port?.postMessage({ t: 'unsub', topic });
+			if (!held.delete(topic)) port?.postMessage({ t: 'unsub', topic });
 		}
 	};
 }

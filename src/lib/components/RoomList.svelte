@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { crypto, rooms, session, ui } from '#lib/client/state.svelte.ts';
+	import { crypto, prefetchRoom, rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
@@ -15,6 +15,13 @@
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import SpaceRail from './SpaceRail.svelte';
 	import { openSwitcher } from './Switcher.svelte';
+
+	// The pointer resting on a room for a moment: it's probably next.
+	let intent: ReturnType<typeof setTimeout> | undefined;
+	function hoverIntent(roomId: string) {
+		clearTimeout(intent);
+		intent = setTimeout(() => prefetchRoom(roomId), 80);
+	}
 
 	let filter = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
@@ -166,6 +173,9 @@
 								aria-current={active ? 'page' : undefined}
 								data-unread={unread ? '' : undefined}
 								onclick={() => ui.open(room.id)}
+								onpointerenter={() => hoverIntent(room.id)}
+								onpointerleave={() => clearTimeout(intent)}
+								onpointerdown={() => prefetchRoom(room.id)}
 								oncontextmenu={(e) => roomMenu(e, room)}
 							>
 								<Avatar
