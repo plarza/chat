@@ -144,7 +144,7 @@
 	{/if}
 {/snippet}
 
-<div class="relative flex min-w-0 flex-1" style="--head-h: calc(56px + env(safe-area-inset-top)); --comp-h: {composerH}px; --pane-w: {paneW}px">
+<div class="room-shell relative flex min-w-0 flex-1" style="--comp-h: {composerH}px; --pane-w: {paneW}px">
 	<section
 		class="relative flex min-w-0 flex-1 flex-col bg-main"
 		aria-label={room?.name}
@@ -153,9 +153,13 @@
 		ondragover={(e) => e.preventDefault()}
 		{ondrop}
 	>
-		<header class="material box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:pl-1 {inCall ? 'relative z-20' : 'absolute inset-x-0 top-0 z-20'}">
+		<header
+			class="room-pill material box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:pl-1 md:absolute md:top-2.5 md:right-2.5 md:z-20 md:box-border md:h-11 md:gap-0.5 md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] {inCall
+				? 'relative z-20'
+				: 'absolute inset-x-0 top-0 z-20 md:left-auto'} {room?.membership === 'joined' ? '' : 'md:hidden'}"
+		>
 			<button class="icon-btn -mr-0.5 w-8 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-			<button class="flex min-w-0 items-center gap-1 rounded-lg md:pointer-events-none max-md:-my-1 max-md:py-1 max-md:pr-2" onclick={() => room && openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
+			<button class="flex min-w-0 items-center gap-1 rounded-lg max-md:-my-1 max-md:py-1 max-md:pr-2 md:hidden" onclick={() => room && openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
 				<span class="mr-1 shrink-0">
 					{#if room?.isDm}
 						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presence={dmPeer && room.heroes.length === 1 ? people.presence(dmPeer.userId) : undefined} />
@@ -166,12 +170,7 @@
 				<h1 class="shrink truncate text-base font-semibold tracking-tight">{room?.name ?? roomId}</h1>
 				{#if room?.isEncrypted}<span class="icon-[lucide--lock] ml-0.5 size-3 shrink-0 text-subtle"></span>{/if}
 			</button>
-			{#if room?.topic}
-				<p class="ml-2 min-w-0 flex-1 truncate border-l border-line-strong pl-3 text-sm text-muted max-md:hidden" title={room.topic}>{room.topic}</p>
-				<span class="flex-1 md:hidden"></span>
-			{:else}
-				<span class="flex-1"></span>
-			{/if}
+			<span class="flex-1 md:hidden"></span>
 			{#if room?.membership === 'joined'}
 				<button class="icon-btn {room.call.active ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--phone] size-5"></span>
