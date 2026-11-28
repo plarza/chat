@@ -1,5 +1,6 @@
 // UI state, fed by the worker's topics.
 
+import { untrack } from 'svelte';
 import type {
 	CryptoState,
 	ItemOp,
@@ -280,8 +281,11 @@ export class TimelineView {
 	) {
 		const key = (threadRoot ? `timeline:${roomId}|${threadRoot}` : `timeline:${roomId}`) as `timeline:${string}`;
 		if (threadRoot?.startsWith('at:')) this.forward = 'idle';
+		// Untracked: this runs inside whatever effect creates the view, which mustn't come to
+		// depend on the session and rebuild the timeline whenever it changes.
+		const me = untrack(() => session.value.userId ?? '');
 		if (!threadRoot || threadRoot.startsWith('at:'))
-			sdk.api({ method: 'GET', path: `/_matrix/client/v3/user/${encodeURIComponent(session.value.userId ?? '')}/rooms/${encodeURIComponent(roomId)}/account_data/m.fully_read` })
+			sdk.api({ method: 'GET', path: `/_matrix/client/v3/user/${encodeURIComponent(me)}/rooms/${encodeURIComponent(roomId)}/account_data/m.fully_read` })
 				.then((r: { event_id?: string }) => (this.fullyRead ??= r.event_id))
 				.catch(() => {});
 		this.stop = subscribe(key, (ev) => {
