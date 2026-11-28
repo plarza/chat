@@ -219,19 +219,19 @@ export function itemContent(c: TimelineItemContent, senderName: string): TConten
 
 const utdReasons: Record<number, string> = {
 	[UtdCause.SentBeforeWeJoined]: 'Sent before you joined',
-	[UtdCause.VerificationViolation]: "The sender's identity changed",
-	[UtdCause.UnsignedDevice]: 'Sent from an unverified device',
-	[UtdCause.UnknownDevice]: 'Sent from an unknown device',
-	[UtdCause.HistoricalMessageAndBackupIsDisabled]: 'Key storage is off, so older messages can’t be decrypted',
-	[UtdCause.WithheldForUnverifiedOrInsecureDevice]: 'The sender doesn’t share keys with unverified devices',
-	[UtdCause.WithheldBySender]: 'The sender didn’t share the key',
-	[UtdCause.HistoricalMessageAndDeviceIsUnverified]: 'Verify this device to read older messages',
-	[UtdCause.Malformed]: 'The message is malformed'
+	[UtdCause.VerificationViolation]: 'Sender identity changed',
+	[UtdCause.UnsignedDevice]: 'Unverified sender device',
+	[UtdCause.UnknownDevice]: 'Unknown sender device',
+	[UtdCause.HistoricalMessageAndBackupIsDisabled]: 'Key storage off',
+	[UtdCause.WithheldForUnverifiedOrInsecureDevice]: 'Withheld from unverified devices',
+	[UtdCause.WithheldBySender]: 'Withheld by sender',
+	[UtdCause.HistoricalMessageAndDeviceIsUnverified]: 'Verify to decrypt',
+	[UtdCause.Malformed]: 'Malformed'
 };
 
 function utdCause(msg: EncryptedMessage): string {
-	if (msg.tag === EncryptedMessage_Tags.MegolmV1AesSha2) return utdReasons[msg.inner.cause] ?? 'Waiting for the key to decrypt this message';
-	return 'Waiting for the key to decrypt this message';
+	if (msg.tag === EncryptedMessage_Tags.MegolmV1AesSha2) return utdReasons[msg.inner.cause] ?? 'Unable to decrypt';
+	return 'Unable to decrypt';
 }
 
 function stateText(s: { tag: string; inner?: any }, who: string): string {
@@ -327,13 +327,13 @@ function sendState(s: EventTimelineItem['localSendState']): SendState | undefine
 }
 
 const shieldReasons: Record<string, string> = {
-	AuthenticityNotGuaranteed: "The authenticity of this message can't be guaranteed on this device.",
-	UnknownDevice: 'Sent by an unknown or deleted device.',
-	UnsignedDevice: 'Sent by a device its owner hasn’t verified.',
-	UnverifiedIdentity: 'Sent by an unverified user.',
-	SentInClear: 'Not encrypted.',
-	VerificationViolation: "The sender's identity changed since you verified them.",
-	MismatchedSender: 'The sender of this message doesn’t match its encryption key.'
+	AuthenticityNotGuaranteed: 'Authenticity unknown',
+	UnknownDevice: 'Unknown device',
+	UnsignedDevice: 'Unverified device',
+	UnverifiedIdentity: 'Unverified user',
+	SentInClear: 'Not encrypted',
+	VerificationViolation: 'Identity changed',
+	MismatchedSender: 'Sender mismatch'
 };
 
 export function eventItem(e: EventTimelineItem, uniqueId: string, me: string): TEvent {

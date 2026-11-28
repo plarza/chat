@@ -280,7 +280,7 @@
 							<span class="truncate text-xs text-subtle">{s.m.userId}</span>
 						{:else if s.kind === 'room'}
 							<span class="icon-[lucide--megaphone] size-5 text-warning"></span>
-							<span class="text-fg">@room</span><span class="text-xs text-subtle">Notify everyone here</span>
+							<span class="text-fg">@room</span>
 						{:else}
 							<span class="text-xl leading-none">{s.e.unicode}</span>
 							<span class="truncate text-fg">:{s.e.shortcodes[0] ?? s.e.label}:</span>
@@ -348,7 +348,7 @@
 				bind:value={text}
 				rows="1"
 				class="max-h-80 min-h-9 flex-1 resize-none bg-transparent py-[7px] leading-[22px] text-fg outline-none placeholder:text-subtle"
-				placeholder={disabled ? "You can't send messages here" : placeholder}
+				placeholder={disabled ? 'Read only' : placeholder}
 				{disabled}
 				{onkeydown}
 				{onpaste}

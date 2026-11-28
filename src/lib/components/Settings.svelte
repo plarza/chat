@@ -99,23 +99,18 @@
 					<p>Homeserver: <span class="text-fg">{me.homeserver}</span></p>
 					<p>Device: <span class="font-mono text-fg">{me.deviceId}</span></p>
 				</div>
-				<button class="btn-soft mt-5" onclick={manageAccount}><span class="icon-[lucide--external-link] size-4"></span> Manage account and devices</button>
+				<button class="btn-soft mt-5" onclick={manageAccount}><span class="icon-[lucide--external-link] size-4"></span> Manage account</button>
 			{:else if ui.settings === 'security'}
-				<h2 class="mb-5 text-lg font-semibold">Security & encryption</h2>
+				<h2 class="mb-5 text-lg font-semibold">Security</h2>
 
 				<section class="rounded-lg border border-line p-4">
 					<div class="flex items-start gap-3">
 						<span class="{c.verification === 'verified' ? 'icon-[lucide--shield-check] text-success' : 'icon-[lucide--shield-alert] text-warning'} mt-0.5 size-6 shrink-0"></span>
 						<div class="flex-1">
-							<p class="font-semibold">{c.verification === 'verified' ? 'This device is verified' : 'This device isn’t verified'}</p>
-							<p class="text-sm text-muted">
-								{c.verification === 'verified'
-									? 'Your other devices and contacts trust messages from this one.'
-									: 'Verify it with another device, or enter your recovery key, to read your encrypted history.'}
-							</p>
+							<p class="font-semibold">{c.verification === 'verified' ? 'Verified' : 'Not verified'}</p>
 							{#if c.verification !== 'verified'}
 								<button class="btn-primary mt-3" disabled={!!busy || c.hasOtherDevices === false} onclick={() => run('verify', verifyDevice)}>
-									<span class="icon-[lucide--smartphone] size-4"></span> Verify with another device
+									<span class="icon-[lucide--smartphone] size-4"></span> Verify
 								</button>
 							{/if}
 						</div>
@@ -123,20 +118,17 @@
 				</section>
 
 				<section class="mt-4 rounded-lg border border-line p-4">
-					<p class="font-semibold">Recovery</p>
-					<p class="text-sm text-muted">
-						{#if c.recovery === 'enabled'}Your keys are backed up. A recovery key restores them on a new device.
-						{:else if c.recovery === 'incomplete'}Recovery is set up, but this device doesn’t have your keys yet. Enter your recovery key.
-						{:else if c.recovery === 'disabled'}Set up recovery so you never lose your message history.
-						{:else}Checking…{/if}
+					<p class="flex items-center justify-between font-semibold">
+						Recovery
+						<span class="text-sm font-normal text-muted">{{ enabled: 'On', incomplete: 'Key needed', disabled: 'Off', unknown: '' }[c.recovery]}</span>
 					</p>
 					{#if c.enabling}
 						<p class="mt-2 text-sm text-accent">{c.enabling.step}{c.enabling.total ? ` (${c.enabling.done}/${c.enabling.total})` : ''}…</p>
 					{/if}
 
 					{#if c.recovery === 'incomplete' || c.verification === 'unverified'}
-						<form class="mt-3 flex gap-2" onsubmit={(e) => (e.preventDefault(), run('recover', async () => { await sdk.recover(recoveryKey); recoveryKey = ''; notice = 'Keys restored.'; }))}>
-							<input class="field font-mono text-sm" placeholder="Recovery key or passphrase" bind:value={recoveryKey} autocomplete="off" spellcheck="false" />
+						<form class="mt-3 flex gap-2" onsubmit={(e) => (e.preventDefault(), run('recover', async () => { await sdk.recover(recoveryKey); recoveryKey = ''; notice = 'Restored'; }))}>
+							<input class="field font-mono text-sm" placeholder="Recovery key" bind:value={recoveryKey} autocomplete="off" spellcheck="false" />
 							<button class="btn-primary" disabled={busy === 'recover' || !recoveryKey.trim()}>
 								{#if busy === 'recover'}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Restore
 							</button>
@@ -145,39 +137,34 @@
 
 					<div class="mt-3 flex flex-wrap gap-2">
 						{#if c.recovery === 'disabled'}
-							<button class="btn-primary" disabled={!!busy} onclick={() => run('enable', async () => (shownKey = await sdk.enableRecovery()))}>Set up recovery</button>
+							<button class="btn-primary" disabled={!!busy} onclick={() => run('enable', async () => (shownKey = await sdk.enableRecovery()))}>Set up</button>
 						{:else if c.recovery === 'enabled'}
-							<button class="btn-soft" disabled={!!busy} onclick={() => run('rotate', async () => (shownKey = await sdk.resetRecoveryKey()))}>Change recovery key</button>
+							<button class="btn-soft" disabled={!!busy} onclick={() => run('rotate', async () => (shownKey = await sdk.resetRecoveryKey()))}>New key</button>
 						{/if}
 					</div>
 
 					{#if shownKey}
 						<div class="mt-4 rounded-md bg-rail p-3">
-							<p class="mb-2 text-sm text-muted">Your new recovery key. Store it somewhere safe: it’s the only way to restore your history if you lose all your devices.</p>
 							<p class="font-mono text-sm break-all select-all">{shownKey}</p>
 							<button class="btn-soft mt-3" onclick={() => navigator.clipboard.writeText(shownKey!)}><span class="icon-[lucide--copy] size-4"></span> Copy</button>
 						</div>
 					{/if}
-					<p class="mt-3 text-xs text-subtle">Key storage: {c.backup}</p>
 				</section>
 
 				<section class="mt-4 rounded-lg border border-danger/30 p-4">
-					<p class="font-semibold">Reset your identity</p>
-					<p class="text-sm text-muted">If you've lost your recovery key and every other device. You'll lose access to your encrypted history, and contacts will need to verify you again.</p>
 					{#if !reset}
-						<button class="btn-danger mt-3" disabled={!!busy} onclick={() => run('reset', async () => { reset = await sdk.resetIdentity(); if (!reset) notice = 'Identity reset.'; })}>Reset identity</button>
+						<button class="btn-danger" disabled={!!busy} onclick={() => run('reset', async () => { reset = await sdk.resetIdentity(); if (!reset) notice = 'Identity reset.'; })}>Reset identity</button>
 					{:else if reset.kind === 'oauth'}
-						<p class="mt-3 text-sm">Approve the reset with your account provider, then confirm here.</p>
-						<div class="mt-2 flex gap-2">
+						<div class="flex gap-2">
 							<a class="btn-soft" href={reset.approvalUrl} target="_blank" rel="noopener">Approve</a>
 							<button class="btn-danger" disabled={!!busy} onclick={() => run('reset', async () => { await sdk.confirmIdentityReset({}); reset = undefined; notice = 'Identity reset.'; })}>
-								{#if busy === 'reset'}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Confirm reset
+								{#if busy === 'reset'}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}Confirm
 							</button>
 							<button class="btn-ghost" onclick={() => (sdk.cancelIdentityReset(), (reset = undefined))}>Cancel</button>
 						</div>
 					{:else}
-						<form class="mt-3 flex gap-2" onsubmit={(e) => (e.preventDefault(), run('reset', async () => { await sdk.confirmIdentityReset({ password: resetPassword }); reset = undefined; notice = 'Identity reset.'; }))}>
-							<input class="field" type="password" placeholder="Your password" bind:value={resetPassword} />
+						<form class="flex gap-2" onsubmit={(e) => (e.preventDefault(), run('reset', async () => { await sdk.confirmIdentityReset({ password: resetPassword }); reset = undefined; notice = 'Identity reset.'; }))}>
+							<input class="field" type="password" placeholder="Password" bind:value={resetPassword} />
 							<button class="btn-danger" disabled={!!busy}>Confirm</button>
 						</form>
 					{/if}

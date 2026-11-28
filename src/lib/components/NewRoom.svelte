@@ -88,14 +88,11 @@
 				<input class="field" bind:value={name} placeholder="general" />
 			</label>
 			<label class="block">
-				<span class="mb-1.5 block text-sm text-muted">Topic <span class="text-subtle">(optional)</span></span>
+				<span class="mb-1.5 block text-sm text-muted">Topic</span>
 				<input class="field" bind:value={topic} />
 			</label>
 			<label class="flex items-center justify-between gap-3 rounded-md bg-raised px-3 py-2.5">
-				<span>
-					<span class="block text-sm font-medium">Public room</span>
-					<span class="block text-xs text-muted">Anyone can find and join. Public rooms aren't encrypted.</span>
-				</span>
+				<span class="text-sm font-medium">Public</span>
 				<input type="checkbox" class="size-4 accent-[var(--color-accent)]" bind:checked={isPublic} />
 			</label>
 		{/if}
@@ -115,7 +112,7 @@
 					{/each}
 				</div>
 			{/if}
-			<input class="field" bind:value={query} placeholder="Search by name or @user:server" />
+			<input class="field" bind:value={query} placeholder="Name or @user:server" />
 			{#if results.length}
 				<ul class="mt-1.5 space-y-px">
 					{#each results as u (u.userId)}
@@ -145,7 +142,7 @@
 		</button>
 
 		{#if kind === 'room'}
-			<div class="flex items-center gap-3 text-xs text-subtle"><span class="h-px flex-1 bg-line"></span>or join one<span class="h-px flex-1 bg-line"></span></div>
+			<div class="flex items-center gap-3 text-xs text-subtle"><span class="h-px flex-1 bg-line"></span>or<span class="h-px flex-1 bg-line"></span></div>
 			<div class="flex gap-2">
 				<input class="field" bind:value={alias} placeholder="#room:server or a link" />
 				<button class="btn-soft" disabled={busy || !alias.trim()} onclick={join}>Join</button>

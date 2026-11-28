@@ -55,11 +55,7 @@
 			{/key}
 		{:else}
 			<div class="grid flex-1 place-items-center bg-main p-6 text-center">
-				<div>
-					<span class="icon-[lucide--messages-square] size-14 text-line-strong"></span>
-					<p class="mt-3 text-muted">{rooms.loaded ? 'Pick a conversation' : 'Loading your conversations…'}</p>
-					<p class="mt-1 text-sm text-subtle">Press <kbd class="rounded border border-line-strong px-1 font-sans text-xs">⌘K</kbd> to jump anywhere.</p>
-				</div>
+				{#if !rooms.loaded}<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>{/if}
 			</div>
 		{/if}
 	</div>

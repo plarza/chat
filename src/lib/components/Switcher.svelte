@@ -45,7 +45,7 @@
 	<div class="flex items-center gap-2 border-b border-line px-4">
 		<span class="icon-[lucide--search] size-5 text-subtle"></span>
 		<!-- svelte-ignore a11y_autofocus -->
-		<input class="h-14 flex-1 bg-transparent text-lg outline-none placeholder:text-subtle" placeholder="Where would you like to go?" bind:value={query} {onkeydown} autofocus />
+		<input class="h-14 flex-1 bg-transparent text-lg outline-none placeholder:text-subtle" placeholder="Search" bind:value={query} {onkeydown} autofocus />
 	</div>
 	<ul class="max-h-[50vh] overflow-y-auto p-2">
 		{#each results as r, i (r.id)}

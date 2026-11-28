@@ -6,6 +6,3 @@
 	setTimeout(() => window.close(), 50);
 </script>
 
-<main class="grid h-full place-items-center text-muted">
-	<p>Signed in. You can close this window.</p>
-</main>

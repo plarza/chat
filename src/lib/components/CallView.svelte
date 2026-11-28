@@ -71,7 +71,7 @@
 	{#if error}
 		<div class="grid h-full place-items-center p-6 text-center">
 			<div>
-				<p class="text-danger">Couldn't start the call: {error}</p>
+				<p class="text-danger">{error}</p>
 				<button class="btn-soft mt-3" onclick={end}>Close</button>
 			</div>
 		</div>

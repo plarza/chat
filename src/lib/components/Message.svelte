@@ -98,7 +98,7 @@
 					<span class="shrink-0 font-medium text-fg/90">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
 					<span class="truncate">{item.replyTo.preview}</span>
 				{:else}
-					<span class="italic">{item.replyTo.state === 'pending' ? 'Loading…' : 'Original message unavailable'}</span>
+					<span class="italic">{item.replyTo.state === 'pending' ? '…' : 'Unavailable'}</span>
 				{/if}
 			</button>
 		{/if}
@@ -126,7 +126,7 @@
 				{#if c.caption}<MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} />{/if}
 				<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} />
 			{:else if c.type === 'redacted'}
-				<p class="flex items-center gap-1.5 text-sm text-subtle italic"><span class="icon-[lucide--trash-2] size-3.5"></span>Message deleted</p>
+				<p class="flex items-center gap-1.5 text-sm text-subtle italic"><span class="icon-[lucide--trash-2] size-3.5"></span>Deleted</p>
 			{:else if c.type === 'utd'}
 				<p class="flex items-center gap-1.5 text-sm text-subtle italic" title={c.cause}><span class="icon-[lucide--lock] size-3.5"></span>{c.cause}</p>
 			{:else if c.type === 'location'}
@@ -146,7 +146,7 @@
 					{#if c.ended}<p class="text-xs text-subtle">Poll ended</p>{/if}
 				</div>
 			{:else}
-				<p class="text-sm text-subtle italic">Unsupported message</p>
+				<p class="text-sm text-subtle italic">Unsupported</p>
 			{/if}
 		</div>
 

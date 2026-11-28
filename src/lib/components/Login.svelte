@@ -20,11 +20,11 @@
 		try {
 			const d = await sdk.discover(server);
 			if (!d.slidingSync) {
-				error = `${server} doesn't support simplified sliding sync (MSC4186), which this app needs. Synapse and Tuwunel both do.`;
+				error = `${server} doesn't support sliding sync`;
 				return;
 			}
 			if (!d.supportsOAuth && !d.supportsPassword) {
-				error = `${server} doesn't offer a sign-in method this app supports.`;
+				error = `${server} has no supported sign-in method`;
 				return;
 			}
 			localStorage.setItem('login.server', server);
@@ -134,15 +134,11 @@
 	</div>
 
 	<div class="floating animate-pop relative w-full max-w-[400px] p-7">
-		<div class="mb-6">
-			<h1 class="text-lg font-semibold">Sign in</h1>
-			<p class="text-sm text-muted">to your Matrix account</p>
-		</div>
+		<h1 class="mb-5 text-lg font-semibold">Sign in</h1>
 
 		{#if session.value.status === 'restoring' || session.value.status === 'booting'}
-			<div class="flex items-center gap-3 py-6 text-muted">
+			<div class="grid place-items-center py-6 text-muted">
 				<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
-				{session.value.status === 'booting' ? 'Starting…' : 'Restoring your session…'}
 			</div>
 		{:else if !details || details.supportsOAuth}
 			<form onsubmit={discover} class="space-y-3">
@@ -152,7 +148,7 @@
 				</label>
 				<button class="btn-primary w-full" disabled={busy || waitingForPopup || !server.trim()}>
 					{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
-					{waitingForPopup ? 'Finish signing in in the popup…' : 'Continue'}
+					{waitingForPopup ? 'Waiting for sign-in…' : 'Continue'}
 				</button>
 				{#if blockedUrl}
 					<button type="button" class="btn-soft w-full" onclick={openBlocked}>
@@ -162,16 +158,13 @@
 			</form>
 		{:else}
 			<form onsubmit={passwordLogin} class="space-y-3">
-				<p class="text-sm text-muted">
-					<span class="text-fg">{details.homeserver.replace(/^https?:\/\//, '')}</span> doesn't support OAuth sign-in, so use your password.
-				</p>
 				<input class="field" placeholder="Username" bind:value={username} autocomplete="username" autocapitalize="off" required />
 				<input class="field" type="password" placeholder="Password" bind:value={password} autocomplete="current-password" required />
 				<button class="btn-primary w-full" disabled={busy}>
 					{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
 					Sign in
 				</button>
-				<button type="button" class="btn-ghost w-full" onclick={() => (details = undefined)}>Use another server</button>
+				<button type="button" class="btn-ghost w-full" onclick={() => (details = undefined)}>Back</button>
 			</form>
 		{/if}
 

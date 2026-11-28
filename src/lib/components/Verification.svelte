@@ -104,13 +104,13 @@
 			{#if flow.step === 'requesting'}
 				<div class="flex flex-col items-center gap-4 py-6 text-center">
 					<span class="icon-[lucide--smartphone] size-12 text-accent"></span>
-					<p class="text-muted">{flow.userId ? `Waiting for ${shortName(flow.userId)} to accept…` : 'Open another signed-in device and accept the request.'}</p>
+					<p class="text-muted">Waiting for {flow.userId ? shortName(flow.userId) : 'your other device'}</p>
 					<span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span>
 				</div>
 			{:else if flow.step === 'incoming'}
 				<div class="flex flex-col items-center gap-2 py-4 text-center">
 					<span class="icon-[lucide--shield-question] size-12 text-accent"></span>
-					<p class="font-semibold">{flow.request.senderId === session.value.userId ? 'Another device wants to verify' : `${flow.request.senderName ?? shortName(flow.request.senderId)} wants to verify`}</p>
+					<p class="font-semibold">{flow.request.senderId === session.value.userId ? 'Verification request' : `${flow.request.senderName ?? shortName(flow.request.senderId)} wants to verify`}</p>
 					<p class="text-sm text-muted">{flow.request.deviceName ?? 'Unknown device'} · {flow.request.deviceId}</p>
 					<div class="mt-4 flex gap-2">
 						<button class="btn-soft" onclick={close}>Decline</button>
@@ -122,13 +122,12 @@
 					<div class="space-y-3">
 						<!-- svelte-ignore a11y_media_has_caption -->
 						<video bind:this={video} class="aspect-square w-full rounded-lg bg-black object-cover" playsinline muted></video>
-						<button class="btn-ghost w-full" onclick={stopScan}>Cancel scan</button>
+						<button class="btn-ghost w-full" onclick={stopScan}>Cancel</button>
 					</div>
 				{:else}
 					<div class="space-y-4">
 						{#if qr}
 							<div class="flex flex-col items-center gap-3">
-								<p class="text-center text-sm text-muted">Scan this code with your other device.</p>
 								<svg viewBox="0 0 {qr.size} {qr.size}" class="size-56 rounded-lg bg-white p-2" shape-rendering="crispEdges" role="img" aria-label="Verification QR code">
 									<path d={qr.path} fill="#000" />
 								</svg>
@@ -140,14 +139,14 @@
 								<span class="icon-[lucide--smile] size-4"></span> Compare emoji
 							</button>
 							{#if canScan}
-								<button class="btn-soft" onclick={startScan}><span class="icon-[lucide--scan-line] size-4"></span> Scan their QR code</button>
+								<button class="btn-soft" onclick={startScan}><span class="icon-[lucide--scan-line] size-4"></span> Scan QR code</button>
 							{/if}
 						</div>
 					</div>
 				{/if}
 			{:else if flow.step === 'sas'}
 				{#if flow.emojis}
-					<p class="mb-4 text-center text-sm text-muted">Confirm these emoji appear on the other device, in the same order.</p>
+					<p class="mb-4 text-center text-sm text-muted">Do these match?</p>
 					<div class="grid grid-cols-4 gap-2 sm:grid-cols-7">
 						{#each flow.emojis as e, i (i)}
 							<div class="flex flex-col items-center gap-1 rounded-lg bg-raised py-2.5">
@@ -157,21 +156,21 @@
 						{/each}
 					</div>
 				{:else if flow.decimals}
-					<p class="mb-4 text-center text-sm text-muted">Confirm these numbers appear on the other device.</p>
+					<p class="mb-4 text-center text-sm text-muted">Do these match?</p>
 					<p class="text-center font-mono text-3xl tracking-widest">{flow.decimals.join(' ')}</p>
 				{:else}
 					<div class="grid place-items-center py-10"><span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span></div>
 				{/if}
 				{#if flow.emojis || flow.decimals}
 					<div class="mt-5 flex justify-center gap-2">
-						<button class="btn-soft" disabled={busy} onclick={() => run(() => sdk.confirmSas(false))}>They don't match</button>
-						<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.confirmSas(true))}>They match</button>
+						<button class="btn-soft" disabled={busy} onclick={() => run(() => sdk.confirmSas(false))}>No</button>
+						<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.confirmSas(true))}>Yes</button>
 					</div>
 				{/if}
 			{:else if flow.step === 'qrScanned'}
 				<div class="flex flex-col items-center gap-3 py-4 text-center">
 					<span class="icon-[lucide--scan-line] size-12 text-accent"></span>
-					<p>Does the other device show a confirmation?</p>
+					<p>Confirmed on the other device?</p>
 					<div class="mt-2 flex gap-2">
 						<button class="btn-soft" onclick={close}>No</button>
 						<button class="btn-primary" disabled={busy} onclick={() => run(() => sdk.confirmQr())}>Yes</button>
@@ -180,7 +179,7 @@
 			{:else if flow.step === 'waiting'}
 				<div class="flex flex-col items-center gap-3 py-8 text-center text-muted">
 					<span class="icon-[lucide--loader-circle] size-6 animate-spin"></span>
-					<p>Waiting for the other device…</p>
+					
 				</div>
 			{:else if flow.step === 'done'}
 				<div class="flex flex-col items-center gap-3 py-6 text-center">

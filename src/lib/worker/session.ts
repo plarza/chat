@@ -113,11 +113,11 @@ export async function boot() {
 		// A network failure shouldn't sign the user out; a broken store should.
 		const message = errorMessage(e);
 		if (/network|fetch|timed out|connection/i.test(message)) {
-			setState({ status: 'error', error: `Couldn't reach your homeserver: ${message}` });
+			setState({ status: 'error', error: message });
 		} else {
 			current = undefined;
 			await wipe(stored.storeName);
-			setState({ status: 'signedOut', error: `Your session couldn't be restored: ${message}` });
+			setState({ status: 'signedOut', error: 'Signed out' });
 		}
 	}
 }
@@ -145,7 +145,7 @@ handle('discover', async (server: string): Promise<LoginDetails> => {
 		if (/sliding sync/i.test(message)) {
 			return { homeserver: server, supportsOAuth: false, supportsPassword: false, slidingSync: false };
 		}
-		throw new Error(`Couldn't find a Matrix server at ${server}: ${message}`);
+		throw new Error(`No Matrix server at ${server}`);
 	}
 	pending = { client, storeName, passphrase };
 	const details = await client.homeserverLoginDetails();
@@ -158,7 +158,7 @@ handle('discover', async (server: string): Promise<LoginDetails> => {
 });
 
 handle('startOAuth', async (args: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }) => {
-	if (!pending) throw new Error('Pick a server first');
+	if (!pending) throw new Error('No server');
 	const oauth = await pending.client.urlForOauth(
 		{
 			clientName: args.clientName,
@@ -200,7 +200,7 @@ async function signedIn() {
 	const { client, storeName, passphrase } = pending;
 	pending = undefined;
 	if (client.slidingSyncVersion() === SlidingSyncVersion.None) {
-		throw new Error("This server doesn't support simplified sliding sync (MSC4186).");
+		throw new Error("This server doesn't support sliding sync");
 	}
 	current = { session: client.session(), storeName, passphrase };
 	await kv.set('session', current);

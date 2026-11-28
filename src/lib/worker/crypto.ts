@@ -166,7 +166,7 @@ async function ready() {
 }
 
 function requireController() {
-	if (!controller) throw new Error('Encryption is still starting up. Try again in a moment.');
+	if (!controller) throw new Error('Encryption not ready');
 	return controller;
 }
 

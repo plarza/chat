@@ -61,11 +61,8 @@
 	{#if room}
 		<div class="px-4 pt-16 pb-4">
 			<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={72} shape={room.isDm ? 'circle' : 'squircle'} />
-			<h2 class="mt-3 text-[28px] font-bold">{room.isDm ? room.name : `Welcome to ${room.name}`}</h2>
-			<p class="mt-1 text-muted">
-				{#if room.isDm}This is the beginning of your conversation with <span class="font-semibold text-fg">{room.name}</span>.{:else}This is the start of the room.{/if}
-				{#if room.isEncrypted}<span class="mt-1 flex items-center gap-1.5 text-sm text-subtle"><span class="icon-[lucide--lock] size-3.5"></span>Messages here are end-to-end encrypted.</span>{/if}
-			</p>
+			<h2 class="mt-3 text-[28px] font-bold">{room.name}</h2>
+			{#if room.topic}<p class="mt-1 text-muted">{room.topic}</p>{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -115,7 +112,7 @@
 				<div class="max-w-sm text-center">
 					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={80} shape={room.isDm ? 'circle' : 'squircle'} />
 					<h2 class="mt-4 text-xl font-semibold">{room.name}</h2>
-					<p class="mt-1 text-muted">{room.inviterName ?? (room.inviterId ? shortName(room.inviterId) : 'Someone')} invited you{room.isDm ? ' to chat' : ''}.</p>
+					{#if room.inviterId}<p class="mt-1 text-muted">{room.inviterName ?? shortName(room.inviterId)}</p>{/if}
 					<div class="mt-5 flex justify-center gap-2">
 						<button class="btn-soft" onclick={() => sdk.rejectInvite(roomId)}>Decline</button>
 						<button class="btn-primary" disabled={joining} onclick={accept}>
@@ -135,7 +132,7 @@
 			<div class="animate-fade pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-main/85">
 				<div class="text-center">
 					<span class="icon-[lucide--upload] size-10 text-accent"></span>
-					<p class="mt-2 font-semibold">Upload to {room?.name}</p>
+					
 				</div>
 			</div>
 		{/if}

@@ -19,7 +19,7 @@
 
 {#if blocked}
 	<main class="grid h-full place-items-center p-6 text-center text-muted">
-		<p>Chat is open in another tab. Close it to use Chat here.</p>
+		<p>Open in another tab</p>
 	</main>
 {:else if session.value.status === 'ready'}
 	<Shell />

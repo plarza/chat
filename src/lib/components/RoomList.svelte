@@ -29,7 +29,6 @@
 		return rooms.categories(ui.place).map((c) => ({ ...c, rooms: c.rooms.filter(match) })).filter((c) => c.rooms.length);
 	});
 
-	const empty = $derived(rooms.loaded && sections.every((s) => s.rooms.length === 0) && !filter);
 
 	function unreadState(r: RoomSummary): 'mention' | 'unread' | undefined {
 		if (r.membership === 'invited') return 'mention';
@@ -93,7 +92,7 @@
 	<div class="px-2 pt-2">
 		<label class="flex h-8 items-center gap-2 rounded-md bg-rail px-2.5 text-sm text-subtle focus-within:text-fg">
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
-			<input class="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-subtle" placeholder="Find a conversation" bind:value={filter} />
+			<input class="min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={filter} />
 		</label>
 	</div>
 
@@ -102,10 +101,6 @@
 			{#each { length: 8 } as _, i (i)}
 				<div class="mx-2 my-2.5 h-4 animate-pulse rounded bg-hover" style="width:{50 + ((i * 37) % 40)}%"></div>
 			{/each}
-		{:else if empty}
-			<div class="px-3 py-10 text-center text-sm text-subtle">
-				{ui.place === 'dms' ? 'No conversations yet.' : 'No rooms here yet.'}
-			</div>
 		{/if}
 
 		{#each sections as section (section.id)}
@@ -161,7 +156,7 @@
 	{#if crypto.value.verification === 'unverified'}
 		<button class="mx-2 mb-2 flex items-center gap-2.5 rounded-md bg-warning/10 px-3 py-2 text-left text-sm text-warning hover:bg-warning/15" onclick={() => (ui.settings = 'security')}>
 			<span class="icon-[lucide--shield-alert] size-5 shrink-0"></span>
-			<span><span class="block font-semibold">Verify this device</span><span class="block text-xs opacity-80">to read encrypted messages</span></span>
+			<span class="font-semibold">Verify this device</span>
 		</button>
 	{/if}
 
