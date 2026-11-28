@@ -50,6 +50,10 @@ function createWorker(): Port {
 /** Connect to the worker. Resolves to false if another tab owns the client (no SharedWorker). */
 export async function connect(): Promise<boolean> {
 	if (port) return true;
+	if (import.meta.env.VITE_DEMO === '1') {
+		port = (await import('#lib/demo/demo.ts')).createDemoPort(onMessage);
+		return true;
+	}
 	if (typeof SharedWorker === 'undefined' && navigator.locks) {
 		const got = await new Promise<boolean>((resolve) => {
 			navigator.locks.request('matrix-client', { ifAvailable: true }, (lock) => {
