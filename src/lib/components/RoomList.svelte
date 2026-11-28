@@ -81,15 +81,6 @@
 		]);
 	}
 
-	function userMenu(e: MouseEvent) {
-		openMenu(e, [
-			{ label: 'Account', icon: 'icon-[lucide--user]', action: () => (ui.settings = 'account') },
-			{ label: 'Security', icon: 'icon-[lucide--shield]', action: () => (ui.settings = 'security') },
-			{ label: 'Appearance', icon: 'icon-[lucide--palette]', action: () => (ui.settings = 'appearance') },
-			{ label: 'Sign out', icon: 'icon-[lucide--log-out]', danger: true, separator: true, action: () => sdk.logout() }
-		]);
-	}
-
 	const me = $derived(session.value);
 	const syncText = $derived(me.sync === 'offline' ? 'Offline' : me.sync === 'error' ? 'Connection problem' : undefined);
 </script>
@@ -196,8 +187,8 @@
 		</button>
 	{/if}
 
-	<footer class="flex h-[52px] shrink-0 items-center gap-1 border-t border-line px-2">
-		<button class="flex h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 text-left hover:bg-hover" onclick={userMenu}>
+	<footer class="shrink-0 border-t border-line p-1.5">
+		<button class="group flex h-11 w-full items-center gap-2.5 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')}>
 			<span class="relative shrink-0">
 				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={30} />
 				<span class="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
@@ -206,12 +197,11 @@
 				<span class="block truncate text-[13px] font-semibold">{me.displayName ?? me.userId}</span>
 				<span class="block truncate text-xs text-subtle">{syncText ?? me.userId}</span>
 			</span>
-		</button>
-		{#if me.syncing}
-			<span class="icon-[lucide--loader-circle] size-3.5 shrink-0 animate-spin text-subtle"></span>
-		{/if}
-		<button class="icon-btn" use:tip={'Settings'} aria-label="Settings" onclick={() => (ui.settings = 'account')}>
-			<span class="icon-[lucide--settings] size-4"></span>
+			{#if me.syncing}
+				<span class="icon-[lucide--loader-circle] size-3.5 shrink-0 animate-spin text-subtle"></span>
+			{:else}
+				<span class="icon-[lucide--settings] size-4 shrink-0 text-subtle transition-colors group-hover:text-fg"></span>
+			{/if}
 		</button>
 	</footer>
 </aside>
