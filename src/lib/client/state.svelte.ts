@@ -265,6 +265,8 @@ export class TimelineView {
 	/** Newer history, for a timeline around an event; `end` once it reaches the present. */
 	forward = $state<'idle' | 'loading' | 'end'>('end');
 	ready = $state(false);
+	/** The SDK's list while it's held back (see `diff`): later diffs apply to it. */
+	private held: TItem[] | undefined;
 	private stop: () => void;
 
 	constructor(
@@ -280,9 +282,19 @@ export class TimelineView {
 					this.pagination = ev.pagination;
 					this.ready = true;
 					break;
-				case 'diff':
-					this.items = applyItems(this.items, ev.ops);
+				case 'diff': {
+					const next = applyItems(this.held ?? this.items, ev.ops);
+					// The SDK empties its cache when the ignore list changes, then refills. Keep what's
+					// on screen until the refill arrives, instead of flashing an empty room.
+					if (!next.some((i) => i.kind === 'event') && this.items.some((i) => i.kind === 'event')) {
+						this.held = next;
+						this.paginate();
+						break;
+					}
+					this.held = undefined;
+					this.items = next;
 					break;
+				}
 				case 'pagination':
 					this.pagination = ev.state;
 					break;

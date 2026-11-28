@@ -185,7 +185,7 @@ function apply(updates: RoomListEntriesUpdate[]) {
 				})
 			)
 		);
-		const updated = fresh.filter((s): s is RoomSummary => !!s);
+		const updated = fresh.filter((s): s is RoomSummary => !!s).map(settle);
 		for (const s of updated) {
 			summaries.set(s.id, s);
 			noticeSummary(s, loaded);
@@ -193,6 +193,51 @@ function apply(updates: RoomListEntriesUpdate[]) {
 		emitDelta('rooms', { kind: 'delta', ops, rooms: updated, loaded } satisfies RoomsEvent);
 		snapshot();
 	});
+}
+
+// The SDK works out each room's latest message from its event cache, and empties that cache
+// whenever the ignore list changes. Keep showing the last message we knew rather than none, and
+// load a little history for any room without one so its latest message comes back.
+const backfilled = new Set<string>();
+const backfills: string[] = [];
+let backfilling = 0;
+
+function settle(s: RoomSummary): RoomSummary {
+	if (s.latest || s.membership !== 'joined' || s.isSpace) return s;
+	const known = summaries.get(s.id)?.latest;
+	if (!backfilled.has(s.id)) {
+		backfilled.add(s.id);
+		backfills.push(s.id);
+		void backfill();
+	}
+	return known ? { ...s, latest: known } : s;
+}
+
+/** Rooms open in a timeline: their sync subscription belongs to the timeline, not the backfill. */
+export const openRooms = new Set<string>();
+
+// Subscribing a room makes the next sync carry its recent messages, and makes the SDK work out
+// its latest one. Do it in batches, then drop the subscriptions nobody's using.
+async function backfill() {
+	if (backfilling || !backfills.length || !ctx.roomList) return;
+	backfilling = 1;
+	try {
+		while (backfills.length) {
+			const batch = backfills.splice(0, 10);
+			await ctx.roomList.setRoomSubscriptions(batch).catch(() => {});
+			for (let i = 0; i < 20 && batch.some((id) => !summaries.get(id)?.latest); i++) await new Promise((r) => setTimeout(r, 500));
+			try {
+				ctx.roomList.removeRoomSubscriptions(batch.filter((id) => !openRooms.has(id)));
+			} catch {}
+		}
+	} finally {
+		backfilling = 0;
+	}
+}
+
+/** The ignore list changed: the SDK is about to refill every room, so look again for each. */
+export function rememberLatestAgain() {
+	backfilled.clear();
 }
 
 export function applyOps(list: string[], ops: ListOp[]): string[] {
@@ -229,7 +274,7 @@ export function refreshRoom(roomId: string) {
 	const room = rooms.get(roomId);
 	if (!room) return;
 	queue = queue.then(async () => {
-		const s = await summarize(room);
+		const s = settle(await summarize(room));
 		summaries.set(s.id, s);
 		noticeSummary(s, loaded);
 		emitDelta('rooms', { kind: 'delta', ops: [], rooms: [s], loaded } satisfies RoomsEvent);

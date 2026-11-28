@@ -8,7 +8,7 @@
 
 import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
-import { getRoom } from './rooms';
+import { getRoom, openRooms, rememberLatestAgain } from './rooms';
 import { ctx, requireClient, whenStopped } from './session';
 import { timelineItem } from './convert';
 import { marked } from 'marked';
@@ -140,7 +140,10 @@ topicStarter('timeline', async (topic, rest) => {
 	spare.delete(key);
 	// The room list syncs one event per room, so a burst of messages looks like a gap and the SDK
 	// drops the cached timeline. An open room gets its own subscription with a bigger window.
-	if (!threadRoot) ctx.roomList?.setRoomSubscriptions([roomId]).catch(() => {});
+	if (!threadRoot) {
+		openRooms.add(roomId);
+		ctx.roomList?.setRoomSubscriptions([roomId]).catch(() => {});
+	}
 	const timeline = await (sparePromise ?? create(roomId, threadRoot));
 	const o: Open = { key, timeline, items: [], pagination: 'idle', handles: [], queue: Promise.resolve() };
 	open.set(key, o);
@@ -201,6 +204,7 @@ topicStarter('timeline', async (topic, rest) => {
 		for (const h of o.handles) h.cancel();
 		open.delete(key);
 		if (!threadRoot) {
+			openRooms.delete(roomId);
 			try {
 				ctx.roomList?.removeRoomSubscriptions([roomId]);
 			} catch {}
@@ -409,8 +413,8 @@ handle('forward', async (a: { roomId: string; threadRoot?: string; eventId: stri
 });
 
 handle('report', (a: { roomId: string; eventId: string; reason?: string }) => getRoom(a.roomId).reportContent(a.eventId, a.reason));
-handle('ignoreUser', (userId: string) => requireClient().ignoreUser(userId));
-handle('unignoreUser', (userId: string) => requireClient().unignoreUser(userId));
+handle('ignoreUser', (userId: string) => (rememberLatestAgain(), requireClient().ignoreUser(userId)));
+handle('unignoreUser', (userId: string) => (rememberLatestAgain(), requireClient().unignoreUser(userId)));
 handle('ignoredUsers', () => requireClient().ignoredUsers());
 
 handle('typing', async (a: { roomId: string; typing: boolean }) => {
