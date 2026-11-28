@@ -21,6 +21,10 @@ wasm) from a cache keyed by their contents, so it takes seconds rather than a mi
 `_app/immutable/` can be cached forever.
 `VITE_HOMESERVER` sets the server the sign-in screen suggests.
 
+`bench/` measures the production build end to end against a real homeserver, in Chromium:
+signing in from far away, coming back, switching rooms, scrolling, typing, traffic, idle, and
+every SDK crash (see `bench/README.md`). Run it before and after anything that might be slower.
+
 ## Deployment
 
 chat.aza.network, served by the homelab's front door (`~/repos/homelab`) behind Authelia, open
