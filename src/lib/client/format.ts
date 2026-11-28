@@ -23,6 +23,10 @@ purify.addHook('afterSanitizeAttributes', (node) => {
 		} else if (permalink?.kind === 'room') {
 			node.setAttribute('data-room', permalink.id);
 			node.classList.add('pill');
+		} else if (permalink?.kind === 'event') {
+			node.setAttribute('data-room', permalink.id);
+			node.setAttribute('data-event', permalink.eventId!);
+			node.removeAttribute('target');
 		} else if (!/^(https?|mailto|matrix):/i.test(href)) {
 			node.removeAttribute('href');
 		} else {
@@ -69,6 +73,7 @@ export function linkify(text: string): string {
 		const url = m[0];
 		const p = parsePermalink(url);
 		if (p?.kind === 'user') out += `<a class="pill" data-user="${escape(p.id)}">${escape(p.id)}</a>`;
+		else if (p?.kind === 'event') out += `<a href="${escape(url)}" data-room="${escape(p.id)}" data-event="${escape(p.eventId!)}">${escape(url)}</a>`;
 		else out += `<a href="${escape(url)}" target="_blank" rel="noreferrer noopener">${escape(url)}</a>`;
 		last = m.index! + url.length;
 	}
@@ -89,6 +94,7 @@ export function parsePermalink(href: string): { kind: 'user' | 'room' | 'event';
 	const m = href.match(/^https:\/\/matrix\.to\/#\/([^?]+)/);
 	if (!m) return;
 	const [id, eventId] = m[1].split('/').map(decodeURIComponent);
+	if (eventId && !eventId.startsWith('$')) return id.startsWith('!') || id.startsWith('#') ? { kind: 'room', id } : undefined;
 	if (id.startsWith('@')) return { kind: 'user', id };
 	if (id.startsWith('!') || id.startsWith('#')) return { kind: eventId ? 'event' : 'room', id, eventId };
 }

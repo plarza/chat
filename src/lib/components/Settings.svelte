@@ -5,6 +5,7 @@
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
+	import Sessions from './Sessions.svelte';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
 	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
@@ -12,6 +13,7 @@
 	const tabs = [
 		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield]' },
+		{ id: 'sessions', label: 'Sessions', icon: 'icon-[lucide--monitor-smartphone]' },
 		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
 	] as const;
 
@@ -189,6 +191,8 @@
 							<button class="btn-soft" onclick={manageAccount}>Manage<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></button>
 						</div>
 					</div>
+				{:else if ui.settings === 'sessions'}
+					<Sessions />
 				{:else if ui.settings === 'security'}
 					<h2 class="text-lg font-semibold tracking-tight">Security</h2>
 

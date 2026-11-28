@@ -1,4 +1,6 @@
-// Timelines: one per open room (live, threaded replies hidden) and per open thread.
+// Timelines: one per open room (live, threaded replies hidden) and per open thread, plus the
+// room's pinned messages (`pinned`) and a window of history around one event (`at:<eventId>`).
+// The second part of a key picks which: a thread root, `pinned` or `at:<eventId>`.
 //
 // A timeline is opened by its first subscriber and closed by its last, across tabs. The worker
 // converts every item to plain data once, keeps the converted list for late subscribers, and
@@ -23,6 +25,7 @@ import {
 	TimelineDiff_Tags,
 	TimelineFilter,
 	TimelineFocus,
+	TimelineEventFocusThreadMode,
 	TimelineReadReceiptTracking,
 	UploadSource,
 	type RoomMessageEventContentWithoutRelationInterface,
@@ -50,9 +53,18 @@ const keyOf = (roomId: string, threadRoot?: string) => (threadRoot ? `${roomId}|
 function create(roomId: string, threadRoot?: string): Promise<TimelineInterface> {
 	const room = getRoom(roomId);
 	return room.timelineWithConfiguration({
-		focus: threadRoot
-			? new TimelineFocus.Thread({ rootEventId: threadRoot })
-			: new TimelineFocus.Live({ hideThreadedEvents: true }),
+		focus:
+			threadRoot === 'pinned'
+				? new TimelineFocus.PinnedEvents()
+				: threadRoot?.startsWith('at:')
+					? new TimelineFocus.Event({
+							eventId: threadRoot.slice(3),
+							numContextEvents: 30,
+							threadMode: new TimelineEventFocusThreadMode.Automatic({ hideThreadedEvents: true })
+						})
+					: threadRoot
+						? new TimelineFocus.Thread({ rootEventId: threadRoot })
+						: new TimelineFocus.Live({ hideThreadedEvents: true }),
 		filter: new TimelineFilter.All(),
 		internalIdPrefix: undefined,
 		dateDividerMode: DateDividerMode.Daily,
@@ -202,6 +214,17 @@ function itemRef(o: Open | undefined, itemId: string): InstanceType<typeof Event
 	// Fall back to treating it as an event id (e.g. from a permalink).
 	return new EventOrTransactionId.EventId({ eventId: itemId });
 }
+
+handle('paginateForward', async (a: { roomId: string; threadRoot: string; count: number }) => {
+	const t = await timelineFor(a.roomId, a.threadRoot);
+	return t.paginateForwards(a.count);
+});
+
+handle('pin', async (a: { roomId: string; eventId: string; pinned: boolean }) => {
+	const t = await timelineFor(a.roomId);
+	if (a.pinned) await t.pinEvent(a.eventId);
+	else await t.unpinEvent(a.eventId);
+});
 
 handle('paginate', async (a: { roomId: string; threadRoot?: string; count: number }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);

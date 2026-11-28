@@ -124,6 +124,8 @@ export interface RoomSummary {
 	latest?: MessagePreview;
 	call: { active: boolean; participants: string[] };
 	successor?: string;
+	/** Pinned event ids, oldest pin first. */
+	pinned: string[];
 }
 
 /** An op on an ordered list of ids, mirroring the SDK's VectorDiff. */
@@ -410,6 +412,9 @@ export interface Api {
 	// rooms
 	joinRoom(args: { idOrAlias: string; via?: string[] }): string;
 	leaveRoom(roomId: string): void;
+	leftRooms(): { id: string; name: string; avatarUrl?: string; isSpace: boolean; banned: boolean }[];
+	forgetRoom(roomId: string): void;
+	enableEncryption(roomId: string): void;
 	rejectInvite(roomId: string): void;
 	createRoom(args: {
 		name?: string;
@@ -444,6 +449,9 @@ export interface Api {
 	// timeline
 	/** Resolves true once the start of the room is reached. */
 	paginate(args: { roomId: string; threadRoot?: string; count: number }): boolean;
+	/** For timelines around an event: load newer history. Resolves true at the live end. */
+	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
+	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	cancelAttachment(localId: string): void;
@@ -464,6 +472,8 @@ export interface Api {
 
 	/** Any client-server API request, authenticated as the session. Paths start with /_matrix/. */
 	api(args: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; path: string; body?: unknown }): any;
+	/** Sign out devices. Says what's needed if the server wants a password, or can't do it here. */
+	deleteDevices(args: { deviceIds: string[]; password?: string }): 'done' | 'password' | 'unsupported';
 	/** Upload to the media repository; resolves to the mxc:// URI. */
 	uploadMedia(args: { data: ArrayBuffer; mimetype: string }): string;
 

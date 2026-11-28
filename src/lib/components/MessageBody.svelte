@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { linkify, sanitize, stripReplyFallback } from '#lib/client/format.ts';
 	import { avatarUrl } from '#lib/client/media.ts';
-	import { session, ui } from '#lib/client/state.svelte.ts';
+	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 
 	let { body, html, jumbo = false, emote, edited = false }: { body: string; html?: string; jumbo?: boolean; emote?: string; edited?: boolean } = $props();
@@ -37,7 +37,10 @@
 			e.preventDefault();
 			const target = room.dataset.room!;
 			try {
-				ui.reveal(target.startsWith('!') ? target : await sdk.joinRoom({ idOrAlias: target }));
+				const known = target.startsWith('!') ? rooms.get(target) : rooms.all.find((r) => r.alias === target);
+				const id = known?.id ?? (await sdk.joinRoom({ idOrAlias: target }));
+				if (room.dataset.event) ui.jump(id, room.dataset.event);
+				else ui.reveal(id);
 			} catch {}
 		}
 	}

@@ -1,6 +1,7 @@
 // SDK records -> plain protocol data.
 
 import type { MediaInfo, SendState, TContent, TEmbedded, TEvent, TItem, TReaction } from '#lib/protocol.ts';
+import { errorMessage } from './hub';
 import {
 	EmbeddedEventDetails_Tags,
 	EncryptedMessage_Tags,
@@ -320,7 +321,7 @@ function sendState(s: EventTimelineItem['localSendState']): SendState | undefine
 			return { state: 'sending', progress: p ? { current: Number(p.current), total: Number(p.total) } : undefined };
 		}
 		case EventSendState_Tags.SendingFailed:
-			return { state: 'failed', error: String((s.inner.error as { tag?: string }).tag ?? 'Failed to send'), recoverable: s.inner.isRecoverable };
+			return { state: 'failed', error: errorMessage(s.inner.error) || 'Failed to send', recoverable: s.inner.isRecoverable };
 		case EventSendState_Tags.Sent:
 			return { state: 'sent' };
 	}

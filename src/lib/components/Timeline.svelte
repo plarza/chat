@@ -5,8 +5,19 @@
 	import { day } from '#lib/client/format.ts';
 	import { rooms, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
+	import { untrack } from 'svelte';
 
-	let { view, roomId, threadRoot, intro }: { view: TimelineView; roomId: string; threadRoot?: string; intro?: Snippet } = $props();
+	let {
+		view,
+		roomId,
+		threadRoot,
+		intro,
+		focus,
+		onpresent
+	}: { view: TimelineView; roomId: string; threadRoot?: string; intro?: Snippet; focus?: { id: string; n: number }; onpresent?: () => void } = $props();
+
+	/** A window of history around a message, not the live end of the room. */
+	const around = untrack(() => !!view.threadRoot?.startsWith('at:'));
 
 	let scroller = $state<HTMLDivElement>();
 	let content = $state<HTMLDivElement>();
@@ -65,7 +76,7 @@
 	// from a ResizeObserver, which runs after layout and before paint, so nothing visibly jumps.
 
 	/** Pinned to the newest message. */
-	let stick = true;
+	let stick = !around;
 	/** The message at the top of the view, and its distance from the scroller's top edge. */
 	let anchor: { el: Element; offset: number } | undefined;
 	/** Where we last scrolled to ourselves; scroll events landing there aren't the user's. */
@@ -117,8 +128,27 @@
 
 	/** Load older messages when near the top (or while the view isn't full yet). */
 	function more() {
-		if (scroller && view.ready && view.pagination === 'idle' && scroller.scrollTop < 1200) view.paginate();
+		if (!scroller || !view.ready) return;
+		if (view.pagination === 'idle' && scroller.scrollTop < 1200) view.paginate();
+		if (view.forward === 'idle' && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 1200) view.paginateForward();
 	}
+
+	// Scroll a message into the middle of the view and flash it, once it's rendered.
+	let shown = -1;
+	$effect(() => {
+		const f = focus;
+		void rows.length;
+		if (!f || f.n === shown || !list) return;
+		const el = list.querySelector(`[data-event-id="${CSS.escape(f.id)}"]`);
+		if (!el) return;
+		shown = f.n;
+		stick = atBottom = false;
+		ours = -1;
+		el.scrollIntoView({ block: 'center' });
+		measure();
+		el.classList.add('flash');
+		setTimeout(() => el.classList.remove('flash'), 1600);
+	});
 
 	$effect(() => {
 		if (!scroller || !content) return;
@@ -158,7 +188,7 @@
 	let markTimer: ReturnType<typeof setTimeout>;
 	$effect(() => {
 		void view.items.length;
-		if (!atBottom || !view.ready) return;
+		if (!atBottom || !view.ready || around) return;
 		const r = rooms.get(roomId);
 		if (!threadRoot && r && r.unread.messages === 0 && r.unread.notifications === 0 && !r.unread.marked) return;
 		clearTimeout(markTimer);
@@ -258,7 +288,11 @@
 		</p>
 	{/if}
 
-	{#if !atBottom}
+	{#if around}
+		<button class="floating animate-pop absolute right-4 bottom-3 flex h-9 items-center gap-1.5 rounded-full pr-3.5 pl-3 text-sm font-medium text-muted hover:text-fg" onclick={onpresent}>
+			<span class="icon-[lucide--arrow-down] size-4"></span>Jump to present
+		</button>
+	{:else if !atBottom}
 		<button class="floating animate-pop absolute right-4 bottom-3 grid size-9 place-items-center rounded-full text-muted hover:text-fg" aria-label="Jump to latest" onclick={toBottom}>
 			<span class="icon-[lucide--arrow-down] size-4"></span>
 		</button>

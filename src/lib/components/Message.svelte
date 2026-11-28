@@ -10,6 +10,7 @@
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { openMessageDialog } from './MessageDialogs.svelte';
+	import { toast } from './Toast.svelte';
 	import { download } from '#lib/client/media.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 
@@ -43,6 +44,15 @@
 		if (item.isOwn && item.editable && c.type === 'text') items.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
 		if (c.type === 'text') items.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(c.body) });
 		if (item.eventId) items.push({ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
+		if (item.eventId && !isNotice && c.type !== 'redacted') {
+			const pinned = rooms.get(roomId)?.pinned.includes(item.eventId) ?? false;
+			const eventId = item.eventId;
+			items.push({
+				label: pinned ? 'Unpin' : 'Pin',
+				icon: pinned ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]',
+				action: () => sdk.pin({ roomId, eventId, pinned: !pinned }).catch((e) => toast(e.message, 'danger'))
+			});
+		}
 		if (c.type === 'media') items.push({ label: 'Download', icon: 'icon-[lucide--download]', action: () => download(c.media.source, c.filename, c.media.mimetype) });
 		const target = item.eventId ? { roomId, threadRoot, eventId: item.eventId } : undefined;
 		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) items.push({ label: 'Forward', icon: 'icon-[lucide--forward]', action: () => openMessageDialog('forward', target) });
@@ -67,6 +77,7 @@
 	}
 
 	function jumpTo(eventId: string) {
+		if (!threadRoot) return ui.jump(roomId, eventId);
 		const el = document.querySelector(`[data-event-id="${CSS.escape(eventId)}"]`);
 		if (el) {
 			el.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -175,7 +186,7 @@
 
 		{#if item.send?.state === 'failed'}
 			<p class="mt-1 flex items-center gap-3 text-xs text-danger">
-				<span class="flex items-center gap-1"><span class="icon-[lucide--circle-alert] size-3.5"></span>Not sent</span>
+				<span class="flex items-center gap-1" title={item.send.error}><span class="icon-[lucide--circle-alert] size-3.5"></span>Not sent</span>
 				<button class="font-medium hover:underline" onclick={() => sdk.retrySend({ roomId, threadRoot, itemId: item.id })}>Retry</button>
 				<button class="font-medium text-muted hover:underline" onclick={() => sdk.redact({ roomId, threadRoot, itemId: item.id })}>Discard</button>
 			</p>

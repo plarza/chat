@@ -83,8 +83,18 @@ function transferablesOf(arg: unknown): Transferable[] {
 	return [];
 }
 
+/** A plain copy: reactive state proxies can't be posted to the worker. Buffers pass as they are. */
+function plain(v: unknown): unknown {
+	if (v === null || typeof v !== 'object' || v instanceof ArrayBuffer || ArrayBuffer.isView(v) || v instanceof Blob) return v;
+	if (Array.isArray(v)) return v.map(plain);
+	const out: Record<string, unknown> = {};
+	for (const k of Object.keys(v)) out[k] = plain((v as Record<string, unknown>)[k]);
+	return out;
+}
+
 export function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awaited<ReturnType<Api[M]>>> {
 	if (!port) return Promise.reject(new Error('Not connected'));
+	arg = plain(arg) as ApiArg<M>;
 	const id = nextId++;
 	return new Promise((resolve, reject) => {
 		pending.set(id, { resolve: resolve as (v: unknown) => void, reject });

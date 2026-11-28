@@ -122,7 +122,8 @@ function fromInfo(info: RoomInfo, value: LatestEventValue): RoomSummary {
 			info.cachedUserDefinedNotificationMode === undefined ? undefined : notificationMode[info.cachedUserDefinedNotificationMode],
 		latest: latest(value),
 		call: { active: info.hasRoomCall, participants: info.activeRoomCallParticipants },
-		successor: info.successorRoom?.roomId
+		successor: info.successorRoom?.roomId,
+		pinned: info.pinnedEventIds
 	};
 }
 
@@ -292,6 +293,15 @@ handle('joinRoom', async (args: { idOrAlias: string; via?: string[] }) => {
 	return room.id();
 });
 handle('leaveRoom', (roomId: string) => getRoom(roomId).leave());
+// Rooms you've left (or were removed or banned from), which the room list leaves out.
+handle('leftRooms', async () =>
+	requireClient()
+		.rooms()
+		.filter((r) => r.membership() === SdkMembership.Left || r.membership() === SdkMembership.Banned)
+		.map((r) => ({ id: r.id(), name: r.displayName() ?? r.rawName() ?? r.id(), avatarUrl: r.avatarUrl(), isSpace: r.isSpace(), banned: r.membership() === SdkMembership.Banned }))
+);
+handle('forgetRoom', (roomId: string) => getRoom(roomId).forget());
+handle('enableEncryption', (roomId: string) => getRoom(roomId).enableEncryption());
 handle('rejectInvite', (roomId: string) => getRoom(roomId).leave());
 handle('setFavourite', async (a: { roomId: string; favourite: boolean }) => {
 	await getRoom(a.roomId).setIsFavourite(a.favourite, undefined);

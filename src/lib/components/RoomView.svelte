@@ -6,9 +6,11 @@
 	import Composer from './Composer.svelte';
 	import MemberPane from './MemberPane.svelte';
 	import ThreadPane from './ThreadPane.svelte';
+	import PinnedPane from './PinnedPane.svelte';
 	import Timeline from './Timeline.svelte';
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { untrack } from 'svelte';
 	import { openRoomSettings } from './RoomSettings.svelte';
 
 	let { roomId }: { roomId: string } = $props();
@@ -32,6 +34,37 @@
 			v.destroy();
 			view = undefined;
 		};
+	});
+
+	// Jumping to a message: the live timeline scrolls to it if it's loaded; otherwise a timeline
+	// around it takes its place until you go back to the present.
+	let focused = $state<TimelineView>();
+	let focus = $state<{ id: string; n: number }>();
+	$effect(() => {
+		const f = ui.focus;
+		if (!f || f.roomId !== roomId || !view) return;
+		untrack(() => {
+			const loaded = view!.items.some((i) => i.kind === 'event' && i.eventId === f.eventId);
+			focused?.destroy();
+			focused = loaded ? undefined : new TimelineView(roomId, `at:${f.eventId}`);
+			focus = { id: f.eventId, n: f.n };
+		});
+	});
+	function present() {
+		focused?.destroy();
+		focused = undefined;
+		focus = undefined;
+		ui.focus = undefined;
+	}
+	$effect(() => () => focused?.destroy());
+	// Sending while looking at old history goes back to the present.
+	let lastLive: string | undefined;
+	$effect(() => {
+		const last = view?.items.at(-1);
+		if (!last || last.id === lastLive) return;
+		const own = last.kind === 'event' && last.isOwn && last.isLocal;
+		if (lastLive && own && untrack(() => focused)) present();
+		lastLive = last.id;
 	});
 
 	$effect(() => {
@@ -109,6 +142,12 @@
 				<button class="icon-btn" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--video] size-5"></span>
 				</button>
+				{#if room.pinned.length}
+					<button class="icon-btn relative" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pins} onclick={() => ((ui.pins = !ui.pins), (ui.threadRoot = undefined))}>
+						<span class="icon-[lucide--pin] size-5"></span>
+						<span class="absolute top-1 right-1 min-w-3.5 rounded-full bg-accent px-0.5 text-center text-[10px] leading-3.5 font-semibold text-accent-fg tabular-nums">{room.pinned.length}</span>
+					</button>
+				{/if}
 				<button class="icon-btn" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" onclick={() => openRoomSettings(roomId)}>
 					<span class="icon-[lucide--settings] size-5"></span>
 				</button>
@@ -137,8 +176,8 @@
 				</div>
 			</div>
 		{:else if view}
-			{#key view}
-				<Timeline {view} {roomId} {intro} />
+			{#key focused ?? view}
+				<Timeline view={focused ?? view} {roomId} {intro} {focus} onpresent={present} />
 			{/key}
 			<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.isDm ? '@' : '#'}${room?.name ?? ''}`} {lastOwn} disabled={!canSend} />
 		{/if}
@@ -152,6 +191,8 @@
 
 	{#if ui.threadRoot && view}
 		<ThreadPane {roomId} root={ui.threadRoot} main={view} />
+	{:else if ui.pins && room?.pinned.length}
+		<PinnedPane {roomId} />
 	{:else if ui.members && room?.membership === 'joined'}
 		<MemberPane {roomId} />
 	{/if}

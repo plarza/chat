@@ -191,14 +191,23 @@ class Ui {
 	lastRoom = $state<Record<string, string>>(load('ui.lastRoom', {}));
 	/** On narrow screens: which column shows. */
 	mobileView = $state<'list' | 'room'>('list');
+	/** The pinned messages pane is open. */
+	pins = $state(false);
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
-	settings = $state<false | 'account' | 'security' | 'appearance'>(false);
+	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance'>(false);
 
 	constructor() {
 		const fromHash = decodeURIComponent(location.hash.slice(1));
 		if (fromHash.startsWith('!')) this.roomId = fromHash;
 		else this.roomId = this.lastRoom[this.place];
+	}
+
+	/** A message to show: the open room scrolls to it, loading history around it if needed. */
+	focus = $state<{ roomId: string; eventId: string; n: number }>();
+	jump(roomId: string, eventId: string) {
+		this.reveal(roomId);
+		this.focus = { roomId, eventId, n: (this.focus?.n ?? 0) + 1 };
 	}
 
 	go(place: Place) {
@@ -249,6 +258,8 @@ export const ui = new Ui();
 export class TimelineView {
 	items = $state.raw<TItem[]>([]);
 	pagination = $state<PaginationState>('idle');
+	/** Newer history, for a timeline around an event; `end` once it reaches the present. */
+	forward = $state<'idle' | 'loading' | 'end'>('end');
 	ready = $state(false);
 	private stop: () => void;
 
@@ -257,6 +268,7 @@ export class TimelineView {
 		public threadRoot?: string
 	) {
 		const key = (threadRoot ? `timeline:${roomId}|${threadRoot}` : `timeline:${roomId}`) as `timeline:${string}`;
+		if (threadRoot?.startsWith('at:')) this.forward = 'idle';
 		this.stop = subscribe(key, (ev) => {
 			switch (ev.kind) {
 				case 'snapshot':
@@ -283,6 +295,15 @@ export class TimelineView {
 				console.warn('[timeline] paginate failed', e);
 				this.pagination = 'idle';
 			}
+		);
+	}
+
+	paginateForward(count = 40) {
+		if (this.forward !== 'idle' || !this.threadRoot) return;
+		this.forward = 'loading';
+		sdk.paginateForward({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(
+			(atEnd) => (this.forward = atEnd ? 'end' : 'idle'),
+			() => (this.forward = 'idle')
 		);
 	}
 

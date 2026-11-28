@@ -5,6 +5,7 @@
 	import { openMenu } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
 	import { openExplore } from './Explore.svelte';
+	import { leftRooms } from './LeftRooms.svelte';
 
 	let creating = $state(false);
 
@@ -105,7 +106,8 @@
 		onclick={(e) =>
 			openMenu(e, [
 				{ label: 'New space', icon: 'icon-[lucide--plus]', action: () => (creating = true) },
-				{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore() }
+				{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore() },
+				{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
 			])}
 	>
 		<span class="icon-[lucide--plus] size-6"></span>
