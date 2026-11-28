@@ -42,7 +42,7 @@
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Thread">
 	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
-		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-accent"></span></button>
+		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Thread</h2>
 		<button class="icon-btn max-md:hidden" aria-label="Close thread" onclick={() => ui.openThread(undefined)}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>

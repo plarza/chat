@@ -140,7 +140,7 @@
 	</div>
 {:else}
 	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-xl border border-line pr-2 pl-3">
-		<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent"><span class="icon-[lucide--file-text] size-[18px]"></span></span>
+		<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-raised text-muted"><span class="icon-[lucide--file-text] size-[18px]"></span></span>
 		<div class="min-w-0 flex-1 leading-tight">
 			<p class="truncate text-[13px] font-medium">{content.filename}</p>
 			<p class="mt-0.5 text-xs text-subtle tabular-nums">{bytes(m.size)}{pct !== undefined && pct < 100 ? ` · ${pct}%` : ''}</p>

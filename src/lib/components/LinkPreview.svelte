@@ -96,7 +96,7 @@
 		>
 			<span class="min-w-0 flex-1">
 				<span class="block truncate text-xs text-muted">{preview.site ?? host}</span>
-				{#if preview.title}<span class="mt-0.5 line-clamp-2 block text-[15px] leading-snug font-semibold text-accent">{preview.title}</span>{/if}
+				{#if preview.title}<span class="mt-0.5 line-clamp-2 block text-[15px] leading-snug font-semibold text-fg">{preview.title}</span>{/if}
 				{#if preview.description}<span class="mt-1 line-clamp-3 block text-sm leading-snug text-fg/80">{preview.description}</span>{/if}
 			</span>
 			{#if image}

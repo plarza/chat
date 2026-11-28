@@ -246,7 +246,7 @@
 					<h2 class="text-lg font-semibold tracking-tight">General</h2>
 					<div class="mt-6 flex items-center gap-4">
 						<button class="group relative rounded-2xl disabled:cursor-default" aria-label="Change avatar" disabled={!canSet('m.room.avatar')} onclick={() => avatarInput?.click()}>
-							<Avatar mxc={get('m.room.avatar').url} name={room?.name ?? '?'} id={roomId} size={64} shape="squircle" />
+							<Avatar mxc={get('m.room.avatar').url} name={room?.name ?? '?'} id={roomId} size={64} shape={room?.isSpace ? 'squircle' : 'circle'} />
 							{#if canSet('m.room.avatar')}
 								<span class="absolute inset-0 grid place-items-center rounded-2xl bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100"><span class="icon-[lucide--camera] size-5"></span></span>
 							{/if}
@@ -362,7 +362,7 @@
 							{@const r = rooms.get(id)}
 							<div class="setting">
 								<span class="flex min-w-0 items-center gap-3">
-									<Avatar mxc={r?.avatarUrl} name={r?.name ?? id} {id} size={32} shape="squircle" />
+									<Avatar mxc={r?.avatarUrl} name={r?.name ?? id} {id} size={32} shape={r?.isSpace ? 'squircle' : 'circle'} />
 									<span class="min-w-0">
 										<span class="block truncate">{r?.name ?? id}</span>
 										{#if !r}<span class="block text-sm text-muted">Not joined</span>{/if}

@@ -12,7 +12,7 @@
 			<span class="{t.tone === 'danger' ? 'icon-[lucide--circle-alert]' : 'icon-[lucide--check]'} size-4 {t.tone === 'danger' ? '' : 'text-success'}"></span>
 			{t.text}
 			{#if t.undo}
-				<button class="ml-1 h-7 rounded-full px-3 text-accent hover:bg-hover" onclick={() => (t.undo?.(), dismissToast(t.id))}>Undo</button>
+				<button class="ml-1 h-7 rounded-full px-3 font-semibold text-fg hover:bg-hover" onclick={() => (t.undo?.(), dismissToast(t.id))}>Undo</button>
 			{/if}
 		</div>
 	{/each}

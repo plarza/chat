@@ -28,14 +28,26 @@
 	--color-muted: light-dark(var(--l-muted), var(--d-muted));
 	--color-subtle: light-dark(var(--l-subtle), var(--d-subtle));
 
-	--color-accent: light-dark(var(--l-accent), var(--d-accent));
-	--color-accent-fg: oklch(1 0 0);
+	/* The accent you pick (Appearance), else the theme's. Slightly lifted in dark mode. */
+	--color-accent: var(--user-accent, light-dark(var(--l-accent), var(--d-accent)));
+	--color-accent-fg: var(--user-accent-fg, oklch(1 0 0));
 	--color-accent-soft: color-mix(in oklab, var(--color-accent) 15%, transparent);
-	--color-mention: light-dark(var(--l-mention), var(--d-mention));
+	/* A mention needs you, like anything unread: it takes the accent. */
+	--color-mention: var(--color-accent);
 	--color-mention-soft: color-mix(in oklab, var(--color-mention) 12%, transparent);
 	--color-danger: light-dark(var(--l-danger), var(--d-danger));
 	--color-success: light-dark(var(--l-success), var(--d-success));
 	--color-warning: light-dark(var(--l-warning), var(--d-warning));
+
+	/* Your own messages: the page inverted, never a colour. */
+	--color-mine: var(--color-fg);
+	--color-mine-fg: var(--color-main);
+	/*
+		Material: only for surfaces floating over moving content (the header and composer over the
+		timeline, panes, menus). Translucent, so what scrolls beneath tints them.
+	*/
+	--color-material: color-mix(in oklab, var(--color-main) 70%, transparent);
+	--color-material-menu: var(--color-float);
 
 	--radius-sm: 6px;
 	--radius-md: 8px;
@@ -51,24 +63,24 @@
 
 /* Light: Default */
 :root {
-	--l-rail: oklch(0.94 0.003 286);
-	--l-sidebar: oklch(0.97 0.002 286);
-	--l-main: oklch(1 0 0);
-	--l-raised: oklch(0.965 0.002 286);
-	--l-float: oklch(1 0 0);
-	--l-sunken: oklch(0.975 0.002 286);
-	--l-hover: oklch(0 0 0 / 0.04);
-	--l-active: oklch(0 0 0 / 0.065);
-	--l-line: oklch(0 0 0 / 0.08);
-	--l-line-strong: oklch(0 0 0 / 0.13);
-	--l-fg: oklch(0.21 0.006 286);
-	--l-muted: oklch(0.47 0.008 286);
-	--l-subtle: oklch(0.6 0.006 286);
-	--l-accent: oklch(0.53 0.17 268);
-	--l-mention: oklch(0.6 0.14 65);
-	--l-danger: oklch(0.56 0.2 25);
-	--l-success: oklch(0.56 0.14 155);
-	--l-warning: oklch(0.62 0.14 65);
+	--l-rail: #ebebef;
+	--l-sidebar: #f5f5f7;
+	--l-main: #ffffff;
+	--l-raised: #ededef;
+	--l-float: #ffffff;
+	--l-sunken: #e9e9ee;
+	--l-hover: rgb(0 0 0 / 0.04);
+	--l-active: rgb(0 0 0 / 0.1);
+	--l-line: rgb(0 0 0 / 0.07);
+	--l-line-strong: rgb(0 0 0 / 0.12);
+	--l-fg: #1d1d1f;
+	--l-muted: #5a5a5f;
+	--l-subtle: #6e6e73;
+	--l-accent: #5865f2;
+	--l-mention: #5865f2;
+	--l-danger: #e5372b;
+	--l-success: #1f9e47;
+	--l-warning: #c27c0e;
 }
 /* Light: Tokyo Night Day */
 :root[data-light='tokyo'] {
@@ -94,24 +106,24 @@
 
 /* Dark: Default */
 :root {
-	--d-rail: oklch(0.13 0.004 286);
-	--d-sidebar: oklch(0.16 0.004 286);
-	--d-main: oklch(0.185 0.004 286);
-	--d-raised: oklch(0.215 0.004 286);
-	--d-float: oklch(0.21 0.004 286);
-	--d-sunken: oklch(0.15 0.004 286);
-	--d-hover: oklch(1 0 0 / 0.045);
-	--d-active: oklch(1 0 0 / 0.075);
-	--d-line: oklch(1 0 0 / 0.07);
-	--d-line-strong: oklch(1 0 0 / 0.12);
-	--d-fg: oklch(0.96 0.002 286);
-	--d-muted: oklch(0.74 0.006 286);
-	--d-subtle: oklch(0.57 0.006 286);
-	--d-accent: oklch(0.66 0.15 268);
-	--d-mention: oklch(0.82 0.13 80);
-	--d-danger: oklch(0.68 0.19 22);
-	--d-success: oklch(0.74 0.15 155);
-	--d-warning: oklch(0.82 0.13 80);
+	--d-rail: #050506;
+	--d-sidebar: #1c1c1e;
+	--d-main: #0f0f11;
+	--d-raised: #232326;
+	--d-float: #2c2c2e;
+	--d-sunken: #2a2a2d;
+	--d-hover: rgb(255 255 255 / 0.05);
+	--d-active: rgb(255 255 255 / 0.12);
+	--d-line: rgb(255 255 255 / 0.09);
+	--d-line-strong: rgb(255 255 255 / 0.15);
+	--d-fg: #f2f2f7;
+	--d-muted: #aeaeb2;
+	--d-subtle: #8e8e93;
+	--d-accent: #7983f5;
+	--d-mention: #7983f5;
+	--d-danger: #ff5d52;
+	--d-success: #30d158;
+	--d-warning: #ffd60a;
 }
 /* Dark: OLED, true black so the panel's pixels are off. */
 :root[data-dark='oled'] {
@@ -248,17 +260,25 @@
 }
 
 @utility floating {
-	@apply rounded-xl bg-float;
+	@apply rounded-xl;
+	background: var(--color-material-menu);
+	backdrop-filter: blur(24px) saturate(1.8);
 	box-shadow: var(--shadow-float);
+}
+
+/* The material: translucent, blurring and tinted by what passes beneath. */
+@utility material {
+	background: var(--color-material);
+	backdrop-filter: blur(28px) saturate(1.8);
 }
 
 /* The small heading over a group: settings groups, room categories, member roles. */
 @utility label {
-	@apply text-xs font-medium tracking-[0.04em] text-subtle uppercase;
+	@apply text-[12.5px] font-semibold text-subtle;
 }
 
 @utility badge {
-	@apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-danger px-[5px] text-[11px] leading-none font-semibold text-white tabular-nums;
+	@apply inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-[5px] text-[11px] leading-none font-semibold text-accent-fg tabular-nums;
 }
 
 @utility pill {
@@ -267,7 +287,8 @@
 
 /* Settings: a group of rows on one surface, with hairlines between. */
 @utility settings-group {
-	@apply overflow-hidden rounded-xl border border-line bg-main;
+	@apply overflow-hidden rounded-xl border border-line;
+	background: light-dark(var(--color-main), rgb(255 255 255 / 0.05));
 	& > * + * {
 		border-top: 1px solid var(--color-line);
 	}
@@ -382,22 +403,19 @@
 	margin: 8px 0;
 }
 .prose-msg .pill {
-	display: inline-flex;
-	align-items: center;
-	border-radius: 5px;
-	padding: 0 4px;
-	font-weight: 500;
-	background: var(--color-accent-soft);
+	/* A mention is coloured text, nothing more; it opens the person's profile. */
+	display: inline;
+	height: auto;
+	padding: 0;
+	border-radius: 0;
+	font-size: inherit;
+	font-weight: 600;
 	color: var(--color-accent);
 	cursor: pointer;
 }
 .prose-msg .pill:hover {
-	text-decoration: none;
-	filter: brightness(1.1);
-}
-.prose-msg .pill.me {
-	background: var(--color-mention-soft);
-	color: var(--color-mention);
+	text-decoration: underline;
+	text-underline-offset: 2px;
 }
 .prose-msg [data-mx-spoiler] {
 	background: var(--color-fg);
@@ -583,6 +601,56 @@ html {
 }
 .animate-backdrop {
 	animation: backdrop-in 250ms ease-out;
+}
+
+/*
+	A pane (thread, search, pinned messages, members) on a wider screen: a material sheet floating
+	over the right of the room, under the header. The room pads its timeline and composer by its width.
+*/
+.pane {
+	--head-h: 0px;
+	--comp-h: 0px;
+	--pane-w: 0px;
+}
+@media (min-width: 768px) {
+	.pane {
+		position: absolute !important;
+		top: calc(56px + env(safe-area-inset-top) + 10px) !important;
+		right: 10px !important;
+		bottom: 10px !important;
+		z-index: 25;
+		height: auto !important;
+		border: 0 !important;
+		border-radius: 18px;
+		overflow: hidden;
+		background: var(--color-material-menu) !important;
+		backdrop-filter: blur(28px) saturate(1.8);
+		box-shadow: var(--shadow-float) !important;
+	}
+	.pane[aria-label='Members'] {
+		width: 280px !important;
+	}
+	.pane[aria-label='Thread'],
+	.pane[aria-label='Search'],
+	.pane[aria-label='Pinned messages'] {
+		width: 380px !important;
+	}
+	.pane > header {
+		border-bottom-color: var(--color-line) !important;
+	}
+	/* Too narrow for the room beside it: the pane fills the room. */
+	@media (max-width: 1099px) {
+		.pane {
+			left: 10px !important;
+			width: auto !important;
+		}
+	}
+	/* The pane sits 10px in from the room's edge: its composer ends where the room's does. */
+	.pane .composer {
+		padding-bottom: 6px;
+		padding-left: 10px;
+		padding-right: 10px;
+	}
 }
 
 /*

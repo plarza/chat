@@ -38,12 +38,6 @@
 		return () => (live = false);
 	});
 
-	// A stable hue per id, so a person keeps their colour everywhere.
-	const hue = $derived.by(() => {
-		let h = 0;
-		for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-		return h % 360;
-	});
 	const initial = $derived(
 		(name.replace(/^[@#!+]/, '').match(/\p{L}|\p{N}|\p{Extended_Pictographic}/u)?.[0] ?? '?').toUpperCase()
 	);
@@ -51,10 +45,10 @@
 
 {#snippet face()}
 <span
-	class="relative inline-flex shrink-0 items-center justify-center overflow-hidden font-semibold text-white select-none {shape === 'circle'
+	class="relative inline-flex shrink-0 items-center justify-center overflow-hidden bg-raised font-semibold text-muted select-none {shape === 'circle'
 		? 'rounded-full'
 		: 'rounded-[30%]'} {cls}"
-	style="width:{size}px;height:{size}px;font-size:{Math.round(size * 0.42)}px;background:oklch(0.55 0.13 {hue})"
+	style="width:{size}px;height:{size}px;font-size:{Math.round(size * 0.4)}px;box-shadow:inset 0 0 0 1px var(--color-line)"
 	aria-hidden="true"
 >
 	{#if src && !failed}

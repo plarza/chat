@@ -131,7 +131,7 @@
 		{#each results as r (r.id)}
 			{@const joined = rooms.get(r.id)?.membership === 'joined'}
 			<li class="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-hover">
-				<Avatar mxc={r.avatarUrl} name={r.name} id={r.id} size={40} shape="squircle" />
+				<Avatar mxc={r.avatarUrl} name={r.name} id={r.id} size={40} shape={r.isSpace ? 'squircle' : 'circle'} />
 				<span class="min-w-0 flex-1">
 					<span class="flex items-center gap-1.5">
 						<span class="truncate font-medium">{r.name}</span>
@@ -141,7 +141,7 @@
 						{[`${r.members} ${r.members === 1 ? 'member' : 'members'}`, r.alias, r.topic].filter(Boolean).join(' · ')}
 					</span>
 				</span>
-				<button class={joined ? 'btn-soft shrink-0' : 'btn-primary shrink-0'} disabled={joining === r.id} onclick={() => (joined ? open(r) : join(r))}>
+				<button class={joined ? 'btn-ghost shrink-0' : 'btn-soft shrink-0'} disabled={joining === r.id} onclick={() => (joined ? open(r) : join(r))}>
 					{#if joining === r.id}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
 					{joined ? 'Open' : 'Join'}
 				</button>

@@ -46,7 +46,7 @@
 		{:else}
 			{#each list as r (r.id)}
 				<li class="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover">
-					<Avatar mxc={r.avatarUrl} name={r.name} id={r.id} size={36} shape="squircle" />
+					<Avatar mxc={r.avatarUrl} name={r.name} id={r.id} size={36} shape={r.isSpace ? 'squircle' : 'circle'} />
 					<span class="min-w-0 flex-1">
 						<span class="block truncate font-medium">{r.name}</span>
 						{#if r.banned}<span class="block text-sm text-danger">Banned</span>{/if}

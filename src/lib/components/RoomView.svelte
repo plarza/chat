@@ -112,26 +112,39 @@
 		if (!room) return;
 		const items: MenuItem[] = [
 			{ label: 'Video call', icon: 'icon-[lucide--video]', action: () => ((ui.callVoice = false), (ui.callRoom = roomId)) },
-			{ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.toggleMembers() }
 		];
-		if (room.pinned.length) items.push({ label: `Pinned messages (${room.pinned.length})`, icon: 'icon-[lucide--pin]', action: () => ((ui.pins = true), (ui.search = false), (ui.threadRoot = undefined)) });
+		if (!solo) items.push({ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.toggleMembers() });
+		if (room.pinned.length) items.push({ label: `Pinned messages (${room.pinned.length})`, icon: 'icon-[lucide--pin]', action: () => ui.togglePane('pins') });
 		items.push({ label: 'Settings', icon: 'icon-[lucide--settings]', action: () => openRoomSettings(roomId) });
 		openMenu(e, items);
 	}
 	const inCall = $derived(ui.callRoom === roomId);
+
+	// The header and composer float over the timeline; it pads itself by their heights (and by a
+	// pane's width, when one floats over the right).
+	let composerH = $state(0);
+	let roomy = $state(typeof innerWidth === 'number' ? innerWidth >= 1100 : true);
+	// A conversation between two people has no member list worth showing.
+	const solo = $derived(!!room?.isDm && room.memberCount <= 2);
+	const pane = $derived(
+		ui.threadRoot && view ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
+	);
+	// Below 1100px a pane overlays the room rather than squeezing it.
+	const paneW = $derived(!roomy || !pane ? 0 : pane === 'wide' ? 400 : 300);
 </script>
+
 
 {#snippet intro()}
 	{#if room}
 		<div class="px-5 pt-16 pb-6">
-			<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={64} shape={room.isDm ? 'circle' : 'squircle'} />
+			<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={64}  />
 			<h2 class="mt-4 text-2xl font-semibold tracking-tight">{room.name}</h2>
 			{#if room.topic}<p class="mt-1 max-w-xl text-muted">{room.topic}</p>{/if}
 		</div>
 	{/if}
 {/snippet}
 
-<div class="flex min-w-0 flex-1">
+<div class="relative flex min-w-0 flex-1" style="--head-h: calc(56px + env(safe-area-inset-top)); --comp-h: {composerH}px; --pane-w: {paneW}px">
 	<section
 		class="relative flex min-w-0 flex-1 flex-col bg-main"
 		aria-label={room?.name}
@@ -140,15 +153,14 @@
 		ondragover={(e) => e.preventDefault()}
 		{ondrop}
 	>
-		<header class="box-content flex h-14 shrink-0 items-center gap-1 border-b border-line pt-[env(safe-area-inset-top)] pr-2 pl-4 max-md:pl-1">
-			<button class="icon-btn -mr-0.5 w-8 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--chevron-left] size-7 text-accent"></span></button>
+		<header class="material box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:pl-1 {inCall ? 'relative z-20' : 'absolute inset-x-0 top-0 z-20'}">
+			<button class="icon-btn -mr-0.5 w-8 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 			<button class="flex min-w-0 items-center gap-1 rounded-lg md:pointer-events-none max-md:-my-1 max-md:py-1 max-md:pr-2" onclick={() => room && openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
 				<span class="mr-1 shrink-0">
 					{#if room?.isDm}
 						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presence={dmPeer && room.heroes.length === 1 ? people.presence(dmPeer.userId) : undefined} />
 					{:else if room}
-						<span class="icon-[lucide--hash] block size-5 text-subtle max-md:hidden"></span>
-						<span class="md:hidden"><Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={28} shape="squircle" /></span>
+						<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={28} />
 					{/if}
 				</span>
 				<h1 class="shrink truncate text-base font-semibold tracking-tight">{room?.name ?? roomId}</h1>
@@ -161,27 +173,28 @@
 				<span class="flex-1"></span>
 			{/if}
 			{#if room?.membership === 'joined'}
-				<button class="icon-btn" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--phone] size-5 {room.call.active ? 'text-success' : ''}"></span>
+				<button class="icon-btn {room.call.active ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
+					<span class="icon-[lucide--phone] size-5"></span>
 				</button>
 				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--video] size-5"></span>
 				</button>
-				<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.search} onclick={() => ((ui.search = !ui.search), (ui.pins = false), (ui.threadRoot = undefined))}>
-					<span class="icon-[lucide--search] size-5"></span>
-				</button>
-				{#if room.pinned.length}
-					<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pins} onclick={() => ((ui.pins = !ui.pins), (ui.search = false), (ui.threadRoot = undefined))}>
-						<span class="icon-[lucide--pin] size-5"></span>
-						<span class="absolute top-1 right-1 min-w-3.5 rounded-full bg-accent px-0.5 text-center text-[10px] leading-3.5 font-semibold text-accent-fg tabular-nums">{room.pinned.length}</span>
-					</button>
-				{/if}
 				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" onclick={() => openRoomSettings(roomId)}>
 					<span class="icon-[lucide--settings] size-5"></span>
 				</button>
-				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.members} onclick={() => ui.toggleMembers()}>
-					<span class="icon-[lucide--users] size-5"></span>
+				{#if room.pinned.length}
+					<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pane === 'pins'} onclick={() => ui.togglePane('pins')}>
+						<span class="icon-[lucide--pin] size-5"></span>
+					</button>
+				{/if}
+				<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.pane === 'search'} onclick={() => ui.togglePane('search')}>
+					<span class="icon-[lucide--search] size-5"></span>
 				</button>
+				{#if !solo}
+					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.pane === 'members'} onclick={() => ui.togglePane('members')}>
+						<span class="icon-[lucide--users] size-5"></span>
+					</button>
+				{/if}
 				<button class="icon-btn md:hidden" aria-label="More" onclick={moreMenu}>
 					<span class="icon-[lucide--ellipsis] size-5"></span>
 				</button>
@@ -195,7 +208,7 @@
 		{#if room?.membership === 'invited'}
 			<div class="grid flex-1 place-items-center p-6">
 				<div class="max-w-sm text-center">
-					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={64} shape={room.isDm ? 'circle' : 'squircle'} />
+					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={64}  />
 					<h2 class="mt-4 text-xl font-semibold tracking-tight">{room.name}</h2>
 					{#if room.inviterId}<p class="mt-1 text-[13px] text-muted">Invited by {room.inviterName ?? shortName(room.inviterId)}</p>{/if}
 					<div class="mt-6 flex justify-center gap-2">
@@ -210,19 +223,21 @@
 			{#key focused ?? view}
 				<Timeline view={focused ?? view} {roomId} {intro} {focus} onpresent={present} />
 			{/key}
-			{#if dmPeer && people.ignored.includes(dmPeer.userId)}
-				<div class="mx-4 mb-2 flex items-center gap-3 rounded-lg bg-warning/10 py-2 pr-2 pl-3 text-sm text-warning">
-					<span class="icon-[lucide--eye-off] size-4 shrink-0"></span>
-					<span class="min-w-0 flex-1">You’re ignoring {dmPeer.displayName ?? shortName(dmPeer.userId)}, so their messages are hidden.</span>
-					<button class="btn-soft h-8 shrink-0 px-3" onclick={() => unignoreUser(dmPeer.userId, roomId)}>Unignore</button>
-				</div>
-			{/if}
-			<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.isDm ? '@' : '#'}${room?.name ?? ''}`} {lastOwn} disabled={!canSend} />
+			<div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 *:pointer-events-auto" style="padding-right: var(--pane-w)" bind:clientHeight={composerH}>
+				{#if dmPeer && people.ignored.includes(dmPeer.userId)}
+					<div class="floating mx-4 mb-2 flex items-center gap-3 py-2 pr-2 pl-3 text-sm text-warning">
+						<span class="icon-[lucide--eye-off] size-4 shrink-0"></span>
+						<span class="min-w-0 flex-1">You’re ignoring {dmPeer.displayName ?? shortName(dmPeer.userId)}, so their messages are hidden.</span>
+						<button class="btn-soft h-8 shrink-0 px-3" onclick={() => unignoreUser(dmPeer.userId, roomId)}>Unignore</button>
+					</div>
+				{/if}
+				<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.name ?? ''}`} {lastOwn} disabled={!canSend} />
+			</div>
 		{/if}
 
 		{#if dragging > 0}
-			<div class="animate-fade pointer-events-none absolute inset-3 z-30 grid place-items-center rounded-xl border-2 border-dashed border-accent/60 bg-main/80 backdrop-blur-[2px]">
-				<span class="icon-[lucide--upload] size-8 text-accent"></span>
+			<div class="animate-fade pointer-events-none absolute inset-3 z-30 grid place-items-center rounded-xl border-2 border-dashed border-line-strong bg-main/80 backdrop-blur-[2px]">
+				<span class="icon-[lucide--upload] size-8 text-fg"></span>
 			</div>
 		{/if}
 	</section>
@@ -233,9 +248,9 @@
 		<SearchPane {roomId} />
 	{:else if ui.pins && room?.pinned.length}
 		<PinnedPane {roomId} />
-	{:else if ui.members && room?.membership === 'joined'}
+	{:else if ui.members && !solo && room?.membership === 'joined'}
 		<MemberPane {roomId} />
 	{/if}
 </div>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && ui.threadRoot && !document.querySelector('dialog[open]') && ui.openThread(undefined)} />
+<svelte:window onresize={() => (roomy = innerWidth >= 1100)} onkeydown={(e) => e.key === 'Escape' && ui.threadRoot && !document.querySelector('dialog[open]') && ui.openThread(undefined)} />

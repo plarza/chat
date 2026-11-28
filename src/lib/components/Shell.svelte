@@ -7,8 +7,7 @@
 	import RoomList from './RoomList.svelte';
 	import RoomView from './RoomView.svelte';
 	import Settings from './Settings.svelte';
-	import SpaceRail from './SpaceRail.svelte';
-	import Switcher from './Switcher.svelte';
+	import Switcher, { switcher } from './Switcher.svelte';
 	import MessageDialogs from './MessageDialogs.svelte';
 	import RoomSettings, { roomSettings } from './RoomSettings.svelte';
 	import Explore, { explore } from './Explore.svelte';
@@ -19,12 +18,11 @@
 	import { narrow, native, ready } from '#lib/client/native.ts';
 	import { onMount } from 'svelte';
 
-	let switcher = $state(false);
 
 	function onkeydown(e: KeyboardEvent) {
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
-			switcher = !switcher;
+			switcher.open = !switcher.open;
 		}
 		// Alt+Up/Down moves between rooms in the current list; with Shift, between unread ones.
 		if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -115,7 +113,6 @@
 		class="flex shrink-0 transition-[transform,filter] duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-md:w-full {stacked ? 'max-md:-translate-x-1/4 max-md:brightness-[0.85]' : ''}"
 		inert={narrow() && stacked ? true : undefined}
 	>
-		<SpaceRail />
 		<RoomList />
 	</div>
 
@@ -131,13 +128,20 @@
 			{/key}
 		{:else}
 			<div class="grid flex-1 place-items-center bg-main p-6 text-center">
-				{#if !rooms.loaded}<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>{/if}
+				{#if !rooms.loaded}
+					<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>
+				{:else}
+					<div class="flex flex-col items-center gap-2 text-subtle">
+						<span class="icon-[lucide--message-circle] size-8"></span>
+						<p class="text-[15px]">Pick a chat, or press <kbd class="rounded border border-line-strong px-1.5 font-sans text-[12px]">⌘K</kbd> to find one</p>
+					</div>
+				{/if}
 			</div>
 		{/if}
 	</div>
 </div>
 
-{#if switcher}<Switcher onclose={() => (switcher = false)} />{/if}
+{#if switcher.open}<Switcher onclose={() => (switcher.open = false)} />{/if}
 <MessageDialogs />
 {#if roomSettings.roomId}<RoomSettings />{/if}
 {#if explore.open}<Explore />{/if}

@@ -29,7 +29,7 @@
 	let atBottom = $state(true);
 	let typing = $state<string[]>([]);
 
-	type Row = { item: TItem; grouped: boolean } | { run: TEvent[]; id: string };
+	type Row = { item: TItem; grouped: boolean; tail?: boolean; gap?: boolean } | { run: TEvent[]; id: string };
 
 	// Three or more room events in a row (joins, name changes, settings) fold into one line.
 	let expanded = $state<Record<string, boolean>>({});
@@ -66,6 +66,25 @@
 					isMessage(item);
 			}
 			out.push({ item, grouped });
+		}
+		// Bubbles carry no times: a quiet time goes above a message after a day divider or a pause.
+		let lastTs = 0;
+		let afterDay = false;
+		for (const r of out) {
+			if (!('item' in r)) continue;
+			if (r.item.kind === 'day') afterDay = true;
+			if (r.item.kind !== 'event') continue;
+			r.gap = afterDay || r.item.ts - lastTs >= 15 * 60_000;
+			afterDay = false;
+			lastTs = r.item.ts;
+		}
+		// The last message of a run from one sender: where bubbles put the avatar.
+		for (let i = 0; i < out.length; i++) {
+			const r = out[i];
+			if ('item' in r) {
+				const next = out[i + 1];
+				r.tail = !(next && 'item' in next && next.grouped);
+			}
 		}
 		return out;
 	});
@@ -284,7 +303,7 @@
 <div class="relative min-h-0 flex-1">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div bind:this={scroller} class="scroll h-full overflow-x-hidden [overflow-anchor:none]" {onscroll} {ontouchstart} {ontouchmove}>
-		<div bind:this={content} class="flex min-h-full flex-col justify-end">
+		<div bind:this={content} class="flex min-h-full flex-col justify-end" style="padding-top: var(--head-h, 0px); padding-right: var(--pane-w, 0px)">
 			<div class="shrink-0">
 				{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
 					{@render intro?.()}
@@ -313,7 +332,14 @@
 					{:else if row.item.kind === 'event'}
 						{@const item = row.item}
 						{@const grouped = row.grouped}
-						<div data-event="1"><Message {item} {grouped} {roomId} {threadRoot} /></div>
+						<div data-event="1"><Message {item} {grouped} tail={row.tail ?? true} gap={row.gap} {roomId} {threadRoot} /></div>
+						{#if threadRoot && item.eventId === threadRoot}
+							{@const n = view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length}
+							<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">
+								<span class="text-xs font-medium text-subtle">{n === 1 ? '1 reply' : `${n} replies`}</span>
+								<span class="h-px flex-1 bg-line"></span>
+							</div>
+						{/if}
 					{:else if row.item.kind === 'day'}
 						<div class="mx-4 mt-6 mb-1 flex items-center gap-3 select-none" role="separator">
 							<span class="h-px flex-1 bg-line"></span>
@@ -322,20 +348,20 @@
 						</div>
 					{:else if row.item.kind === 'readMarker'}
 						<div class="mx-4 my-1.5 flex items-center gap-2 select-none" role="separator" aria-label="New messages" data-marker>
-							<span class="h-px flex-1 bg-danger/60"></span>
-							<span class="text-[11px] font-medium text-danger">New</span>
+							<span class="h-px flex-1 bg-accent/60"></span>
+							<span class="text-[11px] font-semibold text-accent">New</span>
 						</div>
 					{:else}
 						<div></div>
 					{/if}
 				{/each}
 			</div>
-			<div class="h-5 shrink-0"></div>
+			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + 24px)"></div>
 		</div>
 	</div>
 
 	{#if markerAbove && !markerSeen}
-		<div class="floating animate-pop absolute top-3 left-1/2 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium">
+		<div class="floating animate-pop absolute left-1/2 z-10 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium" style="top: calc(var(--head-h, 0px) + 12px)">
 			<button class="flex h-full items-center gap-1.5 rounded-l-full pr-2.5 pl-3 text-accent hover:bg-hover" onclick={toMarker}>
 				<span class="icon-[lucide--arrow-up] size-4"></span>New messages
 			</button>
@@ -345,18 +371,18 @@
 	{/if}
 
 	{#if typingText}
-		<p class="animate-fade absolute bottom-0.5 left-[72px] flex items-center max-sm:left-[60px] gap-1.5 text-[13px] text-muted">
+		<p class="animate-fade absolute left-[72px] flex items-center max-sm:left-[60px] gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 2px)">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>
 	{/if}
 
 	{#if around}
-		<button class="floating animate-pop absolute right-4 bottom-3 flex h-9 items-center gap-1.5 rounded-full pr-3.5 pl-3 text-sm font-medium text-muted hover:text-fg" onclick={onpresent}>
+		<button class="floating animate-pop absolute z-10 flex h-9 items-center gap-1.5 rounded-full pr-3.5 pl-3 text-sm font-medium text-muted hover:text-fg" style="right: calc(var(--pane-w, 0px) + 16px); bottom: calc(var(--comp-h, 0px) + 12px)" onclick={onpresent}>
 			<span class="icon-[lucide--arrow-down] size-4"></span>Jump to present
 		</button>
 	{:else if !atBottom}
-		<button class="floating animate-pop absolute right-4 bottom-3 grid size-9 place-items-center rounded-full text-muted hover:text-fg" aria-label="Jump to latest" onclick={toBottom}>
+		<button class="floating animate-pop absolute z-10 grid size-9 place-items-center rounded-full text-muted hover:text-fg" style="right: calc(var(--pane-w, 0px) + 16px); bottom: calc(var(--comp-h, 0px) + 12px)" aria-label="Jump to latest" onclick={toBottom}>
 			<span class="icon-[lucide--arrow-down] size-4"></span>
 		</button>
 	{/if}

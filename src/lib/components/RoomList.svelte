@@ -13,6 +13,8 @@
 	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
+	import SpaceRail from './SpaceRail.svelte';
+	import { openSwitcher } from './Switcher.svelte';
 
 	let filter = $state('');
 	let collapsed = $state<Record<string, boolean>>({});
@@ -40,7 +42,7 @@
 	});
 
 	function preview(r: RoomSummary) {
-		if (r.membership === 'invited') return r.inviterName ? `Invited by ${r.inviterName}` : 'Invite';
+		if (r.membership === 'invited') return r.isDm || !r.inviterName ? 'Invited you to chat' : `Invited by ${r.inviterName}`;
 		return r.latest?.text || r.topic || 'No messages yet';
 	}
 
@@ -60,8 +62,9 @@
 
 	function roomMenu(e: MouseEvent, r: RoomSummary) {
 		const items: MenuItem[] = [
-			{ label: 'Mark as read', icon: 'icon-[lucide--check-check]', action: () => sdk.markRead({ roomId: r.id, fully: true }), disabled: !unreadState(r) },
-			{ label: 'Mark as unread', icon: 'icon-[lucide--circle-dot]', action: () => sdk.setMarkedUnread({ roomId: r.id, unread: true }) },
+			unreadState(r)
+				? { label: 'Mark as read', icon: 'icon-[lucide--check-check]', action: () => sdk.markRead({ roomId: r.id, fully: true }) }
+				: { label: 'Mark as unread', icon: 'icon-[lucide--circle-dot]', action: () => sdk.setMarkedUnread({ roomId: r.id, unread: true }) },
 			{ label: r.isFavourite ? 'Unpin' : 'Pin', icon: r.isFavourite ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]', separator: true, action: () => sdk.setFavourite({ roomId: r.id, favourite: !r.isFavourite }) },
 			{ label: 'Low priority', icon: 'icon-[lucide--arrow-down-to-line]', checked: r.isLowPriority, action: () => sdk.setLowPriority({ roomId: r.id, lowPriority: !r.isLowPriority }) },
 			{ label: 'All messages', icon: 'icon-[lucide--bell-ring]', checked: r.notificationMode === 'all', separator: true, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'all' }) },
@@ -92,46 +95,43 @@
 
 {#snippet indicator(room: RoomSummary, unread: 'mention' | 'unread' | undefined)}
 	{#if room.call.active}
-		<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-success"></span>
+		<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-accent"></span>
 	{/if}
 	{#if room.membership === 'invited'}
-		<span class="pill h-5 bg-accent-soft px-1.5 text-[11px] text-accent">Invite</span>
+		<span class="pill h-[22px] bg-fg px-2.5 text-[12px] text-main">Join</span>
 	{:else if unread === 'mention'}
-		<span class="badge">{room.isDm ? room.unread.notifications : room.unread.mentions || '!'}</span>
+		<span class="badge">{room.isDm ? room.unread.notifications : room.unread.mentions ? `@${room.unread.mentions}` : '!'}</span>
 	{:else if unread === 'unread'}
-		<span class="size-2 shrink-0 rounded-full bg-accent"></span>
+		{#if room.unread.notifications > 0}<span class="badge bg-active text-fg">{room.unread.notifications}</span>{:else}<span class="size-2 shrink-0 rounded-full bg-fg"></span>{/if}
 	{:else if room.notificationMode === 'mute'}
 		<span class="icon-[lucide--bell-off] size-3.5 shrink-0 text-subtle"></span>
 	{/if}
 {/snippet}
 
-<aside class="flex min-w-0 flex-1 flex-col bg-sidebar md:w-[300px] md:flex-none">
-	<header class="box-content flex h-14 shrink-0 items-center gap-1 border-b border-line px-2 pt-[env(safe-area-inset-top)]">
-		{#if ui.place !== 'chats'}
-			<button class="flex h-9 min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2.5 text-base font-semibold tracking-tight hover:bg-hover" onclick={spaceMenu}>
-				<span class="truncate">{title}</span>
-				<span class="icon-[lucide--chevron-down] size-4 shrink-0 text-subtle"></span>
-			</button>
-		{:else}
-			<h2 class="min-w-0 flex-1 truncate px-2.5 text-base font-semibold tracking-tight">{title}</h2>
-			<button class="icon-btn" use:tip={'New'} aria-label="New" onclick={composeMenu}>
-				<span class="icon-[lucide--square-pen] size-[18px]"></span>
-			</button>
-		{/if}
-	</header>
+<aside class="flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
+	<SpaceRail onspacemenu={spaceMenu} />
 
-	<div class="px-2.5 pt-2.5 pb-1">
-		<label class="flex h-9 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+	<div class="flex items-center gap-2 px-[12px] pt-1 pb-2">
+		<label class="flex h-[36px] min-w-0 flex-1 items-center gap-2 rounded-[11px] bg-sunken pr-2.5 pl-3 text-subtle transition-colors focus-within:text-fg" data-search>
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
-			<input class="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={filter} />
+			<input
+				class="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-subtle"
+				placeholder={ui.place === 'chats' ? 'Search' : `Search ${title}`}
+				bind:value={filter}
+				onkeydown={(e) => e.key === 'Escape' && (filter = '')}
+			/>
+			{#if !filter}<button class="hidden rounded px-1 text-[11px] text-subtle hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
 		</label>
+		<button class="grid size-[36px] shrink-0 place-items-center rounded-[11px] bg-sunken text-muted transition-colors hover:bg-active hover:text-fg" use:tip={ui.place === 'chats' ? 'New' : title} aria-label={ui.place === 'chats' ? 'New' : `${title} menu`} onclick={ui.place === 'chats' ? composeMenu : spaceMenu}>
+			<span class="icon-[lucide--square-pen] size-[17px]"></span>
+		</button>
 	</div>
 
-	<div class="scroll flex-1 px-2 pb-3">
+	<div class="scroll flex-1 px-[12px] pb-3">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
-				<div class="flex h-[60px] items-center gap-3 px-2.5">
-					<span class="size-[42px] shrink-0 animate-pulse rounded-full bg-hover"></span>
+				<div class="flex h-[58px] items-center gap-3 px-[8px]">
+					<span class="size-[40px] shrink-0 animate-pulse rounded-full bg-hover"></span>
 					<span class="flex-1 space-y-2">
 						<span class="block h-3 animate-pulse rounded bg-hover" style="width:{35 + ((i * 37) % 30)}%"></span>
 						<span class="block h-2.5 animate-pulse rounded bg-hover" style="width:{50 + ((i * 23) % 40)}%"></span>
@@ -146,7 +146,7 @@
 
 		{#each sections as section (section.id)}
 			{#if section.name}
-				<button class="label group mt-3 mb-1 flex h-7 w-full items-center gap-1 px-2.5 hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
+				<button class="label group mt-3 mb-0.5 flex h-7 w-full items-center gap-1 px-[8px] hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
 					{section.name}
 					<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {collapsed[section.id] ? '-rotate-90 opacity-100' : ''}"></span>
 				</button>
@@ -161,7 +161,7 @@
 						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
 						<li style="content-visibility:auto;contain-intrinsic-size:auto 60px">
 							<button
-								class="row h-[60px] w-full gap-3 px-2.5 {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
+								class="row h-[58px] w-full gap-3 rounded-[11px] px-[8px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}
 								data-unread={unread ? '' : undefined}
 								onclick={() => ui.open(room.id)}
@@ -171,18 +171,17 @@
 										mxc={room.avatarUrl}
 										name={room.name}
 										id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
-										size={42}
-										shape={room.isDm ? 'circle' : 'squircle'}
+										size={40}
 										presence={room.isDm && room.heroes.length === 1 ? people.presence(room.heroes[0].userId) : undefined}
 									/>
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">
 										<span class="min-w-0 flex-1 truncate text-[15px] {unread ? 'font-semibold text-fg' : 'font-medium text-fg/90'}">{room.name}</span>
-										{#if room.latest}<span class="shrink-0 text-xs tabular-nums {unread ? 'text-accent' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
+										{#if room.latest}<span class="shrink-0 text-xs tabular-nums {unread ? 'text-fg' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
 									</span>
 									<span class="mt-0.5 flex items-center gap-2">
 										{#if draft}
-											<span class="min-w-0 flex-1 truncate text-sm text-subtle"><span class="font-medium text-danger">Draft:</span> {draft}</span>
+											<span class="min-w-0 flex-1 truncate text-sm text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
 										{:else}
 											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-sm {unread ? 'text-fg/80' : 'text-subtle'}">
 												{#if room.latest?.thumb}<Thumb source={room.latest.thumb} size={18} />{/if}
@@ -208,8 +207,8 @@
 		</button>
 	{/if}
 
-	<footer class="shrink-0 border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] in-data-keyboard:pb-2">
-		<button class="group flex h-[52px] w-full items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
+	<footer class="shrink-0 border-t border-line px-[12px] py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] in-data-keyboard:pb-2">
+		<button class="group flex h-[52px] w-full items-center gap-3 rounded-[11px] px-[8px] text-left transition-colors hover:bg-hover" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
 			<span class="relative shrink-0">
 				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={38} />
 				<span class="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-[2.5px] ring-sidebar {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>

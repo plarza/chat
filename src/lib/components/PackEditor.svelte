@@ -91,7 +91,7 @@
 				{#each [['emoticon', 'Emoji'], ['sticker', 'Sticker']] as const as [u, label] (u)}
 					{@const on = usageOf(img).includes(u)}
 					<button
-						class="h-7 rounded-full px-2.5 text-xs font-medium transition-colors disabled:cursor-default {on ? 'bg-accent-soft text-accent' : 'text-subtle hover:text-fg'}"
+						class="h-7 rounded-full px-2.5 text-xs font-medium transition-colors disabled:cursor-default {on ? 'bg-active text-fg' : 'text-subtle hover:text-fg'}"
 						disabled={!editable}
 						aria-pressed={on}
 						onclick={() => toggleUsage(code, u)}>{label}</button

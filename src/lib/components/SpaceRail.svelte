@@ -7,6 +7,9 @@
 	import { openExplore } from './Explore.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
 
+	/** Opens the current space's menu, when its icon is clicked again. */
+	let { onspacemenu }: { onspacemenu?: (e: MouseEvent) => void } = $props();
+
 	let creating = $state(false);
 
 	const chatsBadge = $derived(rooms.badge(rooms.joined));
@@ -20,10 +23,9 @@
 		if (!dragging) return;
 		e.preventDefault();
 		const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		const after = e.clientY > r.top + r.height / 2;
+		const after = e.clientX > r.left + r.width / 2;
 		const list = rooms.topSpaces.map((s) => s.id);
-		const before = after ? list[list.indexOf(id) + 1] : id;
-		drop = { before };
+		drop = { before: after ? list[list.indexOf(id) + 1] : id };
 	}
 
 	function end() {
@@ -31,48 +33,70 @@
 		dragging = undefined;
 		drop = undefined;
 	}
+
+	// Keep the current place in view: Chats scrolls the strip back to its start, a space is
+	// brought fully into view (with room for its ring) if it's cut off.
+	let strip = $state<HTMLElement>();
+	// Fade an edge only where there's more to scroll to.
+	let more = $state({ left: false, right: false });
+	function measure() {
+		if (!strip) return;
+		more = { left: strip.scrollLeft > 1, right: strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 };
+	}
+	$effect(() => {
+		if (!strip) return;
+		const ro = new ResizeObserver(measure);
+		ro.observe(strip);
+		for (const c of strip.children) ro.observe(c);
+		return () => ro.disconnect();
+	});
+	$effect(() => {
+		void rooms.topSpaces.length;
+		queueMicrotask(measure);
+	});
+	$effect(() => {
+		const place = ui.place;
+		if (!strip) return;
+		if (place === 'chats') return void strip.scrollTo({ left: 0, behavior: 'smooth' });
+		const el = strip.querySelector<HTMLElement>('[aria-current="page"]');
+		if (!el) return;
+		const s = strip.getBoundingClientRect();
+		const r = el.getBoundingClientRect();
+		if (r.left < s.left + 32) strip.scrollBy({ left: r.left - s.left - 32, behavior: 'smooth' });
+		else if (r.right > s.right - 32) strip.scrollBy({ left: r.right - s.right + 32, behavior: 'smooth' });
+	});
 </script>
 
-{#snippet pip(active: boolean, unread: boolean)}
-	<span
-		class="absolute top-1/2 left-0 w-1 -translate-y-1/2 rounded-r-full bg-fg transition-[height,opacity] duration-200 ease-[var(--ease-snap)] {active
-			? 'h-8 opacity-100'
-			: unread
-				? 'h-2 opacity-100 group-hover:h-4'
-				: 'h-0 opacity-0 group-hover:h-4 group-hover:opacity-60'}"
-	></span>
-{/snippet}
-
-{#snippet mentions(n: number)}
-	{#if n > 0}
-		<span class="badge absolute -right-1 -bottom-1 ring-[3px] ring-rail">{n > 99 ? '99+' : n}</span>
+{#snippet marks(mentions: number, unread: boolean)}
+	{#if mentions > 0}
+		<span class="count">{mentions > 99 ? '99+' : mentions}</span>
+	{:else if unread}
+		<span class="dot"></span>
 	{/if}
 {/snippet}
 
-<nav class="scroll flex w-[72px] shrink-0 flex-col items-center gap-2 bg-rail pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" aria-label="Spaces">
-	<div class="group relative flex w-full justify-center">
-		{@render pip(ui.place === 'chats', chatsBadge.unread)}
+<div class="flex shrink-0 items-center gap-2 pt-[calc(env(safe-area-inset-top)+10px)] pr-[12px]">
+	<nav bind:this={strip} class="strip flex min-w-0 flex-1 items-center overflow-x-auto" class:more-left={more.left} class:more-right={more.right} aria-label="Spaces" onscroll={measure}>
 		<button
-			class="relative grid size-12 place-items-center rounded-2xl transition-colors {ui.place === 'chats' ? 'bg-accent text-accent-fg' : 'bg-raised text-muted hover:text-fg'}"
-			use:tip={{ text: 'Chats', side: 'right' }}
+			class="tile grid place-items-center {ui.place === 'chats' ? 'current bg-fg text-main' : 'bg-sunken text-muted hover:text-fg'}"
+			use:tip={{ text: 'Chats', side: 'bottom' }}
 			aria-label="Chats"
 			aria-current={ui.place === 'chats' ? 'page' : undefined}
 			onclick={() => ui.go('chats')}
 		>
-			<span class="icon-[lucide--message-circle] size-6"></span>
-			{@render mentions(chatsBadge.mentions + invites)}
+			<span class="icon-[lucide--message-circle] size-[18px]"></span>
+			{@render marks(chatsBadge.mentions + invites, false)}
 		</button>
-	</div>
 
-	{#if rooms.topSpaces.length}<div class="my-0.5 h-0.5 w-8 shrink-0 rounded-full bg-line-strong"></div>{/if}
+		{#if rooms.topSpaces.length}<span class="sep" aria-hidden="true"></span>{/if}
 
-	<ul class="flex w-full flex-col items-center gap-2">
 		{#each rooms.topSpaces as space (space.id)}
 			{@const active = ui.place === space.id}
 			{@const badge = rooms.spaceBadge(space.id)}
-			<li
-				class="group relative flex w-full justify-center {dragging === space.id ? 'opacity-40' : ''}"
+			<span
+				class="relative flex shrink-0 {dragging === space.id ? 'opacity-40' : ''}"
 				draggable="true"
+				role="listitem"
 				ondragstart={(e) => {
 					dragging = space.id;
 					e.dataTransfer?.setData('text/plain', space.id);
@@ -82,26 +106,25 @@
 				ondrop={(e) => (e.preventDefault(), end())}
 				ondragend={end}
 			>
-				{#if dragging && drop?.before === space.id}<span class="absolute -top-[5px] h-0.5 w-10 rounded-full bg-accent"></span>{/if}
-				{@render pip(active, badge.unread)}
+				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[6px]"></span>{/if}
 				<button
-					class="relative rounded-2xl transition-transform active:scale-95"
-					use:tip={{ text: space.name, side: 'right' }}
+					class="tile {active ? 'current' : ''}"
+					use:tip={{ text: space.name, side: 'bottom' }}
 					aria-label={space.name}
 					aria-current={active ? 'page' : undefined}
-					onclick={() => ui.go(space.id)}
+					onclick={(e) => (active ? onspacemenu?.(e) : ui.go(space.id))}
 				>
-					<Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={48} shape="squircle" />
-					{@render mentions(badge.mentions)}
+					<span class="block overflow-hidden rounded-[11px]"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={36} shape="squircle" class="rounded-none!" /></span>
+					{@render marks(badge.mentions, badge.unread)}
 				</button>
-				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="absolute -bottom-[5px] h-0.5 w-10 rounded-full bg-accent"></span>{/if}
-			</li>
+				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[6px]"></span>{/if}
+			</span>
 		{/each}
-	</ul>
+	</nav>
 
 	<button
-		class="grid size-12 shrink-0 place-items-center rounded-2xl bg-raised text-muted transition-colors hover:bg-accent hover:text-accent-fg"
-		use:tip={{ text: 'Add a space', side: 'right' }}
+		class="tile grid place-items-center bg-sunken text-muted hover:text-fg"
+		use:tip={{ text: 'Add a space', side: 'bottom' }}
 		aria-label="Add a space"
 		onclick={(e) =>
 			openMenu(e, [
@@ -110,8 +133,97 @@
 				{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
 			])}
 	>
-		<span class="icon-[lucide--plus] size-6"></span>
+		<span class="icon-[lucide--plus] size-[18px]"></span>
 	</button>
-</nav>
+</div>
 
 {#if creating}<NewRoom kind="space" onclose={() => (creating = false)} />{/if}
+
+<style>
+	/* Every tile is the same 36px squircle; the strip leaves room around them for the ring and marks. */
+	.strip {
+		gap: 12px;
+		padding: 6px 8px 6px 12px;
+		scrollbar-width: none;
+	}
+	.strip.more-right {
+		mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+	}
+	.strip.more-left {
+		mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
+	}
+	.strip.more-left.more-right {
+		mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+	}
+	.strip::-webkit-scrollbar {
+		display: none;
+	}
+	.tile {
+		position: relative;
+		flex: none;
+		display: block;
+		width: 36px;
+		height: 36px;
+		border-radius: 11px;
+		line-height: 0;
+		transition:
+			color 120ms,
+			box-shadow 120ms,
+			transform 120ms;
+	}
+	.tile.grid {
+		display: grid;
+	}
+	.tile:active {
+		transform: scale(0.95);
+	}
+	/* The current space: a ring set off from the tile. Chats is a solid tile instead, so no ring. */
+	.tile.current:not(.grid) {
+		box-shadow:
+			0 0 0 2px var(--color-sidebar),
+			0 0 0 3.5px var(--color-fg);
+	}
+	.sep {
+		flex: none;
+		width: 1px;
+		height: 20px;
+		background: var(--color-line-strong);
+	}
+	/* A count sits on the corner, inside the gap to the next tile; a dot is unread without a count. */
+	.count {
+		position: absolute;
+		bottom: -3px;
+		right: -4px;
+		min-width: 15px;
+		height: 15px;
+		padding: 0 4px;
+		border-radius: 8px;
+		display: grid;
+		place-items: center;
+		font-size: 10px;
+		font-weight: 650;
+		line-height: 1;
+		font-variant-numeric: tabular-nums;
+		background: var(--color-accent);
+		color: var(--color-accent-fg);
+		box-shadow: 0 0 0 2px var(--color-sidebar);
+	}
+	.dot {
+		position: absolute;
+		bottom: -2px;
+		right: -2px;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--color-fg);
+		box-shadow: 0 0 0 2px var(--color-sidebar);
+	}
+	.drop-mark {
+		position: absolute;
+		top: 4px;
+		width: 2px;
+		height: 28px;
+		border-radius: 1px;
+		background: var(--color-accent);
+	}
+</style>

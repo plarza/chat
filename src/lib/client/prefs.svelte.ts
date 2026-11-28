@@ -32,10 +32,25 @@ class Prefs {
 	/** The notification sound (older versions stored on/off). */
 	sound = $state<Sound>(((v: unknown) => (v === false ? 'none' : v === true || !SOUNDS.some((s) => s.id === v) ? 'ping' : (v as Sound)))(load('prefs.sound', 'ping')));
 
-	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'notifications' | 'sound'>(key: K, value: this[K]) {
+	/** Bubbles or rows; automatic picks bubbles on a phone and rows on a wider screen. */
+	messageLayout = $state<'auto' | 'bubbles' | 'rows'>(load('prefs.messageLayout', 'auto'));
+
+	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'notifications' | 'sound' | 'messageLayout'>(key: K, value: this[K]) {
 		this[key] = value;
 		save(`prefs.${key}`, value);
 	}
 }
 
 export const prefs = new Prefs();
+
+/** Whether messages show as bubbles here: the setting, or for Automatic, whether the screen is narrow. */
+class Layout {
+	narrow = $state(typeof matchMedia === 'function' && matchMedia('(max-width: 767px)').matches);
+	constructor() {
+		if (typeof matchMedia === 'function') matchMedia('(max-width: 767px)').addEventListener('change', (e) => (this.narrow = e.matches));
+	}
+	get bubbles() {
+		return prefs.messageLayout === 'bubbles' || (prefs.messageLayout === 'auto' && this.narrow);
+	}
+}
+export const layout = new Layout();

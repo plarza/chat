@@ -13,9 +13,10 @@
 	import PackEditor from './PackEditor.svelte';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { prefs } from '#lib/client/prefs.svelte.ts';
+	import { tip } from '#lib/client/tooltip.ts';
 	import { toast } from './Toast.svelte';
 	import { verifyDevice } from './Verification.svelte';
-	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
+	import { ACCENTS, DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 
 	const tabs = [
 		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
@@ -131,7 +132,7 @@
 {/snippet}
 
 <Dialog onclose={() => (ui.settings = false)} width={820}>
-	<div class="-m-5 flex h-[min(620px,calc(100dvh-32px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
+	<div class="-m-5 flex h-[min(680px,calc(100dvh-64px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
 		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
 			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
 			{#each tabs as t (t.id)}
@@ -168,7 +169,7 @@
 								</span>
 							</button>
 							<div class="min-w-0 flex-1 pb-0.5">
-								<p class="truncate text-base font-semibold" style="color:{nameColor(me.userId ?? '', ext)}">{me.displayName ?? me.userId}</p>
+								<p class="truncate text-base font-semibold" style="color:{ext?.color ? nameColor(me.userId ?? '', ext) : 'var(--color-fg)'}">{me.displayName ?? me.userId}</p>
 								<p class="truncate text-[13px] text-muted">{me.userId}</p>
 							</div>
 							{#if ext?.banner}
@@ -203,7 +204,7 @@
 						}}
 					/>
 
-					<p class="label mt-8 mb-2 px-1">Profile</p>
+					<p class="label mt-6 mb-2 px-1">Profile</p>
 					<div class="settings-group">
 						<form
 							class="setting"
@@ -249,7 +250,7 @@
 						</div>
 					</div>
 
-					<p class="label mt-8 mb-2 px-1">Session</p>
+					<p class="label mt-6 mb-2 px-1">Session</p>
 					<div class="settings-group">
 						<div class="setting">
 							<span>Homeserver</span>
@@ -271,7 +272,7 @@
 					<p class="label mt-6 mb-2 px-1">Your emoji and stickers</p>
 					<PackEditor content={emotes.user?.content ?? {}} editable onsave={(c) => emotes.saveUser(c)} />
 					{#if emotes.global.length}
-						<p class="label mt-8 mb-2 px-1">From rooms, in every room</p>
+						<p class="label mt-6 mb-2 px-1">From rooms, in every room</p>
 						<div class="settings-group">
 							{#each emotes.global as p (p.id)}
 								<div class="setting">
@@ -306,7 +307,7 @@
 						</div>
 					</div>
 
-					<p class="label mt-8 mb-2 px-1">Recovery</p>
+					<p class="label mt-6 mb-2 px-1">Recovery</p>
 					<div class="settings-group">
 						<div class="setting">
 							<span>Key backup</span>
@@ -355,7 +356,7 @@
 						{/if}
 					</div>
 
-					<p class="label mt-8 mb-2 px-1">Privacy</p>
+					<p class="label mt-6 mb-2 px-1">Privacy</p>
 					<div class="settings-group">
 						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
 						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
@@ -371,7 +372,7 @@
 						{/each}
 					</div>
 
-					<p class="label mt-8 mb-2 px-1">Identity</p>
+					<p class="label mt-6 mb-2 px-1">Identity</p>
 					<div class="settings-group">
 						<div class="setting">
 							<span>Reset identity</span>
@@ -422,7 +423,7 @@
 				{:else}
 					<h2 class="text-lg font-semibold tracking-tight">Appearance</h2>
 
-					<div class="settings-group mt-6">
+					<div class="settings-group mt-5">
 						<div class="setting">
 							<span>Mode</span>
 							<span class="flex rounded-lg bg-raised p-0.5">
@@ -434,15 +435,61 @@
 								{/each}
 							</span>
 						</div>
+						<div class="setting">
+							<span>Accent</span>
+							<span class="flex flex-wrap items-center gap-1.5">
+								{#each ACCENTS as a (a.id)}
+									<button
+										class="size-7 rounded-full transition-shadow {theme.accent === a.id ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
+										style="background:{a.id}"
+										use:tip={a.name}
+										aria-label={a.name}
+										aria-pressed={theme.accent === a.id}
+										onclick={() => theme.setAccent(a.id)}
+									></button>
+								{/each}
+								<label
+									class="relative grid size-7 cursor-pointer place-items-center overflow-hidden rounded-full {ACCENTS.some((a) => a.id === theme.accent) || theme.accent === 'theme' ? 'bg-[conic-gradient(#ff375f,#ff9f0a,#34c759,#0a84ff,#af52de,#ff375f)]' : 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]'}"
+									style={ACCENTS.some((a) => a.id === theme.accent) || theme.accent === 'theme' ? '' : `background:${theme.accent}`}
+									use:tip={'Custom'}
+								>
+									<input type="color" class="absolute inset-0 cursor-pointer opacity-0" value={/^#/.test(theme.accent) ? theme.accent : '#5865f2'} oninput={(e) => theme.setAccent(e.currentTarget.value)} aria-label="Custom accent" />
+								</label>
+								{#if theme.light !== 'default' || theme.dark !== 'default' || theme.accent === 'theme'}
+								<button
+									class="grid size-7 place-items-center rounded-full text-white transition-shadow {theme.accent === 'theme' ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
+									style="background:linear-gradient(135deg, var(--l-accent) 50%, var(--d-accent) 50%)"
+									use:tip={'The theme’s own'}
+									aria-label="The theme’s own"
+									aria-pressed={theme.accent === 'theme'}
+									onclick={() => theme.setAccent('theme')}><span class="icon-[lucide--palette] size-3.5"></span></button
+								>
+								{/if}
+							</span>
+						</div>
+						<div class="setting">
+							<span class="min-w-0 flex-1">
+								<span class="block">Messages</span>
+								<span class="block text-[13px] text-subtle">Automatic: bubbles on phones, rows on wider screens</span>
+							</span>
+							<span class="flex shrink-0 rounded-lg bg-raised p-0.5">
+								{#each [['auto', 'Automatic'], ['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
+									<button
+										class="h-8 rounded-md px-3.5 text-sm font-medium transition-colors {prefs.messageLayout === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
+										onclick={() => prefs.set('messageLayout', id)}>{label}</button
+									>
+								{/each}
+							</span>
+						</div>
 					</div>
 
 					{#snippet themeCard(t: { id: string; name: string; swatch: readonly string[] }, selected: boolean, pick: () => void)}
 						{@const [rail, side, main, raised, fg, accent] = t.swatch}
-						<button class="group text-left" onclick={pick}>
-							<span class="block overflow-hidden rounded-xl border-2 transition-colors {selected ? 'border-accent' : 'border-line group-hover:border-line-strong'}">
+						<button class="group text-left" aria-pressed={selected} onclick={pick}>
+							<span class="block overflow-hidden rounded-xl border border-line transition-shadow {selected ? 'shadow-[0_0_0_2px_var(--color-float),0_0_0_4px_var(--color-fg)]' : 'group-hover:shadow-[0_0_0_2px_var(--color-float),0_0_0_4px_var(--color-line-strong)]'}">
 								<span class="flex aspect-[16/10]" style="background:{main}">
-									<span class="w-[12%]" style="background:{rail}"></span>
-									<span class="flex w-[28%] flex-col gap-1.5 p-2" style="background:{side}">
+									<span class="flex w-[32%] flex-col gap-1.5 p-2" style="background:{side}">
+										<span class="mb-0.5 flex gap-1"><span class="size-2 rounded-[3px]" style="background:{fg}"></span><span class="size-2 rounded-[3px] opacity-30" style="background:{fg}"></span><span class="size-2 rounded-[3px] opacity-30" style="background:{fg}"></span></span>
 										<span class="h-1.5 w-3/4 rounded-full opacity-60" style="background:{fg}"></span>
 										<span class="h-1.5 w-full rounded-full" style="background:{raised}"></span>
 										<span class="h-1.5 w-2/3 rounded-full opacity-35" style="background:{fg}"></span>
@@ -458,14 +505,14 @@
 						</button>
 					{/snippet}
 
-					<p class="label mt-8 mb-2 px-1">Light theme</p>
+					<p class="label mt-6 mb-2 px-1">Light theme</p>
 					<div class="grid grid-cols-3 gap-3">
 						{#each LIGHT_THEMES as t (t.id)}
 							{@render themeCard(t, theme.light === t.id, () => theme.setLight(t.id))}
 						{/each}
 					</div>
 
-					<p class="label mt-8 mb-2 px-1">Dark theme</p>
+					<p class="label mt-6 mb-2 px-1">Dark theme</p>
 					<div class="grid grid-cols-3 gap-3">
 						{#each DARK_THEMES as t (t.id)}
 							{@render themeCard(t, theme.dark === t.id, () => theme.setDark(t.id))}

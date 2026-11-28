@@ -135,7 +135,7 @@
 				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presence={people.presence(o.userId)} ring="ring-float" />
 			</button>
 			<div class="min-w-0 {ext?.banner ? 'self-end' : ''}">
-				<p class="truncate text-[15px] font-semibold" style="color:{nameColor(o.userId, ext)}">{name}</p>
+				<p class="truncate text-[15px] font-semibold" style="color:{ext?.color ? nameColor(o.userId, ext) : 'var(--color-fg)'}">{name}</p>
 				<p class="truncate text-[13px] text-muted">{o.userId}</p>
 			</div>
 		</div>

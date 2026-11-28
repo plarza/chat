@@ -1,5 +1,14 @@
+<script lang="ts" module>
+	/** ⌘K, or the hint in the sidebar's search field. */
+	export const switcher = $state({ open: false });
+	export function openSwitcher() {
+		switcher.open = true;
+	}
+</script>
+
 <script lang="ts">
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
+	import { untrack } from 'svelte';
 	import Avatar from './Avatar.svelte';
 
 	let {
@@ -14,6 +23,10 @@
 	let dialog = $state<HTMLDialogElement>();
 
 	$effect(() => dialog?.showModal());
+
+	// Jumping (not picking for something else) drops from the sidebar's search field on a wide
+	// screen, so it opens where you'd look; on a phone it's centred.
+	const anchor = !untrack(() => onpick) && matchMedia('(min-width: 768px)').matches ? document.querySelector('[data-search]')?.getBoundingClientRect() : undefined;
 
 	const results = $derived.by(() => {
 		const q = query.toLowerCase().trim();
@@ -45,29 +58,26 @@
 
 <dialog
 	bind:this={dialog}
-	class="floating animate-pop mx-auto mt-[14vh] w-[calc(100vw-32px)] max-w-[560px] overflow-hidden p-0 text-fg backdrop:bg-black/40"
+	class="floating animate-pop overflow-hidden p-0 text-fg {anchor ? 'm-0 w-[440px] backdrop:bg-transparent' : 'mx-auto mt-[14vh] w-[calc(100vw-32px)] max-w-[560px] backdrop:bg-black/40'}"
+	style={anchor ? `position:fixed;top:${anchor.top}px;left:${anchor.left}px` : ''}
 	oncancel={(e) => (e.preventDefault(), onclose())}
 	onclick={(e) => e.target === dialog && onclose()}
 >
-	<div class="flex items-center gap-2.5 border-b border-line px-4">
-		<span class="icon-[lucide--search] size-[18px] text-subtle"></span>
+	<div class="flex items-center border-b border-line {anchor ? 'gap-2 pr-2 pl-3' : 'gap-2.5 px-4'}">
+		<span class="icon-[lucide--search] {anchor ? 'size-4' : 'size-[18px]'} shrink-0 text-subtle"></span>
 		<!-- svelte-ignore a11y_autofocus -->
-		<input class="h-12 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle" {placeholder} bind:value={query} {onkeydown} autofocus />
+		<input class="{anchor ? 'h-9 text-sm' : 'h-12 text-[15px]'} min-w-0 flex-1 bg-transparent outline-none placeholder:text-subtle" {placeholder} bind:value={query} {onkeydown} autofocus />
 		<kbd class="rounded border border-line px-1.5 font-sans text-[11px] text-subtle">esc</kbd>
 	</div>
 	<ul class="max-h-[50vh] overflow-y-auto p-1.5">
 		{#each results as r, i (r.id)}
 			{@const where = r.isDm ? 'Direct message' : (rooms.topSpaces.find((s) => s.descendants.includes(r.id))?.name ?? '')}
 			<li>
-				<button class="flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-left {i === selected ? 'bg-hover' : ''}" onclick={() => go(r.id)} onpointerenter={() => (selected = i)}>
-					{#if r.isDm}
-						<Avatar mxc={r.avatarUrl} name={r.name} id={r.heroes[0]?.userId ?? r.id} size={22} />
-					{:else}
-						<span class="grid size-[22px] place-items-center"><span class="icon-[lucide--hash] size-4 text-subtle"></span></span>
-					{/if}
+				<button class="flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left {i === selected ? 'bg-active' : ''}" onclick={() => go(r.id)} onpointerenter={() => (selected = i)}>
+					<Avatar mxc={r.avatarUrl} name={r.name} id={r.isDm ? (r.heroes[0]?.userId ?? r.id) : r.id} size={26} />
 					<span class="min-w-0 flex-1 truncate">{r.name}</span>
-					{#if r.unread.mentions > 0}<span class="badge">{r.unread.mentions}</span>{/if}
-					<span class="max-w-[40%] truncate text-xs text-subtle">{where}</span>
+					{#if r.unread.mentions > 0}<span class="badge">@{r.unread.mentions}</span>{:else if r.isDm && r.unread.notifications > 0}<span class="badge">{r.unread.notifications}</span>{/if}
+					<span class="w-28 shrink-0 truncate text-right text-xs text-subtle">{where}</span>
 				</button>
 			</li>
 		{:else}

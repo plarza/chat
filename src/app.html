@@ -16,6 +16,17 @@
 				if (l && l !== 'default') r.dataset.light = l;
 				const d = localStorage.getItem('theme.dark');
 				if (d && d !== 'default') r.dataset.dark = d;
+				// The accent: keep in step with applyAccent in theme.svelte.ts.
+				const a = localStorage.getItem('theme.accent') ?? '#5865f2';
+				if (/^#[0-9a-f]{6}$/i.test(a)) {
+					const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+					const on = (n) => (1.05 / (0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) + 0.05) >= 4.5 ? '#ffffff' : '#0b0b0c');
+					const n = parseInt(a.slice(1), 16);
+					const m = (v) => Math.round(v * 0.84 + 255 * 0.16);
+					const lifted = (m(n >> 16) << 16) | (m((n >> 8) & 255) << 8) | m(n & 255);
+					r.style.setProperty('--user-accent', `light-dark(${a}, color-mix(in oklab, ${a} 84%, white))`);
+					r.style.setProperty('--user-accent-fg', `light-dark(${on(n)}, ${on(lifted)})`);
+				}
 			} catch {}
 		</script>
 		%sveltekit.head%

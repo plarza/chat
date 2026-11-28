@@ -245,12 +245,36 @@ class Ui {
 	}
 
 	openThread(root: string | undefined) {
+		if (root) {
+			this.closePanes();
+			save('ui.members', false);
+		}
 		this.threadRoot = root;
 	}
 
 	toggleMembers() {
-		this.members = !this.members;
+		this.togglePane('members');
+	}
+
+	/** The side pane on show: one at a time, a thread first. */
+	get pane(): 'thread' | 'search' | 'pins' | 'members' | undefined {
+		return this.threadRoot ? 'thread' : this.search ? 'search' : this.pins ? 'pins' : this.members ? 'members' : undefined;
+	}
+
+	/** Its button: shows that pane in place of any other, or closes it if it's the one showing. */
+	togglePane(p: 'search' | 'pins' | 'members') {
+		const showing = this.pane === p;
+		this.closePanes();
+		if (!showing) this[p === 'members' ? 'members' : p] = true;
 		save('ui.members', this.members);
+	}
+
+	/** One pane at a time: closing it leaves none, rather than revealing one underneath. */
+	private closePanes() {
+		this.threadRoot = undefined;
+		this.search = false;
+		this.pins = false;
+		this.members = false;
 	}
 }
 

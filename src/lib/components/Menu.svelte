@@ -153,11 +153,11 @@
 				>
 					{#if item.icon}<span class="{item.icon} size-[21px] shrink-0 {item.danger ? '' : 'text-muted'}"></span>{/if}
 					<span class="flex-1 truncate">{item.label}</span>
-					{#if item.checked}<span class="icon-[lucide--check] size-5 text-accent"></span>{/if}
+					{#if item.checked}<span class="icon-[lucide--check] size-5 text-fg"></span>{/if}
 				</button>
 			{/each}
 		</div>
-		<button class="mt-2 h-[52px] w-full shrink-0 rounded-[18px] bg-float text-[17px] font-semibold text-accent shadow-[0_8px_24px_oklch(0_0_0/0.2)] active:bg-active" onclick={close}>Cancel</button>
+		<button class="mt-2 h-[52px] w-full shrink-0 rounded-[18px] bg-float text-[17px] font-semibold text-fg shadow-[0_8px_24px_oklch(0_0_0/0.2)] active:bg-active" onclick={close}>Cancel</button>
 	</div>
 {:else if menu.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -186,7 +186,7 @@
 			>
 				{#if item.icon}<span class="{item.icon} size-4 shrink-0 {item.danger ? '' : 'text-muted'}"></span>{/if}
 				<span class="flex-1 truncate">{item.label}</span>
-				{#if item.checked}<span class="icon-[lucide--check] size-4 text-accent"></span>{/if}
+				{#if item.checked}<span class="icon-[lucide--check] size-4 text-fg"></span>{/if}
 			</button>
 		{/each}
 	</div>
