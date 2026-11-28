@@ -74,7 +74,9 @@
 					item.isLocal && item.send?.state !== 'sent' ? sdk.redact({ roomId, threadRoot, itemId: item.id }) : deleteMessage({ roomId, threadRoot, itemId: item.id })
 			});
 		}
-		const anchor = e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement);
+		// Where it was: the toolbar holding it may be gone by the time a picker opens from the menu.
+		const at = (e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement)).getBoundingClientRect();
+		const anchor = { getBoundingClientRect: () => at } as HTMLElement;
 		openMenu(
 			e,
 			items,
@@ -89,6 +91,20 @@
 					}
 				: {}
 		);
+	}
+
+	// The hover toolbar is only built while it can be seen: a long history is hundreds of
+	// messages, and it was a fifth of every message's elements, hidden.
+	let hovered = $state(false);
+	function enter(e: PointerEvent | FocusEvent) {
+		if (e instanceof PointerEvent && e.pointerType === 'touch') return;
+		hovered = true;
+		loadPermissions();
+	}
+	function leave(e: PointerEvent | FocusEvent) {
+		const el = e.currentTarget as HTMLElement;
+		if (e instanceof FocusEvent ? el.contains(e.relatedTarget as Node) : el.contains(document.activeElement)) return;
+		hovered = false;
 	}
 
 	let canRedactOther = $state(false);
@@ -218,8 +234,8 @@
 {/snippet}
 
 {#snippet toolbar(cls: string, withTime = false)}
-	{#if c.type !== 'redacted'}
-		<div class="floating z-10 hidden items-center gap-px rounded-lg p-0.5 group-hover:flex {cls}" role="toolbar">
+	{#if c.type !== 'redacted' && hovered}
+		<div class="floating z-10 flex items-center gap-px rounded-lg p-0.5 {cls}" role="toolbar">
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
 				{#each quick as q (q)}
@@ -262,7 +278,10 @@
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
 		data-can-react={canReact ? '' : undefined}
-		onpointerenter={loadPermissions}
+		onpointerenter={enter}
+		onpointerleave={leave}
+		onfocusin={enter}
+		onfocusout={leave}
 		ontouchstart={loadPermissions}
 		oncontextmenu={more}
 	>
@@ -324,7 +343,10 @@
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
 		data-can-react={canReact ? '' : undefined}
-		onpointerenter={loadPermissions}
+		onpointerenter={enter}
+		onpointerleave={leave}
+		onfocusin={enter}
+		onfocusout={leave}
 		ontouchstart={loadPermissions}
 		oncontextmenu={more}
 	>
