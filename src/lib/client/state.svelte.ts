@@ -391,8 +391,8 @@ export class TimelineView {
 }
 
 // Opening a room starts its timeline in the worker, which takes a moment. A room you're about to
-// open (the pointer rests on it, or presses it) gets a head start; the worker keeps it a few
-// minutes after, so a quick look and back is instant too.
+// open (the pointer rests on it, or presses it) gets a head start; the worker keeps it a minute
+// after, so a quick look and back is instant too.
 const warming = new Map<string, () => void>();
 export function prefetchRoom(roomId: string) {
 	if (warming.has(roomId) || ui.roomId === roomId) return;

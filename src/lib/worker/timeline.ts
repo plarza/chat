@@ -211,8 +211,10 @@ topicStarter('timeline', async (topic, rest) => {
 			} catch {}
 		}
 	};
-	// A room you just left stays open a while: going back to it (or hovering it first) is instant.
-}, { ms: 3 * 60_000, max: 6, only: (rest) => !rest.includes('|') });
+	// A room you just left stays open a minute: a quick look elsewhere and back (or hovering it
+	// first) is instant. Only two: each open timeline holds its share of the SDK's memory, and
+	// six cost some 60 MB for little gain over two.
+}, { ms: 60_000, max: 2, only: (rest) => !rest.includes('|') });
 
 whenStopped(() => {
 	for (const o of open.values()) for (const h of o.handles) h.cancel();
