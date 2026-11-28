@@ -193,6 +193,8 @@ class Ui {
 	mobileView = $state<'list' | 'room'>('list');
 	/** The pinned messages pane is open. */
 	pins = $state(false);
+	/** The search pane is open. */
+	search = $state(false);
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
 	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance'>(false);

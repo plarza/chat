@@ -6,7 +6,7 @@
 // converts every item to plain data once, keeps the converted list for late subscribers, and
 // forwards the SDK's diffs as ops on that list.
 
-import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TItem, TimelineEvent } from '#lib/protocol.ts';
+import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom } from './rooms';
 import { ctx, requireClient, whenStopped } from './session';
@@ -214,6 +214,30 @@ function itemRef(o: Open | undefined, itemId: string): InstanceType<typeof Event
 	// Fall back to treating it as an event id (e.g. from a permalink).
 	return new EventOrTransactionId.EventId({ eventId: itemId });
 }
+
+// Searching an encrypted room: the server can't read it, so walk its history here, decrypted,
+// on a timeline of its own. Pages land in the SDK's event cache, so later searches are quicker.
+handle('searchRoom', async (a: { roomId: string; term: string; maxEvents?: number }) => {
+	const me = ctx.userId ?? '';
+	const timeline = await create(a.roomId);
+	let items: TItem[] = [];
+	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => (items = applyOps(items, toOps(diffs, me))) });
+	try {
+		const max = a.maxEvents ?? 2000;
+		let complete = false;
+		for (let i = 0; i < 60 && !complete && items.length < max; i++) complete = await timeline.paginateBackwards(100);
+		const words = a.term.toLowerCase().split(/\s+/).filter(Boolean);
+		const text = (e: TItem) => {
+			if (e.kind !== 'event') return '';
+			const c = e.content;
+			return (c.type === 'text' ? c.body : c.type === 'media' ? `${c.caption ?? ''} ${c.filename}` : c.type === 'poll' ? c.question : '').toLowerCase();
+		};
+		const hits = items.filter((e): e is TEvent => e.kind === 'event' && !!e.eventId && words.every((w) => text(e).includes(w)));
+		return { results: hits.toReversed().slice(0, 200), scanned: items.filter((e) => e.kind === 'event').length, complete };
+	} finally {
+		h.cancel();
+	}
+});
 
 handle('paginateForward', async (a: { roomId: string; threadRoot: string; count: number }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);

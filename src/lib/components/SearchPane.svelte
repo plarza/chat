@@ -1,0 +1,163 @@
+<script lang="ts">
+	import type { TEvent } from '#lib/protocol.ts';
+	import { sdk } from '#lib/client/bridge.ts';
+	import { api } from '#lib/client/api.ts';
+	import { stamp } from '#lib/client/format.ts';
+	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
+	import Avatar from './Avatar.svelte';
+
+	let { roomId }: { roomId: string } = $props();
+
+	interface Hit {
+		roomId: string;
+		eventId: string;
+		senderId: string;
+		senderName?: string;
+		senderAvatar?: string;
+		ts: number;
+		body: string;
+	}
+
+	const room = $derived(rooms.get(roomId));
+	let term = $state('');
+	let scope = $state<'room' | 'all'>('room');
+	let hits = $state.raw<Hit[]>([]);
+	let next = $state<string>();
+	let loading = $state(false);
+	let error = $state<string>();
+	/** For on-device search: how much history was looked through. */
+	let scanned = $state<{ count: number; complete: boolean }>();
+	let searched = $state('');
+
+	const local = $derived(scope === 'room' && !!room?.isEncrypted);
+
+	function fromEvent(e: TEvent): Hit {
+		const c = e.content;
+		const body = c.type === 'text' ? c.body : c.type === 'media' ? (c.caption ?? c.filename) : c.type === 'poll' ? c.question : '';
+		return { roomId, eventId: e.eventId!, senderId: e.senderId, senderName: e.senderName, senderAvatar: e.senderAvatar, ts: e.ts, body };
+	}
+
+	async function search(more = false) {
+		const q = term.trim();
+		if (!q) return;
+		loading = true;
+		error = undefined;
+		if (!more) {
+			hits = [];
+			scanned = undefined;
+		}
+		try {
+			if (local) {
+				const r = await sdk.searchRoom({ roomId, term: q });
+				hits = r.results.map(fromEvent);
+				scanned = { count: r.scanned, complete: r.complete };
+				next = undefined;
+			} else {
+				const res = await api.post(`/_matrix/client/v3/search${more && next ? `?next_batch=${encodeURIComponent(next)}` : ''}`, {
+					search_categories: {
+						room_events: {
+							search_term: q,
+							keys: ['content.body'],
+							order_by: 'recent',
+							filter: scope === 'room' ? { rooms: [roomId] } : undefined,
+							event_context: { before_limit: 0, after_limit: 0, include_profile: true }
+						}
+					}
+				});
+				const r = res.search_categories.room_events;
+				const page: Hit[] = (r.results ?? []).map((x: any) => ({
+					roomId: x.result.room_id,
+					eventId: x.result.event_id,
+					senderId: x.result.sender,
+					senderName: x.context?.profile_info?.[x.result.sender]?.displayname ?? rooms.get(x.result.room_id)?.heroes.find((h) => h.userId === x.result.sender)?.displayName,
+					senderAvatar: x.context?.profile_info?.[x.result.sender]?.avatar_url,
+					ts: x.result.origin_server_ts,
+					body: x.result.content?.body ?? ''
+				}));
+				hits = more ? [...hits, ...page] : page;
+				next = r.next_batch;
+			}
+			searched = q;
+		} catch (e) {
+			error = (e as Error).message;
+		} finally {
+			loading = false;
+		}
+	}
+
+	// Search again when the scope changes.
+	$effect(() => {
+		void scope;
+		if (searched) void search();
+	});
+
+	/** The body split into plain and matching parts, for highlighting. */
+	function parts(body: string) {
+		const words = searched.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+		if (!words.length) return [{ text: body, hit: false }];
+		// With a capturing group, split puts the matches at the odd indexes.
+		return body
+			.split(new RegExp(`(${words.join('|')})`, 'gi'))
+			.map((text, i) => ({ text, hit: i % 2 === 1 }))
+			.filter((p) => p.text);
+	}
+</script>
+
+<aside class="animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
+	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
+		<h2 class="flex-1 text-base font-semibold tracking-tight">Search</h2>
+		<button class="icon-btn" aria-label="Close search" onclick={() => (ui.search = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
+	</header>
+	<form class="space-y-2.5 border-b border-line p-3" onsubmit={(e) => (e.preventDefault(), search())}>
+		<label class="flex h-10 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+			<span class="icon-[lucide--search] size-4 shrink-0"></span>
+			<!-- svelte-ignore a11y_autofocus -->
+			<input class="min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} autofocus />
+		</label>
+		<div class="flex w-fit rounded-lg bg-raised p-0.5">
+			{#each [['room', 'This room'], ['all', 'All rooms']] as const as [id, label] (id)}
+				<button type="button" class="h-7 rounded-md px-3 text-[13px] font-medium transition-colors {scope === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" onclick={() => (scope = id)}>{label}</button>
+			{/each}
+		</div>
+	</form>
+
+	<div class="scroll flex-1 p-2">
+		{#if loading && !hits.length}
+			<div class="flex flex-col items-center gap-2 py-16 text-sm text-subtle">
+				<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
+				{#if local}Searching on this device…{/if}
+			</div>
+		{:else if error}
+			<p class="px-4 py-16 text-center text-sm text-danger">{error}</p>
+		{:else if searched && !hits.length}
+			<p class="px-4 py-16 text-center text-sm text-subtle">No results</p>
+		{/if}
+
+		{#each hits as h (h.roomId + h.eventId)}
+			<button class="flex w-full gap-3 rounded-lg px-2.5 py-2.5 text-left hover:bg-hover" onclick={() => ui.jump(h.roomId, h.eventId)}>
+				<Avatar mxc={h.senderAvatar} name={h.senderName ?? h.senderId} id={h.senderId} size={32} />
+				<span class="min-w-0 flex-1">
+					<span class="flex items-baseline gap-2">
+						<span class="truncate text-sm font-semibold">{h.senderName ?? shortName(h.senderId)}</span>
+						<span class="shrink-0 text-xs text-subtle">{stamp(h.ts)}</span>
+					</span>
+					{#if scope === 'all'}<span class="block truncate text-xs text-muted">{rooms.get(h.roomId)?.name ?? ''}</span>{/if}
+					<span class="mt-0.5 line-clamp-3 text-sm break-words text-fg/90">
+						{#each parts(h.body) as p, i (i)}{#if p.hit}<mark class="rounded-sm bg-warning/25 text-fg">{p.text}</mark>{:else}{p.text}{/if}{/each}
+					</span>
+				</span>
+			</button>
+		{/each}
+
+		{#if next && !local}
+			<button class="btn-soft mt-2 w-full" disabled={loading} onclick={() => search(true)}>More</button>
+		{/if}
+		{#if scanned && searched}
+			<p class="px-3 py-4 text-center text-xs text-subtle">
+				Searched {scanned.complete ? 'all' : `the last ${scanned.count.toLocaleString()}`} messages on this device
+			</p>
+		{:else if scope === 'all' && searched}
+			<p class="px-3 py-4 text-center text-xs text-subtle">Encrypted rooms aren’t included: search them one at a time</p>
+		{/if}
+	</div>
+</aside>

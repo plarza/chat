@@ -452,6 +452,8 @@ export interface Api {
 	/** For timelines around an event: load newer history. Resolves true at the live end. */
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
+	/** Search a room's history on this device (for encrypted rooms). Newest first. */
+	searchRoom(args: { roomId: string; term: string; maxEvents?: number }): { results: TEvent[]; scanned: number; complete: boolean };
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	cancelAttachment(localId: string): void;
