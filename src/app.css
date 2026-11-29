@@ -1455,6 +1455,17 @@ input:active:not(:disabled) + .switch::after {
 	dialog .settings-group .field {
 		background: var(--color-main);
 	}
+	dialog .profile-card {
+		border: 0;
+		border-radius: 22px;
+		background: var(--color-sunken);
+	}
+	dialog .profile-card > button:first-child {
+		background: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.06));
+	}
+	dialog .profile-card .ring-float {
+		--tw-ring-color: var(--color-sunken);
+	}
 	/* A choice of a few: pills on no track, the chosen one filled, as in the sidebar. */
 	dialog .settings-group .setting span.bg-raised {
 		background: transparent;
