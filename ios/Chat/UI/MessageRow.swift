@@ -166,7 +166,7 @@ struct MessageRow: View, Equatable {
                 if !event.reactions.isEmpty { reactions }
                 if event.threadCount > 0, !inThread { threadLink }
                 if event.failed { retry }
-                else if tail { footer }
+                else if tail || pinned { footer }
             }
             if !event.isOwn { Spacer(minLength: 40) }
         }
@@ -188,6 +188,7 @@ struct MessageRow: View, Equatable {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
                         Text(Format.time(event.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
+                        if pinned { Image(systemName: "pin.fill").font(.system(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
                     }
                     .accessibilityHidden(true)
                 }
@@ -461,6 +462,7 @@ struct MessageRow: View, Equatable {
     /// The time under the last message of a run, and for yours whether it's been read.
     private var footer: some View {
         HStack(spacing: 4) {
+            if pinned { Image(systemName: "pin.fill").font(.system(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
             Text(Format.time(event.date))
             if event.edited { Text("· Edited") }
             if event.isOwn {
@@ -478,6 +480,7 @@ struct MessageRow: View, Equatable {
     private var spokenTime: String {
         var parts = [Format.time(event.date)]
         if event.edited { parts.append("edited") }
+        if pinned { parts.append("pinned") }
         if event.isOwn { if event.sending { parts.append("sending") } else if read { parts.append("read") } }
         return parts.joined(separator: ", ")
     }
