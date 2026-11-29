@@ -216,7 +216,7 @@
 		<div class="mt-1.5 flex flex-wrap items-center gap-1 select-none">
 			{#each item.reactions as r (r.key)}
 				<button
-					class="hit flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
+					class="hit press flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
 					use:tip={r.senders.map(nameOf).join(', ')}
 					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
 					aria-pressed={r.mine}
@@ -254,7 +254,7 @@
 
 {#snippet toolbar(cls: string, withTime = false)}
 	{#if c.type !== 'redacted' && hovered}
-		<div class="floating z-10 flex items-center gap-px rounded-full p-1 {cls}" role="toolbar">
+		<div class="floating animate-toolbar z-10 flex items-center gap-px rounded-full p-1 {cls}" role="toolbar">
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
 				{#each quick as q (q)}
