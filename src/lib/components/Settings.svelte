@@ -21,7 +21,7 @@
 	import ColorPicker from './ColorPicker.svelte';
 	import KeyboardSettings from './KeyboardSettings.svelte';
 
-	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance' | 'keyboard';
+	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'appearance' | 'keyboard';
 	let { embedded = false, show = [] }: { embedded?: boolean; show?: SettingsTab[] } = $props();
 
 	const tabs = [
@@ -29,7 +29,6 @@
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield]' },
 		{ id: 'sessions', label: 'Sessions', icon: 'icon-[lucide--monitor-smartphone]' },
 		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
-		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
 		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' },
 		{ id: 'keyboard', label: 'Keyboard', icon: 'icon-[lucide--keyboard]' }
 	] as const;
@@ -232,6 +231,23 @@
 						</div>
 					</div>
 
+					<p class="label mt-6 mb-2 px-1">Emoji</p>
+					<PackEditor content={emotes.user?.content ?? {}} editable onsave={(c) => emotes.saveUser(c)} />
+					{#if emotes.global.length}
+						<p class="label mt-6 mb-2 px-1">From rooms, in every room</p>
+						<div class="settings-group">
+							{#each emotes.global as p (p.id)}
+								<div class="setting">
+									<span class="min-w-0">
+										<span class="block truncate">{p.name}</span>
+										<span class="block truncate text-sm text-muted">{Object.keys(p.content.images ?? {}).length} images</span>
+									</span>
+									<button class="btn-ghost shrink-0" onclick={() => emotes.setEverywhere(p.roomId!, p.stateKey!, false)}>Remove</button>
+								</div>
+							{/each}
+						</div>
+					{/if}
+
 					<p class="label mt-6 mb-2 px-1">Session</p>
 					<div class="settings-group">
 						<div class="setting">
@@ -249,23 +265,6 @@
 							</div>
 						{/if}
 					</div>
-				{:else if tab === 'emoji'}
-					<h2 class="mb-4 text-lg font-semibold tracking-tight">Emoji</h2>
-					<PackEditor content={emotes.user?.content ?? {}} editable onsave={(c) => emotes.saveUser(c)} />
-					{#if emotes.global.length}
-						<p class="label mt-6 mb-2 px-1">From rooms, in every room</p>
-						<div class="settings-group">
-							{#each emotes.global as p (p.id)}
-								<div class="setting">
-									<span class="min-w-0">
-										<span class="block truncate">{p.name}</span>
-										<span class="block truncate text-sm text-muted">{Object.keys(p.content.images ?? {}).length} images</span>
-									</span>
-									<button class="btn-ghost shrink-0" onclick={() => emotes.setEverywhere(p.roomId!, p.stateKey!, false)}>Remove</button>
-								</div>
-							{/each}
-						</div>
-					{/if}
 				{:else if tab === 'notifications'}
 					<NotificationSettings />
 				{:else if tab === 'sessions'}
@@ -433,9 +432,7 @@
 							<ColorPicker label="Accent" value={theme.accent === 'theme' ? undefined : theme.accent} onpick={(v) => theme.setAccent(v ?? 'theme')} />
 						</div>
 						<div class="setting">
-							<span class="min-w-0 flex-1">
-								<span class="block">Messages</span>
-							</span>
+							<span>Messages</span>
 							<span class="flex shrink-0 rounded-lg bg-raised p-0.5">
 								{#each [['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
 									{@const on = (id === 'bubbles') === layout.bubbles}

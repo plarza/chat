@@ -118,6 +118,7 @@
 	}
 
 	function onkeydown(e: KeyboardEvent) {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === 'Escape') close();
 		else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			e.preventDefault();

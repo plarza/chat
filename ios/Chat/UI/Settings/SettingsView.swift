@@ -4,7 +4,7 @@ import SwiftUI
 /// Your settings, as the web app's account panel has them: a list of sections, each its own page.
 /// The sheet's grabber closes it; there's no close button to reach for.
 struct SettingsView: View {
-    enum Page: Hashable { case account, notifications, chats, appearance, emoji, security, sessions }
+    enum Page: Hashable { case account, notifications, chats, appearance, security, sessions }
 
     @Environment(Session.self) private var session
     @Environment(Appearance.self) private var appearance
@@ -25,7 +25,6 @@ struct SettingsView: View {
                     NavRow(title: "Notifications", icon: "bell", value: Page.notifications)
                     NavRow(title: "Chats", icon: "bubble.left.and.text.bubble.right", value: Page.chats)
                     NavRow(title: "Appearance", icon: "paintpalette", detail: appearance.mode.rawValue.capitalized, value: Page.appearance)
-                    NavRow(title: "Emoji", icon: "smiley", value: Page.emoji)
                 }
                 .padding(.top, 20)
 
@@ -52,7 +51,6 @@ struct SettingsView: View {
                 case .notifications: NotificationSettingsPage()
                 case .chats: ChatsSettings()
                 case .appearance: AppearanceSettings()
-                case .emoji: EmojiSettings()
                 case .security: SecuritySettings()
                 case .sessions: SessionsSettings()
                 }

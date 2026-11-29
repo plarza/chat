@@ -83,7 +83,7 @@ struct SettingsRow<Trailing: View>: View {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.muted)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 16))
+                Text(title).font(.system(size: 16)).lineLimit(2).minimumScaleFactor(0.85)
                 if let subtitle { Text(subtitle).font(.system(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 8)
@@ -201,6 +201,8 @@ struct Segmented<T: Hashable>: View {
         }
         .padding(2)
         .background(theme.raised.opacity(0.6), in: .capsule)
+        // Never squeezed: the row's title gives way first.
+        .fixedSize()
     }
 }
 

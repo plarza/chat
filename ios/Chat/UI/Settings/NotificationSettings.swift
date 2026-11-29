@@ -23,8 +23,8 @@ struct NotificationSettingsPage: View {
         SettingsPage(title: "Notifications") {
             SectionLabel("By default")
             SettingsGroup {
-                SettingsRow("Group chats") { Segmented(options: Self.modes, selection: bind($groups) { set(.groups($0)) }) }
-                SettingsRow("Direct messages") { Segmented(options: Self.modes, selection: bind($dms) { set(.dms($0)) }) }
+                SettingsRow("Groups") { Segmented(options: Self.modes, selection: bind($groups) { set(.groups($0)) }) }
+                SettingsRow("DMs") { Segmented(options: Self.modes, selection: bind($dms) { set(.dms($0)) }) }
             }
             SectionFooter("A chat’s own setting, from its details or a long press in the list, comes first.")
 

@@ -186,7 +186,7 @@ function save(key: string, value: unknown) {
 
 /** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
 export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
-export type AccountSettingsTab = 'account' | 'notifications' | 'emoji' | 'security' | 'appearance' | 'keyboard';
+export type AccountSettingsTab = 'account' | 'notifications' | 'security' | 'appearance' | 'keyboard';
 export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
 const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
 export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
@@ -214,7 +214,7 @@ class Ui {
 	settingsTab = $state<SettingsTab | undefined>(undefined);
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
-	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance' | 'keyboard'>(false);
+	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'appearance' | 'keyboard'>(false);
 
 	constructor() {
 		// Narrow screens show members over the conversation: start with them closed.

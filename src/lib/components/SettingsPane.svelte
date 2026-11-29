@@ -20,8 +20,7 @@
 	const tab = $derived(ui.settingsTab ?? 'room');
 
 	// Two separate settings: the chat's, from the gear, and your account's, from your avatar.
-	// The same five places on both: what it is, who gets in or who you are, roles or security,
-	// emoji, notifications or appearance. Icons, named on hover.
+	// Icons, named on hover.
 	const CHAT: { id: SettingsTab; label: string; icon: string }[] = [
 		{ id: 'room', label: 'Room', icon: 'icon-[lucide--info]' },
 		{ id: 'access', label: 'Access', icon: 'icon-[lucide--lock]' },
@@ -32,7 +31,6 @@
 	const ACCOUNT: { id: SettingsTab; label: string; icon: string }[] = [
 		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield-check]' },
-		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
 		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
 		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' },
 		{ id: 'keyboard', label: 'Keyboard', icon: 'icon-[lucide--keyboard]' }
@@ -88,8 +86,6 @@
 					<RoomSettings embedded {roomId} show={['roles', 'banned']} />
 				{:else if tab === 'room-emoji'}
 					<RoomSettings embedded {roomId} show={['emoji']} />
-				{:else if tab === 'emoji'}
-					<Settings embedded show={['emoji']} />
 				{:else if tab === 'notifications'}
 					<Settings embedded show={['notifications']} />
 				{:else if tab === 'room-notifications'}

@@ -57,6 +57,7 @@
 	}
 
 	function onkeydown(e: KeyboardEvent) {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			e.preventDefault();
 			selected = (selected + (e.key === 'ArrowDown' ? 1 : results.length - 1)) % Math.max(1, results.length);

@@ -439,7 +439,7 @@
 					<h2 class="text-lg font-semibold tracking-tight">Advanced</h2>
 					<div class="settings-group mt-6">
 						<div class="setting">
-							<span>{isSpace ? 'Space' : 'Room'} ID</span>
+							<span class="shrink-0 whitespace-nowrap">{isSpace ? 'Space' : 'Room'} ID</span>
 							<span class="flex min-w-0 items-center gap-1">
 								<span class="truncate font-mono text-[13px] text-muted">{roomId}</span>
 								<button class="icon-btn size-7 shrink-0" aria-label="Copy" onclick={() => copy(roomId)}><span class="icon-[lucide--copy] size-3.5"></span></button>

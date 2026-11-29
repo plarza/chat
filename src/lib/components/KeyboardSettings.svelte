@@ -41,7 +41,6 @@
 {/snippet}
 
 <h2 class="text-lg font-semibold tracking-tight">Keyboard</h2>
-<p class="mt-1 text-sm text-muted">Click a shortcut, then press the keys you want. Backspace turns it off.</p>
 
 {#each groups as g (g)}
 	{@const custom = ids.filter((id) => SHORTCUTS[id].group === g)}
@@ -52,14 +51,14 @@
 			{@const changed = id in shortcuts.custom}
 			<div class="setting">
 				<span class="min-w-0">{SHORTCUTS[id].label}</span>
-				<span class="flex items-center gap-1">
+				<span class="flex shrink-0 items-center justify-end gap-1">
 					{#if changed && recording !== id}
 						<button class="icon-btn size-7" aria-label="Reset {SHORTCUTS[id].label}" title="Back to {keycaps(SHORTCUTS[id].keys).join(' ')}" onclick={() => shortcuts.reset(id)}>
 							<span class="icon-[lucide--rotate-ccw] size-3.5"></span>
 						</button>
 					{/if}
 					<button
-						class="flex h-8 min-w-20 items-center justify-center rounded-lg px-2 transition-colors {recording === id ? 'bg-accent-soft ring-2 ring-accent' : 'hover:bg-hover'}"
+						class="-mr-2 flex h-8 items-center justify-end rounded-lg px-2 whitespace-nowrap transition-colors {recording === id ? 'bg-accent-soft ring-2 ring-accent' : 'hover:bg-hover'}"
 						aria-label="Change {SHORTCUTS[id].label}"
 						onclick={() => (recording = recording === id ? undefined : id)}
 						onblur={() => recording === id && (recording = undefined)}
@@ -72,7 +71,7 @@
 		{#each fixed as f (f.label)}
 			<div class="setting">
 				<span class="min-w-0">{f.label}</span>
-				<span class="flex items-center gap-1.5 px-2 text-muted">
+				<span class="flex shrink-0 items-center justify-end gap-1.5 text-muted">
 					{#each f.keys as k, i (k)}
 						{#if i}<span class="text-xs text-subtle">or</span>{/if}
 						{@render caps(k)}

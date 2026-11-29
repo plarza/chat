@@ -13,6 +13,8 @@
 	export interface MenuOptions {
 		/** A row of reactions above the items (a message's menu). */
 		reactions?: { quick: string[]; mine: string[]; react: (key: string) => void; more: () => void };
+		/** From a button: line up with its right edge rather than its left (a button at the end of a row). */
+		alignEnd?: boolean;
 	}
 
 	interface Open extends MenuOptions {
@@ -31,7 +33,7 @@
 		let y = e.clientY;
 		if (e.type === 'click' && e.currentTarget instanceof HTMLElement) {
 			const r = e.currentTarget.getBoundingClientRect();
-			x = r.left;
+			x = opts.alignEnd ? r.right : r.left;
 			y = r.bottom + 4;
 		}
 		menu.open = { items, x, y, ...opts };
@@ -50,8 +52,9 @@
 		if (!o || !el || touch) return;
 		// Keep the menu inside the viewport.
 		const r = el.getBoundingClientRect();
+		const left = o.alignEnd ? o.x - r.width : o.x;
 		pos = {
-			x: Math.max(8, Math.min(o.x, innerWidth - r.width - 8)),
+			x: Math.max(8, Math.min(left, innerWidth - r.width - 8)),
 			y: o.y + r.height > innerHeight - 8 ? Math.max(8, o.y - r.height) : o.y
 		};
 		focused = -1;
@@ -99,6 +102,7 @@
 	}
 
 	function onkeydown(e: KeyboardEvent) {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
 		const items = menu.open?.items ?? [];
 		if (e.key === 'Escape') close();
 		else if (e.key === 'ArrowDown') {

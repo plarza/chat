@@ -53,7 +53,7 @@
 		return r.latest?.text || r.topic || 'No messages yet';
 	}
 
-	// The + in the space strip: everything new, in one menu. In a space, a new room goes in it.
+	// The + beside the search field: everything new, in one menu. In a space, a new room goes in it.
 	function addMenu(e: MouseEvent) {
 		const space = ui.place === 'chats' ? undefined : ui.place;
 		openMenu(e, [
@@ -62,7 +62,7 @@
 			{ label: 'New space', icon: 'icon-[lucide--layers]', separator: true, action: () => (creating = 'space') },
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(space) },
 			{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
-		]);
+		], { alignEnd: true });
 	}
 
 	function unreadState(r: RoomSummary): 'mention' | 'unread' | undefined {

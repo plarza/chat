@@ -2,8 +2,9 @@ import PhotosUI
 import SwiftUI
 
 /// Your custom emoji and stickers, and the room packs you use everywhere, as the web app's Emoji
-/// section (account data `im.ponies.user_emotes` and `im.ponies.emote_rooms`).
-struct EmojiSettings: View {
+/// section (account data `im.ponies.user_emotes` and `im.ponies.emote_rooms`). A section of the
+/// Account page, as on the web.
+struct EmojiSection: View {
     struct Emote: Identifiable, Equatable { let shortcode: String; let url: String; var id: String { shortcode } }
     struct RoomPack: Identifiable, Equatable { let roomId: String; let stateKey: String; var name: String; var count: Int; var id: String { "\(roomId)|\(stateKey)" } }
 
@@ -25,10 +26,20 @@ struct EmojiSettings: View {
     @State private var busy = false
 
     var body: some View {
-        SettingsPage(title: "Emoji") {
-            SectionLabel("Your emoji and stickers")
-            VStack(alignment: .leading, spacing: 0) {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel("Emoji")
+            if loaded && emotes.isEmpty {
+                // Nothing yet: one row that says what this is and adds the first.
+                SettingsGroup {
+                    Button { picking = true } label: {
+                        SettingsRow("Add an emoji or sticker", icon: "plus.circle") { if busy { ProgressView() } }
+                    }
+                    .buttonStyle(PressRowStyle())
+                    .disabled(busy)
+                }
+                SectionFooter("PNG, GIF or WebP. Use it in any chat as :its-name:.")
+            } else {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 14) {
                     Button { picking = true } label: {
                         VStack(spacing: 6) {
                             ZStack {
@@ -41,22 +52,24 @@ struct EmojiSettings: View {
                     }
                     .buttonStyle(PressScale())
                     .disabled(busy)
+                    .accessibilityLabel("Add an emoji or sticker")
                     ForEach(emotes) { e in
                         VStack(spacing: 6) {
                             RemoteImage(mxc: e.url, size: 60, fit: true) { theme.raised }
                                 .frame(width: 60, height: 60)
-                            Text(":\(e.shortcode):").font(.system(size: 12)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
+                            Text(e.shortcode).font(.system(size: 12)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
                         }
                         .contextMenu {
-                            Button("Copy shortcode", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):" }
-                            Button("Remove", systemImage: "trash", role: .destructive) { Task { await remove(e) } }
+                            Button("Copy :\(e.shortcode):", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):" }
+                            Button("Delete", systemImage: "trash", role: .destructive) { Task { await remove(e) } }
                         }
+                        .accessibilityLabel(":\(e.shortcode):")
                     }
                 }
                 .padding(14)
+                .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+                SectionFooter("Long-press one to copy or delete it.")
             }
-            .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
-            SectionFooter(loaded && emotes.isEmpty ? "Add a picture to use it as an emoji or sticker in any chat." : "Long-press one to remove it.")
 
             if !roomPacks.isEmpty {
                 SectionLabel("From rooms, in every room")

@@ -25,14 +25,14 @@ export interface Shortcut {
 
 export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
 	search: { label: 'Search chats', group: 'Moving around', keys: 'mod+k' },
-	previousChat: { label: 'Previous chat in the list', group: 'Moving around', keys: 'alt+arrowup' },
-	nextChat: { label: 'Next chat in the list', group: 'Moving around', keys: 'alt+arrowdown' },
+	previousChat: { label: 'Previous chat', group: 'Moving around', keys: 'alt+arrowup' },
+	nextChat: { label: 'Next chat', group: 'Moving around', keys: 'alt+arrowdown' },
 	previousUnread: { label: 'Previous unread chat', group: 'Moving around', keys: 'alt+shift+arrowup' },
 	nextUnread: { label: 'Next unread chat', group: 'Moving around', keys: 'alt+shift+arrowdown' },
-	back: { label: 'Back to the chat you were in', group: 'Moving around', keys: 'mod+[' },
-	forward: { label: 'Forward again', group: 'Moving around', keys: 'mod+]' },
-	markRead: { label: 'Mark the chat read', group: 'In a chat', keys: 'escape' },
-	selectMessages: { label: 'Select messages with the keyboard', group: 'In a chat', keys: 'shift+tab' },
+	back: { label: 'Back', group: 'Moving around', keys: 'mod+[' },
+	forward: { label: 'Forward', group: 'Moving around', keys: 'mod+]' },
+	markRead: { label: 'Mark as read', group: 'In a chat', keys: 'escape' },
+	selectMessages: { label: 'Select messages', group: 'In a chat', keys: 'shift+tab' },
 	reply: { label: 'Reply', group: 'A selected message', keys: 'r' },
 	edit: { label: 'Edit', group: 'A selected message', keys: 'e' },
 	forwardMessage: { label: 'Forward', group: 'A selected message', keys: 'f' },
@@ -44,13 +44,13 @@ export const FIXED: { group: string; label: string; keys: string[] }[] = [
 	{ group: 'In a chat', label: 'Send', keys: ['enter'] },
 	{ group: 'In a chat', label: 'New line', keys: ['shift+enter'] },
 	{ group: 'In a chat', label: 'Edit your last message', keys: ['arrowup'] },
-	{ group: 'In a chat', label: 'Stop replying or editing', keys: ['escape'] },
+	{ group: 'In a chat', label: 'Cancel a reply or edit', keys: ['escape'] },
 	{ group: 'In a chat', label: 'Accept a suggestion', keys: ['tab', 'enter'] },
-	{ group: 'In a chat', label: 'Start typing anywhere to write', keys: [] },
-	{ group: 'A selected message', label: 'Select the one above or below', keys: ['arrowup', 'arrowdown'] },
+	
+	{ group: 'A selected message', label: 'Move up or down', keys: ['arrowup', 'arrowdown'] },
 	{ group: 'A selected message', label: 'Back to writing', keys: ['escape'] },
-	{ group: 'Photos', label: 'Zoom in and out', keys: ['+', '-'] },
-	{ group: 'Photos', label: 'Fit to the window', keys: ['0'] },
+	{ group: 'Photos', label: 'Zoom', keys: ['+', '-'] },
+	{ group: 'Photos', label: 'Fit', keys: ['0'] },
 	{ group: 'Photos', label: 'Close', keys: ['escape'] }
 ];
 

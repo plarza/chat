@@ -172,6 +172,8 @@
 			<p class="px-4 py-16 text-center text-sm text-danger">{error}</p>
 		{:else if searched && !hits.length && !running}
 			<p class="px-4 py-16 text-center text-sm text-subtle">No results</p>
+		{:else if !searched && !term.trim()}
+			<p class="px-4 py-16 text-center text-sm text-subtle">Search {scope === 'room' ? 'this room’s' : 'every room’s'} messages</p>
 		{/if}
 
 		{#each hits as h (h.roomId + h.eventId)}

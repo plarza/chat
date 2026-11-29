@@ -57,6 +57,8 @@ struct AccountSettings: View {
             NameColorRow(value: nameColor?.dark, busy: busy == "color") { setColor($0) }
             SectionFooter("How your name shows next to your messages, for people using apps that support it.")
 
+            EmojiSection()
+
             SectionLabel("Session")
             SettingsGroup {
                 copyRow("User ID", session.userId ?? "")
@@ -89,33 +91,31 @@ struct AccountSettings: View {
         }
     }
 
+    /// A banner when you have one, with your picture overlapping its foot; otherwise just your
+    /// picture and name, with a small button to add one.
     private var header: some View {
         VStack(spacing: 0) {
-            Button { bannerMenu = true } label: {
-                ZStack {
-                    if let banner {
-                        RemoteImage(mxc: banner, size: 400) { theme.raised }
-                    } else {
-                        theme.raised
-                        Label("Add a banner", systemImage: "photo").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.subtle)
-                            .frame(maxHeight: .infinity, alignment: .top).padding(.top, 18)
+            if banner != nil || busy == "banner" {
+                Button { bannerMenu = true } label: {
+                    ZStack {
+                        if let banner { RemoteImage(mxc: banner, size: 400) { theme.raised } } else { theme.raised }
+                        if busy == "banner" { Color.black.opacity(0.3); ProgressView().tint(.white) }
                     }
-                    if busy == "banner" { Color.black.opacity(0.3); ProgressView().tint(.white) }
+                    .frame(height: 120)
+                    .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                    .contentShape(.rect)
                 }
-                .frame(height: 120)
-                .clipShape(.rect(cornerRadius: 22, style: .continuous))
-                .contentShape(.rect)
+                .buttonStyle(PressScale())
+                .accessibilityLabel("Change banner")
             }
-            .buttonStyle(PressScale())
-            .accessibilityLabel("Change banner")
 
-            HStack(alignment: .bottom, spacing: 12) {
+            VStack(spacing: 10) {
                 Button { avatarMenu = true } label: {
                     ZStack {
-                        Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 88)
+                        Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 92)
                         if busy == "avatar" { Circle().fill(.black.opacity(0.35)); ProgressView().tint(.white) }
                     }
-                    .frame(width: 88, height: 88)
+                    .frame(width: 92, height: 92)
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "camera.fill").font(.system(size: 12, weight: .semibold))
                             .frame(width: 30, height: 30).background(theme.fg, in: .circle).foregroundStyle(theme.main)
@@ -126,16 +126,24 @@ struct AccountSettings: View {
                 }
                 .buttonStyle(PressScale())
                 .accessibilityLabel("Change profile picture")
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(session.displayName ?? "").font(.system(size: 20, weight: .semibold)).tracking(-0.3).lineLimit(1)
+                VStack(spacing: 2) {
+                    Text(session.displayName ?? "").font(.system(size: 21, weight: .semibold)).tracking(-0.3).lineLimit(1)
                         .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
-                    Text(session.userId ?? "").font(.system(size: 13.5)).foregroundStyle(theme.subtle).lineLimit(1)
+                    Text(session.userId ?? "").font(.system(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
                 }
-                .padding(.bottom, 10)
-                Spacer(minLength: 0)
+                if banner == nil && busy != "banner" {
+                    Button { pickBanner = true } label: {
+                        Label("Add a banner", systemImage: "photo").font(.system(size: 13.5, weight: .medium))
+                            .padding(.horizontal, 14).frame(minHeight: 34)
+                            .background(theme.sunken, in: .capsule)
+                            .foregroundStyle(theme.muted)
+                    }
+                    .buttonStyle(PressScale())
+                    .padding(.top, 4)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, -44)
+            .frame(maxWidth: .infinity)
+            .padding(.top, banner != nil || busy == "banner" ? -48 : 8)
         }
     }
 

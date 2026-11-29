@@ -337,7 +337,8 @@
 		composerEl()?.focus();
 	}
 	function onselectkeydown(e: KeyboardEvent) {
-		if (!selectedId) return;
+		// Shortcuts with ⌘ or ⌥ belong to the window (moving between rooms and so on).
+		if (!selectedId || e.metaKey || e.altKey || (e.ctrlKey && !(isMac && (e.key === 'j' || e.key === 'k')))) return;
 		const els = articles();
 		const at = els.findIndex((el) => el.dataset.itemId === selectedId);
 		const item = findEvent(selectedId);

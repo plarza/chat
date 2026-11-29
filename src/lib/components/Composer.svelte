@@ -16,6 +16,7 @@
 
 <script lang="ts">
 	import { shortcuts } from '#lib/client/shortcuts.svelte.ts';
+	import { untrack } from 'svelte';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
@@ -42,34 +43,27 @@
 	}: { roomId: string; threadRoot?: string; placeholder: string; lastOwn?: () => TEvent | undefined; disabled?: boolean } = $props();
 
 	const cs = $derived(composerFor(roomId, threadRoot));
-	let text = $state('');
 	let textarea = $state<HTMLTextAreaElement>();
 	let files = $state<Pending[]>([]);
 	let sending = $state(false);
 	/** Display names inserted by mention autocomplete, to turn back into links on send. */
 	let mentioned = new Map<string, string>();
 
-	// Restore and save drafts per conversation.
+	// The text belongs to the conversation (compose.svelte.ts): switching conversations shows
+	// theirs. Files and mentions picked here are for this one only.
 	let current = '';
 	$effect.pre(() => {
 		const key = threadRoot ? `${roomId}|${threadRoot}` : roomId;
 		if (key === current) return;
 		current = key;
-		text = composerFor(roomId, threadRoot).draft;
 		files = [];
 		mentioned = new Map();
 	});
-	$effect(() => {
-		cs.draft = text;
-	});
 
-	// Editing loads the message into the box.
+	// Starting an edit puts the cursor at the end of the message.
 	$effect(() => {
-		const e = cs.editing;
-		if (e && e.content.type === 'text') {
-			text = e.content.body;
-			queueMicrotask(() => textarea?.setSelectionRange(text.length, text.length));
-		}
+		if (!cs.editing) return;
+		untrack(() => queueMicrotask(() => textarea?.setSelectionRange(cs.text.length, cs.text.length)));
 	});
 	$effect(() => {
 		void cs.focus;
@@ -82,8 +76,8 @@
 		cs.pendingMention = undefined;
 		const label = `@${m.name}`;
 		mentioned.set(label, m.userId);
-		const at = textarea?.selectionStart ?? text.length;
-		const space = at > 0 && !/\s$/.test(text.slice(0, at)) ? ' ' : '';
+		const at = textarea?.selectionStart ?? cs.text.length;
+		const space = at > 0 && !/\s$/.test(cs.text.slice(0, at)) ? ' ' : '';
 		insertAtCursor(`${space}${label} `);
 	});
 	// Opening a conversation puts the cursor in it (not on touch screens: no surprise keyboard).
@@ -94,7 +88,7 @@
 
 	// Autosize.
 	$effect(() => {
-		void text;
+		void cs.text;
 		if (!textarea) return;
 		textarea.style.height = 'auto';
 		textarea.style.height = `${Math.min(textarea.scrollHeight, 320)}px`;
@@ -129,7 +123,7 @@
 		const el = textarea;
 		if (!el) return;
 		const caret = el.selectionStart;
-		const before = text.slice(0, caret);
+		const before = cs.text.slice(0, caret);
 		const cmd = before.match(/^\/(\w*)$/);
 		if (cmd && !cs.editing) {
 			const q = cmd[1].toLowerCase();
@@ -185,7 +179,7 @@
 			insert = s.e.unicode;
 			useEmoji(s.e.unicode);
 		}
-		text = text.slice(0, token.start) + insert + text.slice(token.end);
+		cs.text = cs.text.slice(0, token.start) + insert + cs.text.slice(token.end);
 		const pos = token.start + insert.length;
 		suggestions = [];
 		token = undefined;
@@ -197,8 +191,8 @@
 
 	function insertAtCursor(s: string) {
 		const el = textarea;
-		const at = el?.selectionStart ?? text.length;
-		text = text.slice(0, at) + s + text.slice(el?.selectionEnd ?? at);
+		const at = el?.selectionStart ?? cs.text.length;
+		cs.text = cs.text.slice(0, at) + s + cs.text.slice(el?.selectionEnd ?? at);
 		queueMicrotask(() => {
 			el?.focus();
 			el?.setSelectionRange(at + s.length, at + s.length);
@@ -231,7 +225,7 @@
 	}
 
 	async function send() {
-		const body = text.trim();
+		const body = cs.text.trim();
 		if ((!body && !files.length) || sending) return;
 		sending = true;
 		typing(false);
@@ -239,17 +233,19 @@
 		const editing = cs.editing;
 		const { body: md, mentions } = withMentions(body);
 		const queued = files;
-		text = '';
+		// Sent: the box empties (an edit ends, which brings your draft back).
+		if (editing) cs.stopEditing();
+		else cs.draft = '';
+		cs.replyTo = undefined;
 		files = [];
 		mentioned = new Map();
-		cs.reset();
 		try {
 			if (editing) {
 				await sdk.edit({ roomId, threadRoot, itemId: editing.id, body: md, mentions, emotes: usedEmotes(md) });
 			} else {
 				if (md.startsWith('/') && !md.startsWith('//')) {
 					if (!(await command(md, mentions, replyTo))) {
-						text = body;
+						cs.draft = body;
 						return;
 					}
 				} else if (md) {
@@ -264,7 +260,11 @@
 			}
 		} catch (e) {
 			console.error('[composer] send failed', e);
-			text = body;
+			// Back in the box to try again: as the edit it was, or as the draft.
+			if (editing) {
+				cs.edit(editing);
+				cs.editBody = body;
+			} else cs.draft = body;
 		} finally {
 			sending = false;
 			textarea?.focus();
@@ -351,7 +351,9 @@
 	}
 
 	function onkeydown(e: KeyboardEvent) {
-		if (suggestions.length) {
+		// Keys held with a modifier are shortcuts (the window's), never the box's own keys.
+		const mods = e.metaKey || e.ctrlKey || e.altKey || e.shiftKey;
+		if (suggestions.length && !(e.metaKey || e.ctrlKey || e.altKey)) {
 			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 				e.preventDefault();
 				selected = (selected + (e.key === 'ArrowDown' ? 1 : suggestions.length - 1)) % suggestions.length;
@@ -380,10 +382,9 @@
 		if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
 			e.preventDefault();
 			void send();
-		} else if (e.key === 'Escape' && (cs.replyTo || cs.editing)) {
-			if (cs.editing) text = '';
+		} else if (e.key === 'Escape' && !mods && (cs.replyTo || cs.editing)) {
 			cs.reset();
-		} else if (e.key === 'ArrowUp' && !text && !cs.editing) {
+		} else if (e.key === 'ArrowUp' && !mods && !cs.text && !cs.editing) {
 			const last = lastOwn?.();
 			if (last) {
 				e.preventDefault();
@@ -449,7 +450,6 @@
 				class="icon-btn size-6 rounded-md"
 				aria-label="Cancel"
 				onclick={() => {
-					if (cs.editing) text = '';
 					cs.reset();
 				}}><span class="icon-[lucide--x] size-3.5"></span></button
 			>
@@ -495,7 +495,7 @@
 		<input bind:this={picker} type="file" multiple hidden onchange={(e) => (addFiles(e.currentTarget.files!), (e.currentTarget.value = ''))} />
 		<textarea
 			bind:this={textarea}
-			bind:value={text}
+			bind:value={cs.text}
 			rows="1"
 			class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:text-subtle"
 			placeholder={disabled ? 'Read only' : placeholder}
@@ -505,7 +505,7 @@
 			{onkeydown}
 			{onpaste}
 			oninput={() => {
-				typing(text.length > 0);
+				typing(cs.text.length > 0);
 				void updateSuggestions();
 			}}
 			onclick={() => void updateSuggestions()}
@@ -533,7 +533,7 @@
 		<button class="icon-btn rounded-full" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? `:${c.shortcode}:` : u), { roomId })} {disabled}>
 			<span class="icon-[lucide--smile] size-5"></span>
 		</button>
-		{#if text.trim() || files.length}
+		{#if cs.text.trim() || files.length}
 			<!-- Sends without taking focus from the box, so a touch keyboard stays up. -->
 			<button
 				class="animate-pop grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-[filter] hover:brightness-110 active:brightness-90"
