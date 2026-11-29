@@ -90,7 +90,7 @@
 				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[5px]"></span>{/if}
 				<button
 					class="tile {active ? 'current' : ''}"
-					use:tip={{ text: active ? `${space.name} · click to leave` : space.name, side: 'bottom' }}
+					use:tip={{ text: active ? `${space.name} · again for all chats` : space.name, side: 'bottom' }}
 					aria-label={space.name}
 					aria-current={active ? 'page' : undefined}
 					onclick={() => ui.go(active ? 'chats' : space.id)}
