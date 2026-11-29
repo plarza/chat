@@ -147,7 +147,14 @@
 					<!-- The profile as others see it: banner, avatar, name. -->
 					<div class="profile-card mt-6 overflow-hidden rounded-xl border border-line bg-float">
 						<button class="group relative block h-28 w-full bg-raised" aria-label="Change banner" onclick={() => bannerInput?.click()}>
-							{#if ext?.banner}<MxcImage mxc={ext.banner} size={800} class="size-full object-cover" />{/if}
+							{#if ext?.banner}<MxcImage mxc={ext.banner} size={800} class="size-full object-cover" />
+							{:else if me.avatarUrl}
+								<!-- No banner yet: your avatar, blurred out to fill it, like a contact poster. -->
+								<span class="absolute inset-0 overflow-hidden"><MxcImage mxc={me.avatarUrl} size={96} class="size-full scale-150 object-cover opacity-80 blur-2xl saturate-150" /></span>
+							{/if}
+							{#if !ext?.banner && busy !== 'banner'}
+								<span class="absolute top-2.5 right-2.5 flex h-7 items-center gap-1.5 rounded-full bg-black/35 px-2.5 text-[12px] font-medium text-white backdrop-blur-md transition-opacity group-hover:opacity-0"><span class="icon-[lucide--image-plus] size-3.5"></span>Add banner</span>
+							{/if}
 							<span class="absolute inset-0 grid place-items-center bg-black/40 text-sm font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
 								{#if busy === 'banner'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="flex items-center gap-1.5"><span class="icon-[lucide--image] size-4"></span>{ext?.banner ? 'Change banner' : 'Add a banner'}</span>{/if}
 							</span>

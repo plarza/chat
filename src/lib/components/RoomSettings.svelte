@@ -71,6 +71,7 @@
 	const levelOf = (userId: string): number => (creators.has(userId) ? Infinity : (pl.users?.[userId] ?? pl.users_default ?? 0));
 	const myLevel = $derived(levelOf(me));
 	const canSet = (type: string) => myLevel >= (pl.events?.[type] ?? pl.state_default ?? 50);
+	const canEditDetails = $derived(canSet('m.room.name') || canSet('m.room.topic'));
 
 	/** Write a state event, then reload from the server. */
 	async function save(type: string, content: unknown, key = '', done?: string) {
@@ -262,11 +263,19 @@
 							{/if}
 						</button>
 						<input bind:this={avatarInput} type="file" accept="image/*" hidden onchange={(e) => e.currentTarget.files?.[0] && setAvatar(e.currentTarget.files[0])} />
+						{#if !canEditDetails}
+							<!-- Nothing here you can change: the name and topic as text, not as greyed-out fields. -->
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-[17px] font-semibold tracking-tight">{get('m.room.name').name || room?.name}</p>
+								{#if get('m.room.topic').topic}<p class="mt-0.5 line-clamp-4 text-sm whitespace-pre-line text-muted">{get('m.room.topic').topic}</p>{/if}
+							</div>
+						{/if}
 						{#if get('m.room.avatar').url && canSet('m.room.avatar')}
 							<button class="btn-ghost" onclick={async () => (await confirmAction({ title: 'Remove the avatar?', action: 'Remove' })) && save('m.room.avatar', {}, '', 'Avatar removed')}>Remove</button>
 						{/if}
 					</div>
 
+					{#if canEditDetails}
 					<form
 						class="mt-6 space-y-4"
 						onsubmit={(e) => {
@@ -290,6 +299,7 @@
 							</div>
 						{/if}
 					</form>
+					{/if}
 
 					<p class="label mt-8 mb-2 px-1">Address</p>
 					<div class="settings-group">

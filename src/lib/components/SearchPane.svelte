@@ -143,7 +143,7 @@
 		<button class="icon-btn -ml-3 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Search</h2>
 	</header>
-	<form class="space-y-[10px] px-[12px] pb-3" onsubmit={(e) => (e.preventDefault(), search())}>
+	<form class="space-y-[10px] px-[12px] pt-1 pb-3" onsubmit={(e) => (e.preventDefault(), search())}>
 		<label class="flex h-[40px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
 			<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} use:focusOnOpen />

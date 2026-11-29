@@ -129,7 +129,7 @@
 	// A conversation between two people has no member list worth showing.
 	const solo = $derived(!!room?.isDm && room.memberCount <= 2);
 	// The tools pill's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
-	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1));
+	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1) + (ui.threadRoot ? 1 : 0));
 	const pane = $derived(
 		ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
 	);
@@ -186,6 +186,12 @@
 					</button>
 				</div>
 				<div class="tools max-md:contents" style="--cells: {toolCells}">
+					{#if ui.threadRoot}
+						<!-- An open thread is a pane like the others: pressed here, and pressing it closes it. -->
+						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Close thread', side: 'bottom' }} aria-label="Close thread" aria-pressed="true" onclick={() => ui.openThread(undefined)}>
+							<span class="icon-[lucide--messages-square] size-5"></span>
+						</button>
+					{/if}
 					<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.pane === 'search'} onclick={() => ui.togglePane('search')}>
 						<span class="icon-[lucide--search] size-5"></span>
 					</button>

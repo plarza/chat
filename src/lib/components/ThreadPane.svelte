@@ -45,8 +45,6 @@
 		<button class="icon-btn -ml-3 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Thread</h2>
 	</header>
-	<!-- No title on a wide screen; the close button floats in the corner the pill leaves free. -->
-	<button class="absolute top-2.5 left-[12px] z-10 grid size-[41.25px] place-items-center rounded-full bg-sunken text-muted transition-colors hover:bg-active hover:text-fg max-md:hidden" aria-label="Close thread" onclick={() => ui.openThread(undefined)}><span class="icon-[lucide--x] size-[17px]"></span></button>
 	{#if view}
 		{#key view}
 			<Timeline {view} {roomId} threadRoot={root} {intro} />

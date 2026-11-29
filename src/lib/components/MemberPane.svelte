@@ -126,7 +126,7 @@
 			{/each}
 		{/if}
 		{#each groups as g (g.name)}
-			<h3 class="label mt-4 mb-1 flex h-6 items-center px-[12px] first-of-type:mt-1">{g.name}</h3>
+			<h3 class="label mt-4 mb-1 flex h-6 items-center px-[12px] first-of-type:mt-2">{g.name}</h3>
 			<ul class="space-y-0.5">
 				{#each g.list as m (m.userId)}
 					<li style="content-visibility:auto;contain-intrinsic-size:auto 52px">
