@@ -439,10 +439,10 @@
 		{@const target = cs.replyTo ?? cs.editing!}
 		<div class="floating animate-pop mb-2 flex h-9 w-max max-w-full items-center gap-2 rounded-[14px] pr-1.5 pl-3 text-sm text-muted">
 			<span class="{cs.editing ? 'icon-[lucide--pencil]' : 'icon-[lucide--reply]'} size-3.5 shrink-0"></span>
-			<span class="min-w-0 truncate">
+			<span class="shrink-0 whitespace-nowrap">
 				{#if cs.editing}Editing{:else}Replying to <span class="font-medium text-fg">{target.senderName ?? shortName(target.senderId)}</span>{/if}
 			</span>
-			{#if !cs.editing && target.content.type === 'text'}<span class="min-w-0 max-w-64 truncate text-subtle">{target.content.body}</span>{/if}
+			{#if !cs.editing && target.content.type === 'text'}<span class="min-w-0 max-w-64 flex-1 truncate text-subtle">{target.content.body}</span>{/if}
 			{#if !cs.editing && target.content.type === 'media' && ['image', 'video', 'sticker'].includes(target.content.kind) && (target.content.media.thumbnail || target.content.kind !== 'video')}
 				<Thumb source={target.content.media.thumbnail ?? target.content.media.source} size={24} />
 			{/if}

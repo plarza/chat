@@ -35,6 +35,8 @@
 	const name = $derived(item.senderName ?? shortName(item.senderId));
 	const isNotice = $derived(c.type === 'notice' || c.type === 'call');
 	const composer = $derived(composerFor(roomId, threadRoot));
+	/** Being replied to or edited in the composer: marked, so you can see which. */
+	const acting = $derived(composer.editing?.id === item.id || composer.replyTo?.id === item.id);
 	// Pinned messages are for reading back: no reacting from there.
 	const pinnedView = $derived(threadRoot === 'pinned');
 	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice && !pinnedView);
@@ -279,7 +281,7 @@
 	{#if gap}<p class="mt-4 mb-1 text-center text-[11px] text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</p>{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative flex px-3 sm:px-5 {grouped ? 'mt-0.5' : 'mt-3'} {item.isOwn ? 'justify-end' : ''}"
+		class="group relative flex rounded-[22px] px-3 transition-colors sm:px-5 {grouped ? 'mt-0.5' : 'mt-3'} {item.isOwn ? 'justify-end' : ''} {acting ? 'bg-accent-soft' : ''}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
@@ -345,7 +347,7 @@
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative rounded-[18px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
+		class="group relative rounded-[18px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
