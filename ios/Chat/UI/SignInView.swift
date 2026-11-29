@@ -1,0 +1,115 @@
+import AuthenticationServices
+import SwiftUI
+
+struct SignInView: View {
+    @Environment(Session.self) private var session
+    @Environment(\.theme) private var theme
+    @AppStorage("login.server") private var server = Session.defaultServer
+    @State private var error: String?
+    @State private var busy = false
+    /// The server only takes a password (no OAuth): ask for one.
+    @State private var needsPassword = false
+    @State private var user = ""
+    @State private var password = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            Image("Icon")
+                .resizable()
+                .frame(width: 88, height: 88)
+                .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+            Text("Chat")
+                .font(.system(size: 30, weight: .bold))
+                .tracking(-0.6)
+                .padding(.top, 20)
+            Text("Sign in with your Matrix account")
+                .font(.system(size: 15))
+                .foregroundStyle(theme.muted)
+                .padding(.top, 6)
+            Spacer()
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "server.rack").font(.system(size: 15)).foregroundStyle(theme.subtle)
+                    TextField("Server", text: $server)
+                        .font(.system(size: 16))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .onSubmit(signIn)
+                        .onChange(of: server) { needsPassword = false }
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 50)
+                .background(theme.sunken, in: .capsule)
+
+                if needsPassword {
+                    field("person", "Username", $user, secure: false)
+                    field("key", "Password", $password, secure: true)
+                }
+                Button(action: signIn) {
+                    ZStack {
+                        Text(needsPassword ? "Sign in" : "Continue").opacity(busy ? 0 : 1)
+                        if busy { ProgressView().tint(theme.accentFg) }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PillButton(prominent: true))
+                .disabled(busy || server.trimmingCharacters(in: .whitespaces).isEmpty || (needsPassword && (user.isEmpty || password.isEmpty)))
+
+                if let error {
+                    Text(error).font(.system(size: 13)).foregroundStyle(theme.danger).multilineTextAlignment(.center).padding(.top, 4)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .frame(maxWidth: 440)
+    }
+
+    private func field(_ icon: String, _ title: String, _ text: Binding<String>, secure: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
+            Group {
+                if secure { SecureField(title, text: text) } else { TextField(title, text: text) }
+            }
+            .font(.system(size: 16))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .onSubmit(signIn)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 50)
+        .background(theme.sunken, in: .capsule)
+    }
+
+    private func signIn() {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                if needsPassword {
+                    try await session.signInPassword(user: user, password: password)
+                    return
+                }
+                let ways = try await session.discover(server: server)
+                if ways.oauth {
+                    let anchor = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+                    try await session.signInOAuth(anchor: anchor)
+                } else if ways.password {
+                    withAnimation(.snappy) { needsPassword = true }
+                } else {
+                    error = "\(server) has no sign-in this app supports"
+                }
+            } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
+            } catch is CancellationError {
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}

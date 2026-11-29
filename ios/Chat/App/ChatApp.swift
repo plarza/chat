@@ -1,0 +1,88 @@
+import MatrixRustSDK
+import SwiftUI
+
+@main
+struct ChatApp: App {
+    @State private var model = AppModel()
+    @Environment(\.scenePhase) private var phase
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .themed()
+                .environment(model)
+                .environment(model.session)
+                .environment(model.rooms)
+                .environment(model.appearance)
+                .task { await model.boot() }
+                .onOpenURL { _ in }
+        }
+        .onChange(of: phase) { _, now in
+            if now == .active { Task { await model.session.resume() } }
+        }
+    }
+}
+
+/// Where you are: the chats or a space, the open room, and what's showing over it.
+@Observable
+final class AppModel {
+    enum Route: Hashable { case room(String), thread(room: String, root: String) }
+
+    let session = Session()
+    let appearance = Appearance()
+    let rooms: Rooms
+
+    /// nil: every chat; otherwise a space's ID.
+    var place: String? { didSet { UserDefaults.standard.set(place, forKey: "place") } }
+    var path: [Route] = []
+    var showSettings = false
+    var showRecovery = false
+
+    @ObservationIgnored private var timelines: [String: TimelineModel] = [:]
+
+    init() {
+        rooms = Rooms(session: session)
+        place = UserDefaults.standard.string(forKey: "place")
+        session.whenStopped { [weak self] in
+            self?.timelines.values.forEach { $0.close() }
+            self?.timelines = [:]
+            self?.path = []
+        }
+    }
+
+    func boot() async {
+        // The SDK's runtime, before any client: quiet logs.
+        try? initPlatform(config: TracingConfiguration(logLevel: .warn, traceLogPacks: [], extraTargets: [], writeToStdoutOrSystem: true,
+                                                       writeToFiles: nil, sentryConfig: nil), useLightweightTokioRuntime: false)
+        appearance.applyWindowStyle()
+        await session.boot()
+    }
+
+    /// The live timeline for a room (or a thread), kept while it's open and for the last two
+    /// rooms left, so going back is instant.
+    func timeline(room id: String, thread: String? = nil) -> TimelineModel? {
+        let key = thread.map { "\(id)|\($0)" } ?? id
+        if let t = timelines[key] { return t }
+        guard let room = rooms.room(id), let me = session.userId else { return nil }
+        let t = TimelineModel(room: room, me: me, threadRoot: thread)
+        timelines[key] = t
+        if thread == nil { rooms.subscribe(id) }
+        trim(keeping: key)
+        return t
+    }
+
+    @ObservationIgnored private var recent: [String] = []
+    private func trim(keeping key: String) {
+        recent.removeAll { $0 == key }
+        recent.append(key)
+        let open = Set(path.map { switch $0 { case .room(let r): r; case .thread(let r, let t): "\(r)|\(t)" } })
+        while recent.count > 4, let old = recent.first(where: { !open.contains($0) && $0 != key }) {
+            recent.removeAll { $0 == old }
+            timelines.removeValue(forKey: old)?.close()
+        }
+    }
+
+    func open(_ room: String) {
+        path = [.room(room)]
+    }
+}

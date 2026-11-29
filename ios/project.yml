@@ -4,6 +4,11 @@ options:
   deploymentTarget:
     iOS: "27.0"
   createIntermediateGroups: true
+packages:
+  # matrix-rust-sdk's Swift bindings, prebuilt: the same Rust core the web app runs as wasm.
+  MatrixRustSDK:
+    url: https://github.com/element-hq/matrix-rust-components-swift
+    exactVersion: 26.11.26
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -11,36 +16,28 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
-    MARKETING_VERSION: "1.0"
+    MARKETING_VERSION: "2.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
+    # The SDK's prebuilt simulator library is Apple silicon only.
+    EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 targets:
   Chat:
     type: application
     platform: iOS
     sources:
       - path: Chat
-    preBuildScripts:
-      # The web app (bun run build, in the repository root) goes in the bundle as `web/`.
-      # The precompressed copies are for the server; here every file is read straight off disk.
-      - name: Web app
-        basedOnDependencyAnalysis: false
-        script: |
-          set -e
-          src="$SRCROOT/../build"
-          if [ ! -f "$src/index.html" ]; then
-            echo "error: no web build at $src: run 'bun run build' in the repository root" >&2
-            exit 1
-          fi
-          dst="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/web"
-          mkdir -p "$dst"
-          rsync -a --delete --exclude '*.br' --exclude '*.gz' --exclude '.DS_Store' "$src/" "$dst/"
+    dependencies:
+      - package: MatrixRustSDK
     info:
       path: Chat/Info.plist
       properties:
         CFBundleDisplayName: Chat
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        # Sign-in comes back on the reverse of the app's domain, as the web app's iOS sign-in did.
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [network.aza.chat, network-aza-chat]
         UILaunchScreen:
           UIColorName: Background
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -52,15 +49,11 @@ targets:
         LSApplicationCategoryType: public.app-category.social-networking
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        # Calls (Element Call), photos and files to send.
-        NSCameraUsageDescription: Chat uses the camera for video calls and to take photos to send.
-        NSMicrophoneUsageDescription: Chat uses the microphone for calls.
-        NSPhotoLibraryAddUsageDescription: Chat saves photos and videos you choose to your library.
-        # A call keeps its audio with the screen off or in another app.
-        UIBackgroundModes: [audio]
-        # The web app is served to the web view from inside the app, on localhost.
+        # A homeserver on the local network or this Mac (development) is plain HTTP.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Chat uses the camera to take photos to send.
+        NSPhotoLibraryAddUsageDescription: Chat saves photos and videos you choose to your library.
     entitlements:
       path: Chat/Chat.entitlements
       properties: {}
@@ -68,7 +61,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ENABLE_USER_SCRIPT_SANDBOXING: NO
 schemes:
   Chat:
     build:

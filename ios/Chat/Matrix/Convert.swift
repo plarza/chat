@@ -1,0 +1,291 @@
+import Foundation
+import MatrixRustSDK
+
+/// A timeline item as the app shows it: plain values, made off the main actor.
+nonisolated struct TItem: Identifiable, Equatable, Sendable {
+    enum Kind: Equatable, Sendable {
+        case event(TEvent)
+        case day(Date)
+        case readMarker
+        case start
+    }
+    let id: String
+    let kind: Kind
+
+    var event: TEvent? { if case .event(let e) = kind { e } else { nil } }
+}
+
+nonisolated struct MediaRef: Equatable, Hashable, Sendable {
+    /// The SDK's `MediaSource` as JSON, so it can cross threads.
+    var json: String
+    var width: Int?
+    var height: Int?
+}
+
+nonisolated enum TContent: Equatable, Sendable {
+    case text(body: String, html: String?, kind: TextKind)
+    case image(media: MediaRef, thumb: MediaRef?, caption: String?, filename: String)
+    case video(media: MediaRef, thumb: MediaRef?, caption: String?, filename: String)
+    case file(media: MediaRef, filename: String, size: Int?)
+    case audio(media: MediaRef, filename: String, voice: Bool)
+    case sticker(media: MediaRef, body: String)
+    case location(body: String)
+    case poll(question: String, answers: [String])
+    case notice(String)
+    case call(String)
+    case redacted
+    case utd(String)
+    case unsupported
+
+    enum TextKind: Sendable { case text, notice, emote }
+
+    /// Notices and state changes sit in the middle of the timeline, small.
+    var isEvent: Bool { switch self { case .notice, .call: true; default: false } }
+}
+
+nonisolated struct TQuote: Equatable, Sendable {
+    var eventId: String
+    var senderName: String?
+    var text: String
+    var ready: Bool
+}
+
+nonisolated struct TReaction: Equatable, Sendable, Identifiable {
+    var key: String
+    var count: Int
+    var mine: Bool
+    var id: String { key }
+}
+
+nonisolated struct TEvent: Equatable, Sendable {
+    var eventId: String?
+    var txnId: String?
+    var senderId: String
+    var senderName: String?
+    var senderAvatar: String?
+    var isOwn: Bool
+    var date: Date
+    var content: TContent
+    var edited: Bool
+    var editable: Bool
+    var canReply: Bool
+    var reactions: [TReaction]
+    var readBy: [String]
+    var sending: Bool
+    var failed: Bool
+    var replyTo: TQuote?
+    var threadCount: Int
+    var threadLatest: String?
+    var jumbo: Bool
+
+    var displayName: String { senderName ?? senderId }
+}
+
+nonisolated enum Convert {
+    static func date(_ ts: UInt64) -> Date { Date(timeIntervalSince1970: TimeInterval(ts) / 1000) }
+
+    static func name(_ p: ProfileDetails) -> String? {
+        if case .ready(let displayName, _, _, _, _) = p { return displayName }
+        return nil
+    }
+
+    static func avatar(_ p: ProfileDetails) -> String? {
+        if case .ready(_, _, let avatarUrl, _, _) = p { return avatarUrl }
+        return nil
+    }
+
+    private static func html(_ f: FormattedBody?) -> String? {
+        guard let f, case .html = f.format else { return nil }
+        return f.body
+    }
+
+    private static func ref(_ s: MediaSource, _ w: UInt64?, _ h: UInt64?) -> MediaRef {
+        MediaRef(json: s.toJson(), width: w.map(Int.init), height: h.map(Int.init))
+    }
+
+    static func message(_ m: MessageType) -> TContent {
+        switch m {
+        case .text(let c): return .text(body: c.body, html: html(c.formatted), kind: .text)
+        case .notice(let c): return .text(body: c.body, html: html(c.formatted), kind: .notice)
+        case .emote(let c): return .text(body: c.body, html: html(c.formatted), kind: .emote)
+        case .image(let c):
+            return .image(media: ref(c.source, c.info?.width, c.info?.height),
+                          thumb: c.info?.thumbnailSource.map { ref($0, c.info?.thumbnailInfo?.width ?? c.info?.width, c.info?.thumbnailInfo?.height ?? c.info?.height) },
+                          caption: c.caption, filename: c.filename)
+        case .video(let c):
+            return .video(media: ref(c.source, c.info?.width, c.info?.height),
+                          thumb: c.info?.thumbnailSource.map { ref($0, c.info?.width, c.info?.height) },
+                          caption: c.caption, filename: c.filename)
+        case .file(let c): return .file(media: ref(c.source, nil, nil), filename: c.filename, size: c.info?.size.map(Int.init))
+        case .audio(let c): return .audio(media: ref(c.source, nil, nil), filename: c.filename, voice: c.voice != nil)
+        case .location(let c): return .location(body: c.body)
+        case .gallery(let c): return .text(body: c.body, html: html(c.formatted), kind: .text)
+        case .other(_, let body): return .text(body: body, html: nil, kind: .text)
+        }
+    }
+
+    static func content(_ c: TimelineItemContent, sender: String) -> TContent {
+        switch c {
+        case .msgLike(let m):
+            switch m.kind {
+            case .message(let content): return message(content.msgType)
+            case .sticker(let body, let info, let source): return .sticker(media: ref(source, info.width, info.height), body: body)
+            case .poll(let question, _, _, let answers, _, _, _): return .poll(question: question, answers: answers.map(\.text))
+            case .redacted: return .redacted
+            case .unableToDecrypt(let msg): return .utd(utd(msg))
+            case .liveLocation: return .notice("\(sender) is sharing their live location")
+            case .other: return .unsupported
+            }
+        case .roomMembership(let userId, let name, let change, let reason):
+            let who = name ?? userId
+            let verb: String = switch change {
+            case .joined: "joined"
+            case .left: "left"
+            case .banned: "was banned"
+            case .unbanned: "was unbanned"
+            case .kicked: "was removed"
+            case .invited: "was invited"
+            case .kickedAndBanned: "was removed and banned"
+            case .invitationAccepted: "accepted an invite"
+            case .invitationRejected: "declined an invite"
+            case .invitationRevoked: "had their invite withdrawn"
+            case .knocked: "asked to join"
+            case .knockAccepted: "was let in"
+            case .knockRetracted: "stopped asking to join"
+            case .knockDenied: "was turned away"
+            default: "changed their membership"
+            }
+            return .notice("\(who) \(verb)" + (reason.map { ": \($0)" } ?? ""))
+        case .profileChange(let displayName, let prev, _, _):
+            if displayName != prev {
+                if let displayName, let prev { return .notice("\(prev) is now \(displayName)") }
+                if let displayName { return .notice("\(sender) set their name to \(displayName)") }
+                return .notice("\(prev ?? sender) removed their display name")
+            }
+            return .notice("\(sender) changed their avatar")
+        case .state(_, let content): return .notice(state(content, sender))
+        case .callInvite: return .call("\(sender) started a call")
+        case .rtcNotification: return .call("\(sender) started a call")
+        case .failedToParseMessageLike, .failedToParseState: return .unsupported
+        }
+    }
+
+    private static func utd(_ msg: EncryptedMessage) -> String {
+        guard case .megolmV1AesSha2(_, let cause) = msg else { return "Unable to decrypt" }
+        return switch cause {
+        case .sentBeforeWeJoined: "Sent before you joined"
+        case .verificationViolation: "Sender identity changed"
+        case .unsignedDevice: "Unverified sender device"
+        case .unknownDevice: "Unknown sender device"
+        case .historicalMessageAndBackupIsDisabled: "Key storage off"
+        case .withheldForUnverifiedOrInsecureDevice: "Withheld from unverified devices"
+        case .withheldBySender: "Withheld by sender"
+        case .historicalMessageAndDeviceIsUnverified: "Verify to decrypt"
+        case .malformed: "Malformed"
+        default: "Unable to decrypt"
+        }
+    }
+
+    private static func state(_ s: OtherState, _ who: String) -> String {
+        switch s {
+        case .roomName(let name): name.map { "\(who) renamed the room to “\($0)”" } ?? "\(who) removed the room name"
+        case .roomTopic(let topic): topic.map { "\(who) changed the topic to “\($0)”" } ?? "\(who) removed the topic"
+        case .roomAvatar: "\(who) changed the room avatar"
+        case .roomCreate: "\(who) created the room"
+        case .roomEncryption: "\(who) turned on end-to-end encryption"
+        case .roomJoinRules: "\(who) changed who can join"
+        case .roomHistoryVisibility: "\(who) changed who can read history"
+        case .roomPowerLevels: "\(who) changed permissions"
+        case .roomPinnedEvents: "\(who) changed the pinned messages"
+        case .roomCanonicalAlias: "\(who) changed the room address"
+        case .roomTombstone: "\(who) upgraded this room"
+        case .roomGuestAccess: "\(who) changed guest access"
+        case .roomServerAcl: "\(who) changed the server access list"
+        case .roomThirdPartyInvite(let name): "\(who) invited \(name ?? "someone")"
+        case .spaceChild: "\(who) changed the space's rooms"
+        case .spaceParent: "\(who) changed which spaces this room is in"
+        case .custom(let type): "\(who) changed \(type)"
+        default: "\(who) changed the room settings"
+        }
+    }
+
+    /// One line, for the room list and reply quotes.
+    static func previewText(_ c: TimelineItemContent) -> String {
+        preview(content(c, sender: "Someone"))
+    }
+
+    static func preview(_ t: TContent) -> String {
+        switch t {
+        case .text(let body, _, let kind): kind == .emote ? "* \(body)" : body
+        case .image(_, _, let caption, _): caption ?? "Photo"
+        case .video(_, _, let caption, _): caption ?? "Video"
+        case .file(_, let filename, _): filename
+        case .audio(_, _, let voice): voice ? "Voice message" : "Audio"
+        case .sticker: "Sticker"
+        case .location: "Location"
+        case .poll(let q, _): q
+        case .redacted: "Deleted"
+        case .utd: "Encrypted message"
+        case .notice(let s), .call(let s): s
+        case .unsupported: ""
+        }
+    }
+
+    private static func quote(_ id: String, _ d: EmbeddedEventDetails) -> TQuote {
+        if case .ready(let content, let sender, let profile, _, _) = d {
+            let name = name(profile) ?? sender
+            return TQuote(eventId: id, senderName: name, text: preview(self.content(content, sender: name)), ready: true)
+        }
+        return TQuote(eventId: id, senderName: nil, text: "", ready: false)
+    }
+
+    static func event(_ e: EventTimelineItem, me: String) -> TEvent {
+        let name = name(e.senderProfile)
+        let content = content(e.content, sender: name ?? e.sender)
+        var msg: MsgLikeContent?
+        if case .msgLike(let m) = e.content { msg = m }
+        var edited = false
+        if case .message(let c)? = msg?.kind { edited = c.isEdited }
+        var eventId: String?
+        var txnId: String?
+        switch e.eventOrTransactionId {
+        case .eventId(let id): eventId = id
+        case .transactionId(let id): txnId = id
+        }
+        var sending = !e.isRemote
+        var failed = false
+        switch e.localSendState {
+        case .notSentYet?: sending = true
+        case .sendingFailed?: failed = true; sending = false
+        case .sent?: sending = false
+        case nil: break
+        }
+        var jumbo = false
+        if case .text(let body, let html, _) = content, html == nil, body.count <= 32 { jumbo = e.lazyProvider.containsOnlyEmojis() }
+        let receipts = e.readReceipts.filter { $0.key != me }.sorted { ($0.value.timestamp ?? 0) > ($1.value.timestamp ?? 0) }.map(\.key)
+        return TEvent(
+            eventId: eventId, txnId: txnId, senderId: e.sender, senderName: name, senderAvatar: avatar(e.senderProfile),
+            isOwn: e.isOwn, date: date(e.timestamp), content: content, edited: edited, editable: e.isEditable,
+            canReply: e.canBeRepliedTo,
+            reactions: e.reactions.map { r in TReaction(key: r.key, count: r.senders.count, mine: r.senders.contains { $0.senderId == me }) },
+            readBy: receipts, sending: sending, failed: failed,
+            replyTo: msg?.inReplyTo.map { quote($0.eventId(), $0.event()) },
+            threadCount: msg?.threadSummary.map { Int($0.numReplies()) } ?? 0,
+            threadLatest: msg?.threadSummary.flatMap { s in
+                let q = quote("", s.latestEvent())
+                return q.ready ? "\(q.senderName ?? ""): \(q.text)" : nil
+            },
+            jumbo: jumbo
+        )
+    }
+
+    static func item(_ item: TimelineItem, me: String) -> TItem {
+        let id = item.uniqueId().id
+        if let e = item.asEvent() { return TItem(id: id, kind: .event(event(e, me: me))) }
+        switch item.asVirtual() {
+        case .dateDivider(let ts)?: return TItem(id: id, kind: .day(date(ts)))
+        case .readMarker?: return TItem(id: id, kind: .readMarker)
+        default: return TItem(id: id, kind: .start)
+        }
+    }
+}
