@@ -185,7 +185,7 @@
 				<span class="min-w-0 flex-1">
 					<span class="flex items-baseline gap-2">
 						<span class="truncate text-sm font-semibold">{h.senderName ?? people.member(h.roomId, h.senderId)?.displayName ?? shortName(h.senderId)}</span>
-						<span class="shrink-0 text-xs text-subtle">{stamp(h.ts)}</span>
+						<span class="shrink-0 text-xs text-subtle tabular-nums">{stamp(h.ts)}</span>
 					</span>
 					{#if scope === 'all'}<span class="block truncate text-xs text-muted">{rooms.get(h.roomId)?.name ?? ''}</span>{/if}
 					<span class="mt-0.5 line-clamp-3 text-sm break-words text-fg/90">
@@ -203,7 +203,7 @@
 				Searched {scanned.complete ? 'all' : `the last ${scanned.count.toLocaleString()}`} messages on this device
 			</p>
 		{:else if scope === 'all' && searched}
-			<p class="px-3 py-4 text-center text-xs text-subtle">Encrypted rooms aren’t included: search them one at a time</p>
+			<p class="px-3 py-4 text-center text-xs text-subtle">Encrypted rooms aren’t included: search them one at a time.</p>
 		{/if}
 	</div>
 </aside>

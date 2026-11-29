@@ -275,7 +275,7 @@
 	<div class="group relative flex min-h-6 items-center gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 text-sm text-muted" data-event-id={item.eventId}>
 		<span class="{c.type === 'call' ? 'icon-[lucide--phone] text-success' : 'icon-[lucide--circle-dot] text-subtle/70'} absolute left-[31px] size-4 max-sm:left-[23px]"></span>
 		<span class="min-w-0">{c.type === 'notice' || c.type === 'call' ? c.text : ''}</span>
-		<time class="select-none shrink-0 text-[11px] text-subtle opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
+		<time class="select-none shrink-0 text-[11px] text-subtle tabular-nums opacity-0 transition-opacity group-hover:opacity-100" title={fullTime(item.ts)}>{time(item.ts)}</time>
 	</div>
 {:else if layout.bubbles}
 	{#if gap}<p class="mt-4 mb-1 text-center text-[11px] text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</p>{/if}
