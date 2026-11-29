@@ -165,6 +165,15 @@ struct SpaceStrip: View {
                                 .overlay(alignment: .bottomTrailing) { SpaceBadge(mentions: badge.mentions, unread: badge.unread) }
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(on ? "Show every chat" : "Show its chats", systemImage: on ? "square.stack.3d.up" : "square.stack") { model.place = on ? nil : s.id }
+                            if badge.unread || badge.mentions > 0 {
+                                Button("Mark all as read", systemImage: "envelope.open") {
+                                    for r in rooms.rooms(in: s.id) where r.isUnread { rooms.markRead(r.id) }
+                                    Haptics.success()
+                                }
+                            }
+                        }
                         .accessibilityLabel(s.name)
                         .accessibilityValue(badge.mentions > 0 ? "\(badge.mentions) mentions" : badge.unread ? "Unread" : "")
                         .accessibilityAddTraits(on ? .isSelected : [])
