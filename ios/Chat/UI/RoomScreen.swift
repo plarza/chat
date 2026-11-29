@@ -523,7 +523,8 @@ struct Composer: View {
         .animation(.easeOut(duration: 0.2), value: focused)
         .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.08), radius: 14, y: 4)
         .padding(.horizontal, 10)
-        .padding(.bottom, 6)
+        // Room to breathe above the keyboard, as its shadow needs.
+        .padding(.bottom, 8)
         .padding(.top, 4)
         .animation(.snappy(duration: 0.2), value: canSend)
         .animation(.snappy(duration: 0.2), value: replying?.eventId)
