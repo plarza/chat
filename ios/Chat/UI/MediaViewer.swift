@@ -51,7 +51,7 @@ struct MediaViewer: View {
         .overlay(alignment: .top) { if chrome, let item { topBar(item).transition(chromeTransition(edge: -1)) } }
         .overlay(alignment: .bottom) {
             if chrome, let caption = item?.caption, !caption.isEmpty {
-                Text(caption).font(.ui(size: 15)).foregroundStyle(.white)
+                Text(caption).font(.ui(size: 15)).foregroundStyle(.white).lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
@@ -82,7 +82,11 @@ struct MediaViewer: View {
                 Text(item.sender).font(.ui(size: 15, weight: .semibold)).lineLimit(1)
                 // Where you are among the chat's photos goes under the date, so the title stays centred.
                 let place = items.firstIndex(of: item).flatMap { i in items.count > 1 ? " · \(i + 1) of \(items.count)" : nil } ?? ""
-                Text(item.date.formatted(date: .abbreviated, time: .shortened) + place).font(.ui(size: 12).monospacedDigit()).opacity(0.7).lineLimit(1)
+                // This year's photos leave the year out, so the line stays short enough for the count.
+                let thisYear = Calendar.current.isDate(item.date, equalTo: .now, toGranularity: .year)
+                let when = thisYear ? item.date.formatted(.dateTime.day().month(.abbreviated).hour().minute())
+                    : item.date.formatted(date: .abbreviated, time: .shortened)
+                Text(when + place).font(.ui(size: 12).monospacedDigit()).opacity(0.7).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             MediaActions(item: item)
