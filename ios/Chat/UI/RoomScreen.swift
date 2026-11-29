@@ -168,11 +168,14 @@ struct MessageList: View {
     @State private var lastCount = 0
     /// Runs of room changes opened out to show each one.
     @State private var expandedRuns: Set<String> = []
+    @State private var canPin = false
+    @Environment(Rooms.self) private var rooms
 
     private var config: RowConfig {
         RowConfig(layout: appearance.layout, swipeToReply: prefs.swipeToReply, replyDirection: prefs.replyDirection,
                   doubleTap: prefs.doubleTapToReact, quickReaction: prefs.quickReaction,
-                  linkPreviews: prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted))
+                  linkPreviews: prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted),
+                  canPin: canPin)
     }
 
     var body: some View {
@@ -258,6 +261,8 @@ struct MessageList: View {
             if !nearBottom, timeline.items.last?.event?.isOwn == true { withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) } }
         }
         .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
+        // Pin is offered only where you're allowed to pin.
+        .task(id: timeline.roomId) { canPin = (try? await rooms.room(timeline.roomId)?.getPowerLevels())?.canOwnUserPinUnpin() ?? false }
         .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete for everyone", role: .destructive) {
                 if let e = deleting { timeline.delete(e); Haptics.success() }

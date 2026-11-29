@@ -132,7 +132,7 @@ struct SignInView: View {
             } catch let e as ASWebAuthenticationSessionError where e.code == .canceledLogin {
             } catch is CancellationError {
             } catch {
-                self.error = error.localizedDescription
+                self.error = Toasts.describe(error)
             }
         }
     }

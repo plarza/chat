@@ -1,3 +1,4 @@
+import MatrixRustSDK
 import SwiftUI
 
 /// A settings page: soft rounded groups on the theme's surface, under an inline title.
@@ -252,7 +253,34 @@ final class Toasts {
             self?.current = nil
         }
     }
-    func error(_ error: Error) { show(error.localizedDescription, danger: true) }
+    func error(_ error: Error) { show(Self.describe(error), danger: true) }
+
+    /// What went wrong, said plainly: the server's reason, not the SDK's dump of it.
+    static func describe(_ error: Error) -> String {
+        if let e = error as? ClientError {
+            switch e {
+            case .MatrixApi(let kind, _, let msg, _):
+                switch kind {
+                case .forbidden: return "You don’t have permission to do that here"
+                case .limitExceeded: return "Too many requests. Try again in a moment"
+                case .notFound: return "That isn’t there any more"
+                case .tooLarge: return "That’s too big for your server"
+                default: return plain(msg)
+                }
+            case .Generic(let msg, _): return plain(msg)
+            case .ContentScanner: return "Your server blocked that file"
+            }
+        }
+        if (error as NSError).domain == NSURLErrorDomain { return "Couldn’t reach your server. Check your connection" }
+        return plain(error.localizedDescription)
+    }
+
+    /// One short sentence: the first line, without a trailing full stop.
+    private static func plain(_ text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+        let short = line.count > 120 ? String(line.prefix(117)) + "…" : line
+        return short.hasSuffix(".") ? String(short.dropLast()) : short
+    }
 }
 
 func toast(_ text: String, danger: Bool = false) { Toasts.shared.show(text, danger: danger) }
@@ -266,6 +294,7 @@ struct ToastHost: ViewModifier {
                 Text(t.text)
                     .font(.ui(size: 14, weight: .semibold))
                     .multilineTextAlignment(.center)
+                    .lineLimit(3)
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     .background(t.danger ? theme.danger : theme.fg, in: .capsule)
                     .foregroundStyle(t.danger ? .white : theme.main)

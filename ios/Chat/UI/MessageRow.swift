@@ -11,6 +11,8 @@ nonisolated struct RowConfig: Equatable {
     var doubleTap = true
     var quickReaction = "👍"
     var linkPreviews = true
+    /// Whether your power level lets you pin and unpin here.
+    var canPin = false
 }
 
 /// One message, in bubbles as phones show them (yours on the right in your colour, everyone
@@ -533,7 +535,7 @@ struct MessageRow: View, Equatable {
         if case .text(let body, _, _) = event.content {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap(); toast("Copied") }
         }
-        if event.eventId != nil, !inThread, event.content != .redacted {
+        if config.canPin, event.eventId != nil, !inThread, event.content != .redacted {
             Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin", action: onPin)
         }
         if event.failed { Button("Retry", systemImage: "arrow.clockwise", action: onRetry) }
