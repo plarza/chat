@@ -138,9 +138,9 @@
 {#if o}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="fixed inset-0 z-40" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
-	<div bind:this={el} class="floating animate-pop fixed z-40 w-72 overflow-hidden outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
+	<div bind:this={el} class="floating animate-pop fixed z-40 w-72 overflow-hidden rounded-[20px] outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
 		{#if ext?.banner}<MxcImage mxc={ext.banner} size={600} class="block h-20 w-full object-cover" />{/if}
-		<div class="flex items-center gap-3 border-b border-line p-3">
+		<div class="flex items-center gap-3 p-3.5 pb-2.5">
 			<button class="flex shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
 				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presenceOf={o.userId} ring="ring-float" />
 			</button>
@@ -149,11 +149,12 @@
 				<p class="truncate text-[13px] text-muted">{o.userId}</p>
 			</div>
 		</div>
-		<div class="p-1">
+		<div class="mx-3.5 h-px bg-line"></div>
+		<div class="p-1.5">
 			{#each actions as a, i (a.label)}
 				{#if a.danger && !actions[i - 1]?.danger}<div class="mx-2 my-1 h-px bg-line"></div>{/if}
 				<button
-					class="flex h-9 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm transition-colors duration-75 {a.danger ? 'text-danger' : 'text-fg'} {focused === i ? (a.danger ? 'bg-danger/10' : 'bg-hover') : ''}"
+					class="flex h-9 w-full items-center gap-2.5 rounded-[14px] px-2.5 text-left text-[14px] transition-colors duration-75 {a.danger ? 'text-danger' : 'text-fg'} {focused === i ? (a.danger ? 'bg-danger/10' : 'bg-hover') : ''}"
 					onclick={() => run(a)}
 					onpointerenter={() => (focused = i)}
 					onpointerleave={() => (focused = -1)}
