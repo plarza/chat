@@ -32,6 +32,8 @@
 	--color-accent: var(--user-accent, light-dark(var(--l-accent), var(--d-accent)));
 	--color-accent-fg: var(--user-accent-fg, light-dark(var(--l-accent-fg, oklch(1 0 0)), var(--d-accent-fg, oklch(1 0 0))));
 	--color-accent-soft: color-mix(in oklab, var(--color-accent) 15%, transparent);
+	/* The keyboard focus ring: the accent leaned toward the text, so a pale custom accent still shows on its surface. */
+	--color-focus: color-mix(in oklab, var(--color-accent) 75%, var(--color-fg));
 	/* A mention needs you, like anything unread: it takes the accent. */
 	--color-mention: var(--color-accent);
 	--color-mention-soft: color-mix(in oklab, var(--color-mention) 12%, transparent);
@@ -375,7 +377,7 @@
 		background: var(--color-accent-soft);
 	}
 	:focus-visible {
-		outline: 2px solid var(--color-accent);
+		outline: 2px solid var(--color-focus);
 		outline-offset: 1px;
 		border-radius: 4px;
 	}
@@ -749,7 +751,7 @@ html {
 
 /* A round search field shows it has the keyboard, like the settings fields do. */
 label.rounded-full:has(> input:focus-visible) {
-	box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-accent) 70%, transparent);
+	box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-focus) 80%, transparent);
 }
 
 /* Every button gives a little under a click or a tap, and springs back. */
