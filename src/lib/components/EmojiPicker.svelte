@@ -84,7 +84,8 @@
 	}
 	function jump(id: string) {
 		const el = grid?.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
-		if (el && grid) grid.scrollTo({ top: el.offsetTop - grid.offsetTop });
+		// The grid is the headers' offset parent: their offsetTop is already within it.
+		if (el && grid) grid.scrollTo({ top: el.offsetTop });
 		current = id;
 	}
 	// Which section the top of the grid is in.
@@ -97,7 +98,7 @@
 			const top = grid.scrollTop + 4;
 			let id: string | undefined = sections[0]?.id;
 			for (const h of grid.querySelectorAll<HTMLElement>('[data-section]')) {
-				if (h.offsetTop - grid.offsetTop <= top) id = h.dataset.section;
+				if (h.offsetTop <= top) id = h.dataset.section;
 				else break;
 			}
 			current = id;
