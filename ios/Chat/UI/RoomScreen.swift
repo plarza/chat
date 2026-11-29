@@ -203,7 +203,8 @@ struct MessageList: View {
                     if let run = row.run {
                         NoticeRun(run: run, expanded: Binding(
                             get: { expandedRuns.contains(row.id) },
-                            set: { if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) } }))
+                            set: { if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) } }),
+                            rows: config.layout == .rows)
                             .id(row.id)
                     } else {
                     switch row.item.kind {
@@ -667,6 +668,8 @@ nonisolated extension MediaRef: Identifiable { var id: String { json } }
 struct NoticeRun: View {
     let run: [TEvent]
     @Binding var expanded: Bool
+    /// In rows the line starts where the messages' text does, rather than centred.
+    var rows = false
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -681,14 +684,14 @@ struct NoticeRun: View {
                 Haptics.selection()
             } label: {
                 HStack(spacing: 5) {
-                    Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(.center)
+                    Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(rows ? .leading : .center)
                     Image(systemName: "chevron.right").font(.ui(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .font(.ui(size: 12.5))
                 .foregroundStyle(theme.subtle)
-                .padding(.horizontal, 40)
-                .frame(maxWidth: .infinity, minHeight: 32)
+                .padding(.leading, rows ? 64 : 40).padding(.trailing, rows ? 14 : 40)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: rows ? .leading : .center)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
@@ -696,15 +699,16 @@ struct NoticeRun: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityHint(expanded ? "Hides them" : "Lists each one")
             if expanded {
-                VStack(spacing: 6) {
+                VStack(alignment: rows ? .leading : .center, spacing: 6) {
                     ForEach(Array(run.enumerated()), id: \.offset) { _, e in
                         Text(Convert.preview(e.content))
                     }
                 }
                 .font(.ui(size: 12.5))
                 .foregroundStyle(theme.subtle)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
+                .multilineTextAlignment(rows ? .leading : .center)
+                .frame(maxWidth: .infinity, alignment: rows ? .leading : .center)
+                .padding(.leading, rows ? 64 : 40).padding(.trailing, rows ? 14 : 40)
                 .padding(.bottom, 8)
                 .transition(.opacity)
             }

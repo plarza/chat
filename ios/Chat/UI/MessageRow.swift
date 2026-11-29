@@ -126,9 +126,10 @@ struct MessageRow: View, Equatable {
         }
         .font(.ui(size: 12.5))
         .foregroundStyle(theme.subtle)
-        .multilineTextAlignment(.center)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 40)
+        // In rows a room change starts where the messages' text does, like the typing dots.
+        .multilineTextAlignment(rows ? .leading : .center)
+        .frame(maxWidth: .infinity, alignment: rows ? .leading : .center)
+        .padding(.leading, rows ? 64 : 40).padding(.trailing, rows ? 14 : 40)
         .padding(.vertical, 6)
     }
 
