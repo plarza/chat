@@ -42,7 +42,7 @@ struct ChatsView: View {
                 }
                 if !list.isEmpty, query.isEmpty, model.place == nil, !rooms.invites.isEmpty { label("Chats") }
                 ForEach(list) { r in
-                    Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id]) }
+                    Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query.trimmingCharacters(in: .whitespaces)) }
                         .onAppear { rooms.onScreen(r.id) }
                         .buttonStyle(RowStyle())
                         .contentShape(.contextMenuPreview, .capsule)
@@ -322,7 +322,18 @@ struct RowStyle: ButtonStyle {
 struct RoomRow: View {
     let room: RoomSummary
     var draft: String?
+    /// What's typed in the search: it stays full strength in the name, the rest softens.
+    var match = ""
     @Environment(\.theme) private var theme
+
+    private var name: AttributedString {
+        var out = AttributedString(room.name)
+        guard !match.isEmpty, let r = room.name.range(of: match, options: [.caseInsensitive, .diacriticInsensitive]),
+              let ar = Range(r, in: out) else { return out }
+        out.foregroundColor = theme.muted
+        out[ar].foregroundColor = theme.fg
+        return out
+    }
 
     var body: some View {
         let badge = room.badge
@@ -330,7 +341,7 @@ struct RoomRow: View {
             Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 48, presenceOf: room.isDM ? room.dmUserId : nil)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(room.name)
+                    Text(name)
                         .font(.ui(size: 16, weight: room.isUnread ? .semibold : .medium))
                         .tracking(-0.15)
                         .lineLimit(1)
