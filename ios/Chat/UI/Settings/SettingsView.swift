@@ -129,10 +129,63 @@ struct AppearanceSettings: View {
                 }
             }
             .padding(.top, 20)
+            SectionLabel("App icon")
+            AppIconPicker()
             SectionLabel("Light theme")
             ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme)
             SectionLabel("Dark theme")
             ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme)
+        }
+    }
+}
+
+/// The Home Screen icon: the app's own, or one of the alternates (Resources/Icons).
+struct AppIconPicker: View {
+    struct Choice: Identifiable { let id: String?; let name: String; let preview: String }
+    static let choices: [Choice] = [
+        Choice(id: nil, name: "Chat", preview: "Icons/AppIcon"),
+        Choice(id: "Federation", name: "Federation", preview: "Icons/Federation"),
+        Choice(id: "DotMatrix", name: "Dot Matrix", preview: "Icons/DotMatrix"),
+        Choice(id: "Lattice", name: "Lattice", preview: "Icons/Lattice"),
+        Choice(id: "Smile", name: "Smile", preview: "Icons/Smile"),
+        Choice(id: "Pinwheel", name: "Pinwheel", preview: "Icons/Pinwheel"),
+    ]
+
+    @Environment(\.theme) private var theme
+    @State private var current = UIApplication.shared.alternateIconName
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 16) {
+            ForEach(Self.choices, id: \.name) { c in
+                let on = current == c.id
+                Button { pick(c.id) } label: {
+                    VStack(spacing: 7) {
+                        Image(c.preview).resizable().aspectRatio(1, contentMode: .fit)
+                            .frame(width: 72, height: 72)
+                            .padding(4)
+                            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
+                        Text(c.name).font(.system(size: 12.5, weight: on ? .semibold : .regular))
+                            .foregroundStyle(on ? theme.fg : theme.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel("\(c.name) icon")
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 16)
+        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+    }
+
+    private func pick(_ id: String?) {
+        guard id != current, UIApplication.shared.supportsAlternateIcons else { return }
+        let old = current
+        current = id
+        Haptics.selection()
+        UIApplication.shared.setAlternateIconName(id) { error in
+            if let error { Task { @MainActor in current = old; Toasts.shared.error(error) } }
         }
     }
 }
