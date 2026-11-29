@@ -1,22 +1,34 @@
 <script lang="ts">
 	import { sdk } from '#lib/client/bridge.ts';
 	import { shortcodeFrom, type PackContent, type PackImage, type Usage } from '#lib/client/emotes.svelte.ts';
-	import MxcImage from './MxcImage.svelte';
-	import Empty from './Empty.svelte';
-	import { toast } from './Toast.svelte';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
+	import { held } from '#lib/client/keys.svelte.ts';
+	import { tip } from '#lib/client/tooltip.ts';
+	import { tick } from 'svelte';
+	import Empty from './Empty.svelte';
+	import { openMenu } from './Menu.svelte';
+	import MxcImage from './MxcImage.svelte';
+	import { toast } from './Toast.svelte';
 
-	// A pack as a grid of its images: the first tile adds more (or drop files anywhere on it), and
-	// picking one opens it below the grid, to rename, choose where it's offered, or delete.
+	// A pack as a list: every image on its own row, renamed in place, its use and delete beside it.
+	// Nothing to select first and no panel to find: what you click is what you edit. A search on
+	// top for big packs; add with the button or by dropping files anywhere on it.
 
 	let { content, editable, onsave }: { content: PackContent; editable: boolean; onsave: (content: PackContent) => Promise<void> } = $props();
 
-	let input = $state<HTMLInputElement>();
-	let uploading = $state(0);
+	let fileInput = $state<HTMLInputElement>();
+	let list = $state<HTMLElement>();
+	let uploads = $state<{ id: number; name: string }[]>([]);
 	let dragging = $state(false);
-	let open = $state<string>();
+	let query = $state('');
+	/** A name that's taken, shown on its row until it's fixed or left. */
+	let clash = $state<{ code: string; tried: string }>();
+
 	const entries = $derived(Object.entries(content.images ?? {}).sort(([a], [b]) => a.localeCompare(b)));
-	const current = $derived(open ? content.images?.[open] : undefined);
+	const shown = $derived.by(() => {
+		const q = query.trim().toLowerCase().replace(/:/g, '');
+		return q ? entries.filter(([code, img]) => code.toLowerCase().includes(q) || img.body?.toLowerCase().includes(q)) : entries;
+	});
 
 	async function save(next: PackContent) {
 		try {
@@ -28,69 +40,100 @@
 
 	const clone = () => structuredClone($state.snapshot(content)) as PackContent;
 
-	async function upload(list: FileList | File[]) {
-		// Copied first: clearing the input empties the live FileList.
-		const files = [...list].filter((f) => f.type.startsWith('image/'));
+	let uploadId = 0;
+	async function upload(files: File[]) {
+		files = files.filter((f) => f.type.startsWith('image/'));
 		if (!files.length) return;
+		const pending = files.map((f) => ({ id: ++uploadId, name: f.name }));
+		uploads = [...uploads, ...pending];
+		query = '';
 		const next = clone();
 		next.images ??= {};
-		uploading = files.length;
-		let last: string | undefined;
+		const added: string[] = [];
 		try {
-			for (const file of files) {
+			for (const [i, file] of files.entries()) {
 				const bitmap = await createImageBitmap(file).catch(() => undefined);
 				const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
 				let code = shortcodeFrom(file.name);
-				for (let i = 2; next.images[code]; i++) code = `${shortcodeFrom(file.name)}_${i}`;
+				for (let n = 2; next.images[code]; n++) code = `${shortcodeFrom(file.name)}_${n}`;
 				next.images[code] = { url, body: code, info: { mimetype: file.type, size: file.size, w: bitmap?.width, h: bitmap?.height } };
-				last = code;
-				uploading--;
+				added.push(code);
+				uploads = uploads.filter((u) => u.id !== pending[i].id);
 			}
 			await save(next);
-			// One new image: open it, to name it.
-			if (files.length === 1) open = last;
+			// Name the first one now: its field takes focus with the name selected.
+			if (added[0]) await focusName(added[0], true);
 		} catch (e) {
 			toast((e as Error).message, 'danger');
 		} finally {
-			uploading = 0;
+			const ids = new Set(pending.map((p) => p.id));
+			uploads = uploads.filter((u) => !ids.has(u.id));
 		}
 	}
 
-	function rename(code: string, to: string) {
-		const clean = shortcodeFrom(to);
-		if (!clean || clean === code) return;
+	async function focusName(code: string, select = false) {
+		await tick();
+		const input = list?.querySelector<HTMLInputElement>(`input[data-code="${CSS.escape(code)}"]`);
+		if (!input) return;
+		input.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		input.focus();
+		if (select) input.select();
+	}
+
+	function rename(code: string, input: HTMLInputElement) {
+		const clean = shortcodeFrom(input.value);
+		if (!clean || clean === code) {
+			input.value = code;
+			clash = undefined;
+			return;
+		}
+		if (content.images?.[clean]) {
+			clash = { code, tried: clean };
+			input.value = code;
+			toast(`:${clean}: is taken`, 'danger');
+			return;
+		}
+		clash = undefined;
 		const next = clone();
-		if (next.images![clean]) return toast(`:${clean}: is taken`, 'danger');
 		next.images = Object.fromEntries(Object.entries(next.images!).map(([k, v]) => (k === code ? [clean, { ...v, body: v.body === code ? clean : v.body }] : [k, v])));
-		open = clean;
 		void save(next);
 	}
 
 	function usageOf(img: PackImage): Usage[] {
 		return img.usage?.length ? img.usage : content.pack?.usage?.length ? content.pack.usage : ['emoticon', 'sticker'];
 	}
-	const kindOf = (img: PackImage) => {
+	type Kind = 'emoji' | 'sticker' | 'both';
+	const kindOf = (img: PackImage): Kind => {
 		const u = usageOf(img);
 		return u.length > 1 ? 'both' : u[0] === 'sticker' ? 'sticker' : 'emoji';
 	};
-	function setKind(code: string, kind: 'emoji' | 'sticker' | 'both') {
+	const KINDS: [Kind, string, string][] = [
+		['emoji', 'Emoji', 'icon-[lucide--smile]'],
+		['sticker', 'Sticker', 'icon-[lucide--sticker]'],
+		['both', 'Both', 'icon-[lucide--layers]']
+	];
+	function setKind(code: string, kind: Kind) {
 		const next = clone();
 		next.images![code].usage = kind === 'both' ? ['emoticon', 'sticker'] : kind === 'emoji' ? ['emoticon'] : ['sticker'];
 		void save(next);
 	}
+	function kindMenu(e: MouseEvent, code: string, img: PackImage) {
+		const now = kindOf(img);
+		openMenu(e, KINDS.map(([k, label, icon]) => ({ label, icon, checked: now === k, action: () => k !== now && setKind(code, k) })), { alignEnd: true });
+	}
 
 	async function remove(code: string) {
-		if (!(await confirmAction({ title: `Delete :${code}:?`, body: 'Messages that used it keep showing it.', action: 'Delete' }))) return;
+		// Shift held: gone at once, as with messages.
+		if (!held.shift && !(await confirmAction({ title: `Delete :${code}:?`, body: 'Messages that used it keep showing it.', action: 'Delete' }))) return;
 		const next = clone();
 		delete next.images![code];
-		open = undefined;
 		void save(next);
 	}
 
 	function ondrop(e: DragEvent) {
 		e.preventDefault();
 		dragging = false;
-		if (editable && e.dataTransfer?.files.length) void upload(e.dataTransfer.files);
+		if (editable && e.dataTransfer?.files.length) void upload([...e.dataTransfer.files]);
 	}
 </script>
 
@@ -98,175 +141,307 @@
 	<!-- Nothing here, and nothing you can add: say so plainly, without an empty frame. -->
 	<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji here" hint="People who can change this room’s settings can add some." />
 {:else}
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-	class="pack {dragging ? 'dragging' : ''}"
-	ondragover={(e) => editable && (e.preventDefault(), (dragging = true))}
-	ondragleave={(e) => !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node) && (dragging = false)}
-	{ondrop}
->
-	<div class="grid">
-		{#if editable}
-			<button class="tile add" disabled={uploading > 0} aria-label="Add images" onclick={() => input?.click()}>
-				<span class="pic">
-					{#if uploading}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="icon-[lucide--plus] size-6"></span>{/if}
-				</span>
-				<span class="code">{uploading ? `Adding ${uploading}…` : 'Add'}</span>
-			</button>
-			<input bind:this={input} type="file" accept="image/png,image/gif,image/webp,image/jpeg" multiple hidden onchange={(e) => e.currentTarget.files?.length && (upload(e.currentTarget.files), (e.currentTarget.value = ''))} />
-		{/if}
-		{#each entries as [code, img] (code)}
-			<button class="tile {open === code ? 'open' : ''}" aria-pressed={open === code} aria-label=":{code}:" onclick={() => (open = open === code ? undefined : code)}>
-				<span class="pic"><MxcImage mxc={img.url} size={96} alt=":{code}:" class="size-12 object-contain" /></span>
-				<span class="code">{code}</span>
-			</button>
-		{/each}
-	</div>
-
-	{#if !entries.length && !uploading}
-		<p class="hint">Drop images here, or add them with +. PNG, GIF and WebP all work.</p>
-	{/if}
-
-	{#if open && current}
-		<div class="detail animate-fade">
-			<MxcImage mxc={current.url} size={160} alt=":{open}:" class="size-20 shrink-0 object-contain" />
-			<div class="min-w-0 flex-1 space-y-3">
-				{#if editable}
-					<label class="name">
-						<span>:</span>
-						<input value={open} spellcheck="false" aria-label="Shortcode" onchange={(e) => rename(open!, e.currentTarget.value)} onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
-						<span>:</span>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="pack {dragging ? 'dragging' : ''}"
+		ondragover={(e) => editable && e.dataTransfer?.types.includes('Files') && (e.preventDefault(), (dragging = true))}
+		ondragleave={(e) => !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node) && (dragging = false)}
+		{ondrop}
+	>
+		{#if entries.length || uploads.length}
+			<div class="bar">
+				{#if entries.length > 6}
+					<label class="search">
+						<span class="icon-[lucide--search] size-4 shrink-0"></span>
+						<input placeholder="Search {entries.length} {entries.length === 1 ? 'image' : 'images'}" bind:value={query} spellcheck="false" />
+						{#if query}<button class="clear" aria-label="Clear" onclick={() => (query = '')}><span class="icon-[lucide--x] size-3.5"></span></button>{/if}
 					</label>
 				{:else}
-					<p class="truncate font-medium">:{open}:</p>
+					<span class="count">{entries.length} {entries.length === 1 ? 'image' : 'images'}</span>
 				{/if}
-				<div class="flex flex-wrap items-center gap-2">
-					<span class="seg" role="radiogroup" aria-label="Use as">
-						{#each [['emoji', 'Emoji'], ['sticker', 'Sticker'], ['both', 'Both']] as const as [k, label] (k)}
-							<button role="radio" aria-checked={kindOf(current) === k} disabled={!editable} onclick={() => setKind(open!, k)}>{label}</button>
-						{/each}
-					</span>
-					{#if editable}
-						<button class="btn-ghost ml-auto h-8 px-3 text-danger" onclick={() => remove(open!)}><span class="icon-[lucide--trash-2] size-4"></span>Delete</button>
-					{/if}
-				</div>
+				{#if editable}
+					<button class="add" onclick={() => fileInput?.click()}><span class="icon-[lucide--image-plus] size-4"></span>Add</button>
+				{/if}
 			</div>
-		</div>
-	{/if}
-</div>
+
+			<ul class="rows" bind:this={list}>
+				{#each uploads as u (u.id)}
+					<li class="row uploading">
+						<span class="pic"><span class="icon-[lucide--loader-circle] size-4 animate-spin text-subtle"></span></span>
+						<span class="min-w-0 flex-1 truncate text-[13.5px] text-subtle">Adding {u.name}…</span>
+					</li>
+				{/each}
+				{#each shown as [code, img] (code)}
+					<li class="row">
+						<span class="pic"><MxcImage mxc={img.url} size={96} alt=":{code}:" class="size-8 object-contain" /></span>
+						{#if editable}
+							<label class="name {clash?.code === code ? 'clash' : ''}" title={clash?.code === code ? `:${clash.tried}: is taken` : undefined}>
+								<span class="colon">:</span>
+								<input
+									data-code={code}
+									value={code}
+									size={Math.max(1, code.length)}
+									spellcheck="false"
+									autocomplete="off"
+									aria-label="Name of :{code}:"
+									oninput={(e) => {
+										const el = e.currentTarget;
+										const clean = el.value.replace(/[^\w-]/g, '_');
+										if (clean !== el.value) el.value = clean;
+										// The field hugs the name, so its closing colon follows it.
+										el.size = Math.max(1, el.value.length);
+										if (clash?.code === code) clash = undefined;
+									}}
+									onchange={(e) => rename(code, e.currentTarget)}
+									onkeydown={(e) => {
+										if (e.key === 'Enter') e.currentTarget.blur();
+										if (e.key === 'Escape') {
+											e.stopPropagation();
+											e.currentTarget.value = code;
+											e.currentTarget.size = Math.max(1, code.length);
+											e.currentTarget.blur();
+										}
+									}}
+								/>
+								<span class="colon">:</span>
+							</label>
+							<button class="kind" aria-label="Use :{code}: as" use:tip={'Offered as'} onclick={(e) => kindMenu(e, code, img)}>
+								{KINDS.find(([k]) => k === kindOf(img))?.[1]}<span class="icon-[lucide--chevron-down] size-3.5 opacity-60"></span>
+							</button>
+							<button
+								class="delete {held.shift ? 'now' : ''}"
+								aria-label={held.shift ? `Delete :${code}: now` : `Delete :${code}:`}
+								use:tip={held.shift ? 'Delete now' : 'Delete'}
+								onclick={() => remove(code)}
+							>
+								<span class="icon-[lucide--trash-2] size-4"></span>
+							</button>
+						{:else}
+							<span class="min-w-0 flex-1 truncate text-[14.5px]">:{code}:</span>
+							<span class="text-[12.5px] text-subtle">{KINDS.find(([k]) => k === kindOf(img))?.[1]}</span>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+			{#if query && !shown.length}
+				<p class="none">Nothing called “{query.trim()}”</p>
+			{/if}
+		{:else}
+			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet" hint="Add PNG, GIF or WebP images, or drop them here. Use them in any chat as :their-name:.">
+				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => fileInput?.click()}><span class="icon-[lucide--image-plus] size-4"></span>Add images</button>
+			</Empty>
+		{/if}
+
+		{#if editable}
+			<input bind:this={fileInput} type="file" accept="image/png,image/gif,image/webp,image/jpeg" multiple hidden onchange={(e) => e.currentTarget.files?.length && (upload([...e.currentTarget.files]), (e.currentTarget.value = ''))} />
+		{/if}
+
+		{#if dragging}
+			<div class="drop" aria-hidden="true"><span class="icon-[lucide--image-plus] size-6"></span>Drop to add</div>
+		{/if}
+	</div>
 {/if}
 
 <style>
 	.pack {
-		border-radius: 20px;
+		position: relative;
+		border-radius: 22px;
 		background: var(--color-sunken);
-		padding: 12px;
-		transition: box-shadow 120ms;
+		padding: 8px;
 	}
-	.pack.dragging {
-		box-shadow: inset 0 0 0 2px var(--color-accent);
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 2px 2px 8px;
 	}
-	.grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-		gap: 4px;
-	}
-	.tile {
+	.search {
 		display: flex;
 		min-width: 0;
-		flex-direction: column;
-		align-items: center;
-		gap: 6px;
-		padding: 8px 4px 6px;
-		border-radius: 14px;
-		transition: background-color 100ms;
-	}
-	.tile:hover {
-		background: var(--color-hover);
-	}
-	.tile.open {
-		background: var(--color-active);
-	}
-	.pic {
-		display: grid;
-		place-items: center;
-		width: 56px;
-		height: 56px;
-	}
-	.add .pic {
-		border-radius: 14px;
-		border: 1.5px dashed var(--color-line-strong);
-		color: var(--color-muted);
-	}
-	.add:hover .pic {
-		color: var(--color-fg);
-		border-color: var(--color-muted);
-	}
-	.code {
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-size: 12px;
-		color: var(--color-muted);
-	}
-	.add .code {
-		color: var(--color-subtle);
-	}
-	.hint {
-		padding: 8px 8px 4px;
-		font-size: 13px;
-		color: var(--color-subtle);
-	}
-	.detail {
-		display: flex;
-		align-items: center;
-		gap: 16px;
-		margin-top: 10px;
-		padding: 14px;
-		border-radius: 16px;
-		background: var(--color-main);
-	}
-	.name {
-		display: flex;
+		flex: 1;
 		height: 36px;
 		align-items: center;
-		padding: 0 10px;
-		border-radius: 10px;
-		background: var(--color-sunken);
+		gap: 8px;
+		padding: 0 6px 0 12px;
+		border-radius: 999px;
+		background: var(--color-main);
 		color: var(--color-subtle);
-		box-shadow: inset 0 0 0 1px transparent;
 	}
-	.name:focus-within {
-		box-shadow: inset 0 0 0 1.5px var(--color-accent);
+	.search:focus-within {
+		color: var(--color-fg);
+		box-shadow: 0 0 0 2px var(--color-focus, var(--color-accent));
 	}
-	.name input {
+	.search input {
 		min-width: 0;
 		flex: 1;
 		background: transparent;
+		font-size: 14px;
 		color: var(--color-fg);
 		outline: none;
 	}
-	.seg {
-		display: inline-flex;
-		gap: 2px;
-		padding: 2px;
-		border-radius: 999px;
-		background: var(--color-sunken);
+	.search input::placeholder {
+		color: var(--color-subtle);
 	}
-	.seg button {
-		height: 28px;
-		padding: 0 12px;
+	.clear {
+		display: grid;
+		width: 24px;
+		height: 24px;
+		place-items: center;
 		border-radius: 999px;
+		color: var(--color-subtle);
+	}
+	.clear:hover {
+		background: var(--color-hover);
+		color: var(--color-fg);
+	}
+	.count {
+		flex: 1;
+		padding-left: 10px;
 		font-size: 13px;
+		color: var(--color-subtle);
+	}
+	.add {
+		display: inline-flex;
+		height: 36px;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 6px;
+		padding: 0 14px;
+		border-radius: 999px;
+		background: var(--color-fg);
+		color: var(--color-main);
+		font-size: 13.5px;
+		font-weight: 500;
+	}
+	.add:hover {
+		filter: brightness(1.12);
+	}
+	.rows {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.row {
+		display: flex;
+		min-height: 48px;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 4px 4px 4px;
+		border-radius: 16px;
+		transition: background-color 100ms;
+	}
+	.row:hover,
+	.row:focus-within {
+		background: var(--color-hover);
+	}
+	.pic {
+		display: grid;
+		width: 40px;
+		height: 40px;
+		flex-shrink: 0;
+		place-items: center;
+	}
+	/* The name reads as text until you point at it or click in: then it's a field. */
+	.name {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		height: 34px;
+		align-items: center;
+		padding: 0 8px;
+		border-radius: 10px;
+		cursor: text;
+		transition:
+			background-color 100ms,
+			box-shadow 100ms;
+	}
+	.name:hover {
+		background: var(--color-main);
+	}
+	.name:focus-within {
+		background: var(--color-main);
+		box-shadow: 0 0 0 2px var(--color-focus, var(--color-accent));
+	}
+	.name.clash {
+		box-shadow: 0 0 0 2px var(--color-danger);
+	}
+	.name input {
+		/* Exactly as wide as the name (size is the fallback where this isn't supported). */
+		field-sizing: content;
+		min-width: 1ch;
+		max-width: 100%;
+		flex: 0 1 auto;
+		background: transparent;
+		font-size: 14.5px;
+		color: var(--color-fg);
+		outline: none;
+	}
+	.colon {
+		color: var(--color-subtle);
+		font-size: 14.5px;
+	}
+	.kind {
+		display: inline-flex;
+		height: 30px;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 3px;
+		padding: 0 8px 0 10px;
+		border-radius: 999px;
+		font-size: 12.5px;
 		font-weight: 500;
 		color: var(--color-muted);
 	}
-	.seg button[aria-checked='true'] {
-		background: var(--color-fg);
-		color: var(--color-main);
+	.kind:hover {
+		background: var(--color-active);
+		color: var(--color-fg);
 	}
-	.seg button:disabled {
-		cursor: default;
+	.delete {
+		display: grid;
+		width: 34px;
+		height: 34px;
+		flex-shrink: 0;
+		place-items: center;
+		border-radius: 999px;
+		color: var(--color-subtle);
+	}
+	.delete:hover,
+	.delete.now {
+		background: color-mix(in oklch, var(--color-danger) 12%, transparent);
+		color: var(--color-danger);
+	}
+	/* With a mouse, delete waits for the row to be pointed at or focused; on touch it's always there. */
+	@media (hover: hover) and (pointer: fine) {
+		.delete {
+			opacity: 0;
+			transition: opacity 100ms;
+		}
+		.row:hover .delete,
+		.row:focus-within .delete,
+		.delete.now {
+			opacity: 1;
+		}
+	}
+	.none {
+		padding: 16px 8px 10px;
+		text-align: center;
+		font-size: 13px;
+		color: var(--color-subtle);
+	}
+	.drop {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		border-radius: inherit;
+		background: color-mix(in oklch, var(--color-main) 88%, transparent);
+		box-shadow: inset 0 0 0 2px var(--color-accent);
+		color: var(--color-fg);
+		font-size: 14px;
+		font-weight: 500;
+		pointer-events: none;
 	}
 </style>
