@@ -663,7 +663,8 @@ html {
 		border: 0 !important;
 		border-radius: 0;
 		overflow: hidden;
-		padding-top: 52px;
+		/* Clear of the floating buttons: their bottom edge (51px) plus the sidebar's 8px rhythm. */
+		padding-top: 60px;
 		background: var(--color-sidebar) !important;
 		box-shadow: none !important;
 	}
@@ -710,4 +711,175 @@ html {
 	from {
 		transform: translateX(100%);
 	}
+}
+
+/*
+	Settings in the right sidebar: the pill names the section, so a section's own title goes;
+	groups sit as soft rounded surfaces on the sidebar, without outlines, and controls are pills.
+*/
+.settings-embedded > h2 {
+	display: none;
+}
+.settings-embedded > h2 + * {
+	margin-top: 0 !important;
+}
+.settings-embedded + .settings-embedded {
+	margin-top: 24px;
+}
+.settings-pane .settings-group {
+	border: 0;
+	border-radius: 22px;
+	background: var(--color-sunken);
+	& > * + * {
+		border-top-color: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.06));
+	}
+}
+.settings-pane .setting {
+	min-height: 52px;
+	padding: 10px 16px;
+	font-size: 14.5px;
+	column-gap: 12px;
+}
+.settings-pane .setting:is(button):hover {
+	background: var(--color-hover);
+}
+.settings-pane .label {
+	/* In line with the text inside the groups and fields below. */
+	padding-left: 16px;
+	padding-right: 16px;
+}
+.settings-pane :is(.btn, .btn-primary, .btn-soft, .btn-ghost, .btn-danger, .btn-danger-solid) {
+	border-radius: 999px;
+	height: 34px;
+	padding: 0 14px;
+	font-size: 13.5px;
+}
+.settings-pane .btn-soft {
+	border: 0;
+	box-shadow: none;
+	background: var(--color-main);
+}
+.settings-pane .field {
+	border: 0;
+	border-radius: 999px;
+	height: 40px;
+	padding: 0 16px;
+	font-size: 14.5px;
+	background: var(--color-sunken);
+}
+.settings-pane textarea.field {
+	display: block;
+	border-radius: 20px;
+	height: 88px;
+	padding: 10px 16px;
+}
+.settings-pane .field:focus {
+	box-shadow: 0 0 0 2px var(--color-accent);
+}
+/* One rhythm between a panel's sections: 24px above each heading, 8px below. */
+.settings-pane p.label {
+	margin-top: 24px !important;
+	margin-bottom: 8px !important;
+}
+/* Only the panel's very first heading sits flush under the pills. */
+.settings-pane .section > .settings-embedded:first-child > h2:first-child + p.label,
+.settings-pane .section > p.label:first-child {
+	margin-top: 0 !important;
+}
+/* Choices in the sidebar: a quiet white pill, no outline; a row keeps its control beside the label. */
+.settings-pane select {
+	height: 34px;
+	border: 0;
+	border-radius: 999px;
+	padding-left: 14px;
+	font-size: 13.5px;
+	background: var(--color-main);
+}
+.settings-pane .setting {
+	flex-wrap: nowrap;
+}
+.settings-pane .setting > span:first-child {
+	min-width: 0;
+}
+/* A section's note under its heading: in line with the heading, tight to it. */
+.settings-pane .settings-embedded > h2 + p:not(.label) {
+	padding: 0 16px;
+	margin: -4px 0 0 !important;
+	font-size: 13px;
+	color: var(--color-subtle);
+}
+.settings-pane .settings-embedded > h2 + p:not(.label) + * {
+	margin-top: 10px !important;
+}
+/* A choice of a few, inside a row: pills, the chosen one filled, like the section pills. */
+.settings-pane .setting span.bg-raised {
+	background: transparent;
+	padding: 0;
+	gap: 2px;
+	border-radius: 999px;
+}
+.settings-pane .setting span.bg-raised > button {
+	height: 30px;
+	padding: 0 11px;
+	border-radius: 999px;
+	font-size: 13px;
+	box-shadow: none;
+}
+.settings-pane .setting span.bg-raised > button.bg-main {
+	background: var(--color-fg);
+	color: var(--color-main);
+}
+/* Your profile as others see it: a soft card like the groups, its banner a shade deeper. */
+.settings-pane .profile-card {
+	border: 0;
+	border-radius: 22px;
+	background: var(--color-sunken);
+}
+.settings-pane .profile-card > button:first-child {
+	background: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.06));
+	height: 96px;
+}
+.settings-pane .setting > span.flex-wrap {
+	justify-content: flex-end;
+}
+.settings-pane .profile-card .ring-float {
+	--tw-ring-color: var(--color-sunken);
+}
+/* A heading with an action on its right, on the same line and rhythm as the other headings. */
+.settings-pane .sessions-head {
+	margin: 24px 0 8px;
+	padding: 0 16px;
+	height: 24px;
+}
+.settings-pane .sessions-head > p.label {
+	margin: 0 !important;
+	padding: 0;
+}
+.settings-pane .sessions-head > button {
+	font-size: 13px;
+}
+/* A row with a note and a wide choice: the note takes the line, the choice goes under it. */
+.settings-pane .setting:has(> span.bg-raised):has(> span.flex-1) {
+	flex-wrap: wrap;
+	row-gap: 10px;
+	padding-top: 14px;
+	padding-bottom: 14px;
+}
+.settings-pane .setting:has(> span.bg-raised) > span.flex-1 {
+	flex-basis: 100%;
+}
+.settings-pane .setting:has(> span.bg-raised) > span.flex-1 + span.bg-raised {
+	margin-left: -2px;
+}
+/* Theme previews: two to a row, so names fit on a line. */
+.settings-pane .grid-cols-3 {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px 10px;
+}
+.settings-pane .grid-cols-3 > button > span:first-child {
+	border-radius: 16px;
+}
+.settings-pane .grid-cols-3 > button > span:last-child {
+	font-size: 13.5px;
+	padding-left: 4px;
 }

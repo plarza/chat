@@ -110,13 +110,13 @@
 		</form>
 	{/if}
 
-	<p class="label mt-6 mb-2 px-1">This device</p>
+	<p class="label mt-6 mb-2 px-1">This session</p>
 	<div class="settings-group">
 		{#if current}{@render row(current, true)}{/if}
 	</div>
 
 	{#if others.length}
-		<div class="mt-8 mb-2 flex items-center justify-between px-1">
+		<div class="sessions-head mt-8 mb-2 flex items-center justify-between px-1">
 			<p class="label">Other sessions</p>
 			<button class="text-sm font-medium text-danger hover:underline disabled:opacity-50" disabled={busy} onclick={() => signOut(others.map((d) => d.device_id))}>Sign out all</button>
 		</div>

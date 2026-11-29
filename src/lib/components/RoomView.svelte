@@ -8,6 +8,7 @@
 	import ThreadPane from './ThreadPane.svelte';
 	import PinnedPane from './PinnedPane.svelte';
 	import SearchPane from './SearchPane.svelte';
+	import SettingsPane from './SettingsPane.svelte';
 	import Timeline from './Timeline.svelte';
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
@@ -127,7 +128,7 @@
 	// A conversation between two people has no member list worth showing.
 	const solo = $derived(!!room?.isDm && room.memberCount <= 2);
 	const pane = $derived(
-		ui.threadRoot && view ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
+		ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
 	);
 	// Below 1100px a pane overlays the room rather than squeezing it.
 	const paneW = $derived(!roomy || !pane ? 0 : 344);
@@ -178,7 +179,7 @@
 				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--video] size-5"></span>
 				</button>
-				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" onclick={() => openRoomSettings(roomId)}>
+				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={ui.pane === 'settings'} onclick={() => ui.togglePane('settings')}>
 					<span class="icon-[lucide--settings] size-5"></span>
 				</button>
 				{#if room.pinned.length}
@@ -245,6 +246,8 @@
 
 	{#if ui.threadRoot && view}
 		<ThreadPane {roomId} root={ui.threadRoot} main={view} />
+	{:else if ui.settingsTab}
+		<SettingsPane {roomId} />
 	{:else if ui.search}
 		<SearchPane {roomId} />
 	{:else if ui.pins && room?.pinned.length}

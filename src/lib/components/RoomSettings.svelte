@@ -1,7 +1,11 @@
 <script lang="ts" module>
+	import { rooms as roomStore, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
 	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'general' });
+	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'emoji' };
 	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'general') {
+		// The open room's settings live in the right sidebar; a space's, or another room's, in a dialog.
+		if (roomId === ui.roomId && PANE[tab] && !roomStore.get(roomId)?.isSpace) return ui.openSettings(PANE[tab]);
 		roomSettings.roomId = roomId;
 		roomSettings.tab = tab;
 	}
@@ -23,7 +27,8 @@
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { emotes, ROOM_PACK } from '#lib/client/emotes.svelte.ts';
 
-	const roomId = $derived(roomSettings.roomId!);
+	let { embedded = false, roomId: fixed, show = [] }: { embedded?: boolean; roomId?: string; show?: RoomSettingsTab[] } = $props();
+	const roomId = $derived(fixed ?? roomSettings.roomId!);
 	const room = $derived(rooms.get(roomId));
 	const close = () => (roomSettings.roomId = undefined);
 	const enc = encodeURIComponent;
@@ -225,24 +230,10 @@
 	</button>
 {/snippet}
 
-<Dialog onclose={close} width={820}>
-	<div class="-m-5 flex h-[min(660px,calc(100dvh-32px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
-		<nav class="flex shrink-0 gap-0.5 overflow-x-auto border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
-			<p class="label truncate px-2 pt-2 pb-2 max-sm:hidden">{room?.name ?? 'Room'}</p>
-			{#each tabs as t (t.id)}
-				<button class="row h-8 shrink-0" aria-current={roomSettings.tab === t.id ? 'page' : undefined} onclick={() => (roomSettings.tab = t.id)}>
-					<span class="{t.icon} size-4"></span>{t.label}
-				</button>
-			{/each}
-		</nav>
-
-		<div class="relative min-w-0 flex-1 overflow-y-auto">
-			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={close}><span class="icon-[lucide--x] size-[18px]"></span></button>
-
-			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
+{#snippet body(tab: RoomSettingsTab)}
 				{#if !loaded}
 					<div class="flex justify-center py-20 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
-				{:else if roomSettings.tab === 'general'}
+				{:else if tab === 'general'}
 					<h2 class="text-lg font-semibold tracking-tight">General</h2>
 					<div class="mt-6 flex items-center gap-4">
 						<button class="group relative rounded-2xl disabled:cursor-default" aria-label="Change avatar" disabled={!canSet('m.room.avatar')} onclick={() => avatarInput?.click()}>
@@ -300,7 +291,7 @@
 							</form>
 						{/if}
 					</div>
-				{:else if roomSettings.tab === 'access'}
+				{:else if tab === 'access'}
 					<h2 class="text-lg font-semibold tracking-tight">Access</h2>
 					{@const canJoinRule = canSet('m.room.join_rules')}
 					<p class="label mt-6 mb-2 px-1">Who can join</p>
@@ -350,7 +341,7 @@
 							</div>
 						</div>
 					{/if}
-				{:else if roomSettings.tab === 'rooms'}
+				{:else if tab === 'rooms'}
 					<div class="flex items-center justify-between">
 						<h2 class="text-lg font-semibold tracking-tight">Rooms</h2>
 						{#if canSet('m.space.child')}
@@ -376,7 +367,7 @@
 							<p class="px-4 py-8 text-center text-sm text-subtle">No rooms yet</p>
 						{/each}
 					</div>
-				{:else if roomSettings.tab === 'roles'}
+				{:else if tab === 'roles'}
 					<h2 class="text-lg font-semibold tracking-tight">Roles</h2>
 					<p class="label mt-6 mb-2 px-1">People</p>
 					<div class="settings-group">
@@ -410,7 +401,7 @@
 							</div>
 						{/each}
 					</div>
-				{:else if roomSettings.tab === 'emoji'}
+				{:else if tab === 'emoji'}
 					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
 					<p class="mt-1 text-sm text-muted">Everyone in the {isSpace ? 'space' : 'room'} can use these here.</p>
 					<div class="mt-6">
@@ -435,7 +426,7 @@
 							</div>
 						</div>
 					{/if}
-				{:else if roomSettings.tab === 'banned'}
+				{:else if tab === 'banned'}
 					<h2 class="text-lg font-semibold tracking-tight">Banned</h2>
 					<div class="settings-group mt-6">
 						{#each banned as b (b.state_key)}
@@ -472,10 +463,37 @@
 						</div>
 					</div>
 				{/if}
+{/snippet}
+
+{#if embedded}
+	<!-- In the right sidebar: the chosen sections stacked, without the dialog's own nav. -->
+	{#if !loaded}
+		<div class="flex justify-center py-20 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
+	{:else}
+		{#each show as t (t)}<section class="settings-embedded">{@render body(t)}</section>{/each}
+	{/if}
+{:else}
+<Dialog onclose={close} width={820}>
+	<div class="-m-5 flex h-[min(660px,calc(100dvh-32px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
+		<nav class="flex shrink-0 gap-0.5 overflow-x-auto border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
+			<p class="label truncate px-2 pt-2 pb-2 max-sm:hidden">{room?.name ?? 'Room'}</p>
+			{#each tabs as t (t.id)}
+				<button class="row h-8 shrink-0" aria-current={roomSettings.tab === t.id ? 'page' : undefined} onclick={() => (roomSettings.tab = t.id)}>
+					<span class="{t.icon} size-4"></span>{t.label}
+				</button>
+			{/each}
+		</nav>
+
+		<div class="relative min-w-0 flex-1 overflow-y-auto">
+			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={close}><span class="icon-[lucide--x] size-[18px]"></span></button>
+
+			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
+				{@render body(roomSettings.tab)}
 			</div>
 		</div>
 	</div>
 </Dialog>
+{/if}
 
 {#if adding}
 	<Switcher

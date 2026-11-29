@@ -188,6 +188,9 @@ function migratePlace(p: string): Place {
 	return p === 'home' || p === 'dms' ? 'chats' : p;
 }
 
+/** The settings pane's sections: the open room's first, then yours. */
+export type SettingsTab = 'room' | 'access' | 'roles' | 'emoji' | 'notifications' | 'account' | 'security' | 'appearance';
+
 class Ui {
 	place = $state<Place>(migratePlace(load('ui.place', 'chats')));
 	roomId = $state<string | undefined>(undefined);
@@ -201,6 +204,8 @@ class Ui {
 	pins = $state(false);
 	/** The search pane is open. */
 	search = $state(false);
+	/** The settings pane is open, on this section: the open room's and yours, side by side. */
+	settingsTab = $state<SettingsTab | undefined>(undefined);
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
 	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance'>(false);
@@ -262,12 +267,21 @@ class Ui {
 	}
 
 	/** The side pane on show: one at a time, a thread first. */
-	get pane(): 'thread' | 'search' | 'pins' | 'members' | undefined {
-		return this.threadRoot ? 'thread' : this.search ? 'search' : this.pins ? 'pins' : this.members ? 'members' : undefined;
+	get pane(): 'thread' | 'settings' | 'search' | 'pins' | 'members' | undefined {
+		return this.threadRoot ? 'thread' : this.settingsTab ? 'settings' : this.search ? 'search' : this.pins ? 'pins' : this.members ? 'members' : undefined;
+	}
+
+	/** Settings, in the right sidebar on a section; again on the one showing closes it. */
+	openSettings(tab: SettingsTab = 'room', toggle = false) {
+		const showing = this.pane === 'settings';
+		this.closePanes();
+		if (!(toggle && showing)) this.settingsTab = tab;
+		save('ui.members', this.members);
 	}
 
 	/** Its button: shows that pane in place of any other, or closes it if it's the one showing. */
-	togglePane(p: 'search' | 'pins' | 'members') {
+	togglePane(p: 'search' | 'pins' | 'members' | 'settings') {
+		if (p === 'settings') return this.openSettings('room', true);
 		const showing = this.pane === p;
 		this.closePanes();
 		if (!showing) this[p === 'members' ? 'members' : p] = true;
@@ -277,6 +291,7 @@ class Ui {
 	/** One pane at a time: closing it leaves none, rather than revealing one underneath. */
 	private closePanes() {
 		this.threadRoot = undefined;
+		this.settingsTab = undefined;
 		this.search = false;
 		this.pins = false;
 		this.members = false;

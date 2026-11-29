@@ -17,7 +17,7 @@
 	style="width:{size}px;height:{size}px"
 	aria-label={label}
 	use:tip={{ text: label, side: 'bottom' }}
-	onclick={() => (ui.settings = 'account')}
+	onclick={() => (ui.roomId ? ui.openSettings('account', true) : (ui.settings = 'account'))}
 >
 	<span class="relative flex">
 		<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} {size} class="shadow-[var(--shadow-float)]" />

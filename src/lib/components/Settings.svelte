@@ -18,6 +18,9 @@
 	import { verifyDevice } from './Verification.svelte';
 	import { ACCENTS, DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 
+	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance';
+	let { embedded = false, show = [] }: { embedded?: boolean; show?: SettingsTab[] } = $props();
+
 	const tabs = [
 		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield]' },
@@ -101,7 +104,7 @@
 	const PRIVACY = 'network.aza.chat.privacy';
 	let privacy = $state<{ readReceipts?: boolean; typing?: boolean }>({});
 	$effect(() => {
-		if (ui.settings !== 'security') return;
+		if (!(embedded ? show.includes('security') : ui.settings === 'security')) return;
 		sdk.getAccountData(PRIVACY).then((d) => (privacy = (d as typeof privacy) ?? {})).catch(() => {});
 		void people.loadIgnored();
 	});
@@ -131,30 +134,12 @@
 	</span>
 {/snippet}
 
-<Dialog onclose={() => (ui.settings = false)} width={820}>
-	<div class="-m-5 flex h-[min(680px,calc(100dvh-64px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
-		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
-			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
-			{#each tabs as t (t.id)}
-				<button class="row h-8" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
-					<span class="{t.icon} size-4"></span>{t.label}
-				</button>
-			{/each}
-			<span class="flex-1"></span>
-			<button class="row h-8 hover:text-danger" onclick={signOut}>
-				<span class="icon-[lucide--log-out] size-4"></span>Sign out
-			</button>
-		</nav>
-
-		<div class="relative min-w-0 flex-1 overflow-y-auto">
-			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={() => (ui.settings = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
-
-			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
-				{#if ui.settings === 'account'}
+{#snippet body(tab: SettingsTab)}
+				{#if tab === 'account'}
 					<h2 class="text-lg font-semibold tracking-tight">Account</h2>
 
 					<!-- The profile as others see it: banner, avatar, name. -->
-					<div class="mt-6 overflow-hidden rounded-xl border border-line bg-float">
+					<div class="profile-card mt-6 overflow-hidden rounded-xl border border-line bg-float">
 						<button class="group relative block h-28 w-full bg-raised" aria-label="Change banner" onclick={() => bannerInput?.click()}>
 							{#if ext?.banner}<MxcImage mxc={ext.banner} size={800} class="size-full object-cover" />{/if}
 							<span class="absolute inset-0 grid place-items-center bg-black/40 text-sm font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
@@ -225,7 +210,7 @@
 							</span>
 						</form>
 						<div class="setting">
-							<span>Name colour</span>
+							<span class="shrink-0 whitespace-nowrap">Name colour</span>
 							<span class="flex flex-wrap items-center gap-1.5">
 								{#each SWATCHES as c (c)}
 									<button
@@ -267,7 +252,7 @@
 							</div>
 						{/if}
 					</div>
-				{:else if ui.settings === 'emoji'}
+				{:else if tab === 'emoji'}
 					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
 					<p class="label mt-6 mb-2 px-1">Your emoji and stickers</p>
 					<PackEditor content={emotes.user?.content ?? {}} editable onsave={(c) => emotes.saveUser(c)} />
@@ -285,11 +270,11 @@
 							{/each}
 						</div>
 					{/if}
-				{:else if ui.settings === 'notifications'}
+				{:else if tab === 'notifications'}
 					<NotificationSettings />
-				{:else if ui.settings === 'sessions'}
+				{:else if tab === 'sessions'}
 					<Sessions />
-				{:else if ui.settings === 'security'}
+				{:else if tab === 'security'}
 					<h2 class="text-lg font-semibold tracking-tight">Security</h2>
 
 					<p class="label mt-6 mb-2 px-1">This device</p>
@@ -519,7 +504,34 @@
 						{/each}
 					</div>
 				{/if}
+{/snippet}
+
+{#if embedded}
+	<!-- In the right sidebar: the chosen sections stacked, without the dialog's own nav. -->
+	{#each show as t (t)}<section class="settings-embedded">{@render body(t)}</section>{/each}
+{:else}
+<Dialog onclose={() => (ui.settings = false)} width={820}>
+	<div class="-m-5 flex h-[min(680px,calc(100dvh-64px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
+		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
+			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
+			{#each tabs as t (t.id)}
+				<button class="row h-8" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
+					<span class="{t.icon} size-4"></span>{t.label}
+				</button>
+			{/each}
+			<span class="flex-1"></span>
+			<button class="row h-8 hover:text-danger" onclick={signOut}>
+				<span class="icon-[lucide--log-out] size-4"></span>Sign out
+			</button>
+		</nav>
+
+		<div class="relative min-w-0 flex-1 overflow-y-auto">
+			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={() => (ui.settings = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
+
+			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
+				{@render body(ui.settings || 'account')}
 			</div>
 		</div>
 	</div>
 </Dialog>
+{/if}
