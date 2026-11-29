@@ -5,6 +5,7 @@
 	import { short } from '#lib/client/format.ts';
 	import { toast } from './Toast.svelte';
 	import { signOutSessions } from '#lib/client/actions.ts';
+	import { tip } from '#lib/client/tooltip.ts';
 
 	interface Device {
 		device_id: string;
@@ -63,17 +64,19 @@
 		}
 	}
 
+	/** A phone or a computer, going by the name its app gave it. */
+	const icon = (d: Device) => (/iphone|ipad|android|mobile|ios\b|phone/i.test(d.display_name ?? '') ? 'icon-[lucide--smartphone]' : 'icon-[lucide--monitor]');
 	const seen = (d: Device) => [d.last_seen_ts ? `Active ${short(d.last_seen_ts)}` : undefined, d.last_seen_ip].filter(Boolean).join(' · ');
 </script>
 
 {#snippet row(d: Device, isMe: boolean)}
 	<div class="setting">
-		<span class="flex min-w-0 items-center gap-3">
-			<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-raised text-muted"><span class="icon-[lucide--monitor-smartphone] size-[18px]"></span></span>
-			<span class="min-w-0">
+		<span class="flex min-w-0 flex-1 items-center gap-3">
+			<span class="grid size-9 shrink-0 place-items-center rounded-full bg-raised text-muted"><span class="{icon(d)} size-[18px]"></span></span>
+			<span class="min-w-0 flex-1">
 				{#if renaming === d.device_id}
 					<!-- svelte-ignore a11y_autofocus -->
-					<input class="field h-8 w-56 text-sm" bind:value={newName} autofocus onkeydown={(e) => (e.key === 'Enter' ? rename(d) : e.key === 'Escape' && (renaming = undefined))} onblur={() => rename(d)} />
+					<input class="field h-8 w-full rounded-full text-sm" aria-label="Session name" bind:value={newName} autofocus onkeydown={(e) => (e.key === 'Enter' ? rename(d) : e.key === 'Escape' && (renaming = undefined))} onblur={() => rename(d)} />
 				{:else}
 					<span class="block truncate">{d.display_name || d.device_id}</span>
 				{/if}
@@ -87,8 +90,8 @@
 			</span>
 		</span>
 		<span class="flex shrink-0 gap-1">
-			<button class="icon-btn size-8" aria-label="Rename" onclick={() => ((renaming = d.device_id), (newName = d.display_name ?? ''))}><span class="icon-[lucide--pencil] size-4"></span></button>
-			{#if !isMe}<button class="btn-ghost h-8 px-2.5 hover:text-danger" disabled={busy} onclick={() => signOut([d.device_id])}>Sign out</button>{/if}
+			<button class="icon-btn size-8 rounded-full" aria-label="Rename" use:tip={{ text: 'Rename' }} onclick={() => ((renaming = d.device_id), (newName = d.display_name ?? ''))}><span class="icon-[lucide--pencil] size-4"></span></button>
+			{#if !isMe}<button class="icon-btn size-8 rounded-full hover:bg-danger/10 hover:text-danger" aria-label="Sign out" use:tip={{ text: 'Sign out' }} disabled={busy} onclick={() => signOut([d.device_id])}><span class="icon-[lucide--log-out] size-4"></span></button>{/if}
 		</span>
 	</div>
 {/snippet}
@@ -99,11 +102,11 @@
 	<div class="flex justify-center py-20 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
 {:else}
 	{#if pending}
-		<form class="animate-fade mt-6 rounded-xl border border-line bg-sunken p-4" onsubmit={(e) => (e.preventDefault(), signOut(pending!, password))}>
+		<form class="animate-fade mt-6 rounded-[22px] bg-sunken p-4" onsubmit={(e) => (e.preventDefault(), signOut(pending!, password))}>
 			<p class="text-sm">Enter your password to sign out {pending.length === 1 ? 'this session' : `${pending.length} sessions`}.</p>
 			<div class="mt-3 flex gap-2">
 				<!-- svelte-ignore a11y_autofocus -->
-				<input class="field h-9" type="password" bind:value={password} placeholder="Password" autocomplete="current-password" autofocus />
+				<input class="field h-9 rounded-full border-0 bg-main" type="password" bind:value={password} placeholder="Password" autocomplete="current-password" autofocus />
 				<button type="button" class="btn-ghost" onclick={() => ((pending = undefined), (password = ''))}>Cancel</button>
 				<button class="btn-danger-solid" disabled={busy || !password}>Sign out</button>
 			</div>
