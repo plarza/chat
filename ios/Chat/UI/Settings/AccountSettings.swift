@@ -224,6 +224,7 @@ struct AccountSettings: View {
     private func setColor(_ hex: String?) {
         let pair = hex.map(Self.legible)
         nameColor = pair
+        Haptics.selection()
         busy = "color"
         Task {
             await setField(ProfileField.color, pair.map { ["on_dark": $0.dark, "on_light": $0.light] })
@@ -264,22 +265,26 @@ private struct NameColorRow: View {
 
     var body: some View {
         let swatches = Palette.of(theme).filter { $0.id != "ink" && $0.id != "paper" }
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 10) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
             Button { pick(nil) } label: {
                 Image(systemName: "nosign").font(.system(size: 16)).foregroundStyle(theme.subtle)
                     .frame(width: 34, height: 34).background(theme.raised, in: .circle)
                     .padding(3).overlay(Circle().stroke(value == nil ? theme.fg : .clear, lineWidth: 2))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Default")
+            .accessibilityAddTraits(value == nil ? .isSelected : [])
             ForEach(swatches) { s in
                 let on = value.map { AccountSettings.legible(s.hex).dark == $0 } ?? false
                 Button { pick(s.hex) } label: {
                     Circle().fill(s.color).frame(width: 34, height: 34)
                         .padding(3).overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 2))
+                        .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
             ColorPicker("Custom", selection: Binding(get: { custom }, set: { custom = $0; pick($0.hexString) }), supportsOpacity: false)
                 .labelsHidden().frame(width: 40, height: 40)
