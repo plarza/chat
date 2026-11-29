@@ -456,7 +456,7 @@
 
 	{#if cs.replyTo || cs.editing}
 		{@const target = cs.replyTo ?? cs.editing!}
-		<div class="floating animate-pop mb-2 flex h-9 w-max max-w-full items-center gap-2 rounded-[14px] pr-1.5 pl-3 text-sm text-muted">
+		<div out:vanish={{ y: 4, duration: 100 }} class="floating animate-pop mb-2 flex h-9 w-max max-w-full items-center gap-2 rounded-full pr-1.5 pl-3.5 text-sm text-muted">
 			<span class="{cs.editing ? 'icon-[lucide--pencil]' : 'icon-[lucide--reply]'} size-3.5 shrink-0"></span>
 			<span class="shrink-0 whitespace-nowrap">
 				{#if cs.editing}Editing{:else}Replying to <span class="font-medium text-fg">{target.senderName ?? shortName(target.senderId)}</span>{/if}
@@ -466,7 +466,7 @@
 				<Thumb source={target.content.media.thumbnail ?? target.content.media.source} size={24} />
 			{/if}
 			<button
-				class="icon-btn size-6 rounded-md"
+				class="icon-btn size-6 rounded-full"
 				aria-label="Cancel"
 				onclick={() => {
 					cs.reset();
