@@ -301,7 +301,8 @@
 					</button>
 				{/if}
 				{#if item.replyTo}
-					<button class="flex w-0 min-w-full items-center gap-1.5 overflow-hidden px-3 text-left text-[13px] text-muted hover:text-fg" onclick={() => jumpTo(item.replyTo!.eventId)}>
+					<!-- At least a readable width, even over a short bubble: it overflows the bubble's box (towards the middle) without widening it. -->
+					<button class="flex w-0 min-w-[max(100%,min(260px,70vw))] items-center gap-1.5 overflow-hidden px-3 text-left text-[13px] text-muted hover:text-fg" onclick={() => jumpTo(item.replyTo!.eventId)}>
 						<span class="icon-[lucide--reply] size-3 shrink-0 text-subtle"></span>
 						{#if item.replyTo.state === 'ready'}
 							<span class="shrink-0 font-medium text-fg/85">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
