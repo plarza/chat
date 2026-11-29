@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+	import { vanish } from '#lib/client/motion.ts';
 	import { download, mediaUrl } from '#lib/client/media.ts';
 	import { fullTime, stamp } from '#lib/client/format.ts';
 	import Avatar from './Avatar.svelte';
@@ -95,6 +96,7 @@
 	{@const o = lightbox.open}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
+		out:vanish={{ scale: 1, duration: 180 }}
 		class="animate-fade fixed inset-0 z-50 flex touch-none flex-col backdrop-blur-sm"
 		style="background:rgb(0 0 0 / {0.95 * Math.max(0.2, 1 - Math.abs(drag) / 400)})"
 		onclick={() => zoom <= 1.01 && close()}

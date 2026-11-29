@@ -555,6 +555,7 @@
 		{#if cs.text.trim() || files.length}
 			<!-- Sends without taking focus from the box, so a touch keyboard stays up. -->
 			<button
+				out:vanish={{ scale: 0.6, duration: 150 }}
 				class="animate-pop grid size-9 shrink-0 place-items-center rounded-full bg-accent text-accent-fg transition-[filter] hover:brightness-110 active:brightness-90"
 				use:tip={cs.editing ? 'Save' : 'Send'}
 				aria-label={cs.editing ? 'Save' : 'Send'}
