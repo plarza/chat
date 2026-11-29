@@ -20,6 +20,8 @@
 	import { onMount } from 'svelte';
 	import { isChord, shortcuts, type ShortcutId } from '#lib/client/shortcuts.svelte.ts';
 	import { trackPresence } from '#lib/client/presence.ts';
+	import Empty from './Empty.svelte';
+	import { isMac } from '#lib/client/shortcuts.svelte.ts';
 
 
 	/** The next room up or down the sidebar's list; with `unread`, the next unread one. */
@@ -159,10 +161,7 @@
 				{#if !rooms.loaded}
 					<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>
 				{:else}
-					<div class="flex flex-col items-center gap-2 text-subtle">
-						<span class="icon-[lucide--message-circle] size-8"></span>
-						<p class="text-[15px]">Pick a chat, or press <kbd class="rounded border border-line-strong px-1.5 font-sans text-[12px]">⌘K</kbd> to find one</p>
-					</div>
+					<Empty icon="icon-[lucide--message-circle]" title="Pick a chat" hint={`Or press ${isMac ? '⌘K' : 'Ctrl K'} to find one.`} />
 				{/if}
 			</div>
 		{/if}
