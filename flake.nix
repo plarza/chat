@@ -2,7 +2,7 @@
   description = "Chat: a Matrix web client, built to static files";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     bun2nix = {
       url = "github:nix-community/bun2nix/2.1.2";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -20,23 +20,7 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          inherit (pkgs) lib;
-          # bun.lock is lockfileVersion 2, which needs Bun 1.4; nixpkgs has 1.3.
-          bun = pkgs.bun.overrideAttrs rec {
-            version = "1.4.5";
-            src =
-              {
-                x86_64-linux = pkgs.fetchurl {
-                  url = "https://github.com/oven-sh/bun/releases/download/bun-v${version}/bun-linux-x64.zip";
-                  hash = "sha256-lFWbO1KJlaSUUvnyQEzsdPLv19BuCgAKjNIUsCw2Zus=";
-                };
-                aarch64-linux = pkgs.fetchurl {
-                  url = "https://github.com/oven-sh/bun/releases/download/bun-v${version}/bun-linux-aarch64.zip";
-                  hash = "sha256-GGVqO/DqVkH1eWrkITt1JVV5pwoP3tLzN5M3hVaM34Q=";
-                };
-              }
-              .${system};
-          };
+          inherit (pkgs) lib bun;
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
           # The large files' compressed copies, made ahead of the site: the SDK's wasm and
           # Element Call's change only when they're upgraded, so this is built once per upgrade
