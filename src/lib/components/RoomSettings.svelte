@@ -309,7 +309,7 @@
 						{/if}
 						{#if canSet('m.room.canonical_alias')}
 							<form class="setting" onsubmit={(e) => (e.preventDefault(), setAlias())}>
-								<span class="flex h-9 min-w-0 flex-1 items-center rounded-lg border border-line-strong bg-main px-3 focus-within:border-accent">
+								<span class="field flex min-w-0 flex-1 items-center focus-within:ring-2 focus-within:ring-accent">
 									<span class="text-subtle">#</span>
 									<input class="min-w-0 flex-1 bg-transparent px-0.5 text-[15px] outline-none" bind:value={aliasLocal} placeholder={alias ? 'new-address' : 'room-name'} spellcheck="false" />
 									<span class="shrink-0 text-subtle">:{myServer}</span>
