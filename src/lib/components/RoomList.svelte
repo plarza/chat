@@ -143,11 +143,12 @@
 	<div class="scroll flex-1 px-[12px]" style="padding-bottom: calc({footerH}px + 12px)">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
-				<div class="flex h-[60px] items-center gap-3 px-[10px]">
-					<span class="size-[40px] shrink-0 animate-pulse rounded-full bg-hover"></span>
-					<span class="flex-1 space-y-2">
-						<span class="block h-3 animate-pulse rounded bg-hover" style="width:{35 + ((i * 37) % 30)}%"></span>
-						<span class="block h-2.5 animate-pulse rounded bg-hover" style="width:{50 + ((i * 23) % 40)}%"></span>
+				<!-- The same box as a room's row: nothing moves when the rooms arrive. -->
+				<div class="flex h-[60px] items-center gap-3 pr-4 pl-[9px]" aria-hidden="true">
+					<span class="size-[42px] shrink-0 animate-pulse rounded-full bg-hover"></span>
+					<span class="flex-1 space-y-2.5">
+						<span class="block h-3 animate-pulse rounded-full bg-hover" style="width:{35 + ((i * 37) % 30)}%"></span>
+						<span class="block h-2.5 animate-pulse rounded-full bg-hover" style="width:{50 + ((i * 23) % 40)}%"></span>
 					</span>
 				</div>
 			{/each}
