@@ -17,6 +17,7 @@
 	import { people } from '#lib/client/people.svelte.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { openRoomSettings } from './RoomSettings.svelte';
+	import { isChatTab } from '#lib/client/state.svelte.ts';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { touch } from '#lib/client/native.ts';
 
@@ -179,7 +180,7 @@
 				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
 					<span class="icon-[lucide--video] size-5"></span>
 				</button>
-				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={ui.pane === 'settings'} onclick={() => ui.togglePane('settings')}>
+				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={ui.pane === 'settings' && isChatTab(ui.settingsTab)} onclick={() => ui.togglePane('settings')}>
 					<span class="icon-[lucide--settings] size-5"></span>
 				</button>
 				{#if room.pinned.length}

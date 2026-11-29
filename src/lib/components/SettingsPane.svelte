@@ -1,12 +1,11 @@
 <script lang="ts">
-	// Settings in the right sidebar: the open room's and yours, one section at a time, picked from
-	// a row of pills. Sections that belong together share a pill: a room's general details and its
-	// IDs, its roles and its bans, its emoji and yours, its notifications and yours, security and
-	// sessions.
+	// Settings in the right sidebar, one section at a time from a row of pills: the open chat's (from
+	// the gear) or your account's (from your avatar), never mixed. Within each, sections that belong
+	// together share a pill: a room's details and its IDs, its roles and bans; security and sessions.
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { rooms, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
+	import { isChatTab, rooms, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	import { signOut } from '#lib/client/actions.ts';
 	import { toast } from './Toast.svelte';
 	import RoomSettings from './RoomSettings.svelte';
@@ -19,18 +18,22 @@
 	const room = $derived(rooms.get(roomId));
 	const tab = $derived(ui.settingsTab ?? 'room');
 
-	const ROOM: { id: SettingsTab; label: string }[] = [
+	// Two separate settings: the chat's, from the gear, and your account's, from your avatar.
+	const CHAT: { id: SettingsTab; label: string }[] = [
 		{ id: 'room', label: 'Room' },
 		{ id: 'access', label: 'Access' },
 		{ id: 'roles', label: 'Roles' },
-		{ id: 'emoji', label: 'Emoji' },
-		{ id: 'notifications', label: 'Notifications' }
+		{ id: 'room-emoji', label: 'Emoji' },
+		{ id: 'room-notifications', label: 'Notifications' }
 	];
-	const YOU: { id: SettingsTab; label: string }[] = [
+	const ACCOUNT: { id: SettingsTab; label: string }[] = [
 		{ id: 'account', label: 'Account' },
+		{ id: 'notifications', label: 'Notifications' },
+		{ id: 'emoji', label: 'Emoji' },
 		{ id: 'security', label: 'Security' },
 		{ id: 'appearance', label: 'Appearance' }
 	];
+	const pills = $derived(isChatTab(tab) ? CHAT : ACCOUNT);
 
 	const MODES = [
 		{ id: 'default', label: 'Default', hint: 'Your general settings' },
@@ -78,13 +81,11 @@
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
 	<header class="flex h-14 shrink-0 items-center gap-2 px-[12px] md:hidden">
 		<button class="icon-btn -ml-1 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-		<h2 class="flex-1 text-[17px] font-semibold tracking-[-0.015em]">Settings</h2>
+		<h2 class="flex-1 text-[17px] font-semibold tracking-[-0.015em]">{isChatTab(tab) ? 'Chat settings' : 'Settings'}</h2>
 	</header>
 
 	<nav bind:this={strip} onscroll={measure} class:more-left={more.left} class:more-right={more.right} class="pills flex shrink-0 items-center gap-[6px] overflow-x-auto px-[12px] pb-3" aria-label="Settings sections">
-		{#each ROOM as t (t.id)}{@render pill(t)}{/each}
-		<span class="mx-1 h-5 w-px shrink-0 bg-line" aria-hidden="true"></span>
-		{#each YOU as t (t.id)}{@render pill(t)}{/each}
+		{#each pills as t (t.id)}{@render pill(t)}{/each}
 	</nav>
 
 	<div class="settings-pane scroll flex-1 px-[12px] pb-8">
@@ -96,12 +97,14 @@
 					<RoomSettings embedded {roomId} show={['access']} />
 				{:else if tab === 'roles'}
 					<RoomSettings embedded {roomId} show={['roles', 'banned']} />
-				{:else if tab === 'emoji'}
-					{@render heading('This room’s emoji')}
+				{:else if tab === 'room-emoji'}
 					<RoomSettings embedded {roomId} show={['emoji']} />
+				{:else if tab === 'emoji'}
 					<Settings embedded show={['emoji']} />
 				{:else if tab === 'notifications'}
-					{@render heading('This room')}
+					<Settings embedded show={['notifications']} />
+				{:else if tab === 'room-notifications'}
+					{@render heading('Notify me about this chat')}
 					<div class="settings-group">
 						{#each MODES as m (m.id)}
 							<button class="setting w-full text-left" onclick={() => setMode(m.id)}>
@@ -113,7 +116,9 @@
 							</button>
 						{/each}
 					</div>
-					<Settings embedded show={['notifications']} />
+					<button class="mt-3 flex h-9 items-center gap-1 px-4 text-[13.5px] font-medium text-muted hover:text-fg" onclick={() => (ui.settingsTab = 'notifications')}>
+						Your notification settings<span class="icon-[lucide--chevron-right] size-4"></span>
+					</button>
 				{:else if tab === 'account'}
 					<Settings embedded show={['account']} />
 					<div class="settings-group mt-6">

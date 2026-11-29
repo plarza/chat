@@ -386,13 +386,18 @@
 		</p>
 	{/if}
 
-	{#if around}
-		<button class="floating animate-pop absolute z-10 flex h-9 items-center gap-1.5 rounded-full pr-3.5 pl-3 text-sm font-medium text-muted hover:text-fg" style="right: calc(var(--pane-w, 0px) + 16px); bottom: calc(var(--comp-h, 0px) + 12px)" onclick={onpresent}>
-			<span class="icon-[lucide--arrow-down] size-4"></span>Jump to present
-		</button>
-	{:else if !atBottom}
-		<button class="floating animate-pop absolute z-10 grid size-9 place-items-center rounded-full text-muted hover:text-fg" style="right: calc(var(--pane-w, 0px) + 16px); bottom: calc(var(--comp-h, 0px) + 12px)" aria-label="Jump to latest" onclick={toBottom}>
-			<span class="icon-[lucide--arrow-down] size-4"></span>
-		</button>
+	{#if around || !atBottom}
+		<!-- On the reading column, at the composer's right edge: it stays put as panes open and close. -->
+		<div class="read-col pointer-events-none absolute inset-x-0 z-10 flex justify-end px-3" style="bottom: calc(var(--comp-h, 0px) + 12px)">
+			{#if around}
+				<button class="floating animate-pop pointer-events-auto flex h-10 items-center gap-1.5 rounded-full pr-4 pl-3.5 text-sm font-medium text-muted hover:text-fg" onclick={onpresent}>
+					<span class="icon-[lucide--arrow-down] size-4"></span>Jump to present
+				</button>
+			{:else}
+				<button class="floating animate-pop pointer-events-auto grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label="Jump to latest" onclick={toBottom}>
+					<span class="icon-[lucide--arrow-down] size-4"></span>
+				</button>
+			{/if}
+		</div>
 	{/if}
 </div>

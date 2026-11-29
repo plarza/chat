@@ -188,8 +188,12 @@ function migratePlace(p: string): Place {
 	return p === 'home' || p === 'dms' ? 'chats' : p;
 }
 
-/** The settings pane's sections: the open room's first, then yours. */
-export type SettingsTab = 'room' | 'access' | 'roles' | 'emoji' | 'notifications' | 'account' | 'security' | 'appearance';
+/** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
+export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
+export type AccountSettingsTab = 'account' | 'notifications' | 'emoji' | 'security' | 'appearance';
+export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
+export const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
+export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
 
 class Ui {
 	place = $state<Place>(migratePlace(load('ui.place', 'chats')));
@@ -271,9 +275,9 @@ class Ui {
 		return this.threadRoot ? 'thread' : this.settingsTab ? 'settings' : this.search ? 'search' : this.pins ? 'pins' : this.members ? 'members' : undefined;
 	}
 
-	/** Settings, in the right sidebar on a section; again on the one showing closes it. */
+	/** Settings, in the right sidebar on a section; its button again (chat or account) closes it. */
 	openSettings(tab: SettingsTab = 'room', toggle = false) {
-		const showing = this.pane === 'settings';
+		const showing = this.pane === 'settings' && isChatTab(this.settingsTab) === isChatTab(tab);
 		this.closePanes();
 		if (!(toggle && showing)) this.settingsTab = tab;
 		save('ui.members', this.members);

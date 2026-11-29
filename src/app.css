@@ -659,6 +659,7 @@ html {
 		bottom: 0 !important;
 		z-index: 25;
 		width: 344px !important;
+		max-width: none !important;
 		height: auto !important;
 		border: 0 !important;
 		border-radius: 0;
@@ -676,6 +677,7 @@ html {
 		.pane {
 			left: 0 !important;
 			width: auto !important;
+			max-width: none !important;
 		}
 	}
 	/* The pane sits 10px in from the room's edge: its composer ends where the room's does. */

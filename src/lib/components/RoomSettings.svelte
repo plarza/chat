@@ -2,7 +2,7 @@
 	import { rooms as roomStore, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
 	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'general' });
-	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'emoji' };
+	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'room-emoji' };
 	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'general') {
 		// The open room's settings live in the right sidebar; a space's, or another room's, in a dialog.
 		if (roomId === ui.roomId && PANE[tab] && !roomStore.get(roomId)?.isSpace) return ui.openSettings(PANE[tab]);

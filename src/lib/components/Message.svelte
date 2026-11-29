@@ -35,7 +35,9 @@
 	const name = $derived(item.senderName ?? shortName(item.senderId));
 	const isNotice = $derived(c.type === 'notice' || c.type === 'call');
 	const composer = $derived(composerFor(roomId, threadRoot));
-	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice);
+	// Pinned messages are for reading back: no reacting from there.
+	const pinnedView = $derived(threadRoot === 'pinned');
+	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice && !pinnedView);
 	const quick = ['👍', '❤️', '😂'];
 
 	function react(key: string) {
@@ -213,9 +215,11 @@
 					<span class="text-[13px] font-medium tabular-nums {r.mine ? 'text-accent' : 'text-muted'}">{r.count}</span>
 				</button>
 			{/each}
+			{#if canReact}
 			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-fg" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
-				<span class="icon-[lucide--smile-plus] size-4"></span>
-			</button>
+					<span class="icon-[lucide--smile-plus] size-4"></span>
+				</button>
+			{/if}
 		</div>
 	{/if}
 {/snippet}
