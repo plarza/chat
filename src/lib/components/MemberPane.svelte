@@ -102,58 +102,68 @@
 </script>
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex w-[260px] shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">
-	<header class="flex h-14 shrink-0 items-center gap-1 border-b border-line pr-2 pl-4">
-		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-		<h2 class="flex-1 text-[15px] font-semibold">Members <span class="font-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span></h2>
+	<!-- The left sidebar's grid: a 12px gutter, text from 24px, avatars inset 9px into their rows. -->
+	<header class="flex h-14 shrink-0 items-center gap-2 pr-[12px] pl-[24px] max-md:pl-[12px]">
+		<button class="icon-btn -ml-1 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
+		<h2 class="flex min-w-0 flex-1 items-baseline gap-1.5 text-[17px] font-semibold tracking-[-0.015em]">
+			Members
+			<span class="text-[15px] font-medium tracking-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span>
+		</h2>
 		{#if perms.canInvite}
-			<button class="icon-btn" use:tip={{ text: 'Invite', side: 'bottom' }} aria-label="Invite" aria-pressed={showInvite} onclick={() => (showInvite = !showInvite)}>
-				<span class="icon-[lucide--user-plus] size-[18px]"></span>
+			<button
+				class="grid size-[38px] shrink-0 place-items-center rounded-full transition-colors {showInvite ? 'bg-fg text-main' : 'bg-sunken text-muted hover:bg-active hover:text-fg'}"
+				use:tip={{ text: 'Invite', side: 'bottom' }}
+				aria-label="Invite"
+				aria-pressed={showInvite}
+				onclick={() => (showInvite = !showInvite)}
+			>
+				<span class="icon-[lucide--user-plus] size-[17px]"></span>
 			</button>
 		{/if}
 	</header>
 	{#if showInvite}
-		<form class="animate-fade border-b border-line p-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
+		<form class="animate-fade px-[12px] pt-1 pb-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
 			<!-- svelte-ignore a11y_autofocus -->
-			<input class="field h-9 text-sm" placeholder="Name or @user:server" bind:value={inviting} autofocus />
+			<input class="h-[38px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Name or @user:server" bind:value={inviting} autofocus />
 			{#each found as u (u.userId)}
-				<button type="button" class="row mt-1 h-11 w-full gap-2.5 px-2" onclick={() => invite(u.userId)}>
-					<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={28} />
-					<span class="min-w-0 flex-1 text-left leading-tight">
-						<span class="block truncate text-sm">{u.displayName ?? shortName(u.userId)}</span>
-						<span class="block truncate text-xs text-subtle">{u.userId}</span>
+				<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>
+					<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={36} />
+					<span class="min-w-0 flex-1 text-left">
+						<span class="block truncate text-[15px] leading-5 font-medium">{u.displayName ?? shortName(u.userId)}</span>
+						<span class="block truncate text-[12.5px] leading-4 text-subtle">{u.userId}</span>
 					</span>
-					<span class="text-xs font-medium text-subtle">Invited</span>
+					<span class="text-[12.5px] font-medium text-accent">Invite</span>
 				</button>
 			{/each}
 		</form>
 	{/if}
 
 	{#if members.length > 8}
-		<div class="px-2.5 pt-2.5">
-			<label class="flex h-9 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+		<div class="px-[12px] pt-1">
+			<label class="flex h-[38px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 				<span class="icon-[lucide--search] size-4 shrink-0"></span>
-				<input class="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={query} />
+				<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search members" bind:value={query} />
 			</label>
 		</div>
 	{/if}
 
-	<div class="scroll flex-1 px-2 pb-4">
+	<div class="scroll flex-1 px-[12px] pb-4">
 		{#if query && !groups.length}<p class="px-3 py-10 text-center text-sm text-subtle">No matches</p>{/if}
 		{#if loading}
 			{#each { length: 10 } as _, i (i)}
-				<div class="flex h-11 items-center gap-3 px-2.5"><span class="size-8 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>
+				<div class="flex h-[52px] items-center gap-3 pl-[9px]"><span class="size-9 shrink-0 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded-full bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>
 			{/each}
 		{/if}
 		{#each groups as g (g.name)}
-			<h3 class="label mt-4 mb-1 px-2.5">{g.name}</h3>
-			<ul class="space-y-px">
+			<h3 class="label mt-4 mb-1 flex h-6 items-center px-[12px] first-of-type:mt-1">{g.name}</h3>
+			<ul class="space-y-0.5">
 				{#each g.list as m (m.userId)}
-					<li style="content-visibility:auto;contain-intrinsic-size:auto 44px">
-						<button class="row h-11 w-full gap-3 px-2.5 {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => openProfile(e, m.userId, roomId)} oncontextmenu={(e) => menu(e, m)}>
-							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} presence={g.name === 'Invited' ? undefined : people.presence(m.userId)} />
+					<li style="content-visibility:auto;contain-intrinsic-size:auto 52px">
+						<button class="row h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px] {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => openProfile(e, m.userId, roomId)} oncontextmenu={(e) => menu(e, m)}>
+							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={36} presence={g.name === 'Invited' ? undefined : people.presence(m.userId)} />
 							<span class="min-w-0 flex-1 text-left">
-								<span class="block truncate text-[15px] text-fg/90">{m.displayName ?? shortName(m.userId)}</span>
-								{#if m.ambiguous}<span class="block truncate text-xs text-subtle">{m.userId}</span>{/if}
+								<span class="block truncate text-[15px] leading-5 font-medium tracking-[-0.01em] text-fg">{m.displayName ?? shortName(m.userId)}</span>
+								{#if m.ambiguous}<span class="block truncate text-[12.5px] leading-4 text-subtle">{m.userId}</span>{/if}
 							</span>
 						</button>
 					</li>
