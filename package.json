@@ -10,7 +10,7 @@
   "packageManager": "bun@1.4.5",
   "repository": {
     "type": "git",
-    "url": "https://git.aza.network/aza/chat.git"
+    "url": "https://github.com/plarza/chat.git"
   },
   "scripts": {
     "sdk": "bash sdk/build.sh",

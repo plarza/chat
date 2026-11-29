@@ -1,37 +1,59 @@
-# Chat
+<p align="center"><img src="docs/icon.png" width="112" height="112" alt="Chat"></p>
 
-A Matrix web client: matrix-rust-sdk compiled to WebAssembly, running in a SharedWorker, with a
-Discord-style SvelteKit UI.
+<h1 align="center">Chat</h1>
 
-## Run it
+<p align="center"><b>Matrix chat that never makes you wait.</b><br>
+Rooms open the moment you tap them, and history scrolls at full frame rate.</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-dark.png">
+    <img src="docs/desktop-light.png" alt="Chat in a browser: spaces, rooms, a conversation and its members">
+  </picture>
+</p>
+
+<p align="center">
+  <img src="docs/ios-chats.png" width="300" alt="Chat on iPhone: the chat list">
+  &nbsp;&nbsp;
+  <img src="docs/ios-general.png" width="300" alt="Chat on iPhone: a conversation with a picture">
+</p>
+
+## Why it's fast
+
+- **The heavy lifting is off the main thread.** On the web, [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
+  runs as WebAssembly in a SharedWorker. Sync, encryption and storage happen there. The page only
+  draws the diffs it's sent, and every tab shares the same client.
+- **The iPhone app is native.** It uses SwiftUI over the same Rust core, with no web view.
+- **Simplified sliding sync only.** The room list comes back in one request, whatever the
+  account's size, and rooms load history only when you open them.
+- **Measured on every change.** `bench/` drives the production build against a real homeserver
+  over a slow, distant link. It times sign-in, switching rooms, scrolling and typing.
+
+## Features
+
+- Spaces, DMs, threads, replies, reactions, edits, pins, mentions, read receipts and typing
+- End-to-end encryption, verification by emoji or QR code, and a recovery key
+- Voice and video calls through Element Call
+- Themes based on popular vim and VS Code themes, light and dark, with your own accent and bubble colours
+- Messages in bubbles or rows
+- Sign-in with OAuth, or a password where that's all the server offers
+
+## Use it
+
+It needs a homeserver with simplified sliding sync (MSC4186). Synapse and Tuwunel both support it.
 
 ```sh
 bun install
-bun run dev      # http://localhost:5280
-bun run build    # static SPA in build/
-bun run compress # its .br/.gz copies (large files cached by content)
-VITE_DEMO=1 bun run dev   # the UI on fixture data, no account needed
-bun run sdk      # rebuild the SDK to wasm (~25 min cold, ~3 min with sdk/.build kept), only when bumping or patching it
+bun run dev                 # http://localhost:5280
+VITE_DEMO=1 bun run dev     # made-up data, no account needed
+bun run build               # a static site in build/
+bun run compress            # .br and .gz copies, for servers that serve them
 ```
 
-The SDK's wasm and generated bindings are committed (`src/lib/sdk/generated`), so building the
-site needs only Bun. `bun run build` writes a static site (every route falls back to
-`index.html`); `bun run compress` adds `.br`/`.gz` copies, taking the large files' (the SDK's
-wasm) from a cache keyed by their contents, so it takes seconds rather than a minute.
-`_app/immutable/` can be cached forever.
-`VITE_HOMESERVER` sets the server the sign-in screen suggests.
+`VITE_HOMESERVER` sets the server the sign-in screen suggests. Every route falls back to
+`index.html`, and `_app/immutable/` can be cached forever.
 
-`bench/` measures the production build end to end against a real homeserver, in Chromium:
-signing in from far away, coming back, switching rooms, scrolling, typing, traffic, idle, and
-every SDK crash (see `bench/README.md`). Run it before and after anything that might be slower.
-
-## Deployment
-
-chat.aza.network, served by the homelab's front door (`~/repos/homelab`) behind Authelia, open
-to every Authelia user. The flake builds the site (`nix build`); dependencies come from
-`bun.nix`, so run `bun run nix:lock` after changing them. A push to `main` is live in
-seconds: the homelab builds it and swaps what the front door serves (its `modules/sites.nix`),
-without waiting for CI, which runs alongside. The homelab's pin follows by its usual route.
+The iPhone app is in [`ios/`](ios/README.md).
 
 ## How it fits together
 
@@ -43,55 +65,29 @@ tab ─┘  plain data only          └─ matrix-rust-sdk (wasm): Client, Sync
                                     └─ IndexedDB (state, crypto, event cache, media)
 ```
 
-- **One client per origin.** The SDK lives in a SharedWorker, so every tab shares one client, one
-  sync loop and one crypto store (two clients on one IndexedDB crypto store corrupt it). Where
-  SharedWorker is missing (Chrome on Android) the tab that wins a Web Lock runs it as a
-  dedicated worker.
-- **Plain data over the port.** uniffi objects can't be posted, so the worker owns every SDK
-  object and sends the UI plain snapshots and diffs (`src/lib/protocol.ts`): room summaries with
-  ops on the ordered id list, timeline items with ops mirroring the SDK's VectorDiffs. Topics are
-  reference-counted across tabs: the first subscriber opens a timeline, the last one closes it,
-  and late subscribers get the current snapshot.
-- **Simplified sliding sync only** (MSC4186, stable or unstable prefix). Sign-in refuses servers
-  without it. Tested against Tuwunel; Synapse supports it natively.
-- **Sign-in** uses the spec OAuth 2.0 API with dynamic client registration, in a popup so the
-  tab (and the worker holding the OAuth state) stays alive. Password sign-in is only offered
-  when the server has no OAuth. On a loopback origin the client URI is `https://aza.network`,
-  since authorization servers require an https client URI.
-- **Media is authenticated**: bytes come through the SDK (which decrypts them) and become blob
-  URLs held in an LRU (`src/lib/client/media.ts`). Never a bare `<img src>`.
-- **Calls**: Element Call (`@element-hq/element-call-embedded`) is self-hosted under
-  `/element-call/` and runs as a widget. The SDK's widget driver (`newVirtualElementCallWidget`,
-  `makeWidgetDriver`) runs in the worker; the tab relays the iframe's postMessage traffic both
-  ways.
+- The worker owns every SDK object and sends the UI plain snapshots and diffs
+  (`src/lib/protocol.ts`). Timelines are reference-counted across tabs: the first subscriber
+  opens one, and the last one closes it.
+- Where SharedWorker is missing (Chrome on Android), the tab holding a Web Lock runs the client
+  in a dedicated worker.
+- Media comes through the SDK, which decrypts it, and is held as blob URLs in an LRU cache.
+- `src/lib/worker/` hosts the SDK, `src/lib/client/` holds the UI's state, and
+  `src/lib/components/` holds the UI.
 
-### Layout
+## Building the SDK
 
-`src/lib/worker/` is the SDK host (session, rooms, timeline, crypto, calls, spaces and members in
-`social.ts`). `src/lib/client/` is the UI's state (Svelte 5 runes) and helpers;
-`src/lib/components/` the UI. Spaces come from the SDK's SpaceService; Home, DMs and each
-space's categories are views over the one room list.
+The wasm build and its bindings are committed, so building the app needs only Bun. Run
+`bun run sdk` only to bump or patch matrix-rust-sdk. It builds `bindings/matrix-sdk-ffi` for
+`wasm32-unknown-unknown`, with the patches in `sdk/patches/`:
 
-## The SDK build
+- uniffi-bindgen-react-native, ported to uniffi 0.32
+- QR code device verification in the FFI
+- wasm builds of the FFI exports that otherwise exist only on native platforms
 
-`sdk/build.sh` checks out matrix-rust-sdk at the latest release (`matrix-sdk-ffi-0.20.0`) and
-builds `bindings/matrix-sdk-ffi` for `wasm32-unknown-unknown` with uniffi-bindgen-react-native's
-`web` flavour, features `js` + `indexeddb` (plus the FFI's other default features that run on
-wasm). It's resumable: checkouts and cargo's target dir live in `sdk/.build`.
+A cold build takes about 25 minutes; a warm one takes about 3.
 
-What it has to work around, and why:
+## Screenshots
 
-- **uniffi 0.32.** SDK 0.20.0 moved to uniffi 0.32 (ruma 0.17 requires it), but
-  uniffi-bindgen-react-native's releases still pin 0.31. `sdk/patches/ubrn-uniffi-0.32.patch` is
-  upstream PR jhugman/uniffi-bindgen-react-native#468 merged onto the 0.31.0-8 release. The
-  generated wasm crate's `uniffi-runtime-javascript` dependency is `[patch]`ed to the ported crate.
-- **From element-hq/aurora's build script, still needed:** dropping the FFI's forced
-  `experimental-search` (tantivy doesn't build for wasm32) and pinning `tracing-appender` to
-  0.2.4 (0.2.5 pulls in `symlink`). The two-pass workspace dance stays too. Aurora's SystemTime
-  patch is no longer needed.
-- **`sdk/patches/sdk-ffi-web.patch`**, our changes to the FFI:
-  - QR code device verification (`generate_qr_code`, `scan_qr_code`, `confirm_qr_code` and a
-    `did_scan_qr_code` delegate callback); the FFI only had emoji/decimal SAS.
-  - Exports that only exist off-wasm (`HttpClient`, key export/import to files) are made
-    consistent between the native metadata build and the wasm build, which otherwise fails to
-    link.
+The people and conversations in the screenshots are made up (`src/lib/demo/data.ts`). The
+browser shots are the demo build. The iPhone shots come from a homeserver seeded with the same
+data by `bench/showcase.ts`.
