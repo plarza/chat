@@ -271,9 +271,10 @@ final class Rooms {
             // Keep the last message known when the SDK briefly has none.
             var s = s
             if s.latest == nil, let known = byId[s.id]?.latest { s.latest = known }
-            byId[s.id] = s
+            if let m = chosenMode(s.id) { s.mode = m.mode }
+            if byId[s.id] != s { byId[s.id] = s }
         }
-        order = list
+        if order != list { order = list }
     }
 
     nonisolated private static func summarize(_ rooms: [Room]) async -> [RoomSummary] {
@@ -301,8 +302,19 @@ final class Rooms {
     func refresh(_ id: String) {
         guard let room = sdkRooms[id] else { return }
         Task {
-            if let s = await Self.summarize([room]).first { byId[id] = s }
+            guard var s = await Self.summarize([room]).first else { return }
+            if s.latest == nil { s.latest = byId[id]?.latest }
+            if let m = chosenMode(id) { s.mode = m.mode }
+            byId[id] = s
         }
+    }
+
+    /// A notification mode just chosen here: the SDK's cached one catches up only after the
+    /// push rules sync back, so the list shows this until then.
+    @ObservationIgnored private var chosen: [String: (mode: RoomSummary.Mode?, at: Date)] = [:]
+    private func chosenMode(_ id: String) -> (mode: RoomSummary.Mode?, at: Date)? {
+        guard let c = chosen[id], Date.now.timeIntervalSince(c.at) < 20 else { return nil }
+        return c
     }
 
     /// Opening a room subscribes it to a bigger sync window, as the web app does.
@@ -379,6 +391,8 @@ final class Rooms {
 
     func setMode(_ id: String, _ mode: RoomSummary.Mode?, client: Client?) {
         guard let client else { return }
+        chosen[id] = (mode, .now)
+        byId[id]?.mode = mode
         Task {
             let settings = await client.getNotificationSettings()
             if let mode {
@@ -393,7 +407,17 @@ final class Rooms {
 
     func markRead(_ id: String) {
         guard let room = sdkRooms[id] else { return }
-        Task { try? await room.markAsRead(receiptType: .read) }
+        Task {
+            try? await room.markAsRead(receiptType: .read)
+            if byId[id]?.markedUnread == true { try? await room.setUnreadFlag(newValue: false) }
+            refresh(id)
+        }
+    }
+
+    func markUnread(_ id: String) {
+        guard let room = sdkRooms[id] else { return }
+        byId[id]?.markedUnread = true
+        Task { try? await room.setUnreadFlag(newValue: true); refresh(id) }
     }
 
     func join(_ id: String) async throws { try await sdkRooms[id]?.join() }

@@ -1,34 +1,105 @@
 import SwiftUI
 
-/// One message in bubbles, as the web app shows them on a phone: yours on the right in your
-/// colour, everyone else's on the left with the avatar at the end of a run.
+/// How messages behave and look, from settings: part of each row's equality, so a change
+/// redraws every row and nothing else does.
+nonisolated struct RowConfig: Equatable {
+    var layout: Appearance.Layout = .bubbles
+    var swipeToReply = true
+    var replyDirection: Prefs.ReplyDirection = .left
+    var doubleTap = true
+    var quickReaction = "👍"
+    var linkPreviews = true
+}
+
+/// One message, in bubbles as phones show them (yours on the right in your colour, everyone
+/// else's on the left with the avatar at the end of a run) or in rows as the desktop does.
+/// Swipe it to reply, double-tap it to react, long-press it for everything else.
 struct MessageRow: View, Equatable {
     let event: TEvent
     let grouped: Bool
     let tail: Bool
     let isDM: Bool
     let inThread: Bool
+    /// Someone has read this far (yours only).
+    let read: Bool
+    let highlighted: Bool
+    let config: RowConfig
+    let media: Namespace.ID
     var onReact: (String) -> Void
     var onReply: () -> Void
     var onEdit: () -> Void
     var onDelete: () -> Void
     var onRetry: () -> Void
     var onThread: () -> Void
-    var onView: (MediaRef) -> Void
+    var onView: (MediaItem) -> Void
+    var onJump: (String) -> Void
+    var onMoreReactions: () -> Void
 
     @Environment(\.theme) private var theme
+    @State private var swipe: CGFloat = 0
+    @State private var armed = false
+    @State private var burst = 0
 
     nonisolated static func == (a: MessageRow, b: MessageRow) -> Bool {
         a.event == b.event && a.grouped == b.grouped && a.tail == b.tail && a.isDM == b.isDM && a.inThread == b.inThread
+            && a.read == b.read && a.highlighted == b.highlighted && a.config == b.config
     }
+
+    private static let threshold: CGFloat = 64
+    private var rows: Bool { config.layout == .rows }
+    private var mine: Bool { event.isOwn && !rows }
 
     var body: some View {
         if event.content.isEvent {
             notice
         } else {
-            message
+            let sign: CGFloat = config.replyDirection == .left ? -1 : 1
+            Group { if rows { rowLayout } else { bubbleLayout } }
+                .offset(x: swipe * sign)
+                .background(alignment: config.replyDirection == .left ? .trailing : .leading) { replyArrow }
+                .background(highlighted ? theme.accent.opacity(0.14) : .clear)
+                .animation(.easeOut(duration: 0.6), value: highlighted)
+                .contentShape(.rect)
+                .gesture(HorizontalSwipe(sign: sign, enabled: config.swipeToReply && event.canReply, changed: dragged, ended: released))
+                .accessibilityAction(named: "Reply") { onReply() }
+                .accessibilityAction(named: "React \(config.quickReaction)") { onReact(config.quickReaction) }
+                .accessibilityAction(named: "More reactions") { onMoreReactions() }
         }
     }
+
+    // MARK: Swipe to reply
+
+    private var replyArrow: some View {
+        let p = min(swipe / Self.threshold, 1)
+        return Image(systemName: armed ? "arrowshape.turn.up.left.fill" : "arrowshape.turn.up.left")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(armed ? theme.accentFg : theme.muted)
+            .frame(width: 34, height: 34)
+            .background(armed ? theme.accent : theme.sunken, in: .circle)
+            .scaleEffect(0.4 + 0.6 * p)
+            .opacity(Double(p))
+            .padding(.horizontal, 16)
+            .animation(.snappy(duration: 0.18), value: armed)
+            .accessibilityHidden(true)
+    }
+
+    private func dragged(_ t: CGFloat) {
+        // Follows the finger, then resists past the point where letting go replies.
+        swipe = t < Self.threshold ? t : Self.threshold + (t - Self.threshold) * 0.25
+        let now = t >= Self.threshold
+        if now != armed {
+            armed = now
+            if now { Haptics.snap() }
+        }
+    }
+
+    private func released(_ t: CGFloat, _ velocity: CGFloat) {
+        if armed || (t > Self.threshold * 0.6 && velocity > 600) { onReply() }
+        armed = false
+        withAnimation(.spring(duration: 0.35, bounce: 0.25)) { swipe = 0 }
+    }
+
+    // MARK: Layouts
 
     private var notice: some View {
         HStack(spacing: 6) {
@@ -43,8 +114,19 @@ struct MessageRow: View, Equatable {
         .padding(.vertical, 6)
     }
 
-    private var message: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+    private var link: URL? {
+        guard config.linkPreviews, case .text(let body, _, .text) = event.content else { return nil }
+        return LinkPreviews.firstLink(body)
+    }
+
+    /// Double-tapping a photo would open it too: text only.
+    private var canDoubleTap: Bool {
+        guard config.doubleTap, event.eventId != nil else { return false }
+        switch event.content { case .image, .video, .sticker: return false; default: return true }
+    }
+
+    private var bubbleLayout: some View {
+        HStack(alignment: .bubbleBottom, spacing: 8) {
             if event.isOwn { Spacer(minLength: 56) }
             if !event.isOwn, !isDM {
                 Group {
@@ -52,6 +134,7 @@ struct MessageRow: View, Equatable {
                     else { Color.clear }
                 }
                 .frame(width: 30, height: 30)
+                .alignmentGuide(.bubbleBottom) { $0[.bottom] }
             }
             VStack(alignment: event.isOwn ? .trailing : .leading, spacing: 3) {
                 if !event.isOwn, !isDM, !grouped {
@@ -61,15 +144,14 @@ struct MessageRow: View, Equatable {
                         .padding(.horizontal, 12)
                 }
                 bubble
+                    .overlay(alignment: event.isOwn ? .topLeading : .topTrailing) { burstView }
+                    .alignmentGuide(.bubbleBottom) { $0[.bottom] }
                     .contextMenu { menu }
+                    .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
                 if !event.reactions.isEmpty { reactions }
                 if event.threadCount > 0, !inThread { threadLink }
-                if event.failed {
-                    Button(action: onRetry) {
-                        Label("Not sent · Retry", systemImage: "exclamationmark.circle").font(.system(size: 12, weight: .medium)).foregroundStyle(theme.danger)
-                    }
-                    .buttonStyle(.plain)
-                }
+                if event.failed { retry }
+                else if tail { footer }
             }
             if !event.isOwn { Spacer(minLength: 40) }
         }
@@ -77,31 +159,73 @@ struct MessageRow: View, Equatable {
         .padding(.top, grouped ? 2 : 10)
     }
 
+    private var footerHeight: CGFloat { 18 }
+
+    private var rowLayout: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Group {
+                if !grouped { Avatar(url: event.senderAvatar, name: event.displayName, id: event.senderId, size: 38) }
+                else { Color.clear }
+            }
+            .frame(width: 38, height: grouped ? 1 : 38)
+            VStack(alignment: .leading, spacing: 3) {
+                if !grouped {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(event.displayName).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
+                        Text(Format.time(event.date)).font(.system(size: 12)).foregroundStyle(theme.subtle)
+                    }
+                }
+                Group {
+                    switch event.content {
+                    case .image, .video, .sticker: bubble
+                    case .text(_, _, _) where event.jumbo: bubble
+                    default:
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let q = event.replyTo { quote(q, fg: theme.fg) }
+                            content(fg: theme.fg)
+                            if let link { LinkCard(url: link, fg: theme.fg).frame(maxWidth: 320, alignment: .leading) }
+                        }
+                        .opacity(event.sending ? 0.6 : 1)
+                    }
+                }
+                .overlay(alignment: .topTrailing) { burstView }
+                .contextMenu { menu }
+                .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
+                if !event.reactions.isEmpty { reactions }
+                if event.threadCount > 0, !inThread { threadLink }
+                if event.failed { retry }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, grouped ? 3 : 12)
+    }
+
     @ViewBuilder private var bubble: some View {
-        let mine = event.isOwn
         let fg = mine ? theme.mineFg : theme.theirsFg
-        let corners = Self.corners(mine: mine, grouped: grouped, tail: tail)
+        let corners = Self.corners(mine: event.isOwn, grouped: grouped, tail: tail)
         switch event.content {
         case .image(let media, let thumb, let caption, _), .video(let media, let thumb, let caption, _):
             VStack(alignment: .leading, spacing: 0) {
-                mediaView(media: media, thumb: thumb, video: { if case .video = event.content { true } else { false } }())
-                if let caption, !caption.isEmpty {
-                    Text(caption).font(.system(size: 16.5)).padding(.horizontal, 12).padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(mine ? theme.mine : theme.theirs).foregroundStyle(fg)
+                mediaView(media: media, thumb: thumb)
+                if let caption, !caption.isEmpty, case .image(_, _, _, let filename) = event.content, caption != filename {
+                    captionView(caption, fg: fg)
+                } else if let caption, !caption.isEmpty, case .video(_, _, _, let filename) = event.content, caption != filename {
+                    captionView(caption, fg: fg)
                 }
             }
-            .clipShape(corners)
+            .clipShape(rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners))
             .opacity(event.sending ? 0.6 : 1)
         case .sticker(let media, _):
-            RemoteImage(json: media.json, size: 160) { theme.raised }
-                .frame(width: 160, height: 160).clipShape(.rect(cornerRadius: 12))
+            RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12)) }
+                .frame(width: 160, height: 160)
         case .text(_, _, _) where event.jumbo:
             Text(Convert.preview(event.content)).font(.system(size: 44)).padding(.vertical, 2)
         default:
             VStack(alignment: .leading, spacing: 4) {
-                if let q = event.replyTo { quote(q, mine: mine) }
+                if let q = event.replyTo { quote(q, fg: fg) }
                 content(fg: fg)
+                if let link { LinkCard(url: link, fg: fg).padding(.top, 2).padding(.bottom, 2) }
             }
             .padding(.horizontal, 12)
             .padding(.top, 7)
@@ -110,6 +234,12 @@ struct MessageRow: View, Equatable {
             .foregroundStyle(fg)
             .opacity(event.sending ? 0.7 : 1)
         }
+    }
+
+    private func captionView(_ caption: String, fg: Color) -> some View {
+        Text(caption).font(.system(size: 16.5)).padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(rows ? theme.raised : mine ? theme.mine : theme.theirs).foregroundStyle(rows ? theme.fg : fg)
     }
 
     /// 18pt corners, tighter where a run of messages joins.
@@ -123,13 +253,13 @@ struct MessageRow: View, Equatable {
     @ViewBuilder private func content(fg: Color) -> some View {
         switch event.content {
         case .text(let body, let html, let kind):
-            let text = Text(RichText.attributed(body: body, html: html, mention: event.isOwn ? fg : theme.mention, code: fg.opacity(0.12)))
+            let text = Text(RichText.attributed(body: body, html: html, mention: mine ? fg : theme.mention, code: fg.opacity(0.12)))
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 (kind == .emote ? Text("* \(event.displayName) ").italic() + text.italic() : text)
                     .font(.system(size: 16.5))
-                    .tint(event.isOwn ? fg : theme.accent)
+                    .tint(mine ? fg : theme.accent)
                     .textSelection(.disabled)
-                if event.edited { Text("edited").font(.system(size: 11)).foregroundStyle(fg.opacity(0.6)) }
+                if event.edited, rows { Text("(edited)").font(.system(size: 11)).foregroundStyle(theme.subtle) }
             }
             .opacity(kind == .notice ? 0.75 : 1)
         case .file(_, let filename, let size):
@@ -165,50 +295,76 @@ struct MessageRow: View, Equatable {
         .padding(.vertical, 2)
     }
 
-    private func mediaView(media: MediaRef, thumb: MediaRef?, video: Bool) -> some View {
+    nonisolated static func mediaSize(media: MediaRef, thumb: MediaRef?) -> CGSize {
         let w = CGFloat(media.width ?? thumb?.width ?? 300), h = CGFloat(media.height ?? thumb?.height ?? 200)
         let maxW: CGFloat = 250, maxH: CGFloat = 320
         let scale = min(maxW / max(w, 1), maxH / max(h, 1), 1.6)
-        let size = CGSize(width: max(120, w * scale), height: max(90, h * scale))
-        return Button { if !video { onView(media) } } label: {
-            RemoteImage(json: (thumb ?? media).json, size: max(size.width, size.height)) { theme.raised }
+        return CGSize(width: max(120, w * scale), height: max(90, h * scale))
+    }
+
+    private func mediaView(media: MediaRef, thumb: MediaRef?) -> some View {
+        let size = Self.mediaSize(media: media, thumb: thumb)
+        let video = if case .video = event.content { true } else { false }
+        let id = event.eventId ?? event.txnId ?? media.json
+        return Button { if let item = MediaItem.from(event, id: id) { onView(item) } } label: {
+            RemoteImage(json: (thumb ?? media).json, size: size.longest) { theme.raised }
                 .frame(width: size.width, height: size.height)
-                .overlay { if video { Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white).frame(width: 52, height: 52).background(.black.opacity(0.4), in: .circle) } }
+                .overlay {
+                    if video {
+                        Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
+                            .frame(width: 52, height: 52).background(.black.opacity(0.4), in: .circle)
+                    }
+                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .matchedTransitionSource(id: id, in: self.media)
+        .accessibilityLabel(video ? "Video" : "Photo")
     }
 
-    private func quote(_ q: TQuote, mine: Bool) -> some View {
-        HStack(spacing: 8) {
-            Capsule().fill((mine ? theme.mineFg : theme.accent).opacity(0.6)).frame(width: 3)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(q.senderName ?? "Reply").font(.system(size: 13, weight: .semibold))
-                Text(q.ready ? q.text : "Loading…").font(.system(size: 13)).lineLimit(2).opacity(0.75)
+    private func quote(_ q: TQuote, fg: Color) -> some View {
+        Button { onJump(q.eventId) } label: {
+            HStack(spacing: 8) {
+                Capsule().fill((mine ? theme.mineFg : theme.accent).opacity(0.6)).frame(width: 3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(q.senderName ?? "Reply").font(.system(size: 13, weight: .semibold))
+                    Text(q.ready ? q.text : "Loading…").font(.system(size: 13)).lineLimit(2).opacity(0.75)
+                }
+                Spacer(minLength: 0)
             }
+            .padding(.vertical, 2)
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(.rect)
         }
-        .padding(.vertical, 2)
-        .fixedSize(horizontal: false, vertical: true)
+        .buttonStyle(.plain)
+        .foregroundStyle(fg)
+        .accessibilityHint("Shows the message this replies to")
     }
 
     private var reactions: some View {
-        HStack(spacing: 4) {
+        FlowRow(spacing: 4) {
             ForEach(event.reactions) { r in
-                Button { onReact(r.key) } label: {
+                Button { onReact(r.key); Haptics.tap() } label: {
                     HStack(spacing: 4) {
                         Text(r.key).font(.system(size: 15))
                         Text("\(r.count)").font(.system(size: 12.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(r.mine ? theme.accent : theme.muted)
+                            .contentTransition(.numericText())
                     }
                     .padding(.horizontal, 9)
-                    .frame(height: 28)
+                    .frame(minWidth: 44, minHeight: 30)
                     .background(r.mine ? theme.accent.opacity(0.14) : theme.main, in: .capsule)
                     .overlay(Capsule().stroke(r.mine ? theme.accent.opacity(0.45) : theme.line, lineWidth: 1))
+                    .padding(.vertical, 4)
+                    .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScale())
+                .accessibilityLabel("\(r.key) \(r.count)\(r.mine ? ", including you" : "")")
             }
         }
         .padding(.horizontal, 2)
+        .padding(.top, -2)
+        .animation(.snappy(duration: 0.2), value: event.reactions)
     }
 
     private var threadLink: some View {
@@ -220,56 +376,191 @@ struct MessageRow: View, Equatable {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.subtle)
             }
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(minHeight: 32)
             .overlay(Capsule().stroke(theme.lineStrong, lineWidth: 1))
             .foregroundStyle(theme.fg)
+            .padding(.vertical, 6)
+            .contentShape(.rect)
+        }
+        .buttonStyle(PressScale())
+    }
+
+    private var retry: some View {
+        Button(action: onRetry) {
+            Label("Not sent · Tap to retry", systemImage: "exclamationmark.circle")
+                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.danger)
+                .frame(minHeight: 32).contentShape(.rect)
         }
         .buttonStyle(.plain)
     }
 
+    /// The time under the last message of a run, and for yours whether it's been read.
+    private var footer: some View {
+        HStack(spacing: 4) {
+            Text(Format.time(event.date))
+            if event.edited { Text("· Edited") }
+            if event.isOwn {
+                if event.sending { Image(systemName: "clock").font(.system(size: 9.5, weight: .semibold)) }
+                else if read { Text("· Read") }
+            }
+        }
+        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .foregroundStyle(theme.subtle)
+        .padding(.horizontal, 8)
+        .frame(height: footerHeight - 3)
+    }
+
+    // MARK: Double tap
+
+    private func quickReact() {
+        let has = event.reactions.contains { $0.key == config.quickReaction && $0.mine }
+        onReact(config.quickReaction)
+        Haptics.snap()
+        if !has { burst += 1 }
+    }
+
+    /// The quick reaction pops up from the bubble when you add it.
+    private var burstView: some View {
+        Text(config.quickReaction).font(.system(size: 34))
+            .keyframeAnimator(initialValue: BurstFrame(), trigger: burst) { view, f in
+                view.scaleEffect(f.scale).offset(y: f.y).opacity(f.opacity)
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    SpringKeyframe(1.35, duration: 0.22, spring: .snappy)
+                    SpringKeyframe(1, duration: 0.18)
+                    LinearKeyframe(0.6, duration: 0.25)
+                }
+                KeyframeTrack(\.y) {
+                    SpringKeyframe(-30, duration: 0.3, spring: .snappy)
+                    LinearKeyframe(-46, duration: 0.35)
+                }
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(1, duration: 0.05)
+                    LinearKeyframe(1, duration: 0.4)
+                    LinearKeyframe(0, duration: 0.2)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    // MARK: Menu
+
     @ViewBuilder private var menu: some View {
         if event.eventId != nil {
             ControlGroup {
-                ForEach(["👍", "❤️", "😂", "😮", "🙏"], id: \.self) { e in Button(e) { onReact(e) } }
+                ForEach((Prefs.reactions.contains(config.quickReaction) ? [] : [config.quickReaction]) + Prefs.reactions, id: \.self) { e in
+                    Button { onReact(e) } label: { Text(e) }
+                        .accessibilityLabel(event.reactions.contains { $0.key == e && $0.mine } ? "Remove \(e)" : "React \(e)")
+                }
+                Button(action: onMoreReactions) { Label("More reactions", systemImage: "plus") }
             }
-            .controlGroupStyle(.compactMenu)
+            .controlGroupStyle(.palette)
         }
         if event.canReply { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply) }
         if !inThread, event.eventId != nil { Button("Reply in thread", systemImage: "bubble.left.and.bubble.right", action: onThread) }
         if event.editable, case .text = event.content { Button("Edit", systemImage: "pencil", action: onEdit) }
         if case .text(let body, _, _) = event.content {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap() }
         }
         if event.failed { Button("Retry", systemImage: "arrow.clockwise", action: onRetry) }
         if event.isOwn, event.content != .redacted { Button("Delete", systemImage: "trash", role: .destructive, action: onDelete) }
     }
 }
 
-/// A photo, full screen: pinch to zoom, drag down to close.
-struct ImageViewer: View {
-    let media: MediaRef
-    @Environment(\.dismiss) private var dismiss
-    @State private var zoom: CGFloat = 1
-    @State private var drag: CGSize = .zero
+/// A link's title, summary and picture, under the message; tap to open it.
+struct LinkCard: View {
+    let url: URL
+    let fg: Color
+    @State private var info: LinkInfo?
+    @Environment(\.openURL) private var openURL
+
+    init(url: URL, fg: Color) {
+        self.url = url
+        self.fg = fg
+        _info = State(initialValue: LinkPreviews.shared.cached(url) ?? nil)
+    }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(1 - min(abs(drag.height) / 400, 0.6)).ignoresSafeArea()
-            RemoteImage(json: media.json, size: nil) { ProgressView().tint(.white) }
-                .scaledToFit()
-                .scaleEffect(zoom)
-                .offset(drag)
-                .gesture(MagnifyGesture().onChanged { zoom = max(1, $0.magnification) }.onEnded { _ in withAnimation(.snappy) { zoom = 1 } })
-                .simultaneousGesture(DragGesture().onChanged { if zoom == 1 { drag = $0.translation } }.onEnded { v in
-                    if abs(v.translation.height) > 120 { dismiss() } else { withAnimation(.snappy) { drag = .zero } }
-                })
-        }
-        .overlay(alignment: .topTrailing) {
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 40, height: 40).background(.white.opacity(0.18), in: .circle)
+        Group {
+            if let info {
+                Button { openURL(info.url) } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let image = info.image {
+                            RemoteImage(mxc: image, size: 260) { fg.opacity(0.08) }
+                                .frame(height: 130).frame(maxWidth: .infinity).clipped()
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let site = info.site { Text(site).font(.system(size: 12, weight: .medium)).opacity(0.6).lineLimit(1) }
+                            if let title = info.title { Text(title).font(.system(size: 14.5, weight: .semibold)).lineLimit(2) }
+                            if let detail = info.detail { Text(detail).font(.system(size: 13)).opacity(0.75).lineLimit(3) }
+                        }
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                    }
+                    .background(fg.opacity(0.08))
+                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                    .overlay(alignment: .leading) { Rectangle().fill(fg.opacity(0.35)).frame(width: 3) }
+                    .clipShape(.rect(cornerRadius: 12, style: .continuous))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(fg)
+                .transition(.opacity)
             }
-            .padding(16)
+        }
+        .task(id: url) {
+            guard info == nil else { return }
+            let fetched = await LinkPreviews.shared.fetch(url)
+            withAnimation(.easeOut(duration: 0.2)) { info = fetched }
+        }
+    }
+}
+
+extension VerticalAlignment {
+    private enum BubbleBottom: AlignmentID {
+        static func defaultValue(in d: ViewDimensions) -> CGFloat { d[.bottom] }
+    }
+    /// The bottom of a message's bubble, whatever hangs below it (reactions, time).
+    static let bubbleBottom = VerticalAlignment(BubbleBottom.self)
+}
+
+private struct BurstFrame {
+    var scale: CGFloat = 0.3
+    var y: CGFloat = 0
+    var opacity: Double = 0
+}
+
+extension CGSize {
+    nonisolated var longest: CGFloat { max(width, height) }
+}
+
+/// Wraps its children onto more lines when they don't fit, like text.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxW { y += line + spacing; x = 0; line = 0 }
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: widest, height: y + line)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX { y += line + spacing; x = bounds.minX; line = 0 }
+            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            line = max(line, size.height)
         }
     }
 }

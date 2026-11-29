@@ -69,7 +69,7 @@ nonisolated func onColor(_ hex: String, min: Double = 4.5) -> Color {
 @Observable
 final class Appearance {
     enum Mode: String, CaseIterable { case system, light, dark }
-    enum Layout: String { case bubbles, rows }
+    nonisolated enum Layout: String { case bubbles, rows }
 
     var mode: Mode { didSet { save("mode", mode.rawValue); applyWindowStyle() } }
     var lightTheme: String { didSet { save("theme.light", lightTheme) } }

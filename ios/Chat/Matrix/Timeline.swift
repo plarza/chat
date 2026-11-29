@@ -61,17 +61,23 @@ final class TimelineModel {
     @ObservationIgnored private var asked = Set<String>()
     @ObservationIgnored private let me: String
 
-    init(room: Room, me: String, threadRoot: String? = nil) {
+    /// The room's pinned messages rather than its history.
+    let pinned: Bool
+    /// What others may see: read receipts and typing (Settings → Security → Privacy).
+    @ObservationIgnored var privacy: () -> (receipts: Bool, typing: Bool) = { (true, true) }
+
+    init(room: Room, me: String, threadRoot: String? = nil, pinned: Bool = false) {
         self.room = room
         roomId = room.id()
         self.me = me
         self.threadRoot = threadRoot
+        self.pinned = pinned
     }
 
     func open() async {
         guard timeline == nil else { return }
         do {
-            let focus: TimelineFocus = threadRoot.map { .thread(rootEventId: $0) } ?? .live(hideThreadedEvents: true)
+            let focus: TimelineFocus = pinned ? .pinnedEvents : threadRoot.map { .thread(rootEventId: $0) } ?? .live(hideThreadedEvents: true)
             let timeline = try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
                 focus: focus, filter: .all, internalIdPrefix: nil, dateDividerMode: .daily,
                 trackReadReceipts: .allEvents, reportUtds: false))
@@ -93,7 +99,7 @@ final class TimelineModel {
                     }
                 }
             })
-            if threadRoot == nil {
+            if threadRoot == nil, !pinned {
                 let typing = TypingListener()
                 listeners.append(typing)
                 handles.append(room.subscribeToTypingNotifications(listener: typing))
@@ -114,8 +120,9 @@ final class TimelineModel {
                 guard let self else { return }
                 self.names = names
                 items = items.map(named)
+                if threadRoot == nil, !pinned { await loadThreads() }
             }
-            if items.filter({ $0.event != nil }).count < 20 { await paginate() }
+            if !pinned, items.filter({ $0.event != nil }).count < 20 { await paginate() }
         } catch {
             ready = true
         }
@@ -147,7 +154,7 @@ final class TimelineModel {
             case .reset(let v): list = v
             }
         }
-        items = names.isEmpty ? list : list.map(named)
+        items = names.isEmpty && threads.isEmpty ? list : list.map(named)
         ready = true
         // Replies only know what they quote once asked.
         for item in list {
@@ -158,12 +165,36 @@ final class TimelineModel {
 
     /// Members' display names by user ID.
     @ObservationIgnored private var names: [String: String] = [:]
+    /// Thread roots' reply counts and latest replies, from the server: a timeline restored from
+    /// the cache can come without the summaries.
+    @ObservationIgnored private var threads: [String: (count: Int, latest: String?)] = [:]
+
+    private func loadThreads() async {
+        let path = "/_matrix/client/v1/rooms/\(API.path(roomId))/threads?limit=50"
+        guard let r = try? await API.call(Media.shared.client, "GET", path) as? [String: Any], let chunk = r["chunk"] as? [[String: Any]] else { return }
+        var out: [String: (Int, String?)] = [:]
+        for e in chunk {
+            guard let id = e["event_id"] as? String,
+                  let t = ((e["unsigned"] as? [String: Any])?["m.relations"] as? [String: Any])?["m.thread"] as? [String: Any] else { continue }
+            let latest = t["latest_event"] as? [String: Any]
+            let sender = latest?["sender"] as? String
+            let body = (latest?["content"] as? [String: Any])?["body"] as? String
+            out[id] = ((t["count"] as? Int) ?? 0, body.map { "\(sender.flatMap { names[$0] } ?? sender ?? ""): \($0)" })
+        }
+        threads = out
+        if !out.isEmpty { items = items.map(named) }
+    }
 
     /// Quotes and thread summaries made before their sender's profile arrived carry the user ID as
     /// the name: the member's display name instead.
     private func named(_ item: TItem) -> TItem {
         guard var e = item.event else { return item }
         var changed = false
+        if e.threadCount == 0, let id = e.eventId, let t = threads[id], t.count > 0 {
+            e.threadCount = t.count
+            e.threadLatest = t.latest
+            changed = true
+        }
         if let id = e.replyTo?.senderName, let name = names[id] {
             e.replyTo?.senderName = name
             changed = true
@@ -178,7 +209,7 @@ final class TimelineModel {
     // MARK: Actions
 
     func paginate() async {
-        guard let timeline, !paginating, !atStart else { return }
+        guard let timeline, !pinned, !paginating, !atStart else { return }
         paginating = true
         defer { paginating = false }
         if let hit = try? await timeline.paginateBackwards(numEvents: 40) { atStart = hit }
@@ -222,11 +253,13 @@ final class TimelineModel {
     }
 
     func markRead() {
-        guard let timeline else { return }
-        Task { try? await timeline.markAsRead(receiptType: .read) }
+        guard let timeline, !pinned else { return }
+        let type: ReceiptType = privacy().receipts ? .read : .readPrivate
+        Task { try? await timeline.markAsRead(receiptType: type) }
     }
 
     func typing(_ on: Bool) {
+        guard !on || privacy().typing else { return }
         let room = room
         Task { try? await room.typingNotice(isTyping: on) }
     }

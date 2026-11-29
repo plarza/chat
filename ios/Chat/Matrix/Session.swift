@@ -118,6 +118,9 @@ final class Session {
     var offline = false
     var verified: Bool?
     var recovery: RecoveryState = .unknown
+    /// Privacy, kept in account data so the web app follows it too.
+    var sendReceipts = true
+    var sendTyping = true
 
     @ObservationIgnored private(set) var client: Client?
     @ObservationIgnored private(set) var sync: SyncService?
@@ -319,6 +322,7 @@ final class Session {
             listen(unread.out) { count in UNUserNotificationBadge.set(Int(count)) }
 
             status = .ready
+            Task { await loadPrivacy() }
             for fn in started { await fn(client, roomList) }
             await sync.start()
             displayName = try? await client.displayName()
@@ -353,6 +357,8 @@ final class Session {
         displayName = nil
         avatarURL = nil
         verified = nil
+        sendReceipts = true
+        sendTyping = true
         status = .signedOut
     }
 
@@ -360,6 +366,28 @@ final class Session {
     func resume() async {
         guard status == .ready, let sync else { return }
         await sync.start()
+    }
+
+    // MARK: Privacy
+
+    static let privacyType = "network.aza.chat.privacy"
+
+    private func loadPrivacy() async {
+        guard let json = try? await client?.accountData(eventType: Self.privacyType),
+              let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return }
+        sendReceipts = obj["readReceipts"] as? Bool ?? true
+        sendTyping = obj["typing"] as? Bool ?? true
+    }
+
+    func setPrivacy(receipts: Bool? = nil, typing: Bool? = nil) {
+        if let receipts { sendReceipts = receipts }
+        if let typing { sendTyping = typing }
+        let body: [String: Bool] = ["readReceipts": sendReceipts, "typing": sendTyping]
+        guard let data = try? JSONSerialization.data(withJSONObject: body), let client else { return }
+        Task {
+            do { try await client.setAccountData(eventType: Self.privacyType, content: String(decoding: data, as: UTF8.self)) }
+            catch { Toasts.shared.error(error) }
+        }
     }
 
     /// Unlock encrypted history with the recovery key.

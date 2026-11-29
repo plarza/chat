@@ -3,10 +3,12 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(Session.self) private var session
+    @Environment(Verification.self) private var verification
     @Environment(\.theme) private var theme
 
     var body: some View {
         @Bindable var model = model
+        @Bindable var verification = verification
         Group {
             switch session.status {
             case .booting:
@@ -31,9 +33,14 @@ struct RootView: View {
                 }
                 .sheet(isPresented: $model.showSettings) { SettingsView().themedSheet() }
                 .sheet(isPresented: $model.showRecovery) { RecoveryView().themedSheet() }
+                // Over the chats; Settings shows its own while it's open.
+                .sheet(isPresented: Binding(get: { verification.showing && !model.showSettings }, set: { if !$0 { verification.cancel() } })) {
+                    VerificationSheet().themedSheet()
+                }
             }
         }
         .foregroundStyle(theme.fg)
+        .toasts()
     }
 }
 

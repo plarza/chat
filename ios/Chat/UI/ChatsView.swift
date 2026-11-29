@@ -16,6 +16,7 @@ struct ChatsView: View {
     }
 
     var body: some View {
+        let list = list
         ScrollView {
             LazyVStack(spacing: 2, pinnedViews: []) {
                 if query.isEmpty, model.place == nil, !rooms.invites.isEmpty {
@@ -24,10 +25,17 @@ struct ChatsView: View {
                 }
                 if !list.isEmpty, query.isEmpty, model.place == nil, !rooms.invites.isEmpty { label("Chats") }
                 ForEach(list) { r in
-                    Button { model.open(r.id) } label: { RoomRow(room: r) }
+                    Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id]) }
                         .onAppear { rooms.onScreen(r.id) }
                         .buttonStyle(RowStyle())
                         .contextMenu { RoomMenu(room: r) }
+                        .modifier(SwipeActions(
+                            leading: r.isUnread
+                                ? .init(icon: "envelope.open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
+                                : .init(icon: "envelope.badge", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
+                            trailing: r.mode == .mute
+                                ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil, client: session.client) }
+                                : .init(icon: "bell.slash", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
                 }
                 if list.isEmpty {
                     Text(rooms.loaded ? (query.isEmpty ? "No chats yet" : "No chats match “\(query)”") : "")
@@ -182,6 +190,7 @@ struct RowStyle: ButtonStyle {
 
 struct RoomRow: View {
     let room: RoomSummary
+    var draft: String?
     @Environment(\.theme) private var theme
 
     var body: some View {
@@ -202,10 +211,13 @@ struct RoomRow: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Text(previewText)
-                        .font(.system(size: 14.5))
-                        .foregroundStyle(room.isUnread ? theme.muted : theme.subtle)
-                        .lineLimit(1)
+                    Group {
+                        if let draft { Text("Draft: ").foregroundStyle(theme.danger) + Text(draft.replacingOccurrences(of: "\n", with: " ")) }
+                        else { Text(previewText) }
+                    }
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(room.isUnread ? theme.muted : theme.subtle)
+                    .lineLimit(1)
                     Spacer(minLength: 4)
                     if room.mode == .mute {
                         Image(systemName: "bell.slash").font(.system(size: 12)).foregroundStyle(theme.subtle)
@@ -271,7 +283,8 @@ struct RoomMenu: View {
     @Environment(Session.self) private var session
 
     var body: some View {
-        if room.isUnread { Button("Mark as read", systemImage: "checkmark.message") { rooms.markRead(room.id) } }
+        if room.isUnread { Button("Mark as read", systemImage: "envelope.open") { rooms.markRead(room.id) } }
+        else { Button("Mark as unread", systemImage: "envelope.badge") { rooms.markUnread(room.id) } }
         Menu("Notifications", systemImage: "bell") {
             Button { rooms.setMode(room.id, nil, client: session.client) } label: { Label("Default", systemImage: room.mode == nil ? "checkmark" : "") }
             Button { rooms.setMode(room.id, .all, client: session.client) } label: { Label("All messages", systemImage: room.mode == .all ? "checkmark" : "") }

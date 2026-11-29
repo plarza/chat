@@ -5,11 +5,16 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
 ## Features
 
 - Sign in with OAuth (or a password, where that's all the server has); stays signed in from the Keychain.
-- Every chat, latest first, with unread counts; spaces across the top, tapped again to leave.
-- Messages in bubbles: replies, reactions, threads, edits, deletes, photos, files, typing.
-- Read receipts, mark as read, notification levels per chat, leave.
-- Every theme the web app has, with the theme's own colours for the accent and bubbles.
-- Unlock encrypted history with the recovery key.
+- Every chat, latest first, with unread counts and drafts; spaces across the top, tapped again to leave.
+  Swipe a chat right to mark it read or unread, left to mute it.
+- Messages in bubbles or rows: replies, reactions, threads, edits, deletes, photos, files, link
+  previews, typing, read receipts and pinned messages.
+- Swipe a message to reply (left or right, as set), double-tap it for your quick reaction, and swipe
+  right anywhere to go back.
+- Photos and videos full screen: pinch or double-tap to zoom, swipe between them, drag down to close.
+- The web app's settings: profile (picture, banner, name colour), notification rules and keywords,
+  emoji packs, appearance, verification with another device, recovery, privacy, ignored people,
+  sessions, and a chat's name, topic, picture, access and roles.
 
 ## How it works
 

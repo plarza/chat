@@ -23,11 +23,15 @@ nonisolated final class Media: @unchecked Sendable {
 
     func cached(_ key: String) -> UIImage? { cache.object(forKey: key as NSString) }
 
+    static func key(mxc: String?, json: String?, size: CGFloat?) -> String {
+        "\(mxc ?? json ?? "")#\(size.map { UInt64(($0 * 3).rounded()) } ?? 0)"
+    }
+
     /// An mxc:// URL (avatars) or a media source's JSON (messages), as a thumbnail of `size`
     /// points, or the original when `size` is nil.
     func image(mxc: String? = nil, json: String? = nil, size: CGFloat?) async -> UIImage? {
         let px = size.map { UInt64(($0 * 3).rounded()) }
-        let key = "\(mxc ?? json ?? "")#\(px ?? 0)"
+        let key = Self.key(mxc: mxc, json: json, size: size)
         if let hit = cached(key) { return hit }
         let task: Task<UIImage?, Never> = lock.withLock {
             if let t = inflight[key] { return t }
@@ -51,29 +55,113 @@ nonisolated final class Media: @unchecked Sendable {
     }
 }
 
-/// A homeserver image that fades in once loaded.
+/// A downloaded file, on disk while this is kept.
+nonisolated final class MediaFile: @unchecked Sendable {
+    let handle: MediaFileHandle
+    let path: String
+    init(handle: MediaFileHandle, path: String) { self.handle = handle; self.path = path }
+}
+
+extension Media {
+    /// The whole file (a video to play or save), decrypted to a temporary file.
+    func file(json: String, filename: String, mimetype: String) async -> MediaFile? {
+        guard let client, let source = try? MediaSource.fromJson(json: json),
+              let h = try? await client.getMediaFile(mediaSource: source, filename: filename, mimeType: mimetype, useCache: true, tempDir: nil),
+              let path = try? h.path() else { return nil }
+        return MediaFile(handle: h, path: path)
+    }
+}
+
+/// A homeserver image that fades in once loaded; one already in memory shows on the first frame,
+/// so scrolling back never flashes a placeholder.
 struct RemoteImage<Placeholder: View>: View {
-    var mxc: String? = nil
-    var json: String? = nil
+    var mxc: String?
+    var json: String?
     var size: CGFloat?
-    @ViewBuilder var placeholder: () -> Placeholder
+    var fit: Bool
+    var placeholder: () -> Placeholder
 
     @State private var image: UIImage?
+
+    init(mxc: String? = nil, json: String? = nil, size: CGFloat?, fit: Bool = false, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+        self.mxc = mxc
+        self.json = json
+        self.size = size
+        self.fit = fit
+        self.placeholder = placeholder
+        _image = State(initialValue: Media.shared.cached(Media.key(mxc: mxc, json: json, size: size)))
+    }
 
     var body: some View {
         ZStack {
             if let image {
-                Image(uiImage: image).resizable().scaledToFill().transition(.opacity.animation(.easeOut(duration: 0.15)))
+                Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+                    .transition(.opacity.animation(.easeOut(duration: 0.15)))
             } else {
                 placeholder()
             }
         }
-        .task(id: "\(mxc ?? json ?? "")\(size ?? 0)") {
-            let key = "\(mxc ?? json ?? "")#\(size.map { UInt64(($0 * 3).rounded()) } ?? 0)"
-            if let hit = Media.shared.cached(key) { image = hit; return }
+        .task(id: Media.key(mxc: mxc, json: json, size: size)) {
+            let key = Media.key(mxc: mxc, json: json, size: size)
+            if let hit = Media.shared.cached(key) { if image !== hit { image = hit }; return }
             guard mxc != nil || json != nil else { image = nil; return }
             let loaded = await Media.shared.image(mxc: mxc, json: json, size: size)
             if !Task.isCancelled { image = loaded }
         }
     }
+}
+
+/// What a link shows: the homeserver fetches the page and reads its OpenGraph tags, as the web
+/// app asks it to. Kept in memory once fetched.
+nonisolated struct LinkInfo: Equatable, Sendable {
+    var url: URL
+    var title: String?
+    var detail: String?
+    var site: String?
+    var image: String?
+    var imageSize: CGSize?
+}
+
+nonisolated final class LinkPreviews: @unchecked Sendable {
+    static let shared = LinkPreviews()
+    private let lock = NSLock()
+    private var done: [URL: LinkInfo?] = [:]
+
+    func cached(_ url: URL) -> LinkInfo?? { lock.withLock { done[url] } }
+
+    func fetch(_ url: URL) async -> LinkInfo? {
+        if let hit = cached(url) { return hit }
+        guard let client = Media.shared.client else { return nil }
+        var info: LinkInfo?
+        if let json = try? await client.getUrlPreview(url: url.absoluteString, ts: nil),
+           let og = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] {
+            let title = og["og:title"] as? String
+            let detail = og["og:description"] as? String
+            let image = og["og:image"] as? String
+            if title != nil || detail != nil || image != nil {
+                let w = (og["og:image:width"] as? Double) ?? (og["og:image:width"] as? String).flatMap(Double.init)
+                let h = (og["og:image:height"] as? Double) ?? (og["og:image:height"] as? String).flatMap(Double.init)
+                info = LinkInfo(url: url, title: title, detail: detail, site: (og["og:site_name"] as? String) ?? url.host(),
+                                image: image?.hasPrefix("mxc://") == true ? image : nil,
+                                imageSize: w.flatMap { w in h.map { CGSize(width: w, height: $0) } })
+            }
+        }
+        lock.withLock { done[url] = info }
+        return info
+    }
+
+    /// The first web link in a message, if there's one to preview.
+    static func firstLink(_ body: String) -> URL? {
+        guard body.contains("http") else { return nil }
+        let key = body as NSString
+        if let hit = links.object(forKey: key) { return hit.url }
+        let url = finder?.matches(in: body, range: NSRange(body.startIndex..., in: body)).lazy
+            .compactMap(\.url).first { ($0.scheme == "https" || $0.scheme == "http") && $0.host() != "matrix.to" }
+        links.setObject(Found(url), forKey: key)
+        return url
+    }
+
+    private final class Found { let url: URL?; init(_ u: URL?) { url = u } }
+    nonisolated(unsafe) private static let links: NSCache<NSString, Found> = { let c = NSCache<NSString, Found>(); c.countLimit = 2000; return c }()
+    nonisolated(unsafe) private static let finder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 }

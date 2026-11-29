@@ -1,0 +1,274 @@
+import SwiftUI
+
+/// A settings page: soft rounded groups on the theme's surface, under an inline title.
+struct SettingsPage<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 40)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(theme.main)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(theme.main, for: .navigationBar)
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    @Environment(\.theme) private var theme
+    var body: some View {
+        Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+            .padding(.horizontal, 16).padding(.top, 26).padding(.bottom, 8)
+    }
+}
+
+/// A line of explanation under a group.
+struct SectionFooter: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    @Environment(\.theme) private var theme
+    var body: some View {
+        Text(text).font(.system(size: 13)).foregroundStyle(theme.subtle)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16).padding(.top, 8)
+    }
+}
+
+/// A group of rows on one soft surface, with hairlines between.
+struct SettingsGroup<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.theme) private var theme
+    var body: some View {
+        VStack(spacing: 0) {
+            Group(subviews: content) { subviews in
+                ForEach(Array(subviews.enumerated()), id: \.offset) { i, v in
+                    if i > 0 { theme.line.frame(height: 0.5).padding(.leading, 16) }
+                    v
+                }
+            }
+        }
+        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+    }
+}
+
+struct SettingsRow<Trailing: View>: View {
+    let title: String
+    var subtitle: String?
+    var icon: String?
+    @ViewBuilder var trailing: Trailing
+    @Environment(\.theme) private var theme
+
+    init(_ title: String, subtitle: String? = nil, icon: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.muted)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 16))
+                if let subtitle { Text(subtitle).font(.system(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 8)
+            trailing.font(.system(size: 15))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, subtitle == nil ? 0 : 10)
+        .frame(minHeight: 52)
+        .contentShape(.rect)
+    }
+}
+
+extension SettingsRow where Trailing == EmptyView {
+    init(_ title: String, subtitle: String? = nil, icon: String? = nil) {
+        self.init(title, subtitle: subtitle, icon: icon) { EmptyView() }
+    }
+}
+
+/// A row that opens a page, with what's set there on the right.
+struct NavRow<Value: Hashable>: View {
+    let title: String
+    var icon: String?
+    var detail: String?
+    var detailColor: Color?
+    let value: Value
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        NavigationLink(value: value) {
+            SettingsRow(title, icon: icon) {
+                HStack(spacing: 8) {
+                    if let detail { Text(detail).foregroundStyle(detailColor ?? theme.subtle).lineLimit(1) }
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+                }
+            }
+        }
+        .buttonStyle(PressRowStyle())
+    }
+}
+
+/// A switch, the whole row tappable.
+struct ToggleRow: View {
+    let title: String
+    var subtitle: String?
+    var icon: String?
+    @Binding var isOn: Bool
+    var disabled = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button { isOn.toggle(); Haptics.selection() } label: {
+            SettingsRow(title, subtitle: subtitle, icon: icon) {
+                Toggle("", isOn: $isOn).labelsHidden().allowsHitTesting(false).tint(theme.success)
+            }
+        }
+        .buttonStyle(PressRowStyle())
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+    }
+}
+
+/// A row that does something: tinted for sign-out and the like.
+struct ActionRow: View {
+    let title: String
+    var icon: String?
+    var danger = false
+    var busy = false
+    let action: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            SettingsRow(title, icon: icon) { if busy { ProgressView() } }
+                .foregroundStyle(danger ? theme.danger : theme.fg)
+        }
+        .buttonStyle(PressRowStyle())
+        .disabled(busy)
+    }
+}
+
+/// Rows dim a little while pressed, as grouped lists do.
+struct PressRowStyle: ButtonStyle {
+    @Environment(\.theme) private var theme
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? theme.active : .clear)
+            .contentShape(.rect)
+    }
+}
+
+/// A few choices in one pill, the chosen one solid.
+struct Segmented<T: Hashable>: View {
+    let options: [(T, String)]
+    @Binding var selection: T
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.0) { value, label in
+                Button {
+                    guard selection != value else { return }
+                    withAnimation(.snappy(duration: 0.2)) { selection = value }
+                    Haptics.selection()
+                } label: {
+                    Text(label).font(.system(size: 14, weight: .medium))
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 11).frame(minWidth: 44, minHeight: 34)
+                        .background(selection == value ? theme.fg : .clear, in: .capsule)
+                        .foregroundStyle(selection == value ? theme.main : theme.muted)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(theme.raised.opacity(0.6), in: .capsule)
+    }
+}
+
+/// A text field on the sunken surface.
+struct FieldBox: View {
+    let placeholder: String
+    @Binding var text: String
+    var secure = false
+    var mono = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Group {
+            if secure { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
+        }
+        .font(.system(size: 16, design: mono ? .monospaced : .default))
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+    }
+}
+
+// MARK: Toasts
+
+/// A short message at the top of the screen: something done, or something that went wrong.
+@Observable
+final class Toasts {
+    static let shared = Toasts()
+    struct Item: Equatable { let id = UUID(); let text: String; let danger: Bool }
+    private(set) var current: Item?
+    @ObservationIgnored private var hide: Task<Void, Never>?
+
+    func show(_ text: String, danger: Bool = false) {
+        current = Item(text: text, danger: danger)
+        if danger { Haptics.error() }
+        hide?.cancel()
+        hide = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(danger ? 3.5 : 2))
+            guard !Task.isCancelled else { return }
+            self?.current = nil
+        }
+    }
+    func error(_ error: Error) { show(error.localizedDescription, danger: true) }
+}
+
+func toast(_ text: String, danger: Bool = false) { Toasts.shared.show(text, danger: danger) }
+
+struct ToastHost: ViewModifier {
+    @Environment(\.theme) private var theme
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            if let t = Toasts.shared.current {
+                Text(t.text)
+                    .font(.system(size: 14, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    .background(t.danger ? theme.danger : theme.fg, in: .capsule)
+                    .foregroundStyle(t.danger ? .white : theme.main)
+                    .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+                    .padding(.horizontal, 24).padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .id(t.id)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.snappy(duration: 0.25), value: Toasts.shared.current)
+    }
+}
+
+extension View {
+    func toasts() -> some View { modifier(ToastHost()) }
+}

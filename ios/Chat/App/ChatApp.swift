@@ -14,6 +14,8 @@ struct ChatApp: App {
                 .environment(model.session)
                 .environment(model.rooms)
                 .environment(model.appearance)
+                .environment(model.prefs)
+                .environment(model.verification)
                 .task { await model.boot() }
                 .onOpenURL { _ in }
         }
@@ -30,23 +32,31 @@ final class AppModel {
 
     let session = Session()
     let appearance = Appearance()
+    let prefs = Prefs()
     let rooms: Rooms
+    let verification: Verification
 
     /// nil: every chat; otherwise a space's ID.
     var place: String? { didSet { UserDefaults.standard.set(place, forKey: "place") } }
     var path: [Route] = []
     var showSettings = false
     var showRecovery = false
+    /// What you'd started writing in each chat (and thread), kept until you send it.
+    var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "drafts") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(drafts, forKey: "drafts") }
+    }
 
     @ObservationIgnored private var timelines: [String: TimelineModel] = [:]
 
     init() {
         rooms = Rooms(session: session)
+        verification = Verification(session: session)
         place = UserDefaults.standard.string(forKey: "place")
         session.whenStopped { [weak self] in
             self?.timelines.values.forEach { $0.close() }
             self?.timelines = [:]
             self?.path = []
+            self?.drafts = [:]
         }
     }
 
@@ -65,11 +75,15 @@ final class AppModel {
         if let t = timelines[key] { return t }
         guard let room = rooms.room(id), let me = session.userId else { return nil }
         let t = TimelineModel(room: room, me: me, threadRoot: thread)
+        t.privacy = { [session] in (session.sendReceipts, session.sendTyping) }
         timelines[key] = t
         if thread == nil { rooms.subscribe(id) }
         trim(keeping: key)
         return t
     }
+
+    /// A timeline already open, without opening one.
+    func openTimeline(room id: String) -> TimelineModel? { timelines[id] }
 
     @ObservationIgnored private var recent: [String] = []
     private func trim(keeping key: String) {

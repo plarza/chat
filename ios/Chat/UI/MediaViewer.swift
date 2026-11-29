@@ -1,0 +1,270 @@
+import AVKit
+import MatrixRustSDK
+import Photos
+import SwiftUI
+
+/// A photo or video from a message, as the viewer shows it.
+nonisolated struct MediaItem: Identifiable, Hashable, Sendable {
+    let id: String
+    let media: MediaRef
+    let thumb: MediaRef?
+    let video: Bool
+    let caption: String?
+    let filename: String
+    let sender: String
+    let date: Date
+    /// What the bubble shows, so the viewer opens on it at once.
+    let preview: String
+
+    static func from(_ e: TEvent, id: String) -> MediaItem? {
+        switch e.content {
+        case .image(let media, let thumb, let caption, let filename), .video(let media, let thumb, let caption, let filename):
+            let video = if case .video = e.content { true } else { false }
+            return MediaItem(id: id, media: media, thumb: thumb, video: video, caption: caption == filename ? nil : caption, filename: filename,
+                             sender: e.displayName, date: e.date, preview: Media.key(mxc: nil, json: (thumb ?? media).json, size: MessageRow.mediaSize(media: media, thumb: thumb).longest))
+        default: return nil
+        }
+    }
+}
+
+/// Photos and videos full screen, swiping between every one in the chat: pinch or double-tap to
+/// zoom, tap for the controls, drag down to close.
+struct MediaViewer: View {
+    let items: [MediaItem]
+    @State var current: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var chrome = true
+    @State private var zoomed = false
+
+    var body: some View {
+        let item = items.first { $0.id == current }
+        TabView(selection: $current) {
+            ForEach(items) { i in
+                MediaPage(item: i, chrome: $chrome, zoomed: $zoomed)
+                    .tag(i.id)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: .never))
+        .background(.black)
+        .ignoresSafeArea()
+        .overlay(alignment: .top) { if chrome, let item { topBar(item).transition(.opacity) } }
+        .overlay(alignment: .bottom) {
+            if chrome, let caption = item?.caption, !caption.isEmpty {
+                Text(caption).font(.system(size: 15)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+                    .transition(.opacity)
+            }
+        }
+        .statusBarHidden(!chrome)
+        .animation(.easeOut(duration: 0.2), value: chrome)
+        .preferredColorScheme(.dark)
+        .onChange(of: current) { _, _ in zoomed = false; Haptics.selection() }
+    }
+
+    private func topBar(_ item: MediaItem) -> some View {
+        HStack(spacing: 12) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44).contentShape(.circle)
+            }
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("Close")
+            VStack(spacing: 1) {
+                Text(item.sender).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Text(item.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 12)).opacity(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            if let i = items.firstIndex(of: item), items.count > 1 {
+                Text("\(i + 1) of \(items.count)").font(.system(size: 12, weight: .medium).monospacedDigit()).opacity(0.7).fixedSize()
+            }
+            MediaActions(item: item)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea().padding(.bottom, -30))
+    }
+}
+
+/// Share, save and copy, once the full file is here.
+private struct MediaActions: View {
+    let item: MediaItem
+    @State private var image: UIImage?
+
+    var body: some View {
+        Menu {
+            if let image {
+                ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", systemImage: "square.and.arrow.up") }
+                Button("Save to Photos", systemImage: "square.and.arrow.down") { save(image) }
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.image = image; Haptics.tap() }
+            } else if item.video {
+                Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await saveVideo() } }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+                .frame(width: 44, height: 44).contentShape(.circle)
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("More")
+        .task(id: item.id) {
+            guard !item.video else { return }
+            image = await Media.shared.image(json: item.media.json, size: nil)
+        }
+    }
+
+    private func save(_ image: UIImage) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else { return }
+            PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { ok, _ in
+                Task { @MainActor in ok ? (Haptics.success(), toast("Saved")) : (Haptics.error(), toast("Couldn’t save", danger: true)) }
+            }
+        }
+    }
+
+    private func saveVideo() async {
+        guard let file = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4") else { return }
+        let url = URL(fileURLWithPath: file.path)
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else { return }
+            PHPhotoLibrary.shared().performChanges({ _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url) }) { ok, _ in
+                _ = file
+                Task { @MainActor in ok ? toast("Saved") : toast("Couldn’t save", danger: true) }
+            }
+        }
+    }
+}
+
+/// One photo (zoomable) or video in the viewer.
+private struct MediaPage: View {
+    let item: MediaItem
+    @Binding var chrome: Bool
+    @Binding var zoomed: Bool
+    @State private var image: UIImage?
+    @State private var player: AVPlayer?
+    @State private var file: MediaFile?
+
+    var body: some View {
+        Group {
+            if item.video {
+                ZStack {
+                    if let player {
+                        VideoPlayer(player: player).onAppear { player.play() }.onDisappear { player.pause() }
+                    } else {
+                        ZoomableImage(image: image, zoomed: $zoomed) { chrome.toggle() }
+                        ProgressView().tint(.white).controlSize(.large)
+                    }
+                }
+            } else {
+                ZoomableImage(image: image, zoomed: $zoomed) { chrome.toggle() }
+            }
+        }
+        .task(id: item.id) {
+            // The bubble's picture first, then the original over it.
+            if image == nil { image = Media.shared.cached(item.preview) }
+            if item.video {
+                if image == nil, let t = item.thumb { image = await Media.shared.image(json: t.json, size: 600) }
+                if let f = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4") {
+                    file = f
+                    player = AVPlayer(url: URL(fileURLWithPath: f.path))
+                }
+            } else if let full = await Media.shared.image(json: item.media.json, size: nil) {
+                image = full
+            }
+        }
+    }
+}
+
+/// UIKit's zooming: pinch and pan with the system's feel, double-tap to zoom where you tapped.
+struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage?
+    @Binding var zoomed: Bool
+    var onTap: () -> Void
+
+    func makeUIView(context: Context) -> ZoomView { ZoomView() }
+
+    func updateUIView(_ view: ZoomView, context: Context) {
+        view.set(image)
+        view.onTap = onTap
+        view.onZoom = { z in if zoomed != z { zoomed = z } }
+        if !zoomed, view.zoomScale > 1 { view.setZoomScale(1, animated: true) }
+    }
+}
+
+final class ZoomView: UIScrollView, UIScrollViewDelegate {
+    private let imageView = UIImageView()
+    var onTap: () -> Void = {}
+    var onZoom: (Bool) -> Void = { _ in }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        delegate = self
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        decelerationRate = .fast
+        maximumZoomScale = 5
+        bouncesZoom = true
+        isScrollEnabled = false
+        imageView.contentMode = .scaleAspectFit
+        imageView.isUserInteractionEnabled = true
+        addSubview(imageView)
+        let double = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+        double.numberOfTapsRequired = 2
+        addGestureRecognizer(double)
+        let single = UITapGestureRecognizer(target: self, action: #selector(singleTap))
+        single.require(toFail: double)
+        addGestureRecognizer(single)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ image: UIImage?) {
+        guard image !== imageView.image else { return }
+        imageView.image = image
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let image = imageView.image, bounds.width > 0, image.size.width > 0 else { return }
+        if zoomScale <= minimumZoomScale + 0.001 {
+            let fit = AVMakeRect(aspectRatio: image.size, insideRect: CGRect(origin: .zero, size: bounds.size)).size
+            if imageView.frame.size != fit {
+                imageView.frame = CGRect(origin: .zero, size: fit)
+                contentSize = fit
+            }
+        }
+        center()
+    }
+
+    private func center() {
+        let dx = max(0, (bounds.width - contentSize.width) / 2)
+        let dy = max(0, (bounds.height - contentSize.height) / 2)
+        contentInset = UIEdgeInsets(top: dy, left: dx, bottom: dy, right: dx)
+    }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        center()
+        let z = zoomScale > minimumZoomScale + 0.01
+        isScrollEnabled = z
+        onZoom(z)
+    }
+
+    @objc private func singleTap() { onTap() }
+
+    @objc private func doubleTap(_ g: UITapGestureRecognizer) {
+        if zoomScale > minimumZoomScale + 0.01 {
+            setZoomScale(minimumZoomScale, animated: true)
+        } else {
+            let p = g.location(in: imageView)
+            let scale: CGFloat = 2.5
+            let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+            zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height), animated: true)
+        }
+        Haptics.tap()
+    }
+}

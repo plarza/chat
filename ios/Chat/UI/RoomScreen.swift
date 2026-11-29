@@ -8,6 +8,7 @@ struct RoomScreen: View {
 
     @Environment(AppModel.self) private var model
     @Environment(Rooms.self) private var rooms
+    @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var timeline: TimelineModel?
@@ -15,13 +16,25 @@ struct RoomScreen: View {
     @State private var editing: TEvent?
     @State private var draft = ""
     @State private var showInfo = false
-    @State private var viewing: MediaRef?
+    @State private var showPinned = false
+    @State private var viewing: Viewing?
+    @State private var jump: String?
+    @Namespace private var media
+
+    struct Viewing: Identifiable { let items: [MediaItem]; let start: String; var id: String { start } }
+
+    private var draftKey: String { threadRoot.map { "\(roomId)|\($0)" } ?? roomId }
 
     var body: some View {
         let room = rooms.summary(roomId)
         ZStack {
             if let timeline {
-                MessageList(timeline: timeline, room: room, inThread: threadRoot != nil, replying: $replying, editing: $editing, draft: $draft, viewing: $viewing)
+                MessageList(timeline: timeline, room: room, inThread: threadRoot != nil,
+                            root: threadRoot.flatMap { id in model.openTimeline(room: roomId)?.items.lazy.compactMap(\.event).first { $0.eventId == id } },
+                            media: media, jump: $jump,
+                            replying: $replying, editing: $editing, draft: $draft) { item in
+                    viewing = Viewing(items: timeline.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
+                }
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -29,35 +42,45 @@ struct RoomScreen: View {
         .safeAreaInset(edge: .top, spacing: 0) { header(room) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let timeline, room?.isInvite != true {
-                Composer(timeline: timeline, roomName: threadRoot == nil ? room?.name : "thread", replying: $replying, editing: $editing, draft: $draft)
+                Composer(timeline: timeline, placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread", replying: $replying, editing: $editing, draft: $draft) { jump = $0 }
             }
         }
         .background(theme.main)
+        .background(SwipeBack(anywhere: prefs.backFromAnywhere))
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showInfo) { RoomInfoView(roomId: roomId).themedSheet() }
-        .fullScreenCover(item: $viewing) { ImageViewer(media: $0) }
+        .sheet(isPresented: $showPinned) {
+            PinnedView(roomId: roomId) { id in showPinned = false; jump = id }.themedSheet()
+        }
+        .fullScreenCover(item: $viewing) { v in
+            MediaViewer(items: v.items, current: v.start)
+                .navigationTransition(.zoom(sourceID: v.start, in: media))
+        }
         .task {
+            draft = model.drafts[draftKey] ?? ""
             let t = model.timeline(room: roomId, thread: threadRoot)
             timeline = t
             await t?.open()
             t?.markRead()
         }
         .onDisappear {
+            model.drafts[draftKey] = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
             timeline?.markRead()
             timeline?.typing(false)
         }
     }
 
     private func header(_ room: RoomSummary?) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 40, height: 40)
+                Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            Button { showInfo = true } label: {
+            .accessibilityLabel("Back")
+            Button { if threadRoot == nil { showInfo = true } } label: {
                 HStack(spacing: 10) {
                     if let room {
-                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 34)
+                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 36)
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
@@ -68,22 +91,35 @@ struct RoomScreen: View {
                             }
                         }
                         if let sub = subtitle(room) {
-                            Text(sub).font(.system(size: 12.5)).foregroundStyle(theme.subtle).lineLimit(1)
+                            Text(sub).font(.system(size: 12.5)).foregroundStyle(timeline?.typing.isEmpty == false ? theme.accent : theme.subtle).lineLimit(1)
                                 .contentTransition(.opacity)
                         }
                     }
                     Spacer(minLength: 0)
                 }
+                .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(threadRoot != nil)
+            .accessibilityHint(threadRoot == nil ? "Shows the chat’s details" : "")
             if threadRoot == nil, let room, !room.pinned.isEmpty {
-                Image(systemName: "pin").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 36, height: 40)
+                Button { showPinned = true } label: {
+                    Image(systemName: "pin").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
+                        .frame(width: 44, height: 44).contentShape(.rect)
+                        .overlay(alignment: .topTrailing) {
+                            if room.pinned.count > 1 {
+                                Text("\(room.pinned.count)").font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
+                                    .background(theme.raised, in: .capsule).offset(x: -6, y: 6)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Pinned messages")
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 4)
+        .padding(.bottom, 4)
         .background(.bar)
         .overlay(alignment: .bottom) { theme.line.frame(height: 0.5) }
     }
@@ -104,40 +140,65 @@ struct MessageList: View {
     let timeline: TimelineModel
     let room: RoomSummary?
     let inThread: Bool
+    /// In a thread, the message it's about.
+    let root: TEvent?
+    let media: Namespace.ID
+    @Binding var jump: String?
     @Binding var replying: TEvent?
     @Binding var editing: TEvent?
     @Binding var draft: String
-    @Binding var viewing: MediaRef?
+    let onView: (MediaItem) -> Void
 
     @Environment(AppModel.self) private var model
+    @Environment(Appearance.self) private var appearance
+    @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
     @State private var nearBottom = true
     @State private var position = ScrollPosition(edge: .bottom)
+    @State private var highlighted: String?
+    @State private var reacting: TEvent?
+    /// Messages that arrived while scrolled up.
+    @State private var unseen = 0
+    @State private var lastCount = 0
+
+    private var config: RowConfig {
+        RowConfig(layout: appearance.layout, swipeToReply: prefs.swipeToReply, replyDirection: prefs.replyDirection,
+                  doubleTap: prefs.doubleTapToReact, quickReaction: prefs.quickReaction,
+                  linkPreviews: prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted))
+    }
 
     var body: some View {
         let rows = Self.rows(timeline.items)
+        let readUpTo = rows.lastIndex { !($0.item.event?.readBy.isEmpty ?? true) } ?? -1
+        let config = config
         ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1)
                     .onAppear { Task { await timeline.paginate() } }
                 if timeline.paginating { ProgressView().padding(.vertical, 12) }
-                ForEach(rows) { row in
+                if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     switch row.item.kind {
                     case .event(let e):
                         MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
+                                   read: e.isOwn && index <= readUpTo, highlighted: highlighted == e.eventId, config: config, media: media,
                                    onReact: { timeline.react(e, $0) },
                                    onReply: { replying = e; editing = nil },
                                    onEdit: { editing = e; replying = nil; if case .text(let body, _, _) = e.content { draft = body } },
                                    onDelete: { timeline.delete(e) },
                                    onRetry: { timeline.retry(e) },
                                    onThread: { if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) } },
-                                   onView: { viewing = $0 })
+                                   onView: onView,
+                                   onJump: { jump = $0 },
+                                   onMoreReactions: { reacting = e })
                             .equatable()
                             .id(row.id)
                     case .day(let d):
                         Text(Format.day(d))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(theme.subtle)
+                            .padding(.horizontal, 10).frame(height: 24)
+                            .background(theme.sunken, in: .capsule)
                             .padding(.top, 18).padding(.bottom, 6)
                             .id(row.id)
                     case .readMarker:
@@ -151,11 +212,15 @@ struct MessageList: View {
                         EmptyView().id(row.id)
                     }
                 }
+                if !timeline.typing.isEmpty { TypingBubble().padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading))) }
                 if !timeline.ready { ProgressView().padding(.top, 60) }
             }
             .padding(.bottom, 8)
+            .animation(.snappy(duration: 0.25), value: timeline.typing.isEmpty)
         }
         .scrollPosition($position)
+        // Tapping the conversation puts the keyboard away.
+        .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
@@ -163,22 +228,74 @@ struct MessageList: View {
             g.contentSize.height - g.contentOffset.y - g.containerSize.height < 120
         } action: { _, near in
             nearBottom = near
-            if near { timeline.markRead() }
+            if near { unseen = 0; timeline.markRead() }
+        }
+        .onChange(of: timeline.items.count) { old, new in
+            if !nearBottom, new > old, timeline.items.last?.event?.isOwn == false { unseen += new - old }
+        }
+        .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
+        .sheet(isPresented: Binding(get: { reacting != nil }, set: { if !$0 { reacting = nil } })) {
+            EmojiPicker { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
         }
         .overlay(alignment: .bottomTrailing) {
             if !nearBottom {
                 Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) } } label: {
-                    Image(systemName: "arrow.down").font(.system(size: 15, weight: .semibold))
-                        .frame(width: 40, height: 40)
+                    Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
+                        .frame(width: 44, height: 44)
                         .background(theme.float, in: .circle)
+                        .overlay(Circle().stroke(theme.line, lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+                        .overlay(alignment: .top) {
+                            if unseen > 0 {
+                                Text(unseen > 99 ? "99+" : "\(unseen)").font(.system(size: 11, weight: .bold).monospacedDigit())
+                                    .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
+                                    .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg)
+                                    .offset(y: -8)
+                                    .transition(.scale)
+                            }
+                        }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScale())
                 .padding(16)
+                .accessibilityLabel(unseen > 0 ? "\(unseen) new messages" : "Jump to the latest")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.2), value: nearBottom)
+        .animation(.snappy(duration: 0.2), value: unseen)
+    }
+
+    private func threadRoot(_ e: TEvent, config: RowConfig) -> some View {
+        VStack(spacing: 0) {
+            MessageRow(event: e, grouped: false, tail: true, isDM: room?.isDM == true, inThread: true, read: false, highlighted: false,
+                       config: config, media: media, onReact: { _ in }, onReply: {}, onEdit: {}, onDelete: {}, onRetry: {}, onThread: {},
+                       onView: onView, onJump: { _ in }, onMoreReactions: {})
+                .allowsHitTesting(false)
+            HStack(spacing: 10) {
+                Rectangle().fill(theme.line).frame(height: 1)
+                Text(e.threadCount == 0 ? "No replies yet" : e.threadCount == 1 ? "1 reply" : "\(e.threadCount) replies").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.subtle).fixedSize()
+                Rectangle().fill(theme.line).frame(height: 1)
+            }
+            .padding(.horizontal, 16).padding(.top, 14)
+        }
+    }
+
+    /// Scroll to a message (paging back for it if need be) and flash it.
+    private func go(to eventId: String) async {
+        jump = nil
+        for _ in 0..<8 {
+            if let item = timeline.items.first(where: { $0.event?.eventId == eventId }) {
+                withAnimation(.snappy(duration: 0.35)) { position.scrollTo(id: item.id, anchor: .center) }
+                highlighted = eventId
+                Haptics.tap()
+                try? await Task.sleep(for: .seconds(1.4))
+                if highlighted == eventId { highlighted = nil }
+                return
+            }
+            guard !timeline.atStart else { break }
+            await timeline.paginate()
+        }
+        toast("That message isn’t available", danger: true)
     }
 
     struct Row: Identifiable {
@@ -189,7 +306,7 @@ struct MessageList: View {
     }
 
     /// Messages from one person within five minutes sit together; the last of a run gets the
-    /// avatar and the bubble's tail.
+    /// avatar, the bubble's tail and the time.
     static func rows(_ items: [TItem]) -> [Row] {
         var out: [Row] = []
         out.reserveCapacity(items.count)
@@ -205,45 +322,83 @@ struct MessageList: View {
     }
 }
 
+/// Three dots, breathing, where the next message will be.
+struct TypingBubble: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        HStack {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                HStack(spacing: 4) {
+                    ForEach(0..<3) { i in
+                        Circle().fill(theme.muted)
+                            .frame(width: 7, height: 7)
+                            .opacity(0.35 + 0.65 * max(0, sin((t * 4) - Double(i) * 0.7)))
+                    }
+                }
+                .padding(.horizontal, 14).frame(height: 36)
+                .background(theme.theirs, in: .rect(cornerRadius: 18, style: .continuous))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .accessibilityLabel("Someone is typing")
+    }
+}
+
 /// Writing a message: a floating pill with photos on the left and send on the right.
 struct Composer: View {
     let timeline: TimelineModel
-    let roomName: String?
+    let placeholder: String
     @Binding var replying: TEvent?
     @Binding var editing: TEvent?
     @Binding var draft: String
+    let onJump: (String) -> Void
 
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
-    @State private var photo: PhotosPickerItem?
+    @State private var photos: [PhotosPickerItem] = []
     @State private var typingSent = Date.distantPast
+
+    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(spacing: 6) {
             if let e = replying ?? editing {
-                HStack(spacing: 8) {
-                    Image(systemName: editing != nil ? "pencil" : "arrowshape.turn.up.left").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
-                    Text(editing != nil ? "Editing" : "Replying to \(e.displayName)").font(.system(size: 13, weight: .semibold))
-                    Text(Convert.preview(e.content)).font(.system(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
-                    Spacer()
-                    Button { replying = nil; if editing != nil { draft = "" }; editing = nil } label: {
-                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.subtle).frame(width: 26, height: 26).background(theme.sunken, in: .circle)
+                HStack(spacing: 10) {
+                    Capsule().fill(theme.accent).frame(width: 3, height: 32)
+                    Button { if let id = e.eventId { onJump(id) } } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(editing != nil ? "Editing" : "Replying to \(e.displayName)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+                            Text(Convert.preview(e.content)).font(.system(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    Button { cancel() } label: {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.subtle)
+                            .frame(width: 28, height: 28).background(theme.sunken, in: .circle)
+                            .frame(width: 44, height: 44).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(editing != nil ? "Stop editing" : "Cancel reply")
                 }
-                .padding(.horizontal, 16)
+                .padding(.leading, 20).padding(.trailing, 8)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            HStack(alignment: .bottom, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 4) {
                 let (sunken, muted) = (theme.sunken, theme.muted)
-                PhotosPicker(selection: $photo, matching: .images) {
+                PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .images) {
                     Image(systemName: "plus").font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
                         .background(sunken, in: .circle)
                         .foregroundStyle(muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
                 }
-                .padding(.bottom, 4)
-                TextField(roomName.map { "Message \($0)" } ?? "Message", text: $draft, axis: .vertical)
+                .accessibilityLabel("Add photos")
+                TextField(placeholder, text: $draft, axis: .vertical)
                     .font(.system(size: 16.5))
                     .lineLimit(1...6)
                     .focused($focused)
@@ -253,21 +408,22 @@ struct Composer: View {
                         typingSent = .now
                         timeline.typing(true)
                     }
-                if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if canSend {
                     Button(action: send) {
                         Image(systemName: editing != nil ? "checkmark" : "arrow.up")
                             .font(.system(size: 16, weight: .bold))
                             .frame(width: 36, height: 36)
                             .background(theme.accent, in: .circle)
                             .foregroundStyle(theme.accentFg)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.bottom, 4)
+                    .buttonStyle(PressScale())
+                    .accessibilityLabel(editing != nil ? "Save" : "Send")
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 4)
+            .padding(.trailing, canSend ? 0 : 10)
             .background(theme.float, in: .rect(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
             .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.08), radius: 14, y: 4)
@@ -275,19 +431,29 @@ struct Composer: View {
         }
         .padding(.bottom, 6)
         .padding(.top, 4)
-        .animation(.snappy(duration: 0.2), value: draft.isEmpty)
+        .animation(.snappy(duration: 0.2), value: canSend)
         .animation(.snappy(duration: 0.2), value: replying?.eventId)
+        .animation(.snappy(duration: 0.2), value: editing?.eventId)
         .onChange(of: editing?.eventId) { _, id in if id != nil { focused = true } }
-        .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true } }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            photo = nil
+        .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
             Task {
-                guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
-                      let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
-                timeline.sendImage(jpeg, size: image.size, mimetype: "image/jpeg", filename: "photo.jpg")
+                for item in items {
+                    guard let data = try? await item.loadTransferable(type: Data.self),
+                          let jpeg = await Task.detached(operation: { ImageData.jpeg(data, maxSide: 2560) }).value else { continue }
+                    timeline.sendImage(jpeg.data, size: jpeg.size, mimetype: "image/jpeg", filename: "photo.jpg")
+                }
+                Haptics.tap()
             }
         }
+    }
+
+    private func cancel() {
+        replying = nil
+        if editing != nil { draft = "" }
+        editing = nil
     }
 
     private func send() {
@@ -297,7 +463,64 @@ struct Composer: View {
         editing = nil
         replying = nil
         timeline.typing(false)
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.tap()
+    }
+}
+
+/// A room's pinned messages, newest first; tapping one shows it in the chat.
+struct PinnedView: View {
+    let roomId: String
+    let onPick: (String) -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(Rooms.self) private var rooms
+    @Environment(\.theme) private var theme
+    @State private var timeline: TimelineModel?
+
+    var body: some View {
+        let events = (timeline?.items ?? []).compactMap(\.event).reversed()
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(Array(events), id: \.eventId) { e in
+                        Button { if let id = e.eventId { onPick(id) } } label: {
+                            HStack(alignment: .top, spacing: 12) {
+                                Avatar(url: e.senderAvatar, name: e.displayName, id: e.senderId, size: 34)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(e.displayName).font(.system(size: 14.5, weight: .semibold))
+                                        Spacer()
+                                        Text(Format.listTime(e.date)).font(.system(size: 12)).foregroundStyle(theme.subtle)
+                                    }
+                                    Text(Convert.preview(e.content)).font(.system(size: 15)).foregroundStyle(theme.muted).lineLimit(4)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
+                            .padding(14)
+                            .background(theme.sunken, in: .rect(cornerRadius: 20, style: .continuous))
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(PressScale())
+                    }
+                    if timeline?.ready != true { ProgressView().padding(.top, 40) }
+                    else if events.isEmpty { Text("Nothing pinned").foregroundStyle(theme.subtle).padding(.top, 40) }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
+            }
+            .background(theme.main)
+            .navigationTitle(events.count > 1 ? "\(events.count) pinned messages" : "Pinned")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(theme.main, for: .navigationBar)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .task {
+            guard let room = rooms.room(roomId), let me = model.session.userId else { return }
+            let t = TimelineModel(room: room, me: me, pinned: true)
+            timeline = t
+            await t.open()
+        }
+        .onDisappear { timeline?.close() }
     }
 }
 
