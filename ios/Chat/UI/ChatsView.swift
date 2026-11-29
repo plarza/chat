@@ -20,6 +20,21 @@ struct ChatsView: View {
         let list = list
         ScrollView {
             LazyVStack(spacing: 2, pinnedViews: []) {
+                // In a space: which one, and the way back to every chat.
+                if let place = model.place, let space = rooms.spaces.first(where: { $0.id == place }) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(space.name).font(.ui(size: 20, weight: .bold)).tracking(-0.3).lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 8)
+                        Button { model.place = nil; Haptics.selection() } label: {
+                            Text("All chats").font(.ui(size: 14, weight: .semibold)).foregroundStyle(theme.muted)
+                                .frame(minHeight: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .transition(.opacity)
+                }
                 if query.isEmpty, model.place == nil, !rooms.invites.isEmpty {
                     label("Invites")
                     ForEach(rooms.invites) { r in InviteRow(room: r) }
@@ -44,7 +59,7 @@ struct ChatsView: View {
                     } else if !query.isEmpty {
                         EmptyState(icon: "magnifyingglass", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
                     } else if model.place != nil {
-                        EmptyState(icon: "square.stack", title: "Nothing here yet", detail: "Chats you join in this space show up here.") {
+                        EmptyState(icon: "square.stack", title: "Nothing here yet", detail: "Rooms added to this space show up here.") {
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
                     } else if rooms.invites.isEmpty {
