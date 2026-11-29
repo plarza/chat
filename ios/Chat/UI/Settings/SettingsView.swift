@@ -159,15 +159,11 @@ struct AppIconPicker: View {
             ForEach(Self.choices, id: \.name) { c in
                 let on = current == c.id
                 Button { pick(c.id) } label: {
-                    VStack(spacing: 7) {
-                        Image(c.preview).resizable().aspectRatio(1, contentMode: .fit)
-                            .frame(width: 72, height: 72)
-                            .padding(4)
-                            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
-                        Text(c.name).font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                            .foregroundStyle(on ? theme.fg : theme.muted)
-                    }
-                    .frame(maxWidth: .infinity)
+                    Image(c.preview).resizable().aspectRatio(1, contentMode: .fit)
+                        .frame(width: 72, height: 72)
+                        .padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
+                        .frame(maxWidth: .infinity)
                     .contentShape(.rect)
                 }
                 .buttonStyle(PressScale())

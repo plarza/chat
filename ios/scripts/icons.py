@@ -132,13 +132,12 @@ def render(path, out, rendition="Default", size=180):
 
 
 def preview(name, path):
-    """A light and a dark picture of an icon, for the picker."""
+    """A picture of an icon in its own colours, for the picker (the same in dark mode, since the
+    picker shows each icon as it is, not as the dark Home Screen draws it)."""
     folder = os.path.join(RES, "Assets.xcassets", "Icons", f"{name}.imageset")
     os.makedirs(folder, exist_ok=True)
-    render(path, os.path.join(folder, "light.png"), "Default")
-    render(path, os.path.join(folder, "dark.png"), "Dark")
-    json.dump({"images": [{"filename": "light.png", "idiom": "universal"},
-                          {"appearances": [{"appearance": "luminosity", "value": "dark"}], "filename": "dark.png", "idiom": "universal"}],
+    render(path, os.path.join(folder, "icon.png"), "Default")
+    json.dump({"images": [{"filename": "icon.png", "idiom": "universal"}],
                "info": {"author": "xcode", "version": 1}}, open(os.path.join(folder, "Contents.json"), "w"), indent=2)
 
 
