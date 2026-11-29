@@ -92,7 +92,7 @@
 				ondrop={(e) => (e.preventDefault(), end())}
 				ondragend={end}
 			>
-				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[6px]"></span>{/if}
+				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[5px]"></span>{/if}
 				<button
 					class="tile {active ? 'current' : ''}"
 					use:tip={{ text: active ? `${space.name} · click to leave` : space.name, side: 'bottom' }}
@@ -101,10 +101,10 @@
 					onclick={() => ui.go(active ? 'chats' : space.id)}
 					oncontextmenu={(e) => (e.preventDefault(), onspacemenu?.(e, space.id))}
 				>
-					<span class="block overflow-hidden rounded-full"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={36} class="rounded-none!" /></span>
+					<span class="block overflow-hidden rounded-full"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={42} class="rounded-none!" /></span>
 					{@render marks(badge.mentions, badge.unread)}
 				</button>
-				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[6px]"></span>{/if}
+				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[5px]"></span>{/if}
 			</span>
 		{/each}
 	</nav>
@@ -122,15 +122,15 @@
 	>
 		<span class="icon-[lucide--plus] size-[18px]"></span>
 	</button>
-	<AccountButton size={36} class="ml-1 md:hidden" />
+	<AccountButton size={42} class="ml-0.5 md:hidden" />
 </div>
 
 {#if creating}<NewRoom kind="space" onclose={() => (creating = false)} />{/if}
 
 <style>
-	/* Every tile is the same 36px circle; the strip leaves room around them for the ring and marks. */
+	/* Every tile is the same 42px circle; the strip leaves room around them for the ring and marks. */
 	.strip {
-		gap: 12px;
+		gap: 8px;
 		padding: 6px 8px 6px 12px;
 		scrollbar-width: none;
 	}
@@ -150,8 +150,8 @@
 		position: relative;
 		flex: none;
 		display: block;
-		width: 36px;
-		height: 36px;
+		width: 42px;
+		height: 42px;
 		border-radius: 999px;
 		line-height: 0;
 		transition:
@@ -202,9 +202,9 @@
 	}
 	.drop-mark {
 		position: absolute;
-		top: 4px;
+		top: 5px;
 		width: 2px;
-		height: 28px;
+		height: 32px;
 		border-radius: 1px;
 		background: var(--color-accent);
 	}
