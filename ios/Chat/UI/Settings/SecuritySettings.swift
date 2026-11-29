@@ -234,8 +234,22 @@ struct RecoveryView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        GeometryReader { g in
+            ScrollView {
+                form.frame(minHeight: g.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(theme.main)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear { focused = true }
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Verify this device").font(.ui(size: 24, weight: .bold)).tracking(-0.4)
+            Text("Verify this device").font(.ui(size: 24, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             Text("Enter your recovery key to read your encrypted messages here.").font(.ui(size: 15)).foregroundStyle(theme.muted)
             TextField("Recovery key", text: $key, axis: .vertical)
                 .font(.ui(size: 16, design: .monospaced))
@@ -262,10 +276,6 @@ struct RecoveryView: View {
         }
         .padding(24)
         .padding(.top, 8)
-        .background(theme.main)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onAppear { focused = true }
     }
 }
 
