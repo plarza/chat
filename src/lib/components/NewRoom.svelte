@@ -42,6 +42,8 @@
 	}
 	let input = $state<HTMLInputElement>();
 
+	/** The term the results are for: until they arrive, no "no one" message. */
+	let searched = $state('');
 	let timer: ReturnType<typeof setTimeout>;
 	$effect(() => {
 		const q = query.trim();
@@ -59,6 +61,7 @@
 			} catch {
 				results = /^@[^:]+:.+/.test(q) ? [{ userId: q }] : [];
 			}
+			searched = q;
 		}, 200);
 	});
 
@@ -145,6 +148,9 @@
 						else if (e.key === 'Backspace' && !query && picked.length) picked = picked.slice(0, -1);
 					}} />
 			</div>
+			{#if !results.length && searched && searched === query.trim()}
+				<p class="animate-fade px-1 pt-2.5 text-[13px] leading-snug text-subtle">No one by that name. Try their full address, like @name:server.</p>
+			{/if}
 			{#if shown.length}
 				{#if shown === suggested}<p class="mt-3.5 mb-1 px-1 text-[13px] font-medium text-muted">Suggested</p>{/if}
 				<ul class="mt-1 space-y-px">

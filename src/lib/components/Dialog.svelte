@@ -13,7 +13,11 @@
 	let dialog = $state<HTMLDialogElement>();
 
 	$effect(() => {
-		dialog?.showModal();
+		if (!dialog) return;
+		dialog.showModal();
+		// The dialog takes focus itself (not its first button), unless a field in it asks for it.
+		const asked = [...dialog.querySelectorAll<HTMLElement>('[autofocus]')].filter((el) => !el.hasAttribute('data-dialog-focus'));
+		asked.at(-1)?.focus();
 	});
 </script>
 
@@ -31,7 +35,7 @@
 >
 	<!-- Take initial focus here, not on the first control. -->
 	<!-- svelte-ignore a11y_autofocus -->
-	<div class="flex max-h-[inherit] flex-col outline-none" tabindex="-1" autofocus>
+	<div class="flex max-h-[inherit] flex-col outline-none" tabindex="-1" autofocus data-dialog-focus>
 		{#if title}
 			<header class="flex h-14 shrink-0 items-center gap-3 pr-3 pl-5">
 				<h2 class="flex-1 text-[15px] font-semibold tracking-tight">{title}</h2>
