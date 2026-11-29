@@ -6,11 +6,13 @@ nonisolated enum RichText {
     nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 3000; return c }()
     private final class Box { let value: AttributedString; init(_ v: AttributedString) { value = v } }
 
-    static func attributed(body: String, html: String?, mention: Color, code: Color) -> AttributedString {
-        let key = (html ?? body) as NSString
-        if let hit = cache.object(forKey: key) { return hit.value }
-        let out = html.map { parse($0, mention: mention, code: code) } ?? plain(body)
-        cache.setObject(Box(out), forKey: key)
+    /// `style` names the colours passed in (theme and whose bubble), so a cached body never shows
+    /// another theme's or bubble's colours.
+    static func attributed(body: String, html: String?, style: String, mention: Color, code: Color, quote: Color) -> AttributedString {
+        let key = html.map { "\(style)\u{1F}\($0)" } ?? body
+        if let hit = cache.object(forKey: key as NSString) { return hit.value }
+        let out = html.map { parse($0, mention: mention, code: code, quote: quote) } ?? plain(body)
+        cache.setObject(Box(out), forKey: key as NSString)
         return out
     }
 
@@ -29,7 +31,7 @@ nonisolated enum RichText {
     }
 
     /// A small HTML reader: enough for what Matrix allows in messages.
-    static func parse(_ html: String, mention: Color, code: Color) -> AttributedString {
+    static func parse(_ html: String, mention: Color, code: Color, quote quoteColor: Color) -> AttributedString {
         var out = AttributedString()
         var bold = 0, italic = 0, mono = 0, strike = 0, underline = 0, quote = 0
         var links: [URL?] = []
@@ -51,7 +53,7 @@ nonisolated enum RichText {
             if mono > 0 { s.backgroundColor = code }
             if strike > 0 { s.strikethroughStyle = .single }
             if underline > 0 { s.underlineStyle = .single }
-            if quote > 0 { s.foregroundColor = .secondary }
+            if quote > 0 { s.foregroundColor = quoteColor }
             if let url = links.last ?? nil {
                 s.link = url
                 if url.host() == "matrix.to" {
