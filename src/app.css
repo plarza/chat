@@ -949,6 +949,10 @@ label.rounded-full:has(> input:focus-visible) {
 		background: var(--color-sidebar) !important;
 		box-shadow: none !important;
 	}
+	/* It slides in a little from the right as it fades in. */
+	.pane {
+		animation: pane-in 200ms var(--ease-snap);
+	}
 	.pane > header {
 		border-bottom-color: transparent !important;
 	}
@@ -987,6 +991,12 @@ label.rounded-full:has(> input:focus-visible) {
 	.pane > header {
 		box-sizing: content-box;
 		padding-top: env(safe-area-inset-top);
+	}
+}
+@keyframes pane-in {
+	from {
+		opacity: 0;
+		transform: translateX(12px);
 	}
 }
 @keyframes push-in {

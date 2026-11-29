@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { paneOut } from '#lib/client/motion.ts';
 	// Settings in the right sidebar, one section at a time from a row of pills: the open chat's (from
 	// the gear) or your account's (from your avatar), never mixed. Within each, sections that belong
 	// together share a pill: a room's details and its IDs, its roles and bans; security and sessions.
@@ -64,7 +65,7 @@
 	<p class="label mt-7 mb-2 flex h-6 items-center first:mt-0">{text}</p>
 {/snippet}
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
+<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
 	<header class="flex h-14 shrink-0 items-center gap-2 px-[12px] md:hidden">
 		<button class="icon-btn -ml-1 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-[17px] font-semibold tracking-[-0.015em]">{isChatTab(tab) ? 'Chat settings' : 'Settings'}</h2>

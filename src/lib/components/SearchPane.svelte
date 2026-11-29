@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { paneOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
@@ -139,7 +140,7 @@
 	const closePane = () => (ui.search = false);
 </script>
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
+<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
 	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4 md:hidden">
 		<button class="icon-btn -ml-3 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Search</h2>

@@ -34,3 +34,16 @@ export function dialogOut(node: HTMLElement) {
 export function flip(node: Element, from: { from: DOMRect; to: DOMRect }, params: { duration?: number } = {}) {
 	return svelteFlip(node, from, { duration: reduced() ? 0 : (params.duration ?? 220), easing: ease });
 }
+
+/** A pane leaving: back off to the right on a phone (unless a swipe already took it), a quick fade beside the room. */
+export function paneOut(node: HTMLElement) {
+	const phone = matchMedia('(max-width: 767px)').matches;
+	// Swiped away: it's already off the screen.
+	const swiped = !!node.style.transform && node.style.transform !== 'none';
+	const duration = reduced() || swiped ? 0 : phone ? 280 : 120;
+	return {
+		duration,
+		easing: phone ? (t: number) => 1 - Math.pow(1 - t, 3) : ease,
+		css: phone ? (t: number) => `transform:translateX(${(1 - t) * 100}%)` : (t: number) => `opacity:${t};transform:translateX(${(1 - t) * 10}px)`
+	};
+}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { flip } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -179,7 +180,7 @@
 						{@const unread = unreadState(room)}
 						{@const active = ui.roomId === room.id}
 						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
-						<li style="content-visibility:auto;contain-intrinsic-size:auto 62px">
+						<li animate:flip style="content-visibility:auto;contain-intrinsic-size:auto 62px">
 							<button
 								class="row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}
