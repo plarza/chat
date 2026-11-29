@@ -78,6 +78,10 @@ struct MessageRow: View, Equatable {
                 .accessibilityAction(named: "Reply") { onReply() }
                 .accessibilityAction(named: "React \(config.quickReaction)") { onReact(config.quickReaction) }
                 .accessibilityAction(named: "More reactions") { onMoreReactions() }
+                .modifier(Arrival(on: event.isOwn && event.sending && !reduceMotion && Date.now.timeIntervalSince(event.date) < 3,
+                                  anchor: mine ? .bottomTrailing : .bottomLeading))
+                // Sent: the faded echo comes up to full strength, not in a snap.
+                .animation(.easeOut(duration: 0.3), value: event.sending)
         }
     }
 
@@ -438,13 +442,15 @@ struct MessageRow: View, Equatable {
                     }
                     .tint(theme.fg)
                 }
+                // A new reaction pops in from its centre.
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
                 .accessibilityLabel("\(r.key) \(r.count)\(r.mine ? ", including you" : "")")
                 .accessibilityHint("Touch and hold to see who reacted")
             }
         }
         .padding(.horizontal, 2)
         .padding(.top, -2)
-        .animation(.snappy(duration: 0.2), value: event.reactions)
+        .animation(.spring(duration: 0.32, bounce: 0.35), value: event.reactions)
     }
 
     private var threadLink: some View {
@@ -490,6 +496,7 @@ struct MessageRow: View, Equatable {
         .padding(.horizontal, 8)
         .accessibilityHidden(true)
         .frame(minHeight: footerHeight - 3)
+        .animation(.easeOut(duration: 0.25), value: read)
     }
 
     private var spokenTime: String {
@@ -655,5 +662,24 @@ struct FlowRow: Layout {
             x += size.width + spacing
             line = max(line, size.height)
         }
+    }
+}
+
+/// A message you've just sent rises from the composer into place, on a soft spring.
+private struct Arrival: ViewModifier {
+    let on: Bool
+    let anchor: UnitPoint
+    @State private var arrived = false
+
+    func body(content: Content) -> some View {
+        let lifted = on && !arrived
+        content
+            .scaleEffect(lifted ? 0.9 : 1, anchor: anchor)
+            .offset(y: lifted ? 28 : 0)
+            .opacity(lifted ? 0 : 1)
+            .onAppear {
+                guard on, !arrived else { return }
+                withAnimation(.spring(duration: 0.42, bounce: 0.28)) { arrived = true }
+            }
     }
 }

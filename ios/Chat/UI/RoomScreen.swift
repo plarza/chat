@@ -126,7 +126,9 @@ struct RoomScreen: View {
         }
         .padding(.horizontal, 4)
         .padding(.bottom, 4)
-        .background(.bar)
+        // The theme's own background, frosted, so messages blur beneath it in the theme's colour
+        // rather than the system's grey.
+        .background { theme.main.opacity(0.78).background(.ultraThinMaterial).ignoresSafeArea(edges: .top) }
         .overlay(alignment: .bottom) { theme.line.frame(height: 0.5) }
     }
 

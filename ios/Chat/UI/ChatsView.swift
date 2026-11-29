@@ -75,6 +75,8 @@ struct ChatsView: View {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 90)
+            // A chat with something new glides to the top rather than jumping there.
+            .animation(.snappy(duration: 0.3), value: list.map(\.id))
         }
         .scrollDismissesKeyboard(.immediately)
         .safeAreaInset(edge: .top, spacing: 0) { header }
@@ -348,6 +350,7 @@ struct RoomRow: View {
                     } else if badge.count > 0 {
                         Text(badge.mention && !room.isDM ? "@\(badge.count)" : "\(badge.count)")
                             .font(.ui(size: 12, weight: .semibold).monospacedDigit())
+                            .contentTransition(.numericText(value: Double(badge.count)))
                             .padding(.horizontal, 6)
                             .frame(minWidth: 20, minHeight: 20)
                             .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
@@ -358,6 +361,7 @@ struct RoomRow: View {
                             .accessibilityLabel("Unread")
                     }
                 }
+                .animation(.snappy(duration: 0.25), value: badge.count)
             }
         }
         .padding(.leading, 9)
