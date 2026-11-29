@@ -325,7 +325,7 @@
 				{:else}
 					<div class="bubble relative {item.isOwn ? 'mine' : ''} {c.type === 'redacted' || c.type === 'utd' ? 'quiet' : ''}">{@render content()}</div>
 				{/if}
-				{@render toolbar(item.isOwn ? 'absolute top-1/2 right-full mr-2 -translate-y-1/2' : 'absolute top-1/2 left-full ml-2 -translate-y-1/2', true)}
+				{@render toolbar(item.isOwn ? 'absolute bottom-[calc(100%-8px)] right-1' : 'absolute bottom-[calc(100%-8px)] left-1', true)}
 			</div>
 			{@render failedLine()}
 			{@render reactionRow()}
@@ -408,8 +408,9 @@
 	.bubble {
 		padding: 7px 12px 8px;
 		border-radius: 18px;
-		background: var(--color-raised);
-		color: var(--color-fg);
+		background: var(--bubble-theirs, var(--color-raised));
+		color: var(--bubble-theirs-fg, var(--color-fg));
+		box-shadow: var(--bubble-theirs-ring, none);
 		max-width: 100%;
 	}
 	.bubble :global(.prose-msg) {
@@ -417,8 +418,9 @@
 		line-height: 1.38;
 	}
 	.bubble.mine {
-		background: var(--color-mine);
-		color: var(--color-mine-fg);
+		background: var(--bubble-mine, var(--color-mine));
+		color: var(--bubble-mine-fg, var(--color-mine-fg));
+		box-shadow: none;
 	}
 	.bubble.mine :global(.prose-msg a:not(.pill)) {
 		color: inherit;

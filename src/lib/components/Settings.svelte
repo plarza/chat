@@ -12,9 +12,10 @@
 	import NotificationSettings from './NotificationSettings.svelte';
 	import PackEditor from './PackEditor.svelte';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
-	import { prefs } from '#lib/client/prefs.svelte.ts';
+	import { layout, MINE, prefs, THEIRS } from '#lib/client/prefs.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { toast } from './Toast.svelte';
+	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { verifyDevice } from './Verification.svelte';
 	import { ACCENTS, DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 
@@ -360,12 +361,20 @@
 					<p class="label mt-6 mb-2 px-1">Identity</p>
 					<div class="settings-group">
 						<div class="setting">
-							<span>Reset identity</span>
+							<span class="min-w-0 flex-1">
+								<span class="block">Reset identity</span>
+								<span class="block text-[13px] text-subtle">Only if you’ve lost every device and your recovery key</span>
+							</span>
 							{#if !reset}
 								<button
 									class="btn-danger"
 									disabled={!!busy}
-									onclick={() =>
+									onclick={async () =>
+										(await confirmAction({
+											title: 'Reset your identity?',
+											body: 'Your account gets new encryption keys. Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore. Do this only if you’ve lost every device and your recovery key.',
+											action: 'Reset identity'
+										})) &&
 										run('reset', async () => {
 											reset = await sdk.resetIdentity();
 											if (!reset) toast('Identity reset');
@@ -422,7 +431,8 @@
 						</div>
 						<div class="setting">
 							<span>Accent</span>
-							<span class="flex flex-wrap items-center gap-1.5">
+							<!-- Two even rows: half the swatches (and the custom one) in each. -->
+							<span class="grid shrink-0 gap-2" style="grid-template-columns: repeat({Math.ceil((ACCENTS.length + 1 + (theme.light !== 'default' || theme.dark !== 'default' || theme.accent === 'theme' ? 1 : 0)) / 2)}, 28px)">
 								{#each ACCENTS as a (a.id)}
 									<button
 										class="size-7 rounded-full transition-shadow {theme.accent === a.id ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
@@ -455,17 +465,42 @@
 						<div class="setting">
 							<span class="min-w-0 flex-1">
 								<span class="block">Messages</span>
-								<span class="block text-[13px] text-subtle">Automatic: bubbles on phones, rows on wider screens</span>
+								<span class="block text-[13px] text-subtle">Bubbles, like texting, or rows, like a chat room</span>
 							</span>
 							<span class="flex shrink-0 rounded-lg bg-raised p-0.5">
-								{#each [['auto', 'Automatic'], ['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
+								{#each [['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
+									{@const on = (id === 'bubbles') === layout.bubbles}
 									<button
-										class="h-8 rounded-md px-3.5 text-sm font-medium transition-colors {prefs.messageLayout === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
+										class="h-8 rounded-md px-3.5 text-sm font-medium transition-colors {on ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
 										onclick={() => prefs.set('messageLayout', id)}>{label}</button
 									>
 								{/each}
 							</span>
 						</div>
+						{#if layout.bubbles}
+							{#snippet bubbleSwatches(list: readonly { id: string; name: string; bg: string; fg: string }[], current: string, pick: (id: string) => void)}
+								<span class="grid shrink-0 gap-2" style="grid-template-columns: repeat({Math.ceil(list.length / 2)}, 28px)">
+									{#each list as b (b.id)}
+										<button
+											class="grid size-7 place-items-center rounded-full text-[10px] font-semibold transition-shadow {current === b.id ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'} {b.id === 'outline' ? 'shadow-[inset_0_0_0_1.5px_var(--color-line-strong)]' : ''}"
+											style="background:{b.bg};color:{b.fg}"
+											use:tip={b.name}
+											aria-label={b.name}
+											aria-pressed={current === b.id}
+											onclick={() => pick(b.id)}>Aa</button
+										>
+									{/each}
+								</span>
+							{/snippet}
+							<div class="setting">
+								<span>Your bubbles</span>
+								{@render bubbleSwatches(MINE, prefs.bubbleMine, (id) => prefs.set('bubbleMine', id))}
+							</div>
+							<div class="setting">
+								<span>Everyone else’s</span>
+								{@render bubbleSwatches(THEIRS, prefs.bubbleTheirs, (id) => prefs.set('bubbleTheirs', id))}
+							</div>
+						{/if}
 					</div>
 
 					{#snippet themeCard(t: { id: string; name: string; swatch: readonly string[] }, selected: boolean, pick: () => void)}

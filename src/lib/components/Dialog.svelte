@@ -44,7 +44,7 @@
 			{@render children()}
 		</div>
 		{#if footer}
-			<footer class="flex justify-end gap-2 border-t border-line px-5 py-3">
+			<footer class="flex justify-end gap-2 px-5 pt-1 pb-5">
 				{@render footer()}
 			</footer>
 		{/if}

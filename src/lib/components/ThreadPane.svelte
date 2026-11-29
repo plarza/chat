@@ -34,7 +34,7 @@
 
 {#snippet intro()}
 	{#if rootItem && !hasRootInThread}
-		<div class="border-b border-line pb-3">
+		<div class="pb-2">
 			<Message item={rootItem} grouped={false} {roomId} threadRoot={root} />
 		</div>
 	{/if}

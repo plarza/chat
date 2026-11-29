@@ -26,6 +26,7 @@ export const ACCENTS = [
 	{ id: '#30b0c7', name: 'Teal' },
 	{ id: '#34c759', name: 'Green' },
 	{ id: '#ff9f0a', name: 'Orange' },
+	{ id: '#ff3b30', name: 'Red' },
 	{ id: '#ff375f', name: 'Pink' },
 	{ id: '#af52de', name: 'Purple' },
 	{ id: '#8e8e93', name: 'Graphite' }

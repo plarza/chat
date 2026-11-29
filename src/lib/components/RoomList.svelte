@@ -125,16 +125,18 @@
 	<SpaceRail onspacemenu={spaceMenu} onadd={addMenu} />
 
 	<div class="px-[12px] pt-[2px] pb-2">
-		<!-- On the list's grid: the icon centred over the avatars, the text where names start, ⌘K ending with the times. -->
-		<label class="flex h-[40px] min-w-0 items-center gap-[24px] rounded-full bg-sunken pr-[15px] pl-[22px] text-subtle transition-colors focus-within:text-fg" data-search>
+		<label class="search" data-search>
 			<span class="icon-[lucide--search] size-[16px] shrink-0"></span>
 			<input
-				class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle"
 				placeholder={ui.place === 'chats' ? 'Search' : `Search ${title}`}
 				bind:value={filter}
 				onkeydown={(e) => e.key === 'Escape' && (filter = '')}
 			/>
-			{#if !filter}<button class="hidden rounded-full text-[11px] font-medium text-subtle tabular-nums hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
+			{#if filter}
+				<button class="clear" aria-label="Clear" onclick={() => (filter = '')}><span class="icon-[lucide--x] size-3.5"></span></button>
+			{:else}
+				<button class="key max-md:hidden" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>
+			{/if}
 		</label>
 	</div>
 
@@ -228,3 +230,64 @@
 {#if creating}
 	<NewRoom kind={creating} onclose={() => (creating = false)} />
 {/if}
+
+<style>
+	/* Search: one line, everything centred on it. 14px in, a 16px icon, 10px to the text. */
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 40px;
+		padding: 0 10px 0 14px;
+		border-radius: 999px;
+		background: var(--color-sunken);
+		color: var(--color-subtle);
+		transition: color 100ms;
+	}
+	.search:focus-within {
+		color: var(--color-fg);
+	}
+	.search input {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		background: transparent;
+		font-size: 14.5px;
+		line-height: 40px;
+		color: var(--color-fg);
+		outline: none;
+	}
+	.search input::placeholder {
+		color: var(--color-subtle);
+	}
+	.search .key {
+		display: grid;
+		place-items: center;
+		height: 22px;
+		padding: 0 7px;
+		border-radius: 999px;
+		background: var(--color-main);
+		font-size: 11.5px;
+		font-weight: 500;
+		line-height: 1;
+		color: var(--color-subtle);
+		flex: none;
+	}
+	.search .key:hover {
+		color: var(--color-fg);
+	}
+	.search .clear {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border-radius: 999px;
+		color: var(--color-subtle);
+		flex: none;
+	}
+	.search .clear:hover {
+		background: var(--color-active);
+		color: var(--color-fg);
+	}
+</style>

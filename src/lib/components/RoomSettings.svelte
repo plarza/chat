@@ -2,7 +2,7 @@
 	import { rooms as roomStore, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
 	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'general' });
-	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'room-emoji' };
+	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'room' };
 	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'general') {
 		// The open room's settings live in the right sidebar; a space's, or another room's, in a dialog.
 		if (roomId === ui.roomId && PANE[tab] && !roomStore.get(roomId)?.isSpace) return ui.openSettings(PANE[tab]);
@@ -230,6 +230,31 @@
 	</button>
 {/snippet}
 
+{#snippet emojiBody()}
+					<div class="mt-6">
+						<PackEditor
+							content={get(ROOM_PACK)}
+							editable={canSet(ROOM_PACK)}
+							onsave={async (c) => {
+								await setState(roomId, ROOM_PACK, { ...c, pack: { display_name: room?.name, ...c.pack } });
+								await load();
+								await emotes.loadRoom(roomId);
+							}}
+						/>
+					</div>
+					{#if Object.keys(get(ROOM_PACK).images ?? {}).length}
+						<div class="settings-group mt-6">
+							<div class="setting">
+								<span class="min-w-0">
+									<span class="block">Use in all your rooms</span>
+									<span class="block text-sm text-muted">Just for you</span>
+								</span>
+								<Toggle checked={emotes.enabled[roomId]?.[''] !== undefined} onchange={(on) => emotes.setEverywhere(roomId, '', on)} label="Use in all your rooms" />
+							</div>
+						</div>
+					{/if}
+{/snippet}
+
 {#snippet body(tab: RoomSettingsTab)}
 				{#if !loaded}
 					<div class="flex justify-center py-20 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
@@ -271,6 +296,12 @@
 							</div>
 						{/if}
 					</form>
+
+					{#if embedded}
+						<!-- In the sidebar, a room's emoji sit with its name and topic. -->
+						<p class="label mt-8 mb-2 px-1">Emoji</p>
+						{@render emojiBody()}
+					{/if}
 
 					<p class="label mt-8 mb-2 px-1">Address</p>
 					<div class="settings-group">
@@ -404,28 +435,7 @@
 				{:else if tab === 'emoji'}
 					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
 					<p class="mt-1 text-sm text-muted">Everyone in the {isSpace ? 'space' : 'room'} can use these here.</p>
-					<div class="mt-6">
-						<PackEditor
-							content={get(ROOM_PACK)}
-							editable={canSet(ROOM_PACK)}
-							onsave={async (c) => {
-								await setState(roomId, ROOM_PACK, { ...c, pack: { display_name: room?.name, ...c.pack } });
-								await load();
-								await emotes.loadRoom(roomId);
-							}}
-						/>
-					</div>
-					{#if Object.keys(get(ROOM_PACK).images ?? {}).length}
-						<div class="settings-group mt-6">
-							<div class="setting">
-								<span class="min-w-0">
-									<span class="block">Use in all your rooms</span>
-									<span class="block text-sm text-muted">Just for you</span>
-								</span>
-								<Toggle checked={emotes.enabled[roomId]?.[''] !== undefined} onchange={(on) => emotes.setEverywhere(roomId, '', on)} label="Use in all your rooms" />
-							</div>
-						</div>
-					{/if}
+					{@render emojiBody()}
 				{:else if tab === 'banned'}
 					<h2 class="text-lg font-semibold tracking-tight">Banned</h2>
 					<div class="settings-group mt-6">

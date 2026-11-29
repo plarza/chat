@@ -189,10 +189,10 @@ function migratePlace(p: string): Place {
 }
 
 /** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
-export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
+export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-notifications';
 export type AccountSettingsTab = 'account' | 'notifications' | 'emoji' | 'security' | 'appearance';
 export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
-export const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
+export const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-notifications'];
 export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
 
 class Ui {

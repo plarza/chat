@@ -23,7 +23,6 @@
 		{ id: 'room', label: 'Room' },
 		{ id: 'access', label: 'Access' },
 		{ id: 'roles', label: 'Roles' },
-		{ id: 'room-emoji', label: 'Emoji' },
 		{ id: 'room-notifications', label: 'Notifications' }
 	];
 	const ACCOUNT: { id: SettingsTab; label: string }[] = [
@@ -97,8 +96,6 @@
 					<RoomSettings embedded {roomId} show={['access']} />
 				{:else if tab === 'roles'}
 					<RoomSettings embedded {roomId} show={['roles', 'banned']} />
-				{:else if tab === 'room-emoji'}
-					<RoomSettings embedded {roomId} show={['emoji']} />
 				{:else if tab === 'emoji'}
 					<Settings embedded show={['emoji']} />
 				{:else if tab === 'notifications'}
