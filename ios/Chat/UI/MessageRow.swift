@@ -165,6 +165,8 @@ struct MessageRow: View, Equatable {
                 bubble
                     .overlay(alignment: event.isOwn ? .topLeading : .topTrailing) { burstView }
                     .alignmentGuide(.bubbleBottom) { $0[.bottom] }
+                    // The lifted preview keeps the bubble's own corners.
+                    .contentShape(.contextMenuPreview, Self.corners(mine: event.isOwn, grouped: grouped, tail: tail))
                     .contextMenu { menu.tint(theme.fg) }
                     .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
                 if !event.reactions.isEmpty { reactions }
@@ -210,6 +212,7 @@ struct MessageRow: View, Equatable {
                     }
                 }
                 .overlay(alignment: .topTrailing) { burstView }
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: 14, style: .continuous))
                 .contextMenu { menu.tint(theme.fg) }
                 .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
                 if !event.reactions.isEmpty { reactions }
@@ -433,6 +436,7 @@ struct MessageRow: View, Equatable {
                     .contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
+                .contentShape(.contextMenuPreview, .capsule)
                 .contextMenu {
                     Group {
                     Section("Reacted with \(r.key)") {

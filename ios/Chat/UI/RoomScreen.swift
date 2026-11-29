@@ -624,6 +624,7 @@ struct PinnedView: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(PressScale())
+                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
                         .contextMenu {
                             Group {
                                 Button("Show in chat", systemImage: "text.bubble") { if let id = e.eventId { onPick(id) } }
