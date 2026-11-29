@@ -110,7 +110,6 @@
 				<span class="icon-[lucide--user-plus] size-[18px]"></span>
 			</button>
 		{/if}
-		<button class="icon-btn max-md:hidden" aria-label="Close members" onclick={() => ui.toggleMembers()}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>
 	{#if showInvite}
 		<form class="animate-fade border-b border-line p-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>

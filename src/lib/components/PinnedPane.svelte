@@ -26,7 +26,6 @@
 	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
 		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Pinned <span class="font-normal text-subtle tabular-nums">{pins.length || ''}</span></h2>
-		<button class="icon-btn max-md:hidden" aria-label="Close pinned messages" onclick={() => (ui.pins = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>
 	<div class="scroll flex-1 py-2">
 		{#if !view?.ready}

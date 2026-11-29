@@ -142,7 +142,6 @@
 	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
 		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Search</h2>
-		<button class="icon-btn max-md:hidden" aria-label="Close search" onclick={() => (ui.search = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
 	</header>
 	<form class="space-y-2.5 border-b border-line p-3" onsubmit={(e) => (e.preventDefault(), search())}>
 		<label class="flex h-10 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
