@@ -148,7 +148,7 @@
 				<form class="animate-fade mt-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
 					<!-- svelte-ignore a11y_autofocus -->
 					<input
-						class="h-[40px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle"
+						class="h-[40px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle focus:ring-2 focus:ring-accent/70"
 						placeholder="Name or @user:server"
 						bind:value={inviting}
 						onkeydown={(e) => e.key === 'Escape' && ((showInvite = false), (inviting = ''))}
