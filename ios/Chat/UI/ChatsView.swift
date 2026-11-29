@@ -181,6 +181,7 @@ struct SpaceStrip: View {
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            Group {
                             Button(on ? "Show every chat" : "Show its chats", systemImage: on ? "square.stack.3d.up" : "square.stack") { model.place = on ? nil : s.id }
                             if badge.unread || badge.mentions > 0 {
                                 Button("Mark all as read", systemImage: "envelope.open") {
@@ -188,6 +189,8 @@ struct SpaceStrip: View {
                                     Haptics.success()
                                 }
                             }
+                            }
+                            .tint(theme.fg)
                         }
                         .accessibilityLabel(s.name)
                         .accessibilityValue(badge.mentions > 0 ? "\(badge.mentions) mentions" : badge.unread ? "Unread" : "")

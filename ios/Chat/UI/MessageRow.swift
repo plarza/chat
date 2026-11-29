@@ -412,10 +412,13 @@ struct MessageRow: View, Equatable {
                 }
                 .buttonStyle(PressScale())
                 .contextMenu {
+                    Group {
                     Section("Reacted with \(r.key)") {
                         ForEach(r.senders, id: \.self) { id in Text(nameOf(id)) }
                     }
                     Button(r.mine ? "Remove \(r.key)" : "Add \(r.key)", systemImage: r.mine ? "minus.circle" : "plus.circle") { onReact(r.key) }
+                    }
+                    .tint(theme.fg)
                 }
                 .accessibilityLabel("\(r.key) \(r.count)\(r.mine ? ", including you" : "")")
                 .accessibilityHint("Touch and hold to see who reacted")

@@ -96,6 +96,7 @@ private struct MediaActions: View {
 
     var body: some View {
         Menu {
+            Group {
             if let image {
                 ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", systemImage: "square.and.arrow.up") }
                 Button("Save to Photos", systemImage: "square.and.arrow.down") { save(image) }
@@ -103,6 +104,8 @@ private struct MediaActions: View {
             } else if item.video {
                 Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await saveVideo() } }
             }
+            }
+            .tint(.white)
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
                 .frame(width: 44, height: 44).contentShape(.circle)

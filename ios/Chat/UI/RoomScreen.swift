@@ -445,8 +445,11 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 4) {
                 let (sunken, muted) = (theme.sunken, theme.muted)
                 Menu {
-                    Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
-                    Button("Files", systemImage: "folder") { pickingFiles = true }
+                    Group {
+                        Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+                        Button("Files", systemImage: "folder") { pickingFiles = true }
+                    }
+                    .tint(theme.fg)
                 } label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
@@ -592,8 +595,11 @@ struct PinnedView: View {
                         }
                         .buttonStyle(PressScale())
                         .contextMenu {
-                            Button("Show in chat", systemImage: "text.bubble") { if let id = e.eventId { onPick(id) } }
-                            Button("Unpin", systemImage: "pin.slash") { timeline?.pin(e, false) }
+                            Group {
+                                Button("Show in chat", systemImage: "text.bubble") { if let id = e.eventId { onPick(id) } }
+                                Button("Unpin", systemImage: "pin.slash") { timeline?.pin(e, false) }
+                            }
+                            .tint(theme.fg)
                         }
                         .accessibilityHint("Shows it in the chat")
                     }
