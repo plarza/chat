@@ -111,7 +111,7 @@
 		</h2>
 		{#if perms.canInvite}
 			<button
-				class="grid size-[38px] shrink-0 place-items-center rounded-full transition-colors {showInvite ? 'bg-fg text-main' : 'bg-sunken text-muted hover:bg-active hover:text-fg'}"
+				class="grid size-[40px] shrink-0 place-items-center rounded-full transition-colors {showInvite ? 'bg-fg text-main' : 'bg-sunken text-muted hover:bg-active hover:text-fg'}"
 				use:tip={{ text: 'Invite', side: 'bottom' }}
 				aria-label="Invite"
 				aria-pressed={showInvite}
@@ -124,7 +124,7 @@
 	{#if showInvite}
 		<form class="animate-fade px-[12px] pt-1 pb-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
 			<!-- svelte-ignore a11y_autofocus -->
-			<input class="h-[38px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Name or @user:server" bind:value={inviting} autofocus />
+			<input class="h-[40px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Name or @user:server" bind:value={inviting} autofocus />
 			{#each found as u (u.userId)}
 				<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>
 					<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={36} />
@@ -140,7 +140,7 @@
 
 	{#if members.length > 8}
 		<div class="px-[12px] pt-1">
-			<label class="flex h-[38px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
+			<label class="flex h-[40px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 				<span class="icon-[lucide--search] size-4 shrink-0"></span>
 				<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search members" bind:value={query} />
 			</label>

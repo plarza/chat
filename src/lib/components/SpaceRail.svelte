@@ -101,7 +101,7 @@
 					onclick={() => ui.go(active ? 'chats' : space.id)}
 					oncontextmenu={(e) => (e.preventDefault(), onspacemenu?.(e, space.id))}
 				>
-					<span class="block overflow-hidden rounded-full"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={42} class="rounded-none!" /></span>
+					<span class="block overflow-hidden rounded-full"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={40} class="rounded-none!" /></span>
 					{@render marks(badge.mentions, badge.unread)}
 				</button>
 				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[5px]"></span>{/if}
@@ -120,15 +120,15 @@
 				{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
 			])}
 	>
-		<span class="icon-[lucide--plus] size-[18px]"></span>
+		<span class="icon-[lucide--plus] size-[17px]"></span>
 	</button>
-	<AccountButton size={42} class="ml-0.5 md:hidden" />
+	<AccountButton size={40} class="ml-0.5 md:hidden" />
 </div>
 
 {#if creating}<NewRoom kind="space" onclose={() => (creating = false)} />{/if}
 
 <style>
-	/* Every tile is the same 42px circle; the strip leaves room around them for the ring and marks. */
+	/* Every tile is the same 40px circle; the strip leaves room around them for the ring and marks. */
 	.strip {
 		gap: 8px;
 		padding: 6px 8px 6px 12px;
@@ -150,8 +150,8 @@
 		position: relative;
 		flex: none;
 		display: block;
-		width: 42px;
-		height: 42px;
+		width: 40px;
+		height: 40px;
 		border-radius: 999px;
 		line-height: 0;
 		transition:
@@ -204,7 +204,7 @@
 		position: absolute;
 		top: 5px;
 		width: 2px;
-		height: 32px;
+		height: 30px;
 		border-radius: 1px;
 		background: var(--color-accent);
 	}

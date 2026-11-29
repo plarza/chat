@@ -118,8 +118,8 @@
 <aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
 	<SpaceRail onspacemenu={spaceMenu} />
 
-	<div class="flex items-center gap-2 px-[12px] pt-1 pb-2">
-		<label class="flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg" data-search>
+	<div class="flex items-center gap-[8px] px-[12px] pt-[2px] pb-2">
+		<label class="flex h-[40px] min-w-0 flex-1 items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg" data-search>
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
 			<input
 				class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle"
@@ -129,7 +129,7 @@
 			/>
 			{#if !filter}<button class="hidden rounded-full px-1.5 text-[11px] font-medium text-subtle tabular-nums hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
 		</label>
-		<button class="grid size-[38px] shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:bg-active hover:text-fg" use:tip={ui.place === 'chats' ? 'New' : title} aria-label={ui.place === 'chats' ? 'New' : `${title} menu`} onclick={(e) => (ui.place === 'chats' ? composeMenu(e) : spaceMenu(e))}>
+		<button class="grid size-[40px] shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:bg-active hover:text-fg" use:tip={ui.place === 'chats' ? 'New' : title} aria-label={ui.place === 'chats' ? 'New' : `${title} menu`} onclick={(e) => (ui.place === 'chats' ? composeMenu(e) : spaceMenu(e))}>
 			<span class="icon-[lucide--square-pen] size-[17px]"></span>
 		</button>
 	</div>
