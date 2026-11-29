@@ -97,8 +97,13 @@ struct RoomScreen: View {
                             }
                         }
                         if let sub = subtitle(room) {
-                            Text(sub).font(.ui(size: 12.5)).foregroundStyle(timeline?.typing.isEmpty == false ? theme.accent : theme.subtle).lineLimit(1)
-                                .contentTransition(.opacity)
+                            let typing = timeline?.typing.isEmpty == false
+                            HStack(spacing: 5) {
+                                if typing { TypingDots(color: theme.accent).transition(.opacity) }
+                                Text(sub).font(.ui(size: 12.5)).foregroundStyle(typing ? theme.accent : theme.subtle).lineLimit(1)
+                                    .contentTransition(.opacity)
+                            }
+                            .animation(.easeOut(duration: 0.2), value: typing)
                         }
                     }
                     Spacer(minLength: 0)
@@ -169,7 +174,11 @@ struct MessageList: View {
     @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
     @State private var nearBottom = true
-    @State private var position = ScrollPosition(edge: .bottom)
+    // No standing target: the first view is at the bottom through defaultScrollAnchor. A position
+    // that stays "at the bottom edge" is applied again on every change to the items, and while a
+    // chat loads (names, threads, quoted replies arriving) that pulled your scrolling back for the
+    // first seconds. It's set only to jump somewhere.
+    @State private var position = ScrollPosition(idType: String.self)
     @State private var highlighted: String?
     @State private var reacting: TEvent?
     @State private var deleting: TEvent?
@@ -197,7 +206,6 @@ struct MessageList: View {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1)
                     .onAppear { Task { await timeline.paginate() } }
-                if timeline.paginating { ProgressView().padding(.vertical, 12) }
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if let run = row.run {
@@ -246,12 +254,21 @@ struct MessageList: View {
                     }
                     }
                 }
-                if !timeline.typing.isEmpty { TypingBubble(lead: config.layout == .rows ? 64 : room?.isDM == true ? 10 : 48).padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading))) }
-                if !timeline.ready { ProgressView().padding(.top, 60) }
             }
             .padding(.bottom, 8)
-            .animation(.snappy(duration: 0.25), value: timeline.typing.isEmpty)
         }
+        // Loading spinners float over the conversation rather than being rows in it: a row that
+        // comes and goes changes the content's height under your finger, and the list jumps.
+        // Who's typing is said in the header, so nothing here moves when someone starts or stops.
+        .overlay(alignment: .top) {
+            if timeline.paginating {
+                ProgressView().controlSize(.small).padding(8).background(theme.float, in: .circle)
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 2).padding(.top, 8)
+                    .transition(.opacity)
+            }
+        }
+        .overlay { if !timeline.ready { ProgressView() } }
+        .animation(.easeOut(duration: 0.2), value: timeline.paginating)
         .scrollPosition($position)
         // Tapping the conversation puts the keyboard away.
         .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
@@ -271,7 +288,10 @@ struct MessageList: View {
         }
         // Sending while scrolled up brings you down to what you sent.
         .onChange(of: timeline.items.last?.id) { _, _ in
-            if !nearBottom, timeline.items.last?.event?.isOwn == true { withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) } }
+            // Only a message you've just sent: while a chat loads, the last item changes several times,
+            // and following each of those fought your scrolling for the first seconds.
+            guard timeline.ready, !nearBottom, let e = timeline.items.last?.event, e.isOwn, e.sending else { return }
+            withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
         // Pin is offered only where you're allowed to pin.
@@ -393,33 +413,21 @@ struct MessageList: View {
     }
 }
 
-/// Three dots, breathing, where the next message will be.
-struct TypingBubble: View {
-    /// Where messages' bubbles start, past the avatars, so the dots line up under them.
-    var lead: CGFloat = 10
-    @Environment(\.theme) private var theme
+/// Three small dots breathing in a wave, beside "… is typing" in the header.
+struct TypingDots: View {
+    var color: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        HStack {
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { ctx in
-                let t = ctx.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 4) {
-                    ForEach(0..<3) { i in
-                        let wave = max(0, sin((t * 4) - Double(i) * 0.7))
-                        Circle().fill(theme.muted)
-                            .frame(width: 7, height: 7)
-                            .opacity(0.35 + 0.65 * wave)
-                            // Each dot lifts a little as it brightens, a wave running through them.
-                            .offset(y: reduceMotion ? 0 : -2.5 * wave)
-                    }
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2.5) {
+                ForEach(0..<3) { i in
+                    let wave = reduceMotion ? 0.6 : max(0, sin((t * 5) - Double(i) * 0.8))
+                    Circle().fill(color).frame(width: 4, height: 4).opacity(0.35 + 0.65 * wave)
                 }
-                .padding(.horizontal, 14).frame(height: 36)
-                .background(theme.theirs, in: .rect(cornerRadius: 18, style: .continuous))
             }
-            Spacer()
         }
-        .padding(.leading, lead).padding(.trailing, 10)
-        .accessibilityLabel("Someone is typing")
+        .accessibilityHidden(true)
     }
 }
 

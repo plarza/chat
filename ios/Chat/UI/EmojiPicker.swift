@@ -1,13 +1,23 @@
 import SwiftUI
 
-/// Every emoji, by category, searchable by name, with the ones you've used lately first.
+/// Every emoji, by category, searchable by name, with the ones you've used lately first; a bar of
+/// categories along the bottom, as on the system keyboard, jumps to each and shows where you are.
 struct EmojiPicker: View {
     let onPick: (String) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var recent = EmojiCatalog.recent
+    /// Where each rendered section's emoji sit in the visible area (top and bottom).
+    @State private var frames: [String: ClosedRange<CGFloat>] = [:]
+    @State private var tapped: String?
     @FocusState private var searching: Bool
+
+    private static let recentId = "Recently used"
+    private static let icons: [String: String] = [
+        recentId: "clock", "Smileys & people": "face.smiling", "Animals & nature": "leaf", "Food & drink": "fork.knife",
+        "Activities": "soccerball", "Travel & places": "car", "Objects": "lightbulb", "Symbols": "heart",
+    ]
 
     private var results: [EmojiCatalog.Emoji] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -15,56 +25,103 @@ struct EmojiPicker: View {
         return EmojiCatalog.all.filter { $0.name.contains(q) }
     }
 
+    private var sections: [String] { (recent.isEmpty ? [] : [Self.recentId]) + EmojiCatalog.groups.map(\.name) }
+    /// The section you're in: the one under the pinned header, or the one you just tapped.
+    private var current: String? {
+        tapped ?? sections.first { frames[$0].map { $0.upperBound > 48 } ?? false }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(theme.subtle)
+                Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
                 TextField("Search emoji", text: $query)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($searching)
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.subtle).frame(width: 44, height: 44).contentShape(.rect) }
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.subtle).frame(width: 36, height: 40).contentShape(.rect) }
                         .buttonStyle(.plain).accessibilityLabel("Clear")
                 }
             }
             .font(.ui(size: 16))
-            .padding(.horizontal, 14).frame(minHeight: 44)
+            .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 4).frame(height: 40)
             .background(theme.sunken, in: .capsule)
-            .padding(.horizontal, 14).padding(.top, 20).padding(.bottom, 8)
+            .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 6)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    if !query.isEmpty {
-                        grid(results)
-                        if results.isEmpty { EmptyState(icon: "face.dashed", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.") }
-                    } else {
-                        if !recent.isEmpty { section("Recently used", recent.map { EmojiCatalog.Emoji(char: $0, name: "") }) }
-                        ForEach(EmojiCatalog.groups, id: \.name) { g in section(g.name, g.emoji) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        if !query.isEmpty {
+                            grid(results)
+                            if results.isEmpty { EmptyState(icon: "face.dashed", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.") }
+                        } else {
+                            if !recent.isEmpty { section(Self.recentId, Array(recent.prefix(16)).map { EmojiCatalog.Emoji(char: $0, name: "") }) }
+                            ForEach(EmojiCatalog.groups, id: \.name) { g in section(g.name, g.emoji) }
+                        }
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 12)
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 20)
+                .coordinateSpace(.named("emoji"))
+                .scrollDismissesKeyboard(.immediately)
+                .onScrollPhaseChange { _, phase in if phase == .interacting { tapped = nil } }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if query.isEmpty { categoryBar(proxy) }
+                }
             }
-            .scrollDismissesKeyboard(.immediately)
         }
         .background(theme.main)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 
+    private func categoryBar(_ proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: 0) {
+            ForEach(sections, id: \.self) { name in
+                let on = current == name
+                Button {
+                    tapped = name
+                    Haptics.selection()
+                    proxy.scrollTo(name, anchor: .top)
+                } label: {
+                    Image(systemName: Self.icons[name] ?? "circle")
+                        .font(.system(size: 16, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? theme.fg : theme.subtle)
+                        .frame(width: 34, height: 30)
+                        .background(on ? theme.active : .clear, in: .capsule)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: current)
+        .padding(.horizontal, 8)
+        .background(theme.main)
+        .overlay(alignment: .top) { theme.line.frame(height: 0.5) }
+    }
+
     private func section(_ title: String, _ emoji: [EmojiCatalog.Emoji]) -> some View {
         Section {
             grid(emoji)
+                .onGeometryChange(for: ClosedRange<CGFloat>.self) { g in
+                    let f = g.frame(in: .named("emoji"))
+                    return f.minY...max(f.minY, f.maxY)
+                } action: { frames[title] = $0 }
+                .onDisappear { frames[title] = nil }
         } header: {
-            Text(title).font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+            Text(title).font(.ui(size: 12.5, weight: .semibold)).foregroundStyle(theme.subtle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 6).padding(.vertical, 8)
+                .padding(.horizontal, 10).padding(.top, 12).padding(.bottom, 6)
                 .background(theme.main)
         }
+        .id(title)
     }
 
     private func grid(_ emoji: [EmojiCatalog.Emoji]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 0) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 2) {
             ForEach(emoji, id: \.char) { e in
                 Button {
                     EmojiCatalog.used(e.char)
@@ -72,7 +129,7 @@ struct EmojiPicker: View {
                     onPick(e.char)
                     dismiss()
                 } label: {
-                    Text(e.char).font(.system(size: 30)).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
+                    Text(e.char).font(.system(size: 29)).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
                 }
                 .buttonStyle(EmojiPress())
                 .accessibilityLabel(e.name.isEmpty ? e.char : e.name)
@@ -81,14 +138,14 @@ struct EmojiPicker: View {
     }
 }
 
-/// Under your finger an emoji grows a little on a soft disc, so you see which one you're on.
+/// Under your finger an emoji grows a little on a soft rounded square, so you see which one you're on.
 private struct EmojiPress: ButtonStyle {
     @Environment(\.theme) private var theme
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 1.18 : 1)
-            .background { Circle().fill(theme.active).frame(width: 46, height: 46).opacity(configuration.isPressed ? 1 : 0) }
-            .animation(.spring(duration: 0.22, bounce: 0.4), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 1.15 : 1)
+            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.active).frame(width: 44, height: 44).opacity(configuration.isPressed ? 1 : 0) }
+            .animation(.spring(duration: 0.2, bounce: 0.35), value: configuration.isPressed)
     }
 }
 

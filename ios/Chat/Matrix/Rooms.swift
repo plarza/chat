@@ -182,7 +182,9 @@ final class Rooms {
                 guard case .loaded(let max) = state else { return }
                 // Every room: spaces filter here, not in the SDK.
                 while let max, pages * Self.page < max { controller.addOnePage(); pages += 1 }
-                self?.loaded = true
+                // Loaded once the chats themselves are here, not just their count: otherwise the
+                // list says "No chats yet" for a moment at launch.
+                if (max ?? 0) == 0 { self?.loaded = true }
             }
             onLoading(result.state)
             tasks.append(Task { for await s in loading.out.stream { onLoading(s) } })
@@ -275,6 +277,7 @@ final class Rooms {
             if byId[s.id] != s { byId[s.id] = s }
         }
         if order != list { order = list }
+        if !loaded, !summaries.isEmpty { loaded = true }
     }
 
     nonisolated private static func summarize(_ rooms: [Room]) async -> [RoomSummary] {
