@@ -102,7 +102,7 @@
 	Element Call's own buttons, or under the room's buttons or an open pane).
 -->
 <div
-	class="call relative flex shrink-0 flex-col gap-2 px-2 pt-2 transition-[height] duration-200 ease-out motion-reduce:transition-none md:px-3 md:pt-[60px] {expanded ? 'h-[calc(100%-48px)]' : 'h-[min(62%,600px)]'}"
+	class="call relative flex shrink-0 flex-col gap-2 px-2 pt-2 transition-[height] duration-200 ease-out motion-reduce:transition-none md:px-3 md:pt-[60px] {expanded ? 'h-[calc(100%-var(--comp-h,48px)-var(--head-h,0px))]' : 'h-[min(62%,600px)]'}"
 	style="padding-right: calc(var(--pane-w, 0px) + var(--call-gutter))"
 >
 	<div class="stage relative min-h-0 flex-1 overflow-hidden rounded-2xl bg-sunken/50">
