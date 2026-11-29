@@ -184,19 +184,23 @@ struct Segmented<T: Hashable>: View {
     let options: [(T, String)]
     @Binding var selection: T
     @Environment(\.theme) private var theme
+    @Namespace private var pill
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { value, label in
                 Button {
                     guard selection != value else { return }
-                    withAnimation(.snappy(duration: 0.2)) { selection = value }
+                    withAnimation(.spring(duration: 0.32, bounce: 0.18)) { selection = value }
                     Haptics.selection()
                 } label: {
                     Text(label).font(.ui(size: 14, weight: .medium))
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 11).frame(minWidth: 44, minHeight: 34)
-                        .background(selection == value ? theme.fg : .clear, in: .capsule)
+                        // One pill that slides to the choice, rather than one fading out as another fades in.
+                        .background {
+                            if selection == value { Capsule().fill(theme.fg).matchedGeometryEffect(id: "pill", in: pill) }
+                        }
                         .foregroundStyle(selection == value ? theme.main : theme.muted)
                         .contentShape(.capsule)
                 }
