@@ -98,7 +98,17 @@ struct RoomInfoView: View {
                         .padding(.bottom, 8)
                     }
                     LazyVStack(spacing: 0) {
-                        ForEach(shownMembers) { m in memberRow(m) }
+                        ForEach(shownMembers) { m in
+                            // Hairlines between people start where their names do, as in every group.
+                            if m.id != shownMembers.first?.id { theme.line.frame(height: 0.5).padding(.leading, 64) }
+                            memberRow(m)
+                        }
+                        if shownMembers.isEmpty, !query.isEmpty {
+                            Text("No one here matches “\(query.trimmingCharacters(in: .whitespaces))”")
+                                .font(.ui(size: 15)).foregroundStyle(theme.subtle)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity, minHeight: 58).padding(.horizontal, 16)
+                        }
                     }
                     .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
                 }
@@ -385,6 +395,7 @@ private struct AccessPage: View {
         }
         .buttonStyle(PressRowStyle())
         .accessibilityAddTraits(on ? .isSelected : [])
+        .rowTextInset(icon: true)
     }
 
     private func load() async {
