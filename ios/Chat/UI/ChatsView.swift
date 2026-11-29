@@ -84,6 +84,7 @@ struct ChatsView: View {
     private var header: some View {
         VStack(spacing: 8) {
             SpaceStrip()
+            HStack(spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
                 TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
@@ -103,7 +104,20 @@ struct ChatsView: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
             .background(theme.sunken, in: .capsule)
+            .contentShape(.capsule)
+            .onTapGesture { searching = true }
+                // While searching, a way out: clears it and puts the keyboard away.
+                if searching {
+                    Button("Cancel") { query = ""; searching = false }
+                        .font(.ui(size: 16))
+                        .foregroundStyle(theme.fg)
+                        .frame(minHeight: 44)
+                        .buttonStyle(.plain)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
             .padding(.horizontal, 12)
+            .animation(.snappy(duration: 0.25), value: searching)
         }
         .padding(.top, 6)
         .padding(.bottom, 8)

@@ -204,6 +204,7 @@ struct MessageList: View {
                             .padding(.horizontal, 10).frame(minHeight: 24)
                             .background(theme.sunken, in: .capsule)
                             .padding(.top, 18).padding(.bottom, 6)
+                            .accessibilityAddTraits(.isHeader)
                             .id(row.id)
                     case .readMarker:
                         HStack(spacing: 8) {

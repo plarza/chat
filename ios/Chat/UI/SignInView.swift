@@ -75,6 +75,8 @@ struct SignInView: View {
             .padding(.bottom, 24)
         }
         .frame(maxWidth: 440)
+        .animation(.snappy(duration: 0.25), value: error)
+        .onChange(of: error) { _, e in if let e { AccessibilityNotification.Announcement(e).post(); Haptics.error() } }
     }
 
     private func field(_ icon: String, _ title: String, _ text: Binding<String>, secure: Bool) -> some View {
