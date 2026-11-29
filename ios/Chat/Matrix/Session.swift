@@ -121,6 +121,7 @@ final class Session {
     /// Privacy, kept in account data so the web app follows it too.
     var sendReceipts = true
     var sendTyping = true
+    var sharePresence = true
 
     @ObservationIgnored private(set) var client: Client?
     @ObservationIgnored private(set) var sync: SyncService?
@@ -322,7 +323,10 @@ final class Session {
             listen(unread.out) { count in UNUserNotificationBadge.set(Int(count)) }
 
             status = .ready
-            Task { await loadPrivacy() }
+            Task {
+                await loadPrivacy()
+                await updatePresence(active: true)
+            }
             for fn in started { await fn(client, roomList) }
             await sync.start()
             displayName = try? await client.displayName()
@@ -359,6 +363,7 @@ final class Session {
         verified = nil
         sendReceipts = true
         sendTyping = true
+        sharePresence = true
         status = .signedOut
     }
 
@@ -366,6 +371,7 @@ final class Session {
     func resume() async {
         guard status == .ready, let sync else { return }
         await sync.start()
+        await updatePresence(active: true)
     }
 
     // MARK: Privacy
@@ -377,12 +383,24 @@ final class Session {
               let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return }
         sendReceipts = obj["readReceipts"] as? Bool ?? true
         sendTyping = obj["typing"] as? Bool ?? true
+        sharePresence = obj["presence"] as? Bool ?? true
     }
 
-    func setPrivacy(receipts: Bool? = nil, typing: Bool? = nil) {
+    // MARK: Presence
+
+    /// You're using the app (online) or it's gone to the background (away); offline when you've
+    /// chosen not to share it. The SDK sends this with each sync too, so it holds between updates.
+    func updatePresence(active: Bool) async {
+        guard let client else { return }
+        let state: PresenceState = !sharePresence ? .offline : active ? .online : .unavailable
+        try? await client.setPresence(presence: state, immediate: true)
+    }
+
+    func setPrivacy(receipts: Bool? = nil, typing: Bool? = nil, presence: Bool? = nil) {
         if let receipts { sendReceipts = receipts }
         if let typing { sendTyping = typing }
-        let body: [String: Bool] = ["readReceipts": sendReceipts, "typing": sendTyping]
+        if let presence { sharePresence = presence; Task { await updatePresence(active: true) } }
+        let body: [String: Bool] = ["readReceipts": sendReceipts, "typing": sendTyping, "presence": sharePresence]
         guard let data = try? JSONSerialization.data(withJSONObject: body), let client else { return }
         Task {
             do { try await client.setAccountData(eventType: Self.privacyType, content: String(decoding: data, as: UTF8.self)) }

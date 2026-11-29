@@ -80,7 +80,7 @@ struct RoomScreen: View {
             Button { if threadRoot == nil { showInfo = true } } label: {
                 HStack(spacing: 10) {
                     if let room {
-                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 36)
+                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 36, presenceOf: room.isDM && threadRoot == nil ? room.dmUserId : nil)
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {

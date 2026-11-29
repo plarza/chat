@@ -1,12 +1,14 @@
 // Tells the worker you're here: a key, a click, a scroll or coming back to the tab, at most every
 // half minute. The worker keeps you online while any tab does, and away after five minutes.
 import { sdk } from './bridge.ts';
+import { people } from './people.svelte.ts';
+import { session } from './state.svelte.ts';
 
 let last = 0;
 function active() {
 	if (document.visibilityState !== 'visible' || Date.now() - last < 30_000) return;
 	last = Date.now();
-	sdk.presenceActive().catch(() => {});
+	sdk.presenceActive().then(() => people.refreshOwn(session.value.userId), () => {});
 }
 
 export function trackPresence() {

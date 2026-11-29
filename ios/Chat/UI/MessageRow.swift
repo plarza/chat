@@ -56,7 +56,7 @@ struct MessageRow: View, Equatable {
             let sign: CGFloat = config.replyDirection == .left ? -1 : 1
             Group { if rows { rowLayout } else { bubbleLayout } }
                 .offset(x: swipe * sign)
-                .background(alignment: config.replyDirection == .left ? .trailing : .leading) { replyArrow }
+                .background(alignment: config.replyDirection == .left ? .trailing : .leading) { if swipe > 0 { replyArrow } }
                 .background(highlighted ? theme.accent.opacity(0.14) : .clear)
                 .animation(.easeOut(duration: 0.6), value: highlighted)
                 .contentShape(.rect)

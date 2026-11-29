@@ -141,7 +141,7 @@
 		{#if ext?.banner}<MxcImage mxc={ext.banner} size={600} class="block h-20 w-full object-cover" />{/if}
 		<div class="flex items-center gap-3 border-b border-line p-3">
 			<button class="flex shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
-				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presence={people.presence(o.userId)} ring="ring-float" />
+				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presenceOf={o.userId} ring="ring-float" />
 			</button>
 			<div class="min-w-0 {ext?.banner ? 'self-end' : ''}">
 				<p class="truncate text-[15px] font-semibold" style="color:{ext?.color ? nameColor(o.userId, ext) : 'var(--color-fg)'}">{name}</p>

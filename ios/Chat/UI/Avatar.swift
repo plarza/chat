@@ -7,6 +7,9 @@ struct Avatar: View {
     var id: String
     var size: CGFloat
     var online = false
+    /// Someone whose presence the corner dot shows (green online, amber away), kept fresh while
+    /// this is on screen.
+    var presenceOf: String? = nil
 
     @Environment(\.theme) private var theme
 
@@ -22,6 +25,7 @@ struct Avatar: View {
         .frame(width: size, height: size)
         .clipShape(.circle)
         .overlay(alignment: .bottomTrailing) {
+            if let presenceOf { PresenceDot(userId: presenceOf, size: size) }
             if online {
                 Circle().fill(theme.success)
                     .frame(width: size * 0.3, height: size * 0.3)
@@ -41,5 +45,29 @@ struct Avatar: View {
         var h: UInt32 = 0
         for b in id.utf8 { h = h &* 31 &+ UInt32(b) }
         return tints[Int(h % UInt32(tints.count))]
+    }
+}
+
+/// The corner dot for someone's presence: green online, amber away, nothing offline or unknown.
+private struct PresenceDot: View {
+    let userId: String
+    let size: CGFloat
+    @Environment(Presences.self) private var presences
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let kind = presences.of[userId]
+        ZStack {
+            if kind == .online || kind == .away {
+                Circle().fill(kind == .online ? theme.success : theme.warning)
+                    .frame(width: max(9, size * 0.28), height: max(9, size * 0.28))
+                    .overlay(Circle().stroke(theme.main, lineWidth: 2))
+                    .offset(x: 1, y: 1)
+                    .transition(.scale.combined(with: .opacity))
+                    .accessibilityLabel(kind == .online ? "Online" : "Away")
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: kind)
+        .modifier(WatchPresence(userId: userId))
     }
 }

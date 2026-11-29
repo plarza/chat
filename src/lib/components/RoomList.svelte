@@ -8,7 +8,6 @@
 	import { openRoomSettings } from './RoomSettings.svelte';
 	import { openExplore } from './Explore.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
-	import { people } from '#lib/client/people.svelte.ts';
 	import Thumb from './Thumb.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
@@ -188,7 +187,7 @@
 										name={room.name}
 										id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
 										size={42}
-										presence={room.isDm && room.heroes.length === 1 ? people.presence(room.heroes[0].userId) : undefined}
+										presenceOf={room.isDm && room.heroes.length === 1 ? room.heroes[0].userId : undefined}
 									/>
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">

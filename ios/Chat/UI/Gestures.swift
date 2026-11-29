@@ -196,16 +196,19 @@ struct SwipeActions: ViewModifier {
             .background(alignment: dx > 0 ? .leading : .trailing) {
                 let a = dx > 0 ? leading : trailing
                 let p = min(abs(dx) / Self.threshold, 1)
-                Image(systemName: a.icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(armed ? .white : a.tint)
-                    .frame(width: 44, height: 44)
-                    .background(armed ? a.tint : a.tint.opacity(0.15), in: .circle)
-                    .scaleEffect(0.5 + 0.5 * p)
-                    .opacity(dx == 0 ? 0 : Double(p))
-                    .padding(.horizontal, 18)
-                    .animation(.snappy(duration: 0.15), value: armed)
-                    .accessibilityHidden(true)
+                // Only while swiping: otherwise it isn't there at all, for VoiceOver either.
+                if dx != 0 {
+                    Image(systemName: a.icon)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(armed ? .white : a.tint)
+                        .frame(width: 44, height: 44)
+                        .background(armed ? a.tint : a.tint.opacity(0.15), in: .circle)
+                        .scaleEffect(0.5 + 0.5 * p)
+                        .opacity(Double(p))
+                        .padding(.horizontal, 18)
+                        .animation(.snappy(duration: 0.15), value: armed)
+                        .accessibilityHidden(true)
+                }
             }
             // Alongside the row's own tap: decided sideways or not on the first movement, and only
             // sideways drags move the row.

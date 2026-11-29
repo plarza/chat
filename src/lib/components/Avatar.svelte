@@ -2,6 +2,7 @@
 	import { avatarNow, avatarUrl } from '#lib/client/media.ts';
 	import { whenNear } from '#lib/client/near.ts';
 	import { untrack } from 'svelte';
+	import { people } from '#lib/client/people.svelte.ts';
 
 	let {
 		mxc,
@@ -10,7 +11,8 @@
 		size = 32,
 		shape = 'circle',
 		class: cls = '',
-		presence,
+		presence: given,
+		presenceOf,
 		ring = 'ring-sidebar'
 	}: {
 		mxc?: string;
@@ -21,10 +23,14 @@
 		class?: string;
 		/** A dot in the corner: green online, amber away. Nothing when offline or unknown. */
 		presence?: 'online' | 'unavailable' | 'offline';
+		/** Someone whose presence the dot shows, kept fresh while this is on screen. */
+		presenceOf?: string;
 		/** The ring around the dot: the colour behind the avatar. */
 		ring?: string;
 	} = $props();
 	const dot = $derived(Math.max(8, Math.round(size * 0.3)));
+	$effect(() => (presenceOf ? people.watchPresence(presenceOf) : undefined));
+	const presence = $derived(given ?? (presenceOf ? people.presence(presenceOf) : undefined));
 
 	// Already loaded: on the first frame. Otherwise once it's near the screen.
 	let src = $state<string | undefined>(untrack(() => (mxc ? avatarNow(mxc, size) : undefined)));

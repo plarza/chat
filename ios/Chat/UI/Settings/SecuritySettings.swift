@@ -64,6 +64,8 @@ struct SecuritySettings: View {
                           isOn: Binding(get: { session.sendReceipts }, set: { session.setPrivacy(receipts: $0) }))
                 ToggleRow(title: "Show when you’re typing", icon: "ellipsis.bubble",
                           isOn: Binding(get: { session.sendTyping }, set: { session.setPrivacy(typing: $0) }))
+                ToggleRow(title: "Show when you’re online", icon: "circle.fill",
+                          isOn: Binding(get: { session.sharePresence }, set: { session.setPrivacy(presence: $0) }))
                 ToggleRow(title: "Link previews", subtitle: "Your server fetches links to show them", icon: "link", isOn: $prefs.linkPreviews)
                 if prefs.linkPreviews {
                     ToggleRow(title: "Link previews in encrypted chats", subtitle: "Your server would see these links", icon: "lock.open", isOn: $prefs.linkPreviewsEncrypted)

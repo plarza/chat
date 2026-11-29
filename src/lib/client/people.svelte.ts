@@ -44,7 +44,6 @@ class People {
 	private profiles = new SvelteMap<string, Extended>();
 	private profilesAt = new Map<string, number>();
 	private presences = new SvelteMap<string, Presence>();
-	private watched = new Map<string, number>();
 	ignored = $state<string[]>([]);
 
 	/** A room's member, loading the room's members on first ask. */
@@ -84,32 +83,62 @@ class People {
 		this.extended(userId);
 	}
 
-	/** Whether someone is online. Asking keeps them watched, refreshed every minute. */
+	// Presence comes by asking: simplified sliding sync doesn't carry it. Avatars that show it
+	// watch the person while they're on screen; the watched are asked again every minute while
+	// this tab is in front, and as soon as it comes back.
+
+	/** Whether someone is online, away or offline, as last heard; watch them to keep it fresh. */
 	presence(userId: string): Presence | undefined {
-		if (!this.watched.has(userId)) {
-			this.watched.set(userId, 0);
-			void this.refreshPresence(userId);
-		}
 		return this.presences.get(userId);
 	}
 
+	/** Keep someone's presence fresh while it's shown. Returns the unwatch. */
+	watchPresence(userId: string): () => void {
+		const n = this.watchers.get(userId) ?? 0;
+		this.watchers.set(userId, n + 1);
+		if (n === 0 && Date.now() - (this.fetchedAt.get(userId) ?? 0) > 60_000) void this.refreshPresence(userId);
+		return () => {
+			const left = (this.watchers.get(userId) ?? 1) - 1;
+			if (left > 0) this.watchers.set(userId, left);
+			else this.watchers.delete(userId);
+		};
+	}
+
+	/** Your own presence just changed (you came back): show it now, not in a minute. */
+	refreshOwn(userId: string | undefined) {
+		if (userId && this.watchers.has(userId)) setTimeout(() => void this.refreshPresence(userId), 1500);
+	}
+
+	private watchers = new Map<string, number>();
+	private fetchedAt = new Map<string, number>();
+	private inflight = new Set<string>();
+
 	private async refreshPresence(userId: string) {
+		if (this.inflight.has(userId)) return;
+		this.inflight.add(userId);
+		this.fetchedAt.set(userId, Date.now());
 		try {
 			const p = await api.get<{ presence: Presence; currently_active?: boolean; last_active_ago?: number }>(`/_matrix/client/v3/presence/${enc(userId)}/status`);
 			// "online" that hasn't been active for a while reads as away.
 			const stale = p.presence === 'online' && !p.currently_active && (p.last_active_ago ?? 0) > 10 * 60_000;
 			this.presences.set(userId, stale ? 'unavailable' : p.presence);
 		} catch {
-			this.presences.set(userId, 'offline');
+			// No presence for them (a server that doesn't share it): no dot, rather than a wrong one.
+			this.presences.delete(userId);
+		} finally {
+			this.inflight.delete(userId);
 		}
-		this.watched.set(userId, Date.now());
+	}
+
+	private refreshWatched(olderThan: number) {
+		if (document.visibilityState !== 'visible') return;
+		for (const userId of this.watchers.keys()) if (Date.now() - (this.fetchedAt.get(userId) ?? 0) > olderThan) void this.refreshPresence(userId);
 	}
 
 	constructor() {
-		setInterval(() => {
-			if (document.visibilityState !== 'visible') return;
-			for (const [userId, at] of this.watched) if (Date.now() - at > 60_000) void this.refreshPresence(userId);
-		}, 15_000);
+		if (typeof document === 'undefined') return;
+		setInterval(() => this.refreshWatched(60_000), 15_000);
+		document.addEventListener('visibilitychange', () => this.refreshWatched(15_000));
 	}
 
 	async loadIgnored() {

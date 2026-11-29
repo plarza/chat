@@ -16,11 +16,14 @@ struct ChatApp: App {
                 .environment(model.appearance)
                 .environment(model.prefs)
                 .environment(model.verification)
+                .environment(model.presences)
                 .task { await model.boot() }
                 .onOpenURL { _ in }
         }
         .onChange(of: phase) { _, now in
+            model.presences.active = now == .active
             if now == .active { Task { await model.session.resume() } }
+            if now == .background { Task { await model.session.updatePresence(active: false) } }
         }
     }
 }
@@ -35,6 +38,7 @@ final class AppModel {
     let prefs = Prefs()
     let rooms: Rooms
     let verification: Verification
+    let presences: Presences
 
     /// nil: every chat; otherwise a space's ID.
     var place: String? { didSet { UserDefaults.standard.set(place, forKey: "place") } }
@@ -51,6 +55,7 @@ final class AppModel {
     init() {
         rooms = Rooms(session: session)
         verification = Verification(session: session)
+        presences = Presences(session: session)
         place = UserDefaults.standard.string(forKey: "place")
         session.whenStopped { [weak self] in
             self?.timelines.values.forEach { $0.close() }

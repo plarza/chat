@@ -131,7 +131,7 @@
 				{#each g.list as m (m.userId)}
 					<li style="content-visibility:auto;contain-intrinsic-size:auto 52px">
 						<button class="row h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px] {g.name === 'Invited' ? 'opacity-55' : ''}" onclick={(e) => openProfile(e, m.userId, roomId)} oncontextmenu={(e) => menu(e, m)}>
-							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={36} presence={g.name === 'Invited' ? undefined : people.presence(m.userId)} />
+							<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={36} presenceOf={g.name === 'Invited' ? undefined : m.userId} />
 							<span class="min-w-0 flex-1 text-left">
 								<span class="block truncate text-[15px] leading-5 font-medium tracking-[-0.01em] text-fg">{m.displayName ?? shortName(m.userId)}</span>
 								{#if m.ambiguous}<span class="block truncate text-[12.5px] leading-4 text-subtle">{m.userId}</span>{/if}

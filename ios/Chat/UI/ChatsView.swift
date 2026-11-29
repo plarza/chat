@@ -196,7 +196,7 @@ struct RoomRow: View {
     var body: some View {
         let badge = room.badge
         HStack(spacing: 12) {
-            Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 48)
+            Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 48, presenceOf: room.isDM ? room.dmUserId : nil)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(room.name)

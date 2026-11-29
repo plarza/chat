@@ -43,7 +43,7 @@ struct RoomInfoView: View {
         NavigationStack {
             SettingsPage(title: "") {
                 VStack(spacing: 10) {
-                    Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 88)
+                    Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 88, presenceOf: room?.isDM == true ? room?.dmUserId : nil)
                     Text(room?.name ?? "").font(.system(size: 22, weight: .bold)).tracking(-0.4).multilineTextAlignment(.center)
                     if let topic = room?.topic, !topic.isEmpty {
                         Text(topic).font(.system(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
@@ -140,7 +140,7 @@ struct RoomInfoView: View {
             }
         } label: {
             HStack(spacing: 12) {
-                Avatar(url: m.avatarURL, name: m.name, id: m.id, size: 38)
+                Avatar(url: m.avatarURL, name: m.name, id: m.id, size: 38, presenceOf: m.id)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(m.name).font(.system(size: 16, weight: .medium)).lineLimit(1)
                     if m.name != m.id { Text(m.id).font(.system(size: 12.5)).foregroundStyle(theme.subtle).lineLimit(1) }

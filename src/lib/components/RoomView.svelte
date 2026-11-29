@@ -166,7 +166,7 @@
 			<button class="flex min-w-0 items-center gap-1 rounded-lg max-md:-my-1 max-md:py-1 max-md:pr-2 md:hidden" onclick={() => room && openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
 				<span class="mr-1 shrink-0">
 					{#if room?.isDm}
-						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presence={dmPeer && room.heroes.length === 1 ? people.presence(dmPeer.userId) : undefined} />
+						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presenceOf={dmPeer && room.heroes.length === 1 ? dmPeer.userId : undefined} />
 					{:else if room}
 						<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={28} />
 					{/if}
