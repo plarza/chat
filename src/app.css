@@ -1398,3 +1398,14 @@ input:active:not(:disabled) + .switch::after {
 		animation: fade-in 140ms ease-out;
 	}
 }
+
+/* Changing settings section: the new one settles up into place. */
+@keyframes section-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+.settings-pane > .section {
+	animation: section-in 200ms var(--ease-snap);
+}
