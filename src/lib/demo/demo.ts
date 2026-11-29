@@ -4,33 +4,16 @@
 
 import type { FromWorker, Member, RoomSummary, Space, TContent, TEvent, TItem, ToWorker } from '#lib/protocol.ts';
 
-const photos = import.meta.glob<string>('./img/*.jpg', { eager: true, query: '?url', import: 'default' });
+
+import { DMS, INVITE, ME as ME_KEY, ONLINE as ONLINE_KEYS, PEOPLE, ROOMS, SERVER as HS, SPACES, type Line, type Who } from './data.ts';
+
+const photos = import.meta.glob<string>('./img/*.png', { eager: true, query: '?url', import: 'default' });
 const photo = (file: string) => photos[`./img/${file}`];
 
-const HS = 'aza.network';
-const ME = `@alex:${HS}`;
+const ME = `@${ME_KEY}:${HS}`;
 type Person = { id: string; name: string; avatar: string };
-const P: Record<string, Person> = Object.fromEntries(
-	(
-		[
-			['alex', 'Alex'],
-			['maya', 'Maya Chen'],
-			['jonah', 'Jonah Reid'],
-			['priya', 'Priya Nair'],
-			['leo', 'Leo Park'],
-			['sam', 'Sam Okafor']
-		] as const
-	).map(([k, name]) => [k, { id: `@${k}:${HS}`, name, avatar: `mxc://demo/${k}.jpg` }])
-);
-const ONLINE = new Set([P.maya.id, P.jonah.id, P.priya.id]);
-
-const img = (file: string, w = 1000, h = 777): TContent => ({
-	type: 'media',
-	kind: 'image',
-	filename: file,
-	media: { source: `demo:${file}`, mimetype: 'image/jpeg', width: w, height: h, size: 150_000 }
-});
-const text = (body: string, mentions?: string[]): TContent => ({ type: 'text', kind: 'text', body, mentions });
+const P = Object.fromEntries(Object.entries(PEOPLE).map(([k, name]) => [k, { id: `@${k}:${HS}`, name, avatar: `mxc://demo/${k}.png` }])) as Record<Who, Person>;
+const ONLINE = new Set(ONLINE_KEYS.map((k) => P[k].id));
 
 // Times: today at hh:mm, or n days back.
 function at(hm: string, daysAgo = 0) {
@@ -42,7 +25,7 @@ function at(hm: string, daysAgo = 0) {
 }
 
 let seq = 0;
-function ev(who: keyof typeof P, ts: number, content: TContent, extra: Partial<TEvent> = {}): TEvent {
+function ev(who: Who, ts: number, content: TContent, extra: Partial<TEvent> = {}): TEvent {
 	const id = `$demo${++seq}`;
 	const p = P[who];
 	return {
@@ -64,131 +47,126 @@ function ev(who: keyof typeof P, ts: number, content: TContent, extra: Partial<T
 		...extra
 	};
 }
-const notice = (who: keyof typeof P, ts: number, t: string) => ev(who, ts, { type: 'notice', text: t, userId: P[who].id });
-const react = (key: string, ...who: (keyof typeof P)[]) => ({ key, count: who.length, senders: who.map((w) => P[w].id), mine: who.includes('alex') });
-const reads = (...who: (keyof typeof P)[]) => who.map((w) => ({ userId: P[w].id, ts: Date.now() }));
-const day = (daysAgo: number): TItem => ({ kind: 'day', id: `day${daysAgo}`, ts: at('09:00', daysAgo) });
+const preview = (c: TContent) => (c.type === 'text' ? c.body : c.type === 'media' ? (c.caption ?? 'Photo') : '');
 
-// ---- the #offsite room, with a thread on Jonah's question -----------------------------------
+/** One line of the dataset as an event, with its reactions, mentions and picture. */
+function lineEvent(l: Line): TEvent {
+	const ts = at(l.at, l.daysAgo);
+	let content: TContent;
+	if (l.image) {
+		content = { type: 'media', kind: 'image', filename: l.image.file, caption: l.image.caption, media: { source: `demo:${l.image.file}`, mimetype: 'image/png', width: l.image.w, height: l.image.h, size: 200_000 } };
+	} else {
+		const mentions = l.mentions?.map((w) => P[w].id);
+		let html: string | undefined;
+		if (l.mentions?.length) {
+			html = l.text!;
+			for (const w of l.mentions) html = html.replaceAll(`@${P[w].name}`, `<a href="https://matrix.to/#/${P[w].id}">${P[w].name}</a>`);
+		}
+		content = { type: 'text', kind: 'text', body: l.text ?? '', html, mentions };
+	}
+	const reactions = Object.entries(l.reactions ?? {}).map(([key, who]) => ({ key, count: who!.length, senders: who!.map((w) => P[w].id), mine: who!.includes(ME_KEY as Who) }));
+	return ev(l.who, ts, content, { reactions, edited: !!l.edited });
+}
 
-const hike = ev('jonah', at('10:44'), text('Who’s in for the hike on day two?'));
-const hikeReplies = [
-	ev('maya', at('10:46'), text('Me! I’ll bring snacks.'), { threadRoot: hike.eventId }),
-	ev('priya', at('10:51'), text('In, if we start before 9.'), { threadRoot: hike.eventId }),
-	ev('leo', at('10:55'), text('I’ll drive the four of us.'), { threadRoot: hike.eventId }),
-	ev('maya', at('10:58'), text('🙌'), { threadRoot: hike.eventId, jumbo: true })
-];
-hike.thread = { count: 4, latest: { eventId: hikeReplies[3].eventId!, senderId: P.maya.id, senderName: P.maya.name, preview: '🙌', state: 'ready' } };
-
-const shortlist = ev('leo', at('18:20', 1), text('Shortlist for the March offsite. Two finalists:'));
-const fjordPhoto = ev('leo', at('18:20', 1), { ...img('p1015.jpg'), caption: undefined } as TContent);
-const canalPhoto = ev('leo', at('18:21', 1), img('p164.jpg'));
-const fjord = ev('maya', at('18:24', 1), text('Fjord. Obviously.'), { reactions: [react('❤️', 'priya', 'jonah', 'alex')] });
-const booked = ev('priya', at('10:31'), text('Booked the fjord for 14–18 March 🎉'), { reactions: [react('🎉', 'maya', 'jonah', 'leo', 'alex', 'sam')] });
-const trailhead = ev('priya', at('10:33'), { ...img('p1043.jpg'), caption: 'The lodge sent this from the trailhead 😍' } as TContent);
-const snacks = ev('maya', at('10:46'), text('Me! I’ll bring snacks.'), {
-	replyTo: { eventId: hike.eventId!, senderId: P.jonah.id, senderName: P.jonah.name, preview: 'Who’s in for the hike on day two?', state: 'ready' },
-	reactions: [react('🙌', 'alex', 'priya'), react('🥾', 'leo')]
-});
-const boat = ev('alex', at('10:49'), text('Booked the boat to Pulpit Rock for day three.'), { edited: true });
-const crit = ev('alex', at('10:49'), text('We’ll need a room for the design crit too.'));
-const studio = ev('maya', at('10:52'), {
-	...text('Done, the lodge has a studio with a projector. @Alex can you bring the HDMI adapter?', [ME]),
-	html: `Done, the lodge has a studio with a projector. <a href="https://matrix.to/#/${ME}">Alex</a> can you bring the HDMI adapter?`
-} as TContent);
-const perfect = ev('alex', at('10:53'), text('Perfect 🙌'), { readBy: reads('maya', 'priya', 'jonah') });
-const offsite: TItem[] = [
-	{ kind: 'start', id: 'start' },
-	day(1),
-	notice('sam', at('18:02', 1), 'Sam Okafor joined'),
-	notice('leo', at('18:03', 1), 'Leo Park changed the topic to “March offsite planning”'),
-	notice('leo', at('18:03', 1), 'Leo Park changed the room avatar'),
-	shortlist,
-	fjordPhoto,
-	canalPhoto,
-	fjord,
-	day(0),
-	booked,
-	trailhead,
-	hike,
-	snacks,
-	boat,
-	crit,
-	studio,
-	perfect
-];
-
-function simple(lines: [keyof typeof P, string, string][], daysAgo = 0): TItem[] {
-	return [{ kind: 'start', id: 'start' }, day(daysAgo), ...lines.map(([w, t, b]) => ev(w, at(t, daysAgo), text(b)))];
+/** A room's lines as a timeline: day dividers, replies, threads. */
+function timeline(lines: Line[], threads: Map<string, TItem[]>): TItem[] {
+	const items: TItem[] = [{ kind: 'start', id: 'start' }];
+	const events: TEvent[] = [];
+	let lastDay = -1;
+	for (const l of lines) {
+		const days = l.daysAgo ?? 0;
+		if (days !== lastDay) {
+			items.push({ kind: 'day', id: `day${days}-${seq}`, ts: at('09:00', days) });
+			lastDay = days;
+		}
+		const e = lineEvent(l);
+		if (l.reply !== undefined) {
+			const r = events[l.reply];
+			e.replyTo = { eventId: r.eventId!, senderId: r.senderId, senderName: r.senderName, preview: preview(r.content), state: 'ready' };
+		}
+		if (l.thread?.length) {
+			const replies = l.thread.map((t) => ({ ...lineEvent(t), threadRoot: e.eventId }));
+			const last = replies[replies.length - 1];
+			e.thread = { count: replies.length, latest: { eventId: last.eventId!, senderId: last.senderId, senderName: last.senderName, preview: preview(last.content), state: 'ready' } };
+			threads.set(e.eventId!, [{ kind: 'start', id: 'start' }, e, ...replies]);
+		}
+		events.push(e);
+		items.push(e);
+	}
+	const mine = [...events].reverse().find((e) => e.isOwn);
+	if (mine) mine.readBy = ONLINE_KEYS.slice(0, 3).map((w) => ({ userId: P[w].id, ts: Date.now() }));
+	return items;
 }
 
 // ---- rooms --------------------------------------------------------------------------------
 
-type Fixture = { summary: RoomSummary; items: TItem[]; members: (keyof typeof P)[] };
+type Fixture = { summary: RoomSummary; items: TItem[]; members: Who[] };
 const unread = (messages = 0, notifications = 0, mentions = 0) => ({ messages, notifications, mentions, marked: false });
-function room(id: string, name: string, avatar: string | undefined, o: Partial<RoomSummary>, items: TItem[], members: (keyof typeof P)[]): Fixture {
+function summary(id: string, name: string, avatar: string | undefined, o: Partial<RoomSummary>, items: TItem[], members: Who[]): RoomSummary {
 	const last = [...items].reverse().find((i): i is TEvent => i.kind === 'event');
 	const c = last?.content;
-	const preview = c?.type === 'text' ? c.body : c?.type === 'media' ? (c.caption ?? 'Photo') : '';
 	return {
-		members,
-		items,
-		summary: {
-			id,
-			name,
-			avatarUrl: avatar,
-			isDm: false,
-			isSpace: false,
-			isEncrypted: true,
-			isFavourite: false,
-			isLowPriority: false,
-			membership: 'joined',
-			heroes: [],
-			memberCount: members.length,
-			unread: unread(),
-			call: { active: false, participants: [] },
-			pinned: [],
-			latest: last && { senderId: last.senderId, senderName: last.senderName, isOwn: last.isOwn, text: preview, ts: last.ts, thumb: c?.type === 'media' ? c.media.source : undefined },
-			...o
-		}
+		id,
+		name,
+		avatarUrl: avatar,
+		isDm: false,
+		isSpace: false,
+		isEncrypted: true,
+		isFavourite: false,
+		isLowPriority: false,
+		membership: 'joined',
+		heroes: [],
+		memberCount: members.length,
+		unread: unread(),
+		call: { active: false, participants: [] },
+		pinned: [],
+		latest: last && { senderId: last.senderId, senderName: last.senderName, isOwn: last.isOwn, text: c ? preview(c) : '', ts: last.ts, thumb: c?.type === 'media' ? c.media.source : undefined },
+		...o
 	};
 }
-function dm(who: keyof typeof P, o: Partial<RoomSummary>, items: TItem[]): Fixture {
-	const f = room(`!dm-${who}:${HS}`, P[who].name, P[who].avatar, { isDm: true, heroes: [{ userId: P[who].id, displayName: P[who].name, avatarUrl: P[who].avatar }], ...o }, items, ['alex', who]);
-	return f;
-}
 
-const everyone: (keyof typeof P)[] = ['alex', 'maya', 'jonah', 'priya', 'leo', 'sam'];
+const threads = new Map<string, TItem[]>();
+const typingIn = new Map<string, string>();
 const fixtures: Fixture[] = [
-	room(`!offsite:${HS}`, 'offsite', 'mxc://demo/p1050.jpg', { topic: 'March offsite planning', unread: unread(4, 4, 1), pinned: [booked.eventId!] }, offsite, everyone),
-	room(`!general:${HS}`, 'general', 'mxc://demo/p1060.jpg', { topic: 'Anything and everything', unread: unread(3, 3) }, simple([['jonah', '10:40', 'Morning all'], ['priya', '10:48', 'Coffee machine is fixed ☕️'], ['sam', '10:51', 'Lunch at 1?']]), everyone),
-	dm('maya', { unread: unread(1, 1) }, simple([['alex', '10:30', 'Are you bringing the good tent?'], ['maya', '10:47', 'Packing for the fjord 🏔️']])),
-	dm('jonah', {}, simple([['jonah', '10:20', 'Can we get a boat out to Pulpit Rock?'], ['alex', '10:40', 'Asking the lodge now']])),
-	room(`!design:${HS}`, 'design', 'mxc://demo/p106.jpg', { topic: 'Crits, references, Figma links', unread: unread(5, 5, 2) }, simple([['maya', '09:55', 'New sidebar is up for review'], ['maya', '10:12', '@Alex can you review the rail?']]), ['alex', 'maya', 'jonah', 'priya']),
-	room(`!standup:${HS}`, 'standup', undefined, { topic: 'Daily at 9:30', call: { active: true, participants: [P.maya.id, P.jonah.id, P.leo.id] } }, simple([['leo', '09:30', 'Call started']]), everyone),
-	room(`!releases:${HS}`, 'releases', 'mxc://demo/p1067.jpg', {}, [{ kind: 'start', id: 'start' }, day(2), ev('priya', at('16:10', 2), img('p1080.jpg'))], everyone),
-	dm('priya', {}, simple([['priya', '17:02', 'Here’s the itinerary draft'], ['alex', '17:05', 'Thanks!']], 1)),
-	room(`!homelab:${HS}`, 'homelab', 'mxc://demo/p1059.jpg', { notificationMode: 'mute' }, simple([['leo', '08:12', 'nas-01 rebooted fine']], 3), ['alex', 'leo', 'sam']),
-	room(`!offtopic:${HS}`, 'off-topic', 'mxc://demo/p1025.jpg', { unread: unread(2, 2, 1) }, simple([['sam', '09:40', 'Who stole my stapler'], ['sam', '09:41', '@Alex was it you']]), ['alex', 'sam', 'leo']),
-	room(`!plarza-dev:${HS}`, 'plarza-dev', 'mxc://demo/p1039.jpg', {}, simple([['leo', '15:00', 'Worker deployed']], 1), ['alex', 'leo']),
-	{ ...dm('sam', { membership: 'invited', inviterId: P.sam.id, inviterName: P.sam.name, latest: undefined }, []), members: ['sam'] }
+	...ROOMS.map((r): Fixture => {
+		const items = timeline(r.lines, threads);
+		const id = `!${r.key}:${HS}`;
+		if (r.typing) typingIn.set(id, P[r.typing].id);
+		const events = items.filter((i): i is TEvent => i.kind === 'event');
+		return {
+			members: r.members,
+			items,
+			summary: summary(id, r.name, r.avatar && `mxc://demo/${r.avatar}.png`, {
+				topic: r.topic,
+				unread: unread(r.unread?.count ?? 0, r.unread?.count ?? 0, r.unread?.mentions ?? 0),
+				notificationMode: r.muted ? 'mute' : undefined,
+				pinned: (r.pinned ?? []).map((i) => events[i]?.eventId).filter((x): x is string => !!x)
+			}, items, r.members)
+		};
+	}),
+	...DMS.map((d): Fixture => {
+		const items = timeline(d.lines, threads);
+		const p = P[d.with];
+		return {
+			members: [ME_KEY as Who, d.with],
+			items,
+			summary: summary(`!dm-${d.with}:${HS}`, p.name, p.avatar, { isDm: true, heroes: [{ userId: p.id, displayName: p.name, avatarUrl: p.avatar }], unread: unread(d.unread ?? 0, d.unread ?? 0) }, items, [ME_KEY as Who, d.with])
+		};
+	}),
+	{
+		members: [INVITE.from],
+		items: [],
+		summary: { ...summary(`!invite:${HS}`, INVITE.name, `mxc://demo/${INVITE.avatar}.png`, { topic: INVITE.topic, membership: 'invited', inviterId: P[INVITE.from].id, inviterName: P[INVITE.from].name }, [], [INVITE.from]), latest: undefined }
+	}
 ];
+// Latest activity first, as the SDK orders the list.
+fixtures.sort((a, b) => (b.summary.latest?.ts ?? Infinity) - (a.summary.latest?.ts ?? Infinity));
+const everyone = Object.keys(P) as Who[];
 
-const spaceDefs: { id: string; name: string; avatar: string; rooms: string[] }[] = [
-	{ id: `!space-aza:${HS}`, name: 'aza', avatar: 'mxc://demo/p1043.jpg', rooms: ['offsite', 'general', 'design', 'standup', 'releases', 'homelab'].map((r) => `!${r}:${HS}`) },
-	{ id: `!space-plarza:${HS}`, name: 'Plarza', avatar: 'mxc://demo/p1069.jpg', rooms: [`!offtopic:${HS}`, `!plarza-dev:${HS}`] },
-	{ id: `!space-homelab:${HS}`, name: 'Homelab', avatar: 'mxc://demo/p1074.jpg', rooms: [`!homelab:${HS}`] },
-	{ id: `!space-climb:${HS}`, name: 'Climbing', avatar: 'mxc://demo/p1015.jpg', rooms: [] },
-	{ id: `!space-books:${HS}`, name: 'Book club', avatar: 'mxc://demo/p1062.jpg', rooms: [] }
-];
-const spaces: Space[] = spaceDefs.map((s) => ({ id: s.id, name: s.name, avatarUrl: s.avatar, level: 0, descendants: s.rooms, memberCount: 6 }));
-const spaceSummaries: RoomSummary[] = spaceDefs.map((s) => ({
-	...room(s.id, s.name, s.avatar, { isSpace: true }, [], everyone).summary,
-	latest: undefined
-}));
+const spaces: Space[] = SPACES.map((s) => ({ id: `!space-${s.key}:${HS}`, name: s.name, avatarUrl: `mxc://demo/${s.avatar}.png`, topic: s.topic, level: 0, descendants: s.rooms.map((r) => `!${r}:${HS}`), memberCount: everyone.length }));
+const spaceSummaries: RoomSummary[] = spaces.map((s) => ({ ...summary(s.id, s.name, s.avatarUrl, { isSpace: true, topic: s.topic }, [], everyone), latest: undefined }));
 
 const byId = new Map(fixtures.map((f) => [f.summary.id, f]));
-const threads = new Map<string, TItem[]>([[hike.eventId!, [{ kind: 'start', id: 'start' }, hike, ...hikeReplies]]]);
 
 // ---- the port -----------------------------------------------------------------------------
 
@@ -210,12 +188,12 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 		setTimeout(() => deliver({ data: ok ? { t: 'res', id, ok: true, value: structuredClone(value) } : { t: 'res', id, ok: false, error: String(value) } } as MessageEvent<FromWorker>), 5);
 
 	function initial(topic: string): unknown {
-		if (topic === 'session') return { status: 'ready', userId: ME, deviceId: 'DEMO', homeserver: `https://${HS}`, displayName: P.alex.name, avatarUrl: P.alex.avatar, sync: 'running', syncing: false };
+		if (topic === 'session') return { status: 'ready', userId: ME, deviceId: 'DEMO', homeserver: `https://${HS}`, displayName: P[ME_KEY as Who].name, avatarUrl: P[ME_KEY as Who].avatar, sync: 'running', syncing: false };
 		if (topic === 'crypto') return { verification: 'verified', recovery: 'enabled', backup: 'enabled', hasOtherDevices: true };
 		if (topic === 'verification') return { step: 'idle' };
 		if (topic === 'spaces') return spaces;
 		if (topic === 'rooms') return { kind: 'snapshot', order: [...fixtures.map((f) => f.summary.id), ...spaceSummaries.map((s) => s.id)], rooms: [...fixtures.map((f) => f.summary), ...spaceSummaries], loaded: true };
-		if (topic.startsWith('typing:')) return topic === `typing:!offsite:${HS}` ? [P.jonah.id] : [];
+		if (topic.startsWith('typing:')) return typingIn.has(topic.slice(7)) ? [typingIn.get(topic.slice(7))] : [];
 		if (topic.startsWith('timeline:')) {
 			const [roomId, root] = topic.slice(9).split('|');
 			const pinned = (byId.get(roomId)?.summary.pinned ?? []).map((id) => byId.get(roomId)!.items.find((i) => i.kind === 'event' && i.eventId === id)).filter(Boolean) as TItem[];
@@ -226,7 +204,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	}
 
 	const members = (roomId: string): Member[] =>
-		(byId.get(roomId)?.members ?? everyone).map((k, i) => ({ userId: P[k].id, displayName: P[k].name, avatarUrl: P[k].avatar, membership: 'join', powerLevel: i === 1 ? 100 : 0, role: i === 1 ? 'admin' : 'user', ambiguous: false }));
+		(byId.get(roomId)?.members ?? everyone).map((k) => ({ userId: P[k].id, displayName: P[k].name, avatarUrl: P[k].avatar, membership: 'join', powerLevel: k === 'noether' ? 100 : 0, role: k === 'noether' ? 'admin' : 'user', ambiguous: false }));
 
 	function timelineOf(roomId: string, root?: string) {
 		return root ? (threads.get(root) ?? []) : (byId.get(roomId)?.items ?? []);
@@ -234,7 +212,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	function pushOwn(roomId: string, root: string | undefined, content: TContent, replyTo?: string) {
 		const list = timelineOf(roomId, root);
 		const target = replyTo ? list.find((i): i is TEvent => i.kind === 'event' && i.eventId === replyTo) : undefined;
-		const e = ev('alex', Date.now(), content, {
+		const e = ev(ME_KEY as Who, Date.now(), content, {
 			threadRoot: root,
 			isLocal: true,
 			replyTo: target && { eventId: target.eventId!, senderId: target.senderId, senderName: target.senderName, preview: target.content.type === 'text' ? target.content.body : 'Photo', state: 'ready' }
@@ -248,7 +226,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'media':
 				if (typeof arg.source === 'string' && arg.source.startsWith('demo:')) {
 					const r = await fetch(photo(arg.source.slice(5)));
-					return { data: await r.arrayBuffer(), mimetype: 'image/jpeg' };
+					return { data: await r.arrayBuffer(), mimetype: 'image/png' };
 				}
 				throw new Error('No such media');
 			case 'mxcThumbnail': {
@@ -261,13 +239,13 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 					const id = decodeURIComponent(path.split('/presence/')[1].split('/')[0]);
 					return { presence: ONLINE.has(id) ? 'online' : 'offline', currently_active: true };
 				}
-				if (path.endsWith('/account_data/m.fully_read')) return path.includes(encodeURIComponent(`!offsite:${HS}`)) ? { event_id: hike.eventId } : {};
+				if (path.endsWith('/account_data/m.fully_read')) return {};
 				if (path.includes('/profile/')) return {};
 				if (path.endsWith('/state')) {
 					const id = decodeURIComponent(path.split('/rooms/')[1].split('/')[0]);
 					const r = byId.get(id)?.summary ?? spaceSummaries.find((s) => s.id === id);
 					if (!r) return [];
-					const st = (type: string, content: Record<string, unknown>, state_key = '') => ({ type, state_key, sender: P.maya.id, content });
+					const st = (type: string, content: Record<string, unknown>, state_key = '') => ({ type, state_key, sender: P.noether.id, content });
 					return [
 						st('m.room.name', { name: r.name }),
 						st('m.room.topic', { topic: r.topic ?? '' }),
@@ -276,24 +254,24 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 						st('m.room.history_visibility', { history_visibility: 'shared' }),
 						st('m.room.encryption', { algorithm: 'm.megolm.v1.aes-sha2' }),
 						st('m.room.canonical_alias', { alias: `#${r.name}:${HS}` }),
-						st('m.room.power_levels', { users: { [P.maya.id]: 100 }, users_default: 0, events_default: 0, invite: 0, kick: 50, ban: 50, redact: 50, state_default: 50 })
+						st('m.room.power_levels', { users: { [P.noether.id]: 100 }, users_default: 0, events_default: 0, invite: 0, kick: 50, ban: 50, redact: 50, state_default: 50 })
 					];
 				}
 				if (path.endsWith('/devices'))
 					return {
 						devices: [
 							{ device_id: 'DEMO', display_name: 'Chat on Safari', last_seen_ts: Date.now(), last_seen_ip: '203.0.113.7' },
-							{ device_id: 'PHONE', display_name: 'Chat on iPhone', last_seen_ts: Date.now() - 3_600_000, last_seen_ip: '10.0.0.4' },
-							{ device_id: 'LAPTOP', display_name: 'Element on Firefox', last_seen_ts: Date.now() - 9 * 86_400_000, last_seen_ip: '81.2.69.160' }
+							{ device_id: 'PHONE', display_name: 'Chat on iPhone', last_seen_ts: Date.now() - 3_600_000, last_seen_ip: '198.51.100.24' },
+							{ device_id: 'LAPTOP', display_name: 'Element on Firefox', last_seen_ts: Date.now() - 9 * 86_400_000, last_seen_ip: '192.0.2.55' }
 						]
 					};
 				if (path.includes('/publicRooms'))
 					return {
 						chunk: [
-							['design-crits', 'Weekly crits, all welcome', 'p106.jpg', 214],
-							['homelab', 'Servers, networks and the occasional fire', 'p1059.jpg', 88],
-							['climbing', 'Gym sessions and trips', 'p1015.jpg', 41],
-							['book-club', 'One book a month', 'p1062.jpg', 19]
+							['logic', 'Proofs, models and the occasional paradox', 'manifold.png', 312],
+							['ethics', 'What we owe each other, argued politely', 'agora.png', 188],
+							['astro-ph', 'Papers from the arXiv, discussed', 'quanta.png', 141],
+							['category-theory-café', 'Arrows, all the way down', 'category.png', 57]
 						].map(([n, topic, img, count]) => ({ room_id: `!pub-${n}:${HS}`, name: n, topic, avatar_url: `mxc://demo/${img}`, num_joined_members: count, canonical_alias: `#${n}:${HS}`, world_readable: true, guest_can_join: false, join_rule: 'public' }))
 					};
 				if (path.includes('/directory/list/room/')) return { visibility: 'private' };

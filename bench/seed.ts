@@ -52,8 +52,8 @@ log(`${everyone.length} accounts`);
 const imgDir = new URL('../src/lib/demo/img/', import.meta.url).pathname;
 const photos = await Promise.all(
 	readdirSync(imgDir)
-		.filter((f) => f.endsWith('.jpg'))
-		.map(async (f) => ({ mxc: await me.upload(readFileSync(imgDir + f), 'image/jpeg'), size: readFileSync(imgDir + f).length }))
+		.filter((f) => f.endsWith('.png'))
+		.map(async (f) => ({ mxc: await me.upload(readFileSync(imgDir + f), 'image/png'), size: readFileSync(imgDir + f).length }))
 );
 await pool(everyone, 8, (c, i) => c.profile(i === 0 ? 'Bench' : NAMES[i - 1][0].toUpperCase() + NAMES[i - 1].slice(1), i % 4 === 3 ? undefined : photos[i % photos.length].mxc));
 log(`${photos.length} photos, profiles set`);
@@ -145,7 +145,7 @@ async function fill(r: Made) {
 			content = { ...message(i, me.userId), 'm.relates_to': { 'm.in_reply_to': { event_id: pick(ids.slice(-30)) } } };
 		} else if (r.kind === 'big' && x < 0.09) {
 			const p = pick(photos);
-			content = { msgtype: 'm.image', body: `photo-${i}.jpg`, url: p.mxc, info: { mimetype: 'image/jpeg', w: 1200, h: 800, size: p.size } };
+			content = { msgtype: 'm.image', body: `photo-${i}.png`, url: p.mxc, info: { mimetype: 'image/png', w: 1200, h: 800, size: p.size } };
 		} else content = message(i, me.userId);
 		const id = await sender.send(r.id, content);
 		ids.push(id);
