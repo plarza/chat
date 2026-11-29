@@ -17,7 +17,8 @@
 	import { toast } from './Toast.svelte';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { verifyDevice } from './Verification.svelte';
-	import { ACCENTS, DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
+	import { DARK_THEMES, LIGHT_THEMES, PALETTE, theme, type Mode } from '#lib/client/theme.svelte.ts';
+	import ColorPicker from './ColorPicker.svelte';
 
 	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance';
 	let { embedded = false, show = [] }: { embedded?: boolean; show?: SettingsTab[] } = $props();
@@ -73,7 +74,6 @@
 	// Banner and name colour: extended profile fields.
 	const ext = $derived(me.userId ? people.extended(me.userId) : undefined);
 	let bannerInput = $state<HTMLInputElement>();
-	const SWATCHES = ['#e5484d', '#f76b15', '#ffc53d', '#30a46c', '#12a594', '#0090ff', '#6e56cf', '#d6409f'];
 
 	/** One picked colour as the pair the profile stores: readable on dark and on light. */
 	function legible(hex: string) {
@@ -211,24 +211,16 @@
 							</span>
 						</form>
 						<div class="setting">
-							<span class="shrink-0 whitespace-nowrap">Name colour</span>
-							<span class="flex flex-wrap items-center gap-1.5">
-								{#each SWATCHES as c (c)}
-									<button
-										class="size-6 rounded-full ring-offset-2 ring-offset-main transition-transform hover:scale-110 {ext?.color?.onDark === legible(c).on_dark ? 'ring-2 ring-fg' : ''}"
-										style="background:{c}"
-										aria-label="Use {c}"
-										onclick={() => setColor(c)}
-									></button>
-								{/each}
-								<label class="relative grid size-6 cursor-pointer place-items-center rounded-full border border-dashed border-line-strong text-subtle hover:text-fg" aria-label="Custom colour">
-									<span class="icon-[lucide--plus] size-3.5"></span>
-									<input type="color" class="absolute inset-0 cursor-pointer opacity-0" onchange={(e) => setColor(e.currentTarget.value)} />
-								</label>
-								{#if ext?.color}
-									<button class="ml-1 text-[13px] text-muted hover:text-fg" onclick={() => setColor(undefined)}>Reset</button>
-								{/if}
+							<span class="min-w-0">
+								<span class="block whitespace-nowrap">Name colour</span>
+								<span class="block text-[13px] text-subtle">{ext?.color ? 'Pick it again to clear' : 'Default'}</span>
 							</span>
+							<ColorPicker
+								label="Name colour"
+								isSelected={(c) => ext?.color?.onDark === legible(c).on_dark}
+								custom={ext?.color && !PALETTE.some((p) => ext?.color?.onDark === legible(p.id).on_dark) ? ext.color.onLight : undefined}
+								onpick={setColor}
+							/>
 						</div>
 						<div class="setting">
 							<span>User ID</span>
@@ -430,37 +422,16 @@
 							</span>
 						</div>
 						<div class="setting">
-							<span>Accent</span>
-							<!-- Two even rows: half the swatches (and the custom one) in each. -->
-							<span class="grid shrink-0 gap-2" style="grid-template-columns: repeat({Math.ceil((ACCENTS.length + 2) / 2)}, 28px)">
-								{#each ACCENTS as a (a.id)}
-									<button
-										class="size-7 rounded-full transition-shadow {theme.accent === a.id ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
-										style="background:{a.id}"
-										use:tip={a.name}
-										aria-label={a.name}
-										aria-pressed={theme.accent === a.id}
-										onclick={() => theme.setAccent(a.id)}
-									></button>
-								{/each}
-								<label
-									class="relative grid size-7 cursor-pointer place-items-center overflow-hidden rounded-full {ACCENTS.some((a) => a.id === theme.accent) || theme.accent === 'theme' ? 'bg-[conic-gradient(#ff375f,#ff9f0a,#34c759,#0a84ff,#af52de,#ff375f)]' : 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]'}"
-									style={ACCENTS.some((a) => a.id === theme.accent) || theme.accent === 'theme' ? '' : `background:${theme.accent}`}
-									use:tip={'Custom'}
-								>
-									<input type="color" class="absolute inset-0 cursor-pointer opacity-0" value={/^#/.test(theme.accent) ? theme.accent : '#5865f2'} oninput={(e) => theme.setAccent(e.currentTarget.value)} aria-label="Custom accent" />
-								</label>
-								{#if ACCENTS.length}
-								<button
-									class="grid size-7 place-items-center rounded-full text-white transition-shadow {theme.accent === 'theme' ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
-									style="background:linear-gradient(135deg, var(--l-accent) 50%, var(--d-accent) 50%)"
-									use:tip={'The theme’s own'}
-									aria-label="The theme’s own"
-									aria-pressed={theme.accent === 'theme'}
-									onclick={() => theme.setAccent('theme')}><span class="icon-[lucide--palette] size-3.5"></span></button
-								>
-								{/if}
+							<span class="min-w-0">
+								<span class="block">Accent</span>
+								<span class="block text-[13px] text-subtle">{theme.accent.startsWith('#') ? 'Pick it again for the theme’s' : 'The theme’s own'}</span>
 							</span>
+							<ColorPicker
+								label="Accent"
+								isSelected={(c) => theme.accent.toLowerCase() === c}
+								custom={theme.accent.startsWith('#') && !PALETTE.some((p) => p.id === theme.accent.toLowerCase()) ? theme.accent : undefined}
+								onpick={(c) => theme.setAccent(c ?? 'theme')}
+							/>
 						</div>
 						<div class="setting">
 							<span class="min-w-0 flex-1">

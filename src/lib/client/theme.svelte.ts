@@ -23,16 +23,21 @@ export const DARK_THEMES = [
 ] as const;
 
 /** Accent colours. `theme` keeps the theme's own (Tokyo Night's blue, for one). */
-export const ACCENTS = [
-	{ id: '#5865f2', name: 'Blurple' },
-	{ id: '#0a84ff', name: 'Blue' },
-	{ id: '#30b0c7', name: 'Teal' },
-	{ id: '#34c759', name: 'Green' },
-	{ id: '#ff9f0a', name: 'Orange' },
+/** The palette every colour choice offers (accent, name colour): eleven, then a custom one. */
+export const PALETTE = [
 	{ id: '#ff3b30', name: 'Red' },
-	{ id: '#ff375f', name: 'Pink' },
-	{ id: '#af52de', name: 'Purple' }
+	{ id: '#ff9500', name: 'Orange' },
+	{ id: '#ffcc00', name: 'Yellow' },
+	{ id: '#34c759', name: 'Green' },
+	{ id: '#00c7be', name: 'Mint' },
+	{ id: '#30b0c7', name: 'Teal' },
+	{ id: '#0a84ff', name: 'Blue' },
+	{ id: '#5865f2', name: 'Blurple' },
+	{ id: '#af52de', name: 'Purple' },
+	{ id: '#ff2d55', name: 'Pink' },
+	{ id: '#a2845e', name: 'Brown' }
 ] as const;
+export const ACCENTS = PALETTE;
 /** Until you pick one, the accent is the theme's own (the default theme's is blurple). */
 export const DEFAULT_ACCENT = 'theme';
 

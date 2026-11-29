@@ -967,3 +967,22 @@ html {
 .settings-pane p.label + * {
 	margin-top: 0 !important;
 }
+/* Swatch rings are cut from whatever the swatches sit on. */
+.settings-group {
+	--swatch-bg: light-dark(var(--color-main), rgb(30 30 32));
+}
+.settings-pane .settings-group {
+	--swatch-bg: var(--color-sunken);
+}
+/* A row with a colour picker: the label on its own line, the swatches spread across under it. */
+.setting:has(> .picker) {
+	flex-direction: column;
+	flex-wrap: nowrap !important;
+	align-items: stretch;
+	gap: 12px;
+	padding-top: 14px;
+	padding-bottom: 16px;
+}
+.setting > .picker {
+	justify-content: space-between !important;
+}
