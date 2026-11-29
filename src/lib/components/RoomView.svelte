@@ -154,7 +154,7 @@
 		{ondrop}
 	>
 		<header
-			class="room-pill material box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:pl-1 md:absolute md:top-2.5 md:right-2.5 md:z-20 md:box-border md:h-11 md:gap-0.5 md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] {inCall
+			class="room-pill material box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:pl-1 md:absolute md:top-2.5 md:right-[64px] md:z-20 md:box-border md:h-11 md:gap-0.5 md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] {inCall
 				? 'relative z-20'
 				: 'absolute inset-x-0 top-0 z-20 md:left-auto'} {room?.membership === 'joined' ? '' : 'md:hidden'}"
 		>

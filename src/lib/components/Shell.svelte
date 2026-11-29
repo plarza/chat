@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AccountButton from './AccountButton.svelte';
 	import { rooms, ui, verification } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { reportFocus } from '#lib/client/notifications.ts';
@@ -131,6 +132,8 @@
 			: 'max-md:invisible max-md:translate-x-full max-md:shadow-none'}"
 		use:swipeBack={{ enabled: () => narrow() && stacked && !panelOpen(), onback: () => (ui.mobileView = 'list'), under: () => list }}
 	>
+		<!-- You, in the corner, apart from the room's own buttons. (On a phone it's in the space strip.) -->
+		<AccountButton class="absolute top-2.5 right-2.5 z-30 max-md:hidden" />
 		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !narrow())}
 			{#key ui.roomId}
 				<RoomView roomId={ui.roomId} />

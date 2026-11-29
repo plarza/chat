@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { crypto, prefetchRoom, rooms, session, ui } from '#lib/client/state.svelte.ts';
+	import { crypto, prefetchRoom, rooms, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
@@ -86,19 +86,18 @@
 		openMenu(e, items);
 	}
 
-	function spaceMenu(e: MouseEvent) {
+	/** A space's menu: from its icon (right-click, or a long press) or the header's button. */
+	function spaceMenu(e: MouseEvent, id: string = ui.place) {
 		openMenu(e, [
-			{ label: 'New room', icon: 'icon-[lucide--plus]', action: () => (creating = 'room') },
-			{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => openRoomSettings(ui.place, 'rooms') },
-			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(ui.place) },
-			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(ui.place) },
-			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: ui.place })) },
-			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(ui.place) }
+			{ label: 'New room', icon: 'icon-[lucide--plus]', action: () => (ui.go(id), (creating = 'room')) },
+			{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => openRoomSettings(id, 'rooms') },
+			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(id) },
+			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(id) },
+			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: id })) },
+			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(id) }
 		]);
 	}
 
-	const me = $derived(session.value);
-	const syncText = $derived(me.sync === 'offline' ? 'Offline' : me.sync === 'error' ? 'Connection problem' : undefined);
 </script>
 
 {#snippet indicator(room: RoomSummary, unread: 'mention' | 'unread' | undefined)}
@@ -116,21 +115,21 @@
 	{/if}
 {/snippet}
 
-<aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
+<aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none md:border-r md:border-line">
 	<SpaceRail onspacemenu={spaceMenu} />
 
 	<div class="flex items-center gap-2 px-[12px] pt-1 pb-2">
-		<label class="flex h-[36px] min-w-0 flex-1 items-center gap-2 rounded-[11px] bg-sunken pr-2.5 pl-3 text-subtle transition-colors focus-within:text-fg" data-search>
+		<label class="flex h-[38px] min-w-0 flex-1 items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg" data-search>
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
 			<input
-				class="min-w-0 flex-1 bg-transparent text-sm text-fg outline-none placeholder:text-subtle"
+				class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle"
 				placeholder={ui.place === 'chats' ? 'Search' : `Search ${title}`}
 				bind:value={filter}
 				onkeydown={(e) => e.key === 'Escape' && (filter = '')}
 			/>
-			{#if !filter}<button class="hidden rounded px-1 text-[11px] text-subtle hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
+			{#if !filter}<button class="hidden rounded-full px-1.5 text-[11px] font-medium text-subtle tabular-nums hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
 		</label>
-		<button class="grid size-[36px] shrink-0 place-items-center rounded-[11px] bg-sunken text-muted transition-colors hover:bg-active hover:text-fg" use:tip={ui.place === 'chats' ? 'New' : title} aria-label={ui.place === 'chats' ? 'New' : `${title} menu`} onclick={ui.place === 'chats' ? composeMenu : spaceMenu}>
+		<button class="grid size-[38px] shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:bg-active hover:text-fg" use:tip={ui.place === 'chats' ? 'New' : title} aria-label={ui.place === 'chats' ? 'New' : `${title} menu`} onclick={(e) => (ui.place === 'chats' ? composeMenu(e) : spaceMenu(e))}>
 			<span class="icon-[lucide--square-pen] size-[17px]"></span>
 		</button>
 	</div>
@@ -138,7 +137,7 @@
 	<div class="scroll flex-1 px-[12px]" style="padding-bottom: calc({footerH}px + 12px)">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
-				<div class="flex h-[58px] items-center gap-3 px-[8px]">
+				<div class="flex h-[60px] items-center gap-3 px-[10px]">
 					<span class="size-[40px] shrink-0 animate-pulse rounded-full bg-hover"></span>
 					<span class="flex-1 space-y-2">
 						<span class="block h-3 animate-pulse rounded bg-hover" style="width:{35 + ((i * 37) % 30)}%"></span>
@@ -154,7 +153,7 @@
 
 		{#each sections as section (section.id)}
 			{#if section.name}
-				<button class="label group mt-3 mb-0.5 flex h-7 w-full items-center gap-1 px-[8px] hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
+				<button class="label group mt-4 mb-1 flex h-6 w-full items-center gap-1 px-[12px] hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
 					{section.name}
 					<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {collapsed[section.id] ? '-rotate-90 opacity-100' : ''}"></span>
 				</button>
@@ -167,9 +166,9 @@
 						{@const unread = unreadState(room)}
 						{@const active = ui.roomId === room.id}
 						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
-						<li style="content-visibility:auto;contain-intrinsic-size:auto 60px">
+						<li style="content-visibility:auto;contain-intrinsic-size:auto 62px">
 							<button
-								class="row h-[58px] w-full gap-3 rounded-[11px] px-[8px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
+								class="row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}
 								data-unread={unread ? '' : undefined}
 								onclick={() => ui.open(room.id)}
@@ -182,19 +181,19 @@
 										mxc={room.avatarUrl}
 										name={room.name}
 										id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
-										size={40}
+										size={42}
 										presence={room.isDm && room.heroes.length === 1 ? people.presence(room.heroes[0].userId) : undefined}
 									/>
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">
-										<span class="min-w-0 flex-1 truncate text-[15px] {unread ? 'font-semibold text-fg' : 'font-medium text-fg/90'}">{room.name}</span>
-										{#if room.latest}<span class="shrink-0 text-xs tabular-nums {unread ? 'text-fg' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
+										<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-semibold text-fg' : 'font-medium text-fg'}">{room.name}</span>
+										{#if room.latest}<span class="shrink-0 text-[12px] font-medium tabular-nums {unread ? 'text-accent' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
 									</span>
-									<span class="mt-0.5 flex items-center gap-2">
+									<span class="mt-[3px] flex items-center gap-2">
 										{#if draft}
-											<span class="min-w-0 flex-1 truncate text-sm text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
+											<span class="min-w-0 flex-1 truncate text-[13.5px] leading-[18px] text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
 										{:else}
-											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-sm {unread ? 'text-fg/80' : 'text-subtle'}">
+											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'text-fg/75' : 'text-subtle'}">
 												{#if room.latest?.thumb}<Thumb source={room.latest.thumb} size={18} />{/if}
 												<span class="truncate">{preview(room)}</span>
 											</span>
@@ -213,27 +212,12 @@
 	<!-- Floats over the bottom of the list, which scrolls on beneath it. -->
 	<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
 		{#if crypto.value.verification === 'unverified'}
-			<button class="floating flex h-11 items-center gap-2.5 rounded-[14px] px-3.5 text-left text-sm font-medium text-warning transition-colors hover:bg-hover" onclick={() => (ui.settings = 'security')}>
+			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning transition-colors hover:bg-hover" onclick={() => (ui.settings = 'security')}>
 				<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
 				<span class="flex-1">Verify this device</span>
 				<span class="icon-[lucide--chevron-right] size-4 opacity-60"></span>
 			</button>
 		{/if}
-		<button class="floating group flex h-[60px] w-full items-center gap-3 rounded-[16px] px-[10px] text-left" aria-label="Settings" onclick={() => (ui.settings = 'account')} use:tip={{ text: 'Settings', side: 'top' }}>
-			<span class="relative flex shrink-0">
-				<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={40} />
-				<span class="absolute -right-px -bottom-px size-[12px] rounded-full ring-2 ring-float {me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle'}"></span>
-			</span>
-			<span class="min-w-0 flex-1">
-				<span class="block truncate text-[15px] font-medium">{me.displayName ?? me.userId}</span>
-				<span class="block truncate text-sm text-subtle">{syncText ?? me.userId}</span>
-			</span>
-			{#if me.syncing}
-				<span class="icon-[lucide--loader-circle] size-4 shrink-0 animate-spin text-subtle"></span>
-			{:else}
-				<span class="icon-[lucide--settings] size-[18px] shrink-0 text-subtle transition-colors group-hover:text-fg"></span>
-			{/if}
-		</button>
 	</div>
 </aside>
 

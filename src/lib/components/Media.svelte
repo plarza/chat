@@ -86,7 +86,7 @@
 {#if content.kind === 'image' || content.kind === 'sticker'}
 	<button
 		use:lazy
-		class="relative mt-1 block overflow-hidden rounded-lg {content.kind === 'sticker' ? '' : 'bg-raised'}"
+		class="relative mt-1 block overflow-hidden rounded-[18px] {content.kind === 'sticker' ? '' : 'bg-raised'}"
 		style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%"
 		onclick={open}
 		aria-label="Open {content.filename}"
@@ -101,7 +101,7 @@
 		{@render uploading()}
 	</button>
 {:else if content.kind === 'video'}
-	<div use:lazy class="relative mt-1 overflow-hidden rounded-lg bg-black" style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%">
+	<div use:lazy class="relative mt-1 overflow-hidden rounded-[18px] bg-black" style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%">
 		{#if playing}
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video src={playing} controls autoplay class="size-full" playsinline></video>
@@ -117,7 +117,7 @@
 		{@render uploading()}
 	</div>
 {:else if content.kind === 'audio' || content.kind === 'voice'}
-	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-xl border border-line pr-3 pl-2.5">
+	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-full border border-line pr-4 pl-2.5">
 		{#if playing}
 			<audio src={playing} controls autoplay class="h-9 w-full"></audio>
 		{:else}
@@ -139,8 +139,8 @@
 		{/if}
 	</div>
 {:else}
-	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-xl border border-line pr-2 pl-3">
-		<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-raised text-muted"><span class="icon-[lucide--file-text] size-[18px]"></span></span>
+	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-full border border-line pr-2 pl-3">
+		<span class="grid size-9 shrink-0 place-items-center rounded-full bg-raised text-muted"><span class="icon-[lucide--file-text] size-[18px]"></span></span>
 		<div class="min-w-0 flex-1 leading-tight">
 			<p class="truncate text-[13px] font-medium">{content.filename}</p>
 			<p class="mt-0.5 text-xs text-subtle tabular-nums">{bytes(m.size)}{pct !== undefined && pct < 100 ? ` · ${pct}%` : ''}</p>

@@ -6,14 +6,13 @@
 	import NewRoom from './NewRoom.svelte';
 	import { openExplore } from './Explore.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
+	import AccountButton from './AccountButton.svelte';
 
-	/** Opens the current space's menu, when its icon is clicked again. */
-	let { onspacemenu }: { onspacemenu?: (e: MouseEvent) => void } = $props();
+	// Spaces only: a space opens with a click and closes with another, back to every chat. Its
+	// menu is a right-click, or holding it on a phone.
+	let { onspacemenu }: { onspacemenu?: (e: MouseEvent, spaceId: string) => void } = $props();
 
 	let creating = $state(false);
-
-	const chatsBadge = $derived(rooms.badge(rooms.joined));
-	const invites = $derived(rooms.invites.length);
 
 	// Drag to reorder spaces. `drop` is the space the dragged one lands before (undefined: last).
 	let dragging = $state<string>();
@@ -77,19 +76,6 @@
 
 <div class="flex shrink-0 items-center gap-2 pt-[calc(env(safe-area-inset-top)+10px)] pr-[12px]">
 	<nav bind:this={strip} class="strip flex min-w-0 flex-1 items-center overflow-x-auto" class:more-left={more.left} class:more-right={more.right} aria-label="Spaces" onscroll={measure}>
-		<button
-			class="tile grid place-items-center {ui.place === 'chats' ? 'current bg-fg text-main' : 'bg-sunken text-muted hover:text-fg'}"
-			use:tip={{ text: 'Chats', side: 'bottom' }}
-			aria-label="Chats"
-			aria-current={ui.place === 'chats' ? 'page' : undefined}
-			onclick={() => ui.go('chats')}
-		>
-			<span class="icon-[lucide--message-circle] size-[18px]"></span>
-			{@render marks(chatsBadge.mentions + invites, false)}
-		</button>
-
-		{#if rooms.topSpaces.length}<span class="sep" aria-hidden="true"></span>{/if}
-
 		{#each rooms.topSpaces as space (space.id)}
 			{@const active = ui.place === space.id}
 			{@const badge = rooms.spaceBadge(space.id)}
@@ -109,12 +95,13 @@
 				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[6px]"></span>{/if}
 				<button
 					class="tile {active ? 'current' : ''}"
-					use:tip={{ text: space.name, side: 'bottom' }}
+					use:tip={{ text: active ? `${space.name} · click to leave` : space.name, side: 'bottom' }}
 					aria-label={space.name}
 					aria-current={active ? 'page' : undefined}
-					onclick={(e) => (active ? onspacemenu?.(e) : ui.go(space.id))}
+					onclick={() => ui.go(active ? 'chats' : space.id)}
+					oncontextmenu={(e) => (e.preventDefault(), onspacemenu?.(e, space.id))}
 				>
-					<span class="block overflow-hidden rounded-[11px]"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={36} shape="squircle" class="rounded-none!" /></span>
+					<span class="block overflow-hidden rounded-full"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={36} class="rounded-none!" /></span>
 					{@render marks(badge.mentions, badge.unread)}
 				</button>
 				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[6px]"></span>{/if}
@@ -135,12 +122,13 @@
 	>
 		<span class="icon-[lucide--plus] size-[18px]"></span>
 	</button>
+	<AccountButton size={36} class="ml-1 md:hidden" />
 </div>
 
 {#if creating}<NewRoom kind="space" onclose={() => (creating = false)} />{/if}
 
 <style>
-	/* Every tile is the same 36px squircle; the strip leaves room around them for the ring and marks. */
+	/* Every tile is the same 36px circle; the strip leaves room around them for the ring and marks. */
 	.strip {
 		gap: 12px;
 		padding: 6px 8px 6px 12px;
@@ -164,7 +152,7 @@
 		display: block;
 		width: 36px;
 		height: 36px;
-		border-radius: 11px;
+		border-radius: 999px;
 		line-height: 0;
 		transition:
 			color 120ms,
@@ -177,17 +165,11 @@
 	.tile:active {
 		transform: scale(0.95);
 	}
-	/* The current space: a ring set off from the tile. Chats is a solid tile instead, so no ring. */
+	/* The open space: a ring set off from the tile. */
 	.tile.current:not(.grid) {
 		box-shadow:
 			0 0 0 2px var(--color-sidebar),
 			0 0 0 3.5px var(--color-fg);
-	}
-	.sep {
-		flex: none;
-		width: 1px;
-		height: 20px;
-		background: var(--color-line-strong);
 	}
 	/* A count sits on the corner, inside the gap to the next tile; a dot is unread without a count. */
 	.count {

@@ -63,14 +63,14 @@
 
 /* Light: Default */
 :root {
-	--l-rail: #ebebef;
-	--l-sidebar: #f5f5f7;
+	--l-rail: #ffffff;
+	--l-sidebar: #ffffff;
 	--l-main: #ffffff;
-	--l-raised: #ededef;
+	--l-raised: #f1f1f4;
 	--l-float: #ffffff;
-	--l-sunken: #e9e9ee;
-	--l-hover: rgb(0 0 0 / 0.04);
-	--l-active: rgb(0 0 0 / 0.1);
+	--l-sunken: #f2f2f5;
+	--l-hover: rgb(0 0 0 / 0.035);
+	--l-active: rgb(0 0 0 / 0.065);
 	--l-line: rgb(0 0 0 / 0.07);
 	--l-line-strong: rgb(0 0 0 / 0.12);
 	--l-fg: #1d1d1f;
@@ -106,8 +106,8 @@
 
 /* Dark: Default */
 :root {
-	--d-rail: #050506;
-	--d-sidebar: #1c1c1e;
+	--d-rail: #0f0f11;
+	--d-sidebar: #0f0f11;
 	--d-main: #0f0f11;
 	--d-raised: #232326;
 	--d-float: #2c2c2e;
@@ -637,7 +637,7 @@ html {
 		z-index: 25;
 		height: auto !important;
 		border: 0 !important;
-		border-radius: 18px;
+		border-radius: 26px;
 		overflow: hidden;
 		background: var(--color-sidebar) !important;
 		box-shadow: var(--shadow-float) !important;

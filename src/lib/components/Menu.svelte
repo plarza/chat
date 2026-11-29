@@ -164,7 +164,7 @@
 	<div class="fixed inset-0 z-50" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
 	<div
 		bind:this={el}
-		class="floating animate-pop fixed z-50 min-w-52 p-1 outline-none"
+		class="floating animate-pop fixed z-50 min-w-56 rounded-[20px] p-1.5 outline-none"
 		style="left:{pos.x}px;top:{pos.y}px"
 		role="menu"
 		tabindex="-1"
@@ -174,7 +174,7 @@
 			{#if item.separator}<div class="mx-2 my-1 h-px bg-line"></div>{/if}
 			<button
 				role="menuitem"
-				class="flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left text-[13px] transition-colors duration-75 disabled:opacity-40 {item.danger ? 'text-danger' : 'text-fg'} {focused === i
+				class="flex h-9 w-full items-center gap-2.5 rounded-[14px] px-2.5 text-left text-[14px] transition-colors duration-75 disabled:opacity-40 {item.danger ? 'text-danger' : 'text-fg'} {focused === i
 					? item.danger
 						? 'bg-danger/10'
 						: 'bg-hover'
