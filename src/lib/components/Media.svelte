@@ -4,7 +4,7 @@
 	import { download, mediaUrl } from '#lib/client/media.ts';
 	import { lightbox } from './Lightbox.svelte';
 
-	let { content, progress }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number } } = $props();
+	let { content, progress, from }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number }; from?: { id: string; name: string; avatar?: string; ts?: number } } = $props();
 
 	// Shown whole, scaled down to fit: wide screenshots stay wide and tall ones tall, never cropped.
 	const MAX_W = 480;
@@ -66,7 +66,7 @@
 	}
 
 	function open() {
-		lightbox.open = { source: m.source, mimetype: m.mimetype, filename: content.filename, preview: src, width: m.width, height: m.height };
+		lightbox.open = { source: m.source, mimetype: m.mimetype, filename: content.filename, preview: src, width: m.width, height: m.height, from };
 	}
 
 	const pct = $derived(progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : undefined);

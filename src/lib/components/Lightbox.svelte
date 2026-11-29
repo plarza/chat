@@ -1,11 +1,13 @@
 <script lang="ts" module>
 	export const lightbox = $state<{
-		open?: { source: string; mimetype?: string; filename: string; preview?: string; width?: number; height?: number };
+		open?: { source: string; mimetype?: string; filename: string; preview?: string; width?: number; height?: number; from?: { id: string; name: string; avatar?: string; ts?: number } };
 	}>({});
 </script>
 
 <script lang="ts">
 	import { download, mediaUrl } from '#lib/client/media.ts';
+	import { fullTime, stamp } from '#lib/client/format.ts';
+	import Avatar from './Avatar.svelte';
 
 	let full = $state<string>();
 
@@ -101,12 +103,20 @@
 		{ontouchend}
 		ontouchcancel={ontouchend}
 	>
-		<header class="box-content flex h-14 shrink-0 items-center gap-2 px-4 pt-[env(safe-area-inset-top)] text-white transition-opacity {drag || zoom > 1.01 ? 'opacity-0' : ''}">
-			<p class="min-w-0 flex-1 truncate text-sm">{o.filename}</p>
-			<button class="icon-btn text-white/80 hover:text-white" title="Download" onclick={(e) => (e.stopPropagation(), download(o.source, o.filename, o.mimetype))}>
+		<header class="box-content flex h-14 shrink-0 items-center gap-2.5 pr-3 pl-4 pt-[env(safe-area-inset-top)] text-white transition-opacity {drag || zoom > 1.01 ? 'opacity-0' : ''}">
+			{#if o.from}
+				<Avatar mxc={o.from.avatar} name={o.from.name} id={o.from.id} size={32} />
+				<div class="min-w-0 flex-1 leading-tight">
+					<p class="truncate text-sm font-medium">{o.from.name}</p>
+					<p class="truncate text-xs text-white/60 tabular-nums">{#if o.from.ts}<time title={fullTime(o.from.ts)}>{stamp(o.from.ts)}</time>{/if}{#if o.from.ts && o.filename}{' · '}{/if}{o.filename}</p>
+				</div>
+			{:else}
+				<p class="min-w-0 flex-1 truncate text-sm font-medium">{o.filename}</p>
+			{/if}
+			<button class="icon-btn rounded-full text-white/80 hover:bg-white/10 hover:text-white" aria-label="Download" title="Download" onclick={(e) => (e.stopPropagation(), download(o.source, o.filename, o.mimetype))}>
 				<span class="icon-[lucide--download] size-5"></span>
 			</button>
-			<button class="icon-btn text-white/80 hover:text-white" title="Close" onclick={close}><span class="icon-[lucide--x] size-5"></span></button>
+			<button class="icon-btn rounded-full text-white/80 hover:bg-white/10 hover:text-white" aria-label="Close" title="Close" onclick={close}><span class="icon-[lucide--x] size-5"></span></button>
 		</header>
 		<div class="grid min-h-0 flex-1 place-items-center p-4 pt-0">
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

@@ -150,7 +150,7 @@
 			{/if}
 		{:else if c.type === 'media'}
 			{#if c.caption}<MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} />{/if}
-			<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} />
+			<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
 		{:else if c.type === 'redacted'}
 			<p class="flex items-center gap-1.5 text-[14px] text-subtle italic"><span class="icon-[lucide--ban] size-3.5"></span>Deleted</p>
 		{:else if c.type === 'utd'}
@@ -315,7 +315,7 @@
 				{#if c.type === 'media'}
 					<div class="relative max-w-full">
 						<div class="overflow-hidden rounded-[18px] [&>*]:mt-0! [&>*]:rounded-none">
-							<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} />
+							<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
 						</div>
 						{#if !c.caption}{/if}
 					</div>
