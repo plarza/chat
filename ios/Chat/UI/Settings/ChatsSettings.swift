@@ -47,7 +47,7 @@ struct ChatsSettings: View {
                 ForEach(Prefs.reactions + (custom.map { [$0] } ?? []), id: \.self) { e in
                     let on = prefs.quickReaction == e
                     Button { prefs.quickReaction = e; Haptics.selection() } label: {
-                        Text(e).font(.ui(size: 26))
+                        Text(e).font(.system(size: 26))
                             .frame(width: 46, height: 46)
                             .background(on ? theme.raised : .clear, in: .circle)
                             .overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 2))

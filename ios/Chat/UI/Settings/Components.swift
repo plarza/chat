@@ -197,6 +197,7 @@ struct Segmented<T: Hashable>: View {
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selection == value ? .isSelected : [])
             }
         }
         .padding(2)

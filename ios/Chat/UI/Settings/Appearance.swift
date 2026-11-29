@@ -11,16 +11,18 @@ struct PickerRow: View {
     @State private var custom: Color = .blue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.ui(size: 16))
             let swatches = Palette.of(theme)
             let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
-            LazyVGrid(columns: columns, spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 0) {
                 ForEach(swatches) { s in
                     let on = value == "p:\(s.id)"
-                    Button { value = on ? "theme" : "p:\(s.id)" } label: { swatch(hex: s.hex, on: on) }
+                    Button { value = on ? "theme" : "p:\(s.id)"; Haptics.selection() } label: { swatch(hex: s.hex, on: on).frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(s.name)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityHint(on ? "Goes back to the theme’s own" : "")
                 }
                 ColorPicker("Custom", selection: Binding(get: { value.hasPrefix("#") ? Color(hex: value) ?? custom : custom }, set: { c in
                     custom = c
@@ -41,7 +43,7 @@ struct PickerRow: View {
             Circle().fill(fill)
             Circle().strokeBorder(theme.dark ? .white.opacity(0.16) : .black.opacity(0.1), lineWidth: 1)
             if bubble != nil {
-                Text("Aa").font(.ui(size: 10, weight: .bold))
+                Text("Aa").font(.system(size: 10, weight: .bold))
                     .foregroundStyle(bubble == .mine ? onColor(hex, min: 3) : theme.fg)
             }
         }
