@@ -96,11 +96,15 @@ struct EmojiSection: View {
         .confirmationDialog("Delete :\(deleting?.shortcode ?? ""):?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) { if let e = deleting { Task { await remove(e) } }; deleting = nil }
         } message: { Text("It stops showing in messages that use it.") }
-        .alert("Name it", isPresented: Binding(get: { upload != nil }, set: { if !$0 { upload = nil } })) {
-            TextField("shortcode", text: $shortcode).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Cancel", role: .cancel) { upload = nil }
-            Button("Add") { Task { await add() } }
-        } message: { Text("You’ll type :\(cleanCode.isEmpty ? "name" : cleanCode): to use it.") }
+        // The picture you chose, big, and how it'll sit in a message, while you name it.
+        .sheet(isPresented: Binding(get: { upload != nil }, set: { if !$0 { upload = nil } })) {
+            if let u = upload {
+                NewEmojiSheet(data: u.data, shortcode: $shortcode, code: cleanCode,
+                              taken: emotes.contains { $0.shortcode == cleanCode },
+                              onAdd: { Task { await add() } }, onCancel: { upload = nil })
+                    .themedSheet()
+            }
+        }
     }
 
     private var cleanCode: String {
@@ -139,8 +143,11 @@ struct EmojiSection: View {
 
     private func prepare(_ item: PhotosPickerItem) async {
         guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-        // PNGs keep their transparency; everything else becomes a small JPEG.
-        if let image = UIImage(data: data), data.starts(with: [0x89, 0x50, 0x4E, 0x47]), max(image.size.width, image.size.height) <= 512 {
+        // A GIF stays a GIF, so it keeps moving; small PNGs keep their transparency; anything else
+        // becomes a small PNG.
+        if let image = UIImage(data: data), data.starts(with: Array("GIF8".utf8)), data.count <= 1_000_000 {
+            upload = (data, image.size, "image/gif")
+        } else if let image = UIImage(data: data), data.starts(with: [0x89, 0x50, 0x4E, 0x47]), max(image.size.width, image.size.height) <= 512 {
             upload = (data, image.size, "image/png")
         } else if let png = ImageData.png(data, maxSide: 256) {
             upload = (png.data, png.size, "image/png")
@@ -198,3 +205,84 @@ extension ImageData {
         return (out, size)
     }
 }
+
+/// Naming a new emoji: the picture big, how it looks in a message as you type its name, and Add.
+private struct NewEmojiSheet: View {
+    let data: Data
+    @Binding var shortcode: String
+    let code: String
+    let taken: Bool
+    let onAdd: () -> Void
+    let onCancel: () -> Void
+    @Environment(\.theme) private var theme
+    @FocusState private var focused: Bool
+
+    private var image: UIImage? { UIImage(data: data) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Cancel", action: onCancel).font(.ui(size: 16)).foregroundStyle(theme.muted)
+                Spacer()
+                Text("New emoji").font(.ui(size: 16.5, weight: .semibold))
+                Spacer()
+                Button("Cancel", action: {}).font(.ui(size: 16)).hidden()
+            }
+            .padding(.horizontal, 20).padding(.top, 18)
+
+            // The picture on its own, then in a message the way people will see it.
+            if let image {
+                Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                    .frame(width: 104, height: 104)
+                    .padding(18)
+                    .background(theme.sunken, in: .rect(cornerRadius: 28, style: .continuous))
+                    .padding(.top, 22)
+                HStack(spacing: 5) {
+                    Text("nice")
+                    Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: 22, height: 22)
+                }
+                .font(.ui(size: 16))
+                .foregroundStyle(theme.mineFg)
+                .padding(.horizontal, 14).frame(height: 38)
+                .background(theme.mine, in: .rect(cornerRadius: 19, style: .continuous))
+                .padding(.top, 14)
+                .accessibilityHidden(true)
+            }
+
+            // Its name, between the colons you'll type it with.
+            HStack(spacing: 2) {
+                Text(":").foregroundStyle(theme.subtle)
+                TextField("name", text: $shortcode)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit { if !code.isEmpty && !taken { onAdd() } }
+                    .fixedSize()
+                Text(":").foregroundStyle(theme.subtle)
+            }
+            .font(.ui(size: 20, weight: .semibold))
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(theme.sunken, in: .capsule)
+            .padding(.horizontal, 20).padding(.top, 24)
+
+            Text(taken ? "You already have :\(code):. Adding replaces it." : code.isEmpty ? "Letters, numbers, - and _." : "Type :\(code): in any chat to use it.")
+                .font(.ui(size: 13)).foregroundStyle(taken ? theme.warning : theme.subtle)
+                .padding(.top, 8)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.15), value: taken)
+
+            Spacer(minLength: 16)
+
+            Button(action: onAdd) { Text(taken ? "Replace" : "Add").frame(maxWidth: .infinity) }
+                .buttonStyle(PillButton(prominent: true))
+                .disabled(code.isEmpty)
+                .padding(.horizontal, 20).padding(.bottom, 12)
+        }
+        .frame(maxWidth: .infinity)
+        .background(theme.main)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.hidden)
+        .onAppear { focused = true }
+    }
+}
+

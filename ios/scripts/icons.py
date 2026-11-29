@@ -59,9 +59,10 @@ ICONS = [
     # A matrix, the maths sense: brackets round four dots.
     dict(name="Lattice", fill=gradient("#34343a", "#16161a"), dark="#f2f2f7",
          layer=pixels(["XX.....XX", "X.......X", "X..X.X..X", "X.......X", "X..X.X..X", "X.......X", "XX.....XX"])),
-    # Two eyes and a bracket of a smile.
+    # A smile in a few big pixels: two eyes, the corners up, the mouth between. No empty rows, so
+    # the face sits in the middle of the icon.
     dict(name="Smile", fill=gradient("#ffe36b", "#f6a821"), dark="#f2f2f7",
-         layer=pixels([".......", ".X...X.", ".X...X.", ".......", "X.....X", "XXXXXXX"], colour="#3d2a10")),
+         layer=pixels([".X.X.", ".....", "X...X", ".XXX."], colour="#3d2a10", width=780, height=780)),
 ]
 
 
