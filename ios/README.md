@@ -6,10 +6,12 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
 
 - Sign in with OAuth (or a password, where that's all the server has); stays signed in from the Keychain.
 - Every chat, latest first, with unread counts and drafts; spaces across the top, tapped again to leave.
-  Swipe a chat right to mark it read or unread, left to mute it.
+  Swipe a chat right to mark it read or unread, left to mute it. Search on the keyboard opens the top
+  match; a search that finds nothing in a space offers every chat.
 - Messages in bubbles or rows: replies, reactions, threads, edits, deletes, photos, files, link
-  previews, typing, read receipts and pinned messages. Pin or unpin from a message's menu; touch and
-  hold a reaction to see who reacted.
+  previews, typing, read receipts and pinned messages. Pin or unpin from a message's menu (where your
+  power level allows); touch and hold a reaction to see who reacted. Three or more room changes in a
+  row fold into one line, as on the web. A conversation's header says when they're online or away.
 - Attach photos or files from the composer's +; files and audio open in Quick Look.
 - Swipe a message to reply (left or right, as set), double-tap it for your quick reaction, and swipe
   right anywhere to go back.
