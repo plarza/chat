@@ -204,7 +204,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	}
 
 	const members = (roomId: string): Member[] =>
-		(byId.get(roomId)?.members ?? everyone).map((k) => ({ userId: P[k].id, displayName: P[k].name, avatarUrl: P[k].avatar, membership: 'join', powerLevel: k === 'noether' ? 100 : 0, role: k === 'noether' ? 'admin' : 'user', ambiguous: false }));
+		(byId.get(roomId)?.members ?? everyone).map((k) => ({ userId: P[k].id, displayName: P[k].name, avatarUrl: P[k].avatar, membership: 'join', powerLevel: k === 'nadia' ? 100 : 0, role: k === 'nadia' ? 'admin' : 'user', ambiguous: false }));
 
 	function timelineOf(roomId: string, root?: string) {
 		return root ? (threads.get(root) ?? []) : (byId.get(roomId)?.items ?? []);
@@ -245,7 +245,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 					const id = decodeURIComponent(path.split('/rooms/')[1].split('/')[0]);
 					const r = byId.get(id)?.summary ?? spaceSummaries.find((s) => s.id === id);
 					if (!r) return [];
-					const st = (type: string, content: Record<string, unknown>, state_key = '') => ({ type, state_key, sender: P.noether.id, content });
+					const st = (type: string, content: Record<string, unknown>, state_key = '') => ({ type, state_key, sender: P.nadia.id, content });
 					return [
 						st('m.room.name', { name: r.name }),
 						st('m.room.topic', { topic: r.topic ?? '' }),
@@ -254,7 +254,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 						st('m.room.history_visibility', { history_visibility: 'shared' }),
 						st('m.room.encryption', { algorithm: 'm.megolm.v1.aes-sha2' }),
 						st('m.room.canonical_alias', { alias: `#${r.name}:${HS}` }),
-						st('m.room.power_levels', { users: { [P.noether.id]: 100 }, users_default: 0, events_default: 0, invite: 0, kick: 50, ban: 50, redact: 50, state_default: 50 })
+						st('m.room.power_levels', { users: { [P.nadia.id]: 100 }, users_default: 0, events_default: 0, invite: 0, kick: 50, ban: 50, redact: 50, state_default: 50 })
 					];
 				}
 				if (path.endsWith('/devices'))

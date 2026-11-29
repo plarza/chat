@@ -8,7 +8,7 @@
 //     -e TUWUNEL_ALLOW_FEDERATION=false -e 'TUWUNEL_TRUSTED_SERVERS=[]' ghcr.io/matrix-construct/tuwunel:latest
 //   BENCH_HS=http://localhost:8028 BENCH_SERVER_NAME=example.org BENCH_REGISTRATION_TOKEN=showcase bun showcase.ts
 //
-// Then sign in as `kestrel` with the password in matrix.ts.
+// Then sign in as `jules` with the password in matrix.ts.
 import { readFileSync } from 'node:fs';
 import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
 import { account, Client, HS, SERVER } from './matrix.ts';
@@ -76,7 +76,7 @@ for (let i = 0; ; i++) {
 	}
 }
 
-// 2. People: `kestrel` with a password to sign in with, the rest through the appservice.
+// 2. People: `jules` with a password to sign in with, the rest through the appservice.
 const people = Object.keys(PEOPLE) as Who[];
 await account(ME);
 for (const w of people.filter((w) => w !== ME)) {
@@ -95,8 +95,8 @@ for (const w of people) {
 	await asc.as(w, 'PUT', `/_matrix/client/v3/profile/${encodeURIComponent(id(w))}/avatar_url`, { avatar_url: avatar });
 }
 
-// 3. Spaces and their rooms, made by noether, joined by their members.
-const owner: Who = 'noether';
+// 3. Spaces and their rooms, made by nadia, joined by their members.
+const owner: Who = 'nadia';
 const roomIds = new Map<string, string>();
 const lastRead = new Map<string, string>();
 const direct: Record<string, string[]> = {};
