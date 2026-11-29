@@ -172,6 +172,7 @@ struct RoomInfoView: View {
             }
         }
         .buttonStyle(PressRowStyle())
+        .accessibilityAddTraits(room?.mode == m ? .isSelected : [])
     }
 
     private func setPower(_ m: Member, _ level: Int64) {
@@ -359,6 +360,7 @@ private struct AccessPage: View {
             }
         }
         .buttonStyle(PressRowStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func load() async {

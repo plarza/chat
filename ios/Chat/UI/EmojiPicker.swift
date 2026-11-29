@@ -23,7 +23,7 @@ struct EmojiPicker: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .focused($searching)
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.subtle).frame(width: 32, height: 32) }
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.subtle).frame(width: 44, height: 44).contentShape(.rect) }
                         .buttonStyle(.plain).accessibilityLabel("Clear")
                 }
             }
@@ -36,7 +36,7 @@ struct EmojiPicker: View {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     if !query.isEmpty {
                         grid(results)
-                        if results.isEmpty { Text("No emoji match “\(query)”").foregroundStyle(theme.subtle).frame(maxWidth: .infinity).padding(.top, 40) }
+                        if results.isEmpty { EmptyState(icon: "face.dashed", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.") }
                     } else {
                         if !recent.isEmpty { section("Recently used", recent.map { EmojiCatalog.Emoji(char: $0, name: "") }) }
                         ForEach(EmojiCatalog.groups, id: \.name) { g in section(g.name, g.emoji) }
@@ -72,7 +72,7 @@ struct EmojiPicker: View {
                     onPick(e.char)
                     dismiss()
                 } label: {
-                    Text(e.char).font(.ui(size: 30)).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
+                    Text(e.char).font(.system(size: 30)).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
                 .accessibilityLabel(e.name.isEmpty ? e.char : e.name)

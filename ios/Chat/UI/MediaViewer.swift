@@ -116,7 +116,10 @@ private struct MediaActions: View {
 
     private func save(_ image: UIImage) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else { return }
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in toast("Allow Chat to add to Photos in Settings", danger: true) }
+                return
+            }
             PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: image) }) { ok, _ in
                 Task { @MainActor in ok ? (Haptics.success(), toast("Saved")) : (Haptics.error(), toast("Couldn’t save", danger: true)) }
             }
@@ -124,13 +127,20 @@ private struct MediaActions: View {
     }
 
     private func saveVideo() async {
-        guard let file = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4") else { return }
+        toast("Saving…")
+        guard let file = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4") else {
+            toast("Couldn’t download the video", danger: true)
+            return
+        }
         let url = URL(fileURLWithPath: file.path)
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else { return }
+            guard status == .authorized || status == .limited else {
+                Task { @MainActor in toast("Allow Chat to add to Photos in Settings", danger: true) }
+                return
+            }
             PHPhotoLibrary.shared().performChanges({ _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url) }) { ok, _ in
                 _ = file
-                Task { @MainActor in ok ? toast("Saved") : toast("Couldn’t save", danger: true) }
+                Task { @MainActor in ok ? (Haptics.success(), toast("Saved")) : (Haptics.error(), toast("Couldn’t save", danger: true)) }
             }
         }
     }

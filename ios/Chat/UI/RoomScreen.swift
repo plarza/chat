@@ -186,7 +186,7 @@ struct MessageList: View {
                                    read: e.isOwn && index <= readUpTo, highlighted: highlighted == e.eventId, config: config, media: media,
                                    onReact: { timeline.react(e, $0) },
                                    onReply: { replying = e; editing = nil },
-                                   onEdit: { editing = e; replying = nil; if case .text(let body, _, _) = e.content { draft = body } },
+                                   onEdit: { editing = e; replying = nil },
                                    onDelete: { deleting = e },
                                    onRetry: { timeline.retry(e) },
                                    onThread: { if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) } },
@@ -234,6 +234,10 @@ struct MessageList: View {
         }
         .onChange(of: timeline.items.count) { old, new in
             if !nearBottom, new > old, timeline.items.last?.event?.isOwn == false { unseen += new - old }
+        }
+        // Sending while scrolled up brings you down to what you sent.
+        .onChange(of: timeline.items.last?.id) { _, _ in
+            if !nearBottom, timeline.items.last?.event?.isOwn == true { withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) } }
         }
         .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
         .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
@@ -372,6 +376,8 @@ struct Composer: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var typingSent = Date.distantPast
+    /// What you'd written before editing a message, back when the edit's done or cancelled.
+    @State private var stash: String?
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -451,7 +457,14 @@ struct Composer: View {
         .animation(.snappy(duration: 0.2), value: canSend)
         .animation(.snappy(duration: 0.2), value: replying?.eventId)
         .animation(.snappy(duration: 0.2), value: editing?.eventId)
-        .onChange(of: editing?.eventId) { _, id in if id != nil { focused = true } }
+        .onChange(of: editing?.eventId) { _, id in
+            // Editing left some other way (replying instead): what you'd written comes back.
+            if id == nil, let saved = stash { draft = saved; stash = nil; return }
+            guard id != nil, let e = editing, case .text(let body, _, _) = e.content else { return }
+            if stash == nil { stash = draft }
+            draft = body
+            focused = true
+        }
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
@@ -483,14 +496,21 @@ struct Composer: View {
 
     private func cancel() {
         replying = nil
-        if editing != nil { draft = "" }
+        if editing != nil { draft = stash ?? ""; stash = nil }
         editing = nil
+        Haptics.tap()
     }
 
     private func send() {
         let text = draft
-        draft = ""
-        if let e = editing { timeline.edit(e, to: text) } else { timeline.send(text, replyTo: replying) }
+        if let e = editing {
+            timeline.edit(e, to: text)
+            draft = stash ?? ""
+            stash = nil
+        } else {
+            draft = ""
+            timeline.send(text, replyTo: replying)
+        }
         editing = nil
         replying = nil
         timeline.typing(false)
