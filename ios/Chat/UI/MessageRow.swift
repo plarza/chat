@@ -285,7 +285,7 @@ struct MessageRow: View, Equatable {
             }
             .opacity(kind == .notice ? 0.75 : 1)
         case .file(let media, let filename, let size):
-            attachment(icon: "doc", name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, fg: fg) {
+            attachment(icon: Self.fileIcon(filename), name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, fg: fg) {
                 open(media, filename)
             }
         case .audio(let media, let filename, let voice):
@@ -307,6 +307,21 @@ struct MessageRow: View, Equatable {
             Text(Convert.preview(event.content).isEmpty ? "Unsupported message" : Convert.preview(event.content))
                 .font(.ui(size: 15).italic()).opacity(0.6)
         }
+    }
+
+    /// A symbol for the kind of file, from its name.
+    nonisolated static func fileIcon(_ filename: String) -> String {
+        guard let type = UTType(filenameExtension: (filename as NSString).pathExtension) else { return "doc" }
+        if type.conforms(to: .pdf) { return "doc.richtext" }
+        if type.conforms(to: .image) { return "photo" }
+        if type.conforms(to: .movie) { return "film" }
+        if type.conforms(to: .audio) { return "waveform" }
+        if type.conforms(to: .archive) { return "doc.zipper" }
+        if type.conforms(to: .spreadsheet) { return "tablecells" }
+        if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
+        if type.conforms(to: .sourceCode) { return "chevron.left.forwardslash.chevron.right" }
+        if type.conforms(to: .text) { return "doc.text" }
+        return "doc"
     }
 
     private func attachment(icon: String, name: String, detail: String?, fg: Color, open: @escaping () -> Void) -> some View {
