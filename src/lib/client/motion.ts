@@ -53,3 +53,56 @@ export function sheetOrVanish(node: Element, sheet: boolean) {
 	if (!sheet) return vanish(node);
 	return { duration: reduced() ? 0 : 260, easing: ease, css: (t: number) => `transform:translateY(${(1 - t) * 100}%)` };
 }
+
+/**
+ * A few-way choice whose highlight slides to the chosen option. The chosen button is the one with
+ * aria-pressed="true"; its own highlight styles stay as the look without script, and are hidden
+ * once the sliding one is in place.
+ */
+export function segmented(node: HTMLElement) {
+	const thumb = document.createElement('span');
+	thumb.className = 'seg-thumb';
+	thumb.setAttribute('aria-hidden', 'true');
+	node.prepend(thumb);
+	node.dataset.seg = '';
+	let last: { x: number; w: number } | undefined;
+
+	const place = () => {
+		const on = node.querySelector<HTMLElement>(':scope > button[aria-pressed="true"]');
+		if (!on || !on.offsetWidth) {
+			thumb.style.opacity = '0';
+			last = undefined;
+			return;
+		}
+		const x = on.offsetLeft;
+		const w = on.offsetWidth;
+		if (last && last.x === x && last.w === w) return;
+		thumb.style.opacity = '1';
+		thumb.style.left = `${x}px`;
+		thumb.style.width = `${w}px`;
+		if (last && !reduced()) {
+			thumb.animate([{ transform: `translateX(${last.x - x}px) scaleX(${last.w / w})` }, { transform: 'none' }], {
+				duration: 260,
+				easing: 'cubic-bezier(0.32, 0.72, 0, 1)'
+			});
+		}
+		last = { x, w };
+	};
+
+	place();
+	const mo = new MutationObserver(place);
+	mo.observe(node, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'], childList: true });
+	const ro = new ResizeObserver(() => {
+		last = undefined;
+		place();
+	});
+	ro.observe(node);
+	return {
+		destroy() {
+			mo.disconnect();
+			ro.disconnect();
+			thumb.remove();
+			delete node.dataset.seg;
+		}
+	};
+}

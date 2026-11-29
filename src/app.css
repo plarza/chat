@@ -1409,3 +1409,71 @@ input:active:not(:disabled) + .switch::after {
 .settings-pane > .section {
 	animation: section-in 200ms var(--ease-snap);
 }
+
+/* A few-way choice: one highlight slides between the options (motion.ts's segmented). */
+[data-seg] {
+	position: relative;
+	isolation: isolate;
+}
+[data-seg] > .seg-thumb {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 0;
+	z-index: -1;
+	border-radius: 9999px;
+	background: var(--color-main);
+	box-shadow: 0 1px 2px oklch(0 0 0 / 0.15);
+	transform-origin: left center;
+	pointer-events: none;
+}
+[data-seg] > button {
+	background: transparent !important;
+	box-shadow: none !important;
+}
+/* In the sidebar the chosen pill is filled with the text colour, on no track. */
+.settings-pane .setting span.bg-raised[data-seg] > .seg-thumb {
+	top: 0;
+	bottom: 0;
+	background: var(--color-fg);
+	box-shadow: none;
+}
+
+/* Settings on a phone: the same soft groups as the sidebar's, no outlines. */
+@media (max-width: 767px) {
+	dialog .settings-group {
+		border: 0;
+		border-radius: 22px;
+		background: var(--color-sunken);
+		--swatch-bg: var(--color-sunken);
+		& > * + * {
+			border-top-color: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.06));
+		}
+	}
+	dialog .settings-group .btn-soft,
+	dialog .settings-group select,
+	dialog .settings-group .field {
+		background: var(--color-main);
+	}
+	/* A choice of a few: pills on no track, the chosen one filled, as in the sidebar. */
+	dialog .settings-group .setting span.bg-raised {
+		background: transparent;
+		padding: 0;
+		gap: 2px;
+	}
+	dialog .settings-group .setting span.bg-raised > button {
+		height: 32px;
+		padding: 0 12px;
+		box-shadow: none;
+	}
+	dialog .settings-group .setting span.bg-raised > button.bg-main {
+		background: var(--color-fg);
+		color: var(--color-main);
+	}
+	dialog .settings-group .setting span.bg-raised[data-seg] > .seg-thumb {
+		top: 0;
+		bottom: 0;
+		background: var(--color-fg);
+		box-shadow: none;
+	}
+}

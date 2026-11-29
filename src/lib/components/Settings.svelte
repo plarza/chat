@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { segmented } from '#lib/client/motion.ts';
 	import type { IdentityReset } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { crypto, session, ui } from '#lib/client/state.svelte.ts';
@@ -424,10 +425,11 @@
 					<div class="settings-group mt-5">
 						<div class="setting">
 							<span>Mode</span>
-							<span class="flex rounded-full bg-raised p-0.5">
+							<span class="flex rounded-full bg-raised p-0.5" use:segmented>
 								{#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const as [id, label] (id)}
 									<button
 										class="h-8 rounded-full px-3.5 text-sm font-medium transition-colors {theme.mode === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
+										aria-pressed={theme.mode === id}
 										onclick={() => theme.setMode(id as Mode)}>{label}</button
 									>
 								{/each}
@@ -441,11 +443,12 @@
 						</div>
 						<div class="setting">
 							<span>Messages</span>
-							<span class="flex shrink-0 rounded-full bg-raised p-0.5">
+							<span class="flex shrink-0 rounded-full bg-raised p-0.5" use:segmented>
 								{#each [['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
 									{@const on = (id === 'bubbles') === layout.bubbles}
 									<button
 										class="h-8 rounded-full px-3.5 text-sm font-medium transition-colors {on ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
+										aria-pressed={on}
 										onclick={() => prefs.set('messageLayout', id)}>{label}</button
 									>
 								{/each}
