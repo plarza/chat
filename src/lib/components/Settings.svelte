@@ -515,15 +515,15 @@
 {:else}
 <Dialog onclose={() => (ui.settings = false)} width={820}>
 	<div class="-m-5 flex h-[min(680px,calc(100dvh-64px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
-		<nav class="flex shrink-0 gap-0.5 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
+		<nav class="flex shrink-0 gap-1 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
 			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
 			{#each tabs as t (t.id)}
-				<button class="row h-8" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
+				<button class="row h-9 rounded-full px-3 max-sm:h-10" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
 					<span class="{t.icon} size-4"></span>{t.label}
 				</button>
 			{/each}
 			<span class="flex-1"></span>
-			<button class="row h-8 hover:text-danger" onclick={signOut}>
+			<button class="row h-9 rounded-full px-3 hover:text-danger max-sm:h-10" onclick={signOut}>
 				<span class="icon-[lucide--log-out] size-4"></span>Sign out
 			</button>
 		</nav>
@@ -531,7 +531,7 @@
 		<div class="relative min-w-0 flex-1 overflow-y-auto">
 			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={() => (ui.settings = false)}><span class="icon-[lucide--x] size-[18px]"></span></button>
 
-			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
+			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10 max-sm:px-4 max-sm:pt-5">
 				{@render body(ui.settings || 'account')}
 			</div>
 		</div>

@@ -115,7 +115,7 @@
 	}
 </script>
 
-<svelte:window onblur={() => !touch && close()} onresize={() => !touch && close()} />
+<svelte:window onblur={() => !touch && close()} onresize={() => !touch && close()} onkeydown={(e) => touch && menu.open && e.key === 'Escape' && close()} />
 
 {#if menu.open && touch}
 	{@const o = menu.open}

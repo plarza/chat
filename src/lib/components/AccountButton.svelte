@@ -4,6 +4,7 @@
 	import Avatar from './Avatar.svelte';
 	import { session, ui } from '#lib/client/state.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { narrow } from '#lib/client/native.ts';
 
 	let { size = 44, class: cls = '' }: { size?: number; class?: string } = $props();
 
@@ -17,7 +18,7 @@
 	style="width:{size}px;height:{size}px"
 	aria-label={label}
 	use:tip={{ text: label, side: 'bottom' }}
-	onclick={() => (ui.roomId ? ui.openSettings('account', true) : (ui.settings = 'account'))}
+	onclick={() => (ui.roomId && !(narrow() && ui.mobileView === 'list') ? ui.openSettings('account', true) : (ui.settings = 'account'))}
 >
 	<span class="relative flex">
 		<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} {size} class="shadow-[var(--shadow-float)]" />
