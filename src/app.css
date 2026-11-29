@@ -1173,3 +1173,13 @@ dialog .field:focus {
 	color: currentColor;
 	opacity: 0.6;
 }
+
+/* Messages scrolling under the floating composer fade out behind it rather than showing round it. */
+.composer-dock::before {
+	content: '';
+	position: absolute;
+	inset: 0 var(--pane-w, 0px) 0 0;
+	z-index: -1;
+	pointer-events: none;
+	background: linear-gradient(to bottom, transparent, var(--color-main) 55%);
+}

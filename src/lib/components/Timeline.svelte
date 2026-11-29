@@ -470,7 +470,7 @@
 		</div>
 	{/if}
 
-	{#if typingText}
+	{#if typingText && atBottom && !around}
 		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 3px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
@@ -479,16 +479,23 @@
 
 	{#if around || !atBottom}
 		<!-- On the reading column, at the composer's right edge: it stays put as panes open and close. -->
-		<div class="read-col pointer-events-none absolute inset-x-0 z-10 flex justify-end px-3" style="bottom: calc(var(--comp-h, 0px) + 12px)">
+		<div class="pointer-events-none absolute inset-x-0 z-10" style="bottom: calc(var(--comp-h, 0px) + 12px); padding-right: var(--pane-w, 0px)">
+		<div class="read-col flex justify-end px-3">
 			{#if around}
 				<button class="floating animate-pop pointer-events-auto flex h-10 items-center gap-1.5 rounded-full pr-4 pl-3.5 text-sm font-medium text-muted hover:text-fg" onclick={onpresent}>
 					<span class="icon-[lucide--arrow-down] size-4"></span>Jump to present
 				</button>
 			{:else}
-				<button class="floating animate-pop pointer-events-auto grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label="Jump to latest" onclick={toBottom}>
-					<span class="icon-[lucide--arrow-down] size-4"></span>
+				<!-- Scrolled up while someone types: the dots come along on the way back down. -->
+				<button class="floating animate-pop pointer-events-auto grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label={typingText ? `Jump to latest · ${typingText}` : 'Jump to latest'} title={typingText || undefined} onclick={toBottom}>
+					{#if typingText}
+						<span class="flex gap-[3px]"><span class="size-1 animate-bounce rounded-full bg-current"></span><span class="size-1 animate-bounce rounded-full bg-current [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-current [animation-delay:240ms]"></span></span>
+					{:else}
+						<span class="icon-[lucide--arrow-down] size-4"></span>
+					{/if}
 				</button>
 			{/if}
+		</div>
 		</div>
 	{/if}
 </div>

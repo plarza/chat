@@ -237,7 +237,7 @@
 			{#key focused ?? view}
 				<Timeline view={focused ?? view} {roomId} {intro} {focus} onpresent={present} />
 			{/key}
-			<div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 *:pointer-events-auto" style="padding-right: var(--pane-w)" bind:clientHeight={composerH}>
+			<div class="composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 *:pointer-events-auto" style="padding-right: var(--pane-w)" bind:clientHeight={composerH}>
 				{#if dmPeer && people.ignored.includes(dmPeer.userId)}
 					<div class="floating mx-4 mb-2 flex items-center gap-3 py-2 pr-2 pl-3 text-sm text-warning">
 						<span class="icon-[lucide--eye-off] size-4 shrink-0"></span>
