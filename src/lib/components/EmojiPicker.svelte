@@ -141,7 +141,8 @@
 		role="dialog"
 		aria-label={stickerMode ? 'Stickers' : 'Emoji'}
 	>
-		<div class="shrink-0 px-3 pt-3">
+		{#if sheet}<div class="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-line-strong" aria-hidden="true"></div>{/if}
+		<div class="shrink-0 px-3 {sheet ? 'pt-2.5' : 'pt-3'}">
 			<label class="flex h-10 items-center gap-2 rounded-full bg-sunken pr-2 pl-3.5 text-subtle focus-within:text-fg">
 				<span class="icon-[lucide--search] size-4 shrink-0"></span>
 				<!-- svelte-ignore a11y_autofocus -->
@@ -223,7 +224,9 @@
 			{/if}
 		</div>
 
-		<!-- What's under the pointer: big, with its name and shortcode. -->
+		<!-- What's under the pointer: big, with its name and shortcode. A finger has no "under", so
+		     the sheet on a phone leaves it out and gives the grid the room. -->
+		{#if !sheet}
 		<div class="flex h-12 shrink-0 items-center gap-2.5 px-4">
 			{#if hovered}
 				{#if hovered.url}<MxcImage mxc={hovered.url} size={32} class="size-7 object-contain" />{:else}<span class="text-[26px] leading-none">{hovered.glyph}</span>{/if}
@@ -233,6 +236,7 @@
 				<span class="text-[13px] text-subtle">{stickerMode ? 'Pick a sticker' : 'Pick an emoji'}</span>
 			{/if}
 		</div>
+		{/if}
 	</div>
 {/if}
 
