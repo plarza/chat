@@ -25,6 +25,7 @@ struct MessageRow: View, Equatable {
     /// Someone has read this far (yours only).
     let read: Bool
     let highlighted: Bool
+    var pinned = false
     let config: RowConfig
     let media: Namespace.ID
     var onReact: (String) -> Void
@@ -32,6 +33,7 @@ struct MessageRow: View, Equatable {
     var onEdit: () -> Void
     var onDelete: () -> Void
     var onRetry: () -> Void
+    var onPin: () -> Void = {}
     var onThread: () -> Void
     var onView: (MediaItem) -> Void
     var onJump: (String) -> Void
@@ -50,7 +52,7 @@ struct MessageRow: View, Equatable {
 
     nonisolated static func == (a: MessageRow, b: MessageRow) -> Bool {
         a.event == b.event && a.grouped == b.grouped && a.tail == b.tail && a.isDM == b.isDM && a.inThread == b.inThread
-            && a.read == b.read && a.highlighted == b.highlighted && a.config == b.config
+            && a.read == b.read && a.highlighted == b.highlighted && a.pinned == b.pinned && a.config == b.config
     }
 
     private static let threshold: CGFloat = 64
@@ -500,6 +502,9 @@ struct MessageRow: View, Equatable {
         if event.editable, case .text = event.content { Button("Edit", systemImage: "pencil", action: onEdit) }
         if case .text(let body, _, _) = event.content {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap() }
+        }
+        if event.eventId != nil, !inThread, event.content != .redacted {
+            Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin", action: onPin)
         }
         if event.failed { Button("Retry", systemImage: "arrow.clockwise", action: onRetry) }
         if event.isOwn, event.content != .redacted { Button("Delete", systemImage: "trash", role: .destructive, action: onDelete) }

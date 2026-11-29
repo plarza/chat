@@ -183,12 +183,14 @@ struct MessageList: View {
                     switch row.item.kind {
                     case .event(let e):
                         MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
-                                   read: e.isOwn && index <= readUpTo, highlighted: highlighted == e.eventId, config: config, media: media,
+                                   read: e.isOwn && index <= readUpTo, highlighted: highlighted == e.eventId,
+                                   pinned: e.eventId.map { room?.pinned.contains($0) == true } ?? false, config: config, media: media,
                                    onReact: { timeline.react(e, $0) },
                                    onReply: { replying = e; editing = nil },
                                    onEdit: { editing = e; replying = nil },
                                    onDelete: { deleting = e },
                                    onRetry: { timeline.retry(e) },
+                                   onPin: { timeline.pin(e, !(e.eventId.map { room?.pinned.contains($0) == true } ?? false)) },
                                    onThread: { if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) } },
                                    onView: onView,
                                    onJump: { jump = $0 },

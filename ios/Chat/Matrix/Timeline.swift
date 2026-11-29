@@ -247,6 +247,17 @@ final class TimelineModel {
         Task { try? await timeline.redactEvent(eventOrTransactionId: ref, reason: nil) }
     }
 
+    func pin(_ e: TEvent, _ on: Bool) {
+        guard let timeline, let id = e.eventId else { return }
+        Task {
+            do {
+                _ = on ? try await timeline.pinEvent(eventId: id) : try await timeline.unpinEvent(eventId: id)
+                Haptics.success()
+                toast(on ? "Pinned" : "Unpinned")
+            } catch { Toasts.shared.error(error) }
+        }
+    }
+
     func retry(_ e: TEvent) {
         guard let timeline, let ref = ref(e) else { return }
         Task { _ = try? await timeline.retrySend(itemId: ref, target: .event) }
