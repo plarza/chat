@@ -1356,3 +1356,31 @@ input:active:not(:disabled) + .switch::after {
 		transition-duration: 60ms;
 	}
 }
+
+/* Someone's message arriving while you watch. */
+@keyframes arrive-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+.animate-arrive {
+	animation: arrive-in 280ms var(--ease-snap);
+}
+
+/* Typing: three dots in a soft wave, not a bounce. */
+@keyframes typing-dot {
+	0%,
+	60%,
+	100% {
+		opacity: 0.35;
+		transform: none;
+	}
+	30% {
+		opacity: 1;
+		transform: translateY(-2px);
+	}
+}
+.typing-dot {
+	animation: typing-dot 1.2s ease-in-out infinite;
+}

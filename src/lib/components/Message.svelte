@@ -45,6 +45,8 @@
 
 	// A message you've just sent rises into place; one already there when the room opens doesn't.
 	const sent = untrack(() => item.isOwn && item.isLocal && (!item.send || item.send.state === 'sending'));
+	// Someone else's message arriving while you watch fades up; history, loaded or paged in, doesn't.
+	const arrived = untrack(() => !item.isOwn && Date.now() - item.ts < 4000);
 	/** The reaction you just pressed, which pops. */
 	let popped = $state<string>();
 
@@ -292,7 +294,7 @@
 	{#if gap}<p class="mt-4 mb-1 text-center text-[11px] text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</p>{/if}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative flex rounded-[22px] px-3 transition-colors sm:px-5 {sent ? 'animate-send origin-bottom-right' : ''} {grouped ? 'mt-0.5' : 'mt-3'} {item.isOwn ? 'justify-end' : ''} {acting ? 'bg-accent-soft' : ''}"
+		class="group relative flex rounded-[22px] px-3 transition-colors sm:px-5 {sent ? 'animate-send origin-bottom-right' : arrived ? 'animate-arrive' : ''} {grouped ? 'mt-0.5' : 'mt-3'} {item.isOwn ? 'justify-end' : ''} {acting ? 'bg-accent-soft' : ''}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
@@ -358,7 +360,7 @@
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative rounded-[18px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {sent ? 'animate-send' : ''} {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
+		class="group relative rounded-[18px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {sent ? 'animate-send' : arrived ? 'animate-arrive' : ''} {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}

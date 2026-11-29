@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { vanish } from '#lib/client/motion.ts';
 	import type { Snippet } from 'svelte';
 	import type { TEvent, TItem } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
@@ -461,7 +462,7 @@
 	</div>
 
 	{#if markerAbove && !markerSeen}
-		<div class="floating animate-pop absolute left-1/2 z-10 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium" style="top: calc(var(--head-h, 0px) + 12px)">
+		<div out:vanish class="floating animate-pop absolute left-1/2 z-10 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium" style="top: calc(var(--head-h, 0px) + 12px)">
 			<button class="flex h-full items-center gap-1.5 rounded-l-full pr-2.5 pl-3 text-accent hover:bg-hover" onclick={toMarker}>
 				<span class="icon-[lucide--arrow-up] size-4"></span>New messages
 			</button>
@@ -471,15 +472,15 @@
 	{/if}
 
 	{#if typingText && atBottom && !around}
-		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 3px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
-			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
+		<p out:vanish={{ scale: 1, duration: 120 }} class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 3px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
+			<span class="flex gap-0.5"><span class="typing-dot size-1 rounded-full bg-muted"></span><span class="typing-dot size-1 rounded-full bg-muted [animation-delay:160ms]"></span><span class="typing-dot size-1 rounded-full bg-muted [animation-delay:320ms]"></span></span>
 			{typingText}
 		</p>
 	{/if}
 
 	{#if around || !atBottom}
 		<!-- On the reading column, at the composer's right edge: it stays put as panes open and close. -->
-		<div class="pointer-events-none absolute inset-x-0 z-10" style="bottom: calc(var(--comp-h, 0px) + 12px); padding-right: var(--pane-w, 0px)">
+		<div out:vanish={{ y: 6, scale: 1 }} class="pointer-events-none absolute inset-x-0 z-10" style="bottom: calc(var(--comp-h, 0px) + 12px); padding-right: var(--pane-w, 0px)">
 		<div class="read-col flex justify-end px-3">
 			{#if around}
 				<button class="floating animate-pop pointer-events-auto flex h-10 items-center gap-1.5 rounded-full pr-4 pl-3.5 text-sm font-medium text-muted hover:text-fg" onclick={onpresent}>
@@ -489,7 +490,7 @@
 				<!-- Scrolled up while someone types: the dots come along on the way back down. -->
 				<button class="floating animate-pop pointer-events-auto grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label={typingText ? `Jump to latest · ${typingText}` : 'Jump to latest'} title={typingText || undefined} onclick={toBottom}>
 					{#if typingText}
-						<span class="flex gap-[3px]"><span class="size-1 animate-bounce rounded-full bg-current"></span><span class="size-1 animate-bounce rounded-full bg-current [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-current [animation-delay:240ms]"></span></span>
+						<span class="flex gap-[3px]"><span class="typing-dot size-1 rounded-full bg-current"></span><span class="typing-dot size-1 rounded-full bg-current [animation-delay:160ms]"></span><span class="typing-dot size-1 rounded-full bg-current [animation-delay:320ms]"></span></span>
 					{:else}
 						<span class="icon-[lucide--arrow-down] size-4"></span>
 					{/if}
