@@ -288,7 +288,7 @@ struct MessageList: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if !nearBottom {
-                Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) } } label: {
+                Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) }; Haptics.tap() } label: {
                     Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
                         .background(theme.float, in: .circle)
@@ -297,6 +297,7 @@ struct MessageList: View {
                         .overlay(alignment: .top) {
                             if unseen > 0 {
                                 Text(unseen > 99 ? "99+" : "\(unseen)").font(.ui(size: 11, weight: .bold).monospacedDigit())
+                                    .contentTransition(.numericText(value: Double(unseen)))
                                     .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
                                     .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg)
                                     .offset(y: -8)
@@ -401,9 +402,12 @@ struct TypingBubble: View {
                 let t = ctx.date.timeIntervalSinceReferenceDate
                 HStack(spacing: 4) {
                     ForEach(0..<3) { i in
+                        let wave = max(0, sin((t * 4) - Double(i) * 0.7))
                         Circle().fill(theme.muted)
                             .frame(width: 7, height: 7)
-                            .opacity(0.35 + 0.65 * max(0, sin((t * 4) - Double(i) * 0.7)))
+                            .opacity(0.35 + 0.65 * wave)
+                            // Each dot lifts a little as it brightens, a wave running through them.
+                            .offset(y: reduceMotion ? 0 : -2.5 * wave)
                     }
                 }
                 .padding(.horizontal, 14).frame(height: 36)
