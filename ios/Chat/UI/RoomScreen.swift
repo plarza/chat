@@ -163,6 +163,8 @@ struct MessageList: View {
     /// Messages that arrived while scrolled up.
     @State private var unseen = 0
     @State private var lastCount = 0
+    /// Runs of room changes opened out to show each one.
+    @State private var expandedRuns: Set<String> = []
 
     private var config: RowConfig {
         RowConfig(layout: appearance.layout, swipeToReply: prefs.swipeToReply, replyDirection: prefs.replyDirection,
@@ -181,6 +183,12 @@ struct MessageList: View {
                 if timeline.paginating { ProgressView().padding(.vertical, 12) }
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if let run = row.run {
+                        NoticeRun(run: run, expanded: Binding(
+                            get: { expandedRuns.contains(row.id) },
+                            set: { if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) } }))
+                            .id(row.id)
+                    } else {
                     switch row.item.kind {
                     case .event(let e):
                         MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
@@ -217,6 +225,7 @@ struct MessageList: View {
                         .id(row.id)
                     case .start:
                         EmptyView().id(row.id)
+                    }
                     }
                 }
                 if !timeline.typing.isEmpty { TypingBubble().padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading))) }
@@ -326,7 +335,9 @@ struct MessageList: View {
         let item: TItem
         let grouped: Bool
         let tail: Bool
-        var id: String { item.id }
+        /// Three or more room changes in a row (joins, renames, settings), folded into one line.
+        var run: [TEvent]? = nil
+        var id: String { run == nil ? item.id : "run:\(item.id)" }
     }
 
     /// Messages from one person within five minutes sit together; the last of a run gets the
@@ -334,7 +345,20 @@ struct MessageList: View {
     static func rows(_ items: [TItem]) -> [Row] {
         var out: [Row] = []
         out.reserveCapacity(items.count)
-        for (i, item) in items.enumerated() {
+        var i = 0
+        func isNotice(_ item: TItem) -> Bool { if case .notice = item.event?.content { true } else { false } }
+        while i < items.count {
+            defer { i += 1 }
+            let item = items[i]
+            if isNotice(item) {
+                var j = i
+                while j + 1 < items.count, isNotice(items[j + 1]) { j += 1 }
+                if j - i >= 2 {
+                    out.append(Row(item: item, grouped: false, tail: true, run: items[i...j].compactMap(\.event)))
+                    i = j
+                    continue
+                }
+            }
             guard let e = item.event, !e.content.isEvent else { out.append(Row(item: item, grouped: false, tail: true)); continue }
             let prev = i > 0 ? items[i - 1].event : nil
             let next = i + 1 < items.count ? items[i + 1].event : nil
@@ -596,3 +620,53 @@ struct PinnedView: View {
 }
 
 nonisolated extension MediaRef: Identifiable { var id: String { json } }
+
+/// Room changes in a row, as one line: the first two and how many more. Tapping it lists them all.
+struct NoticeRun: View {
+    let run: [TEvent]
+    @Binding var expanded: Bool
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var summary: String {
+        run.prefix(2).map { Convert.preview($0.content) }.joined(separator: ", ") + " and \(run.count - 2) more"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
+                Haptics.selection()
+            } label: {
+                HStack(spacing: 5) {
+                    Text(expanded ? "\(run.count) changes" : summary).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .font(.ui(size: 12.5))
+                .foregroundStyle(theme.subtle)
+                .padding(.horizontal, 40)
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(expanded ? "\(run.count) changes" : summary)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(expanded ? "Hides them" : "Lists each one")
+            if expanded {
+                VStack(spacing: 6) {
+                    ForEach(Array(run.enumerated()), id: \.offset) { _, e in
+                        Text(Convert.preview(e.content))
+                    }
+                }
+                .font(.ui(size: 12.5))
+                .foregroundStyle(theme.subtle)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+                .padding(.bottom, 8)
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
