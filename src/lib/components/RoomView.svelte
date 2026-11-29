@@ -230,7 +230,7 @@
 						<button class="btn-soft h-8 shrink-0 px-3" onclick={() => unignoreUser(dmPeer.userId, roomId)}>Unignore</button>
 					</div>
 				{/if}
-				<div class="mx-auto w-full" style="max-width: var(--read-w, 100%)">
+				<div class="read-col">
 					<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.name ?? ''}`} {lastOwn} disabled={!canSend} />
 				</div>
 			</div>

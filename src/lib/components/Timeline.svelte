@@ -312,7 +312,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div bind:this={scroller} class="scroll h-full overflow-x-hidden [overflow-anchor:none]" {onscroll} {ontouchstart} {ontouchmove}>
 		<div bind:this={content} class="flex min-h-full flex-col justify-end" style="padding-top: var(--head-h, 0px); padding-right: var(--pane-w, 0px)">
-			<div class="mx-auto w-full shrink-0" style="max-width: var(--read-w, 100%)">
+			<div class="read-col shrink-0">
 				{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
 					{@render intro?.()}
 				{:else}
@@ -321,7 +321,7 @@
 					</div>
 				{/if}
 			</div>
-			<div bind:this={list} class="mx-auto w-full" style="max-width: var(--read-w, 100%)" use:messageGestures={{ reply, like }}>
+			<div bind:this={list} class="read-col" use:messageGestures={{ reply, like }}>
 				{#each rows as row ('run' in row ? row.id : row.item.id)}
 					{#if 'run' in row}
 						<div data-event="1">
@@ -379,7 +379,7 @@
 	{/if}
 
 	{#if typingText}
-		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 2px); left: calc(max(0px, (100% - var(--pane-w, 0px) - var(--read-w, 100%)) / 2) + var(--typing-inset, 72px))">
+		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 2px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>

@@ -276,6 +276,15 @@
 	}
 }
 
+/* The conversation's column: centred on the window (not on the space beside the sidebar), or as
+   near it as an open panel allows. On a phone, the whole width. */
+.read-col {
+	width: 100%;
+	max-width: var(--read-w, 100%);
+	margin-right: auto;
+	margin-left: max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--read-w, 100%))));
+}
+
 /* The small heading over a group: settings groups, room categories, member roles. */
 @utility label {
 	@apply text-[12.5px] font-semibold text-subtle;
@@ -628,6 +637,8 @@ html {
 	.room-shell {
 		--head-h: 0px;
 		--read-w: 760px;
+		/* The sidebar's width: the column is centred on the window, not on what's beside it. */
+		--side-w: 344px;
 	}
 	.room-pill .icon-btn {
 		border-radius: 999px;
