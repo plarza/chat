@@ -389,7 +389,7 @@
 </script>
 
 
-<div class="relative min-h-0 flex-1">
+<div class="timeline-in relative min-h-0 flex-1">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={scroller}

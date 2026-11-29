@@ -24,6 +24,12 @@
 	let { roomId }: { roomId: string } = $props();
 
 	const room = $derived(rooms.get(roomId));
+	// Just opened: a pane already open comes along with the room, fading in with it, not sliding.
+	let fresh = $state(true);
+	$effect(() => {
+		const t = setTimeout(() => (fresh = false), 400);
+		return () => clearTimeout(t);
+	});
 	let view = $state<TimelineView>();
 	let composer = $state<ReturnType<typeof Composer>>();
 	let dragging = $state(0);
@@ -148,7 +154,7 @@
 	{/if}
 {/snippet}
 
-<div class="room-shell relative flex min-w-0 flex-1" style="--comp-h: {composerH}px; --pane-w: {paneW}px">
+<div class="room-shell relative flex min-w-0 flex-1" data-fresh={fresh ? '' : undefined} style="--comp-h: {composerH}px; --pane-w: {paneW}px">
 	<section
 		class="relative flex min-w-0 flex-1 flex-col bg-main"
 		aria-label={room?.name}

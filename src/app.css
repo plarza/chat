@@ -1386,3 +1386,15 @@ input:active:not(:disabled) + .switch::after {
 .typing-dot {
 	animation: typing-dot 1.2s ease-in-out infinite;
 }
+
+/* A conversation opening beside the list settles in rather than snapping. (On a phone it slides in.) */
+@media (min-width: 768px) {
+	.timeline-in {
+		animation: fade-in 140ms ease-out;
+	}
+}
+@media (min-width: 768px) {
+	.room-shell[data-fresh] .pane {
+		animation: fade-in 140ms ease-out;
+	}
+}
