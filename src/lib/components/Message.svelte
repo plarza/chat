@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { held } from '#lib/client/keys.svelte.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { untrack } from 'svelte';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -56,7 +57,8 @@
 		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => console.warn(e));
 	}
 
-	function more(e: MouseEvent) {
+	/** Everything you can do to this message. `instant`: Delete doesn't ask first (Shift held). */
+	function actions(instant = false): MenuItem[] {
 		const items: MenuItem[] = [];
 		if (item.canReply) items.push({ label: 'Reply', icon: 'icon-[lucide--reply]', action: () => composer.reply(item) });
 		if (!threadRoot && item.eventId && !isNotice) items.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', action: () => ui.openThread(item.eventId) });
@@ -85,9 +87,16 @@
 				danger: true,
 				separator: !items.some((i) => i.danger),
 				action: () =>
-					item.isLocal && item.send?.state !== 'sent' ? sdk.redact({ roomId, threadRoot, itemId: item.id }) : deleteMessage({ roomId, threadRoot, itemId: item.id })
+					item.isLocal && item.send?.state !== 'sent' || instant
+						? sdk.redact({ roomId, threadRoot, itemId: item.id }).catch((e) => toast(e.message, 'danger'))
+						: deleteMessage({ roomId, threadRoot, itemId: item.id })
 			});
 		}
+		return items;
+	}
+
+	function more(e: MouseEvent) {
+		const items = actions();
 		// Where it was: the toolbar holding it may be gone by the time a picker opens from the menu.
 		const at = (e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement)).getBoundingClientRect();
 		const anchor = { getBoundingClientRect: () => at } as HTMLElement;
@@ -274,7 +283,15 @@
 			{#if item.isOwn && item.editable && c.type === 'text'}
 				<button class="icon-btn size-8 rounded-full" use:tip={'Edit'} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
 			{/if}
-			<button class="icon-btn size-8 rounded-full" use:tip={'More'} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
+			{#if held.shift}
+				<!-- Shift held: everything from the menu, laid out; Delete doesn't ask. -->
+				{#each actions(true).filter((a) => !['Reply', 'Reply in thread', 'Edit'].includes(a.label)) as a (a.label)}
+					{#if a.separator}<span class="mx-0.5 h-5 w-px bg-line"></span>{/if}
+					<button class="icon-btn size-8 rounded-full {a.danger ? 'text-danger hover:bg-danger/12 hover:text-danger' : ''}" use:tip={a.label === 'Delete' ? 'Delete now' : a.label} aria-label={a.label === 'Delete' ? 'Delete now' : a.label} onclick={() => a.action?.()}><span class="{a.icon} size-[18px]"></span></button>
+				{/each}
+			{:else}
+				<button class="icon-btn size-8 rounded-full" use:tip={'More'} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
+			{/if}
 		</div>
 	{/if}
 {/snippet}
