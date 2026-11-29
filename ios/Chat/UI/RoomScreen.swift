@@ -554,6 +554,11 @@ struct PinnedView: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(PressScale())
+                        .contextMenu {
+                            Button("Show in chat", systemImage: "text.bubble") { if let id = e.eventId { onPick(id) } }
+                            Button("Unpin", systemImage: "pin.slash") { timeline?.pin(e, false) }
+                        }
+                        .accessibilityHint("Shows it in the chat")
                     }
                     if timeline?.ready != true { ProgressView().padding(.top, 40) }
                     else if events.isEmpty { EmptyState(icon: "pin", title: "Nothing pinned", detail: "Pinned messages show up here.") }
