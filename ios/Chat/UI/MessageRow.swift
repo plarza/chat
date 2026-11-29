@@ -279,7 +279,7 @@ struct MessageRow: View, Equatable {
     @ViewBuilder private func content(fg: Color) -> some View {
         switch event.content {
         case .text(let body, let html, let kind):
-            let text = Text(RichText.attributed(body: body, html: html, mention: mine ? fg : theme.mention, code: fg.opacity(0.12)))
+            let text = Text(RichText.attributed(body: body, html: html, style: "\(theme.id).\(theme.dark).\(mine)", mention: mine ? fg : theme.mention, code: fg.opacity(0.12), quote: mine ? fg.opacity(0.7) : theme.muted))
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 (kind == .emote ? Text("* \(event.displayName) ").italic() + text.italic() : text)
                     .font(.ui(size: 16.5))
@@ -497,7 +497,8 @@ struct MessageRow: View, Equatable {
         }
         .font(.ui(size: 11, weight: .medium).monospacedDigit())
         .foregroundStyle(theme.subtle)
-        .padding(.horizontal, 8)
+        // Lines up with the sender's name above and the text inside the bubble.
+        .padding(.horizontal, 12)
         .accessibilityHidden(true)
         .frame(minHeight: footerHeight - 3)
         .animation(.easeOut(duration: 0.25), value: read)
