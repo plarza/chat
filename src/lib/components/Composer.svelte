@@ -476,7 +476,7 @@
 						</div>
 					{/if}
 					<button
-						class="absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-fg text-main shadow-[0_0_0_2px_var(--color-main)]"
+						class="hit absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-fg text-main shadow-[0_0_0_2px_var(--color-main)]"
 						aria-label="Remove {f.file.name}"
 						onclick={() => {
 							if (f.preview) URL.revokeObjectURL(f.preview);
