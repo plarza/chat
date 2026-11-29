@@ -127,10 +127,11 @@
 {/snippet}
 
 {#snippet toggle(label: string, on: boolean, set: (on: boolean) => void)}
-	<div class="setting">
+	<!-- The whole row flips the switch. -->
+	<label class="setting cursor-pointer">
 		<span>{label}</span>
 		<Toggle checked={on} onchange={set} {label} />
-	</div>
+	</label>
 {/snippet}
 
 {#snippet copyable(value: string, mono: boolean)}

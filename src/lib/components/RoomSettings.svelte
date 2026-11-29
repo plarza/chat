@@ -240,10 +240,10 @@
 					</div>
 					{#if Object.keys(get(ROOM_PACK).images ?? {}).length}
 						<div class="settings-group mt-6">
-							<div class="setting">
+							<label class="setting cursor-pointer">
 								<span class="min-w-0">Use in all your rooms</span>
 								<Toggle checked={emotes.enabled[roomId]?.[''] !== undefined} onchange={(on) => emotes.setEverywhere(roomId, '', on)} label="Use in all your rooms" />
-							</div>
+							</label>
 						</div>
 					{/if}
 {/snippet}
@@ -332,10 +332,10 @@
 					{#if !canJoinRule}<p class="mt-2 px-1 text-[13px] text-subtle">Your role here can’t change who can join.</p>{/if}
 					{#if joinRule === 'public'}
 						<div class="settings-group mt-3">
-							<div class="setting">
+							<label class="setting {canJoinRule ? 'cursor-pointer' : ''}">
 								<span>List in the room directory</span>
 								<Toggle checked={published} onchange={setPublished} label="List in the room directory" disabled={!canJoinRule} />
-							</div>
+							</label>
 						</div>
 					{/if}
 

@@ -123,10 +123,10 @@
 				<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Topic</span>
 				<input class="field" bind:value={topic} />
 			</label>
-			<div class="flex items-center justify-between gap-3">
+			<label class="flex cursor-pointer items-center justify-between gap-3">
 				<span class="px-1 text-[13px] font-medium text-muted">Public <span class="font-normal text-subtle">· anyone can find and join it</span></span>
 				<Toggle checked={isPublic} onchange={(on) => (isPublic = on)} label="Public" />
-			</div>
+			</label>
 		{/if}
 
 		<div>

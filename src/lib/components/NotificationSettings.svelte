@@ -67,13 +67,13 @@
 {/snippet}
 
 {#snippet toggle(label: string, on: boolean, set: (on: boolean) => void, hint?: string)}
-	<div class="setting">
+	<label class="setting cursor-pointer">
 		<span class="min-w-0">
 			<span class="block">{label}</span>
 			{#if hint}<span class="block text-sm text-muted">{hint}</span>{/if}
 		</span>
 		<Toggle checked={on} onchange={set} {label} />
-	</div>
+	</label>
 {/snippet}
 
 <h2 class="text-lg font-semibold tracking-tight">Notifications</h2>
