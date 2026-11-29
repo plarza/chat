@@ -118,6 +118,8 @@
 	let selected = $state(0);
 	let token = $state<{ start: number; end: number; trigger: '@' | ':' | '/' } | undefined>();
 	let emoji: Emoji[] = [];
+	/** Counts member lookups, so a slow one can't overwrite a newer one's list. */
+	let lookup = 0;
 
 	async function updateSuggestions() {
 		const el = textarea;
@@ -142,12 +144,28 @@
 		const q = m[2].toLowerCase();
 		token = { start: caret - q.length - 1, end: caret, trigger };
 		if (trigger === '@') {
+			const asked = ++lookup;
 			const members = (await membersOf(roomId)).filter((x) => x.membership === 'join');
+			// A newer keystroke has asked since: its answer wins.
+			if (asked !== lookup) return;
+			// By name or the id's local part, never the server's ("m" isn't everyone at example.org).
+			// Best first: the name starts with it, then a word in it does, then the id does, then anywhere.
+			const rank = (x: (typeof members)[number]) => {
+				if (!q) return 0;
+				const name = (x.displayName ?? '').toLowerCase();
+				const local = x.userId.slice(1).split(':')[0].toLowerCase();
+				if (name.startsWith(q)) return 1;
+				if (name.split(/[\s._-]+/).some((w) => w.startsWith(q))) return 2;
+				if (local.startsWith(q)) return 3;
+				if (name.includes(q) || local.includes(q)) return 4;
+				return 0;
+			};
 			const list = members
-				.filter((x) => !q || x.userId.toLowerCase().includes(q) || x.displayName?.toLowerCase().includes(q))
-				.sort((a, b) => (b.powerLevel - a.powerLevel) || (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId))
+				.map((x) => ({ x, r: rank(x) }))
+				.filter(({ r }) => !q || r > 0)
+				.sort((a, b) => a.r - b.r || b.x.powerLevel - a.x.powerLevel || (a.x.displayName ?? a.x.userId).localeCompare(b.x.displayName ?? b.x.userId))
 				.slice(0, 8)
-				.map((x): Suggestion => ({ kind: 'member', m: x }));
+				.map(({ x }): Suggestion => ({ kind: 'member', m: x }));
 			if ('room'.startsWith(q)) list.push({ kind: 'room' });
 			suggestions = list;
 		} else {
@@ -406,10 +424,10 @@
 
 <div class="composer relative shrink-0 px-4 pt-2 pb-4 max-md:px-2 max-md:pb-[max(8px,env(safe-area-inset-bottom))] in-data-keyboard:max-md:pb-2">
 	{#if suggestions.length}
-		<ul class="floating animate-pop absolute bottom-full left-4 z-20 mb-0.5 max-h-72 w-[min(420px,calc(100%-32px))] overflow-y-auto p-1" role="listbox">
+		<ul class="floating animate-pop absolute bottom-full left-4 z-20 mb-0.5 max-h-72 w-[min(420px,calc(100%-32px))] overflow-y-auto rounded-[20px] p-1.5 max-md:left-2 max-md:w-[calc(100%-16px)]" role="listbox">
 			{#each suggestions as s, i (i)}
 				<li role="option" aria-selected={i === selected}>
-					<button class="flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm {i === selected ? 'bg-active' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>
+					<button class="flex h-11 w-full items-center gap-2.5 rounded-[14px] px-2.5 text-left text-sm {i === selected ? 'bg-active' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>
 						{#if s.kind === 'member'}
 							<Avatar mxc={s.m.avatarUrl} name={s.m.displayName ?? s.m.userId} id={s.m.userId} size={22} />
 							<span class="truncate font-medium">{s.m.displayName ?? shortName(s.m.userId)}</span>
