@@ -6,13 +6,15 @@ type Arg = string | { text: string; side?: Side };
 
 let el: HTMLDivElement | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
+// Moving from one tooltip straight to the next shows it at once, as menubars do.
+let warmUntil = 0;
 
 function node() {
 	if (!el) {
 		el = document.createElement('div');
 		el.setAttribute('role', 'tooltip');
 		el.className =
-			'floating pointer-events-none fixed z-[80] rounded-md px-2 py-1 text-xs leading-5 font-medium whitespace-pre opacity-0 transition-opacity duration-100';
+			'floating tip pointer-events-none fixed z-[80] rounded-[14px] px-2.5 py-1 text-xs leading-5 font-medium whitespace-pre';
 		document.body.append(el);
 	}
 	return el;
@@ -37,12 +39,16 @@ function show(target: HTMLElement, text: string, side: Side) {
 	}
 	t.style.left = `${Math.max(6, Math.min(x, innerWidth - w - 6))}px`;
 	t.style.top = `${Math.max(6, y)}px`;
-	t.style.opacity = '1';
+	t.dataset.side = side;
+	t.dataset.shown = '';
 }
 
 function hide() {
 	clearTimeout(timer);
-	if (el) el.style.opacity = '0';
+	if (el && 'shown' in el.dataset) {
+		delete el.dataset.shown;
+		warmUntil = performance.now() + 400;
+	}
 }
 
 export function tip(target: HTMLElement, arg: Arg) {
@@ -51,7 +57,7 @@ export function tip(target: HTMLElement, arg: Arg) {
 		const { text, side = 'top' } = typeof current === 'string' ? { text: current } : current;
 		if (!text) return;
 		clearTimeout(timer);
-		timer = setTimeout(() => show(target, text, side), 350);
+		timer = setTimeout(() => show(target, text, side), performance.now() < warmUntil ? 0 : 350);
 	};
 	target.addEventListener('pointerenter', enter);
 	target.addEventListener('pointerleave', hide);

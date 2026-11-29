@@ -42,10 +42,13 @@
 
 <script lang="ts">
 	import { haptic, touch } from '#lib/client/native.ts';
+	import { vanish } from '#lib/client/motion.ts';
 
 	let el = $state<HTMLDivElement>();
 	let pos = $state({ x: 0, y: 0 });
 	let focused = $state(-1);
+	// It grows from where it was opened: the pointer, or the button's corner.
+	const origin = $derived(menu.open ? `${Math.round(menu.open.x - pos.x)}px ${Math.round(menu.open.y - pos.y)}px` : 'top left');
 
 	$effect(() => {
 		const o = menu.open;
@@ -168,8 +171,9 @@
 	<div class="fixed inset-0 z-50" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
 	<div
 		bind:this={el}
-		class="floating animate-pop fixed z-50 min-w-56 rounded-[20px] p-1.5 outline-none"
-		style="left:{pos.x}px;top:{pos.y}px"
+		class="floating animate-menu fixed z-50 min-w-56 rounded-[20px] p-1.5 outline-none"
+		style="left:{pos.x}px;top:{pos.y}px;transform-origin:{origin}"
+		out:vanish
 		role="menu"
 		tabindex="-1"
 		{onkeydown}

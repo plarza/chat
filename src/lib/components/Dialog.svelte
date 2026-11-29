@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { dialogOut } from '#lib/client/motion.ts';
 
 	let {
 		title,
@@ -23,6 +24,7 @@
 
 <dialog
 	bind:this={dialog}
+	out:dialogOut|global
 	class="m-auto rounded-[26px] bg-float shadow-[var(--shadow-float)] max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] overflow-hidden p-0 text-fg backdrop:bg-black/50 backdrop:backdrop-blur-[1px] md:animate-pop max-md:animate-sheet max-md:mx-0 max-md:mt-auto max-md:mb-[var(--keyboard,0px)] max-md:max-h-[calc(100dvh-env(safe-area-inset-top)-8px-var(--keyboard,0px))] max-md:w-full max-md:!max-w-none max-md:rounded-b-none max-md:pb-[env(safe-area-inset-bottom)] in-data-keyboard:max-md:pb-0"
 	style="max-width:{width}px"
 	oncancel={(e) => {

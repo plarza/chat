@@ -1227,3 +1227,79 @@ dialog .field:focus {
 	pointer-events: none;
 	background: linear-gradient(to bottom, transparent, var(--color-main) 55%);
 }
+
+/* A tooltip: it settles toward what it names as it appears, and only fades as it goes. */
+.tip {
+	opacity: 0;
+	transform: translate(var(--tip-x, 0), var(--tip-y, 3px)) scale(0.97);
+	transition:
+		opacity 90ms ease-out,
+		transform 90ms ease-out;
+}
+.tip[data-side='bottom'] {
+	--tip-y: -3px;
+}
+.tip[data-side='right'] {
+	--tip-x: -3px;
+	--tip-y: 0;
+}
+.tip[data-shown] {
+	opacity: 1;
+	transform: none;
+	transition:
+		opacity 140ms ease-out,
+		transform 180ms var(--ease-snap);
+}
+
+/* A menu grows from where it was opened (its transform-origin), quick and settling. */
+@keyframes menu-in {
+	from {
+		opacity: 0;
+		transform: scale(0.94);
+	}
+}
+.animate-menu {
+	animation:
+		menu-in 160ms var(--ease-snap),
+		fade-in 90ms ease-out;
+}
+/* A toast rises from beneath the composer. */
+@keyframes toast-in {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(0.96);
+	}
+}
+.animate-toast {
+	animation: toast-in 220ms var(--ease-snap);
+}
+/* A dialog's backdrop fades in under it. */
+dialog[open]::backdrop {
+	animation: backdrop-in 180ms ease-out;
+}
+/* A message you've just sent rises from the composer into place. */
+@keyframes send-in {
+	from {
+		opacity: 0;
+		transform: translateY(14px) scale(0.97);
+	}
+	40% {
+		opacity: 1;
+	}
+}
+.animate-send {
+	animation: send-in 260ms var(--ease-snap);
+}
+/* A reaction you've just pressed: a little pop. */
+@keyframes react-pop {
+	40% {
+		transform: scale(1.35);
+	}
+	70% {
+		transform: scale(0.92);
+	}
+}
+.animate-react {
+	display: inline-block;
+	animation: react-pop 320ms cubic-bezier(0.3, 0.7, 0.4, 1);
+}
