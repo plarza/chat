@@ -610,15 +610,30 @@
 	text-underline-offset: 2px;
 }
 .prose-msg [data-mx-spoiler] {
-	background: var(--color-fg);
+	/* A veil over the words, not a block of the text colour. */
+	background: color-mix(in oklab, var(--color-fg) 26%, transparent);
 	color: transparent;
-	border-radius: 4px;
+	border-radius: 5px;
+	padding: 0 2px;
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
 	cursor: pointer;
 	transition: color 0.15s;
 }
 .prose-msg [data-mx-spoiler].shown {
 	background: var(--color-raised);
 	color: inherit;
+}
+/* Blocks breathe a little apart, but never pad the message's own top or bottom. */
+.prose-msg > :is(ul, ol, blockquote, pre, table, h1, h2, h3, hr) {
+	margin-top: 6px;
+	margin-bottom: 6px;
+}
+.prose-msg > :first-child {
+	margin-top: 0;
+}
+.prose-msg > :last-child {
+	margin-bottom: 0;
 }
 .prose-msg img[data-mx-emoticon] {
 	display: inline;
