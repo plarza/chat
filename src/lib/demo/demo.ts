@@ -340,6 +340,8 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				return [];
 			case 'accountUrl':
 				return undefined;
+			case 'startCall':
+				throw new Error('Calls need a real homeserver; the demo has none to call through.');
 			default:
 				// Everything else (settings changes, typing, read markers…) succeeds and does nothing.
 				return undefined;
