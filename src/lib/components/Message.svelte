@@ -182,7 +182,7 @@
 		{:else if c.type === 'poll'}
 			{@const total = c.answers.reduce((n, x) => n + x.votes, 0)}
 			<div class="mt-1.5 w-full max-w-[400px] rounded-[22px] bg-sunken p-3.5">
-				<p class="mb-3 px-1 font-semibold">{c.question}</p>
+				<p class="mb-3 px-4 font-semibold">{c.question}</p>
 				<div class="space-y-1.5">
 					{#each c.answers as a (a.id)}
 						<button
@@ -191,7 +191,7 @@
 							onclick={() => item.eventId && sdk.pollVote({ roomId, pollId: item.eventId, answers: [a.id] })}
 						>
 							<span class="absolute inset-0 origin-left bg-accent-soft transition-transform duration-500 ease-[cubic-bezier(0.2,0.9,0.3,1)]" style="transform:scaleX({total ? a.votes / total : 0})"></span>
-							<span class="relative flex justify-between"><span>{a.text}</span><span class="text-[13px] text-subtle tabular-nums">{a.votes}</span></span>
+							<span class="relative flex items-center justify-between gap-3"><span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{a.text}</span>{#if a.mine}<span class="icon-[lucide--check] size-4 shrink-0 text-accent" aria-label="Your vote"></span>{/if}</span><span class="text-[13px] text-subtle tabular-nums">{a.votes}</span></span>
 						</button>
 					{/each}
 				</div>
