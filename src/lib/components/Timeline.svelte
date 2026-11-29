@@ -225,15 +225,23 @@
 		lastId = last.id;
 	});
 
+	// Measuring reads layout, and a phone sends a scroll event for every frame of a fling: once a
+	// frame is enough.
+	let scrollFrame = 0;
 	function onscroll() {
-		// Our own scroll, reported after the content may already have changed again: keep the
-		// current anchor rather than re-measuring against the new layout.
-		const mine = !!scroller && Math.abs(scroller.scrollTop - ours) < 1;
-		checkMarker(!mine);
-		if (mine) return;
-		measure();
-		more();
+		if (scrollFrame) return;
+		scrollFrame = requestAnimationFrame(() => {
+			scrollFrame = 0;
+			// Our own scroll, reported after the content may already have changed again: keep the
+			// current anchor rather than re-measuring against the new layout.
+			const mine = !!scroller && Math.abs(scroller.scrollTop - ours) < 1;
+			checkMarker(!mine);
+			if (mine) return;
+			measure();
+			more();
+		});
 	}
+	$effect(() => () => cancelAnimationFrame(scrollFrame));
 
 	// Read receipts: mark read while the newest message is on screen and the tab is focused.
 	let markTimer: ReturnType<typeof setTimeout>;

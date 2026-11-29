@@ -114,15 +114,21 @@ export function swipeBack(node: HTMLElement, opts: SwipeBack) {
 			node.style.transition = t;
 			node.style.transform = `translate3d(${x}px,0,0)`;
 			if (under) {
-				under.style.transition = animate ? `transform ${DURATION}ms ${EASE}, filter ${DURATION}ms ${EASE}` : 'none';
+				under.style.transition = t;
 				under.style.transform = `translate3d(${-25 * (1 - p)}%,0,0)`;
-				under.style.filter = `brightness(${0.85 + 0.15 * p})`;
+				// Dimmed by a dark layer's opacity, not a filter: a filter on the whole list is
+				// repainted every frame, opacity is the compositor's alone.
+				if (scrim) {
+					scrim.style.transition = animate ? `opacity ${DURATION}ms ${EASE}` : 'none';
+					scrim.style.opacity = String(0.15 * (1 - p));
+				}
 			}
 		};
+		const scrim = under?.querySelector<HTMLElement>('[data-scrim]');
 		const clear = () => {
-			for (const el of [node, under]) {
+			for (const el of [node, under, scrim]) {
 				if (!el) continue;
-				el.style.transition = el.style.transform = el.style.filter = '';
+				el.style.transition = el.style.transform = el.style.opacity = '';
 			}
 		};
 		return {

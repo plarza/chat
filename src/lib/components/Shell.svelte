@@ -116,10 +116,13 @@
 <div class="app-height relative flex overflow-hidden bg-rail">
 	<div
 		bind:this={list}
-		class="flex shrink-0 transition-[transform,filter] duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-md:w-full {stacked ? 'max-md:-translate-x-1/4 max-md:brightness-[0.85]' : ''}"
+		class="relative flex shrink-0 transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-md:w-full {stacked ? 'max-md:-translate-x-1/4' : ''}"
 		inert={narrow() && stacked ? true : undefined}
 	>
 		<RoomList />
+		<!-- Dims the list behind a conversation: an opacity the compositor animates, where a filter
+		     on the list would repaint it every frame. -->
+		<div data-scrim class="pointer-events-none absolute inset-0 z-30 bg-black transition-opacity duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] md:hidden {stacked ? 'opacity-15' : 'opacity-0'}"></div>
 	</div>
 
 	<div

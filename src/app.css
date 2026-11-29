@@ -269,6 +269,11 @@
 @utility material {
 	background: var(--color-material);
 	backdrop-filter: blur(28px) saturate(1.8);
+	/* A phone re-blurs what's beneath for every frame of a scroll, at 120 a second: a smaller
+	   radius costs far less and looks the same at that size. */
+	@media (max-width: 767px) {
+		backdrop-filter: blur(18px) saturate(1.4);
+	}
 }
 
 /* The small heading over a group: settings groups, room categories, member roles. */
