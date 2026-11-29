@@ -115,7 +115,7 @@
 	{/if}
 {/snippet}
 
-<aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none md:border-r md:border-line">
+<aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
 	<SpaceRail onspacemenu={spaceMenu} />
 
 	<div class="flex items-center gap-2 px-[12px] pt-1 pb-2">
