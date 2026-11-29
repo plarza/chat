@@ -74,9 +74,9 @@
 {:else if messageDialog.kind === 'source'}
 	<Dialog title="Message source" width={680} onclose={close}>
 		{#if edited}
-			<div class="mb-3 flex w-fit rounded-lg bg-raised p-0.5">
+			<div class="mb-3 flex w-fit rounded-full bg-raised p-0.5">
 				{#each [[false, 'Original'], [true, 'Latest edit']] as const as [latest, label] (label)}
-					<button class="h-8 rounded-md px-3.5 text-sm font-medium transition-colors {showLatest === latest ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" onclick={() => (showLatest = latest)}>{label}</button>
+					<button class="h-8 rounded-full px-3.5 text-sm font-medium transition-colors {showLatest === latest ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" onclick={() => (showLatest = latest)}>{label}</button>
 				{/each}
 			</div>
 		{/if}

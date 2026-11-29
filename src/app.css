@@ -427,7 +427,7 @@
 }
 
 @utility icon-btn {
-	@apply inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors duration-75 hover:bg-hover hover:text-fg;
+	@apply inline-flex size-9 shrink-0 items-center justify-center rounded-full text-subtle transition-colors duration-75 hover:bg-hover hover:text-fg;
 	&[aria-pressed='true'] {
 		@apply bg-active text-fg;
 	}
