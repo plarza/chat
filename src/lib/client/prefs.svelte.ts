@@ -30,8 +30,8 @@ class Prefs {
 
 	/** Desktop notifications, once the browser allows them. */
 	notifications = $state(load('prefs.notifications', true));
-	/** The notification sound (older versions stored on/off). */
-	sound = $state<Sound>(((v: unknown) => (v === false ? 'none' : v === true || !SOUNDS.some((s) => s.id === v) ? 'ping' : (v as Sound)))(load('prefs.sound', 'ping')));
+	/** The notification sound. */
+	sound = $state<Sound>(load('prefs.sound', 'ping'));
 
 	/** Bubbles or rows; until one is picked, bubbles on a phone and rows on a wider screen. */
 	messageLayout = $state<'auto' | 'bubbles' | 'rows'>(load('prefs.messageLayout', 'auto'));

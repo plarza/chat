@@ -184,20 +184,15 @@ function save(key: string, value: unknown) {
 	} catch {}
 }
 
-// Home and Direct messages were merged into Chats.
-function migratePlace(p: string): Place {
-	return p === 'home' || p === 'dms' ? 'chats' : p;
-}
-
 /** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
 export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
 export type AccountSettingsTab = 'account' | 'notifications' | 'emoji' | 'security' | 'appearance';
 export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
-export const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
+const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
 export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
 
 class Ui {
-	place = $state<Place>(migratePlace(load('ui.place', 'chats')));
+	place = $state<Place>(load('ui.place', 'chats'));
 	roomId = $state<string | undefined>(undefined);
 	threadRoot = $state<string | undefined>(undefined);
 	members = $state<boolean>(load('ui.members', true));

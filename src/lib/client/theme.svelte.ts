@@ -37,7 +37,7 @@ const NAMES: Record<(typeof SLOTS)[number], string> = { red: 'Red', orange: 'Ora
 export type Swatch = { id: string; name: string; hex: string };
 const pal = (hexes: string[]): Swatch[] => SLOTS.map((id, i) => ({ id, name: NAMES[id], hex: hexes[i] }));
 const DEFAULT_DARK = pal(['#ff453a', '#ff9f0a', '#ffd60a', '#30d158', '#63e6e2', '#40c8e0', '#0a84ff', '#7983f5', '#bf5af2', '#ff375f', '#ac8e68', '#3a3a3c', '#e5e5ea']);
-export const PALETTES: Record<string, Swatch[]> = {
+const PALETTES: Record<string, Swatch[]> = {
 	'light:default': pal(['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#30b0c7', '#0a84ff', '#5865f2', '#af52de', '#ff2d55', '#a2845e', '#2c2c2e', '#d1d1d6']),
 	'light:dawn': pal(['#b4637a', '#d7827e', '#ea9d34', '#6d8f6b', '#56949f', '#286983', '#4a6fa5', '#907aa9', '#9a6ba8', '#d0879b', '#a07e6a', '#575279', '#dfdad9']),
 	'light:everforest': pal(['#f85552', '#f57d26', '#dfa000', '#8da101', '#35a77c', '#3a9a8f', '#3a94c5', '#6b7fc4', '#df69ba', '#e66868', '#a8865f', '#5c6a72', '#e0dcc7']),
@@ -52,7 +52,7 @@ export const PALETTES: Record<string, Swatch[]> = {
 	'dark:nord': pal(['#bf616a', '#d08770', '#ebcb8b', '#a3be8c', '#8fbcbb', '#88c0d0', '#81a1c1', '#5e81ac', '#b48ead', '#c9869b', '#a58a6f', '#4c566a', '#e5e9f0'])
 };
 /** Until you pick one, the accent is the theme's own (the default theme's is blurple). */
-export const DEFAULT_ACCENT = 'theme';
+const DEFAULT_ACCENT = 'theme';
 
 /** Black or white, whichever reads better on the colour. */
 export function onColor(hex: string, min = 4.5) {
@@ -75,7 +75,7 @@ function lift(hex: string) {
  * custom one lifted for dark mode, or none for the theme's own. app.html applies the last one
  * before the app loads, so there's no flash.
  */
-export function applyAccent(accent: string, resolved?: string) {
+function applyAccent(accent: string, resolved?: string) {
 	const s = document.documentElement.style;
 	if (accent.startsWith('p:') && resolved) {
 		s.setProperty('--user-accent', resolved);
@@ -106,22 +106,11 @@ function write(key: string, value: string) {
 	} catch {}
 }
 
-/** An accent saved as a default-palette colour becomes that place in the palette. */
-function migrateAccent(v: string) {
-	const hit = PALETTES['light:default'].find((p) => p.hex === v.toLowerCase());
-	return hit ? `p:${hit.id}` : v;
-}
-
-/** A saved theme that's since been removed is the default. */
-function known(list: readonly { id: string }[], id: string) {
-	return list.some((t) => t.id === id) ? id : 'default';
-}
-
 class Theme {
 	mode = $state<Mode>(read('theme', 'system') as Mode);
-	light = $state(known(LIGHT_THEMES, read('theme.light', 'default')));
-	dark = $state(known(DARK_THEMES, read('theme.dark', 'default')));
-	accent = $state(migrateAccent(read('theme.accent', DEFAULT_ACCENT)));
+	light = $state(read('theme.light', 'default'));
+	dark = $state(read('theme.dark', 'default'));
+	accent = $state(read('theme.accent', DEFAULT_ACCENT));
 	/** The system's dark mode, for 'system'. */
 	systemDark = $state(typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches);
 
@@ -158,12 +147,7 @@ class Theme {
 		else r.dataset.theme = m;
 		report();
 	}
-	/** Picking a theme brings its colour along, unless an accent of your own was chosen. */
-	private followTheme() {
-		if (this.accent === '#5865f2' || this.accent === 'p:indigo') this.setAccent('theme');
-	}
 	setLight(id: string) {
-		this.followTheme();
 		this.light = id;
 		write('theme.light', id);
 		const r = document.documentElement;
@@ -172,7 +156,6 @@ class Theme {
 		report();
 	}
 	setDark(id: string) {
-		this.followTheme();
 		this.dark = id;
 		write('theme.dark', id);
 		const r = document.documentElement;

@@ -5,7 +5,7 @@
 import { handle } from './hub';
 import { requireClient } from './session';
 
-export class ApiError extends Error {
+class ApiError extends Error {
 	constructor(
 		public status: number,
 		public body: Record<string, unknown>

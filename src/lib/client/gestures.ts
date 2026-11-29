@@ -5,7 +5,7 @@
 import { haptic } from './native.ts';
 
 /** The curve and length of iOS's navigation push and pop. */
-export const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 export const DURATION = 420;
 
 /** Anything a touch on should be left to: fields, and things that scroll sideways. */

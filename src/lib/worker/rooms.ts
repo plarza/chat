@@ -51,10 +51,6 @@ export function getRoom(roomId: string): RoomInterface {
 	return room;
 }
 
-export function getSummary(roomId: string) {
-	return summaries.get(roomId);
-}
-
 const membership: Record<number, Membership> = {
 	[SdkMembership.Invited]: 'invited',
 	[SdkMembership.Joined]: 'joined',
@@ -254,7 +250,7 @@ export function rememberLatestAgain() {
 	backfilled.clear();
 }
 
-export function applyOps(list: string[], ops: ListOp[]): string[] {
+function applyOps(list: string[], ops: ListOp[]): string[] {
 	let out = list.slice();
 	for (const o of ops) {
 		switch (o.op) {
@@ -284,7 +280,7 @@ function snapshot() {
 }
 
 /** Refresh one room's summary out of band (e.g. after a tag change). */
-export function refreshRoom(roomId: string) {
+function refreshRoom(roomId: string) {
 	const room = rooms.get(roomId);
 	if (!room) return;
 	queue = queue.then(async () => {

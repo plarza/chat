@@ -64,7 +64,7 @@ export function sanitize(html: string): string {
 }
 
 const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const escape = (s: string) => s.replace(/[&<>"']/g, (c) => escapes[c]);
+const escape = (s: string) => s.replace(/[&<>"']/g, (c) => escapes[c]);
 
 const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,:;"')\]!?]/gi;
 
@@ -94,7 +94,7 @@ export function stripReplyFallback(body: string): string {
 	return lines.slice(i).join('\n');
 }
 
-export function parsePermalink(href: string): { kind: 'user' | 'room' | 'event'; id: string; eventId?: string } | undefined {
+function parsePermalink(href: string): { kind: 'user' | 'room' | 'event'; id: string; eventId?: string } | undefined {
 	const m = href.match(/^https:\/\/matrix\.to\/#\/([^?]+)/);
 	if (!m) return;
 	const [id, eventId] = m[1].split('/').map(decodeURIComponent);

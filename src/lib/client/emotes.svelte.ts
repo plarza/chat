@@ -39,9 +39,9 @@ export interface Pack {
 	content: PackContent;
 }
 
-export const USER_PACK = 'im.ponies.user_emotes';
+const USER_PACK = 'im.ponies.user_emotes';
 export const ROOM_PACK = 'im.ponies.room_emotes';
-export const EMOTE_ROOMS = 'im.ponies.emote_rooms';
+const EMOTE_ROOMS = 'im.ponies.emote_rooms';
 
 const enc = encodeURIComponent;
 

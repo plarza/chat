@@ -350,7 +350,7 @@ const shieldReasons: Record<string, string> = {
 	MismatchedSender: 'Sender mismatch'
 };
 
-export function eventItem(e: EventTimelineItem, uniqueId: string, me: string): TEvent {
+function eventItem(e: EventTimelineItem, uniqueId: string, me: string): TEvent {
 	const profile = profileOf(e.senderProfile);
 	const name = profile.name ?? e.sender;
 	const content = itemContent(e.content, name);

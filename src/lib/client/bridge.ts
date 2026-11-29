@@ -206,7 +206,7 @@ function plain(v: unknown): unknown {
 	return out;
 }
 
-export async function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awaited<ReturnType<Api[M]>>> {
+async function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awaited<ReturnType<Api[M]>>> {
 	// Copied now: the caller's state may change while this waits.
 	arg = plain(arg) as ApiArg<M>;
 	if (!port) await whenConnected;
