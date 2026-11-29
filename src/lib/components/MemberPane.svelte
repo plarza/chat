@@ -4,7 +4,7 @@
 	import { narrow } from '#lib/client/native.ts';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { session, shortName, ui } from '#lib/client/state.svelte.ts';
+	import { personMatches, session, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { membersOf } from './Composer.svelte';
@@ -40,7 +40,7 @@
 
 	const groups = $derived.by(() => {
 		const q = query.trim().toLowerCase();
-		const match = (m: Member) => !q || m.userId.toLowerCase().includes(q) || !!m.displayName?.toLowerCase().includes(q);
+		const match = (m: Member) => personMatches(m.userId, m.displayName, q);
 		const joined = members.filter((m) => m.membership === 'join' && match(m));
 		const byName = (a: Member, b: Member) => (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId);
 		return [

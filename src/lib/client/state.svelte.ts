@@ -580,3 +580,15 @@ export function shortName(userId: string) {
 }
 
 if (import.meta.env.DEV) (globalThis as Record<string, unknown>).__chat = { rooms, session, crypto, ui, sdk };
+
+/**
+ * Whether someone answers to a search: their name, or their id's local part. The server only
+ * counts once the search has a colon in it, or "m" would match everyone at example.org.
+ */
+export function personMatches(userId: string, displayName: string | undefined, query: string) {
+	const q = query.trim().toLowerCase();
+	if (!q) return true;
+	if (displayName?.toLowerCase().includes(q)) return true;
+	const id = userId.toLowerCase();
+	return q.includes(':') ? id.includes(q.replace(/^@?/, '@')) || id.includes(q) : shortName(id).includes(q.replace(/^@/, ''));
+}

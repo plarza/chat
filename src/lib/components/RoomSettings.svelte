@@ -15,7 +15,7 @@
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { api, roomState, serverOf, setState, type StateEvent } from '#lib/client/api.ts';
-	import { rooms, session, shortName } from '#lib/client/state.svelte.ts';
+	import { personMatches, rooms, session, shortName } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
 	import Switcher from './Switcher.svelte';
@@ -181,7 +181,7 @@
 	const people = $derived.by(() => {
 		const q = roleQuery.trim().toLowerCase();
 		return members
-			.filter((m) => m.membership === 'join' && (q ? m.userId.toLowerCase().includes(q) || !!m.displayName?.toLowerCase().includes(q) : levelOf(m.userId) > (pl.users_default ?? 0)))
+			.filter((m) => m.membership === 'join' && (q ? personMatches(m.userId, m.displayName, q) : levelOf(m.userId) > (pl.users_default ?? 0)))
 			.sort((a, b) => levelOf(b.userId) - levelOf(a.userId) || (a.displayName ?? a.userId).localeCompare(b.displayName ?? b.userId));
 	});
 	function setUserLevel(userId: string, level: number) {
