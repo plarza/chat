@@ -32,7 +32,8 @@ struct ChatsView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    .padding(.horizontal, 12)
+                    // In line with the rows: pictures on the left, times on the right.
+                    .padding(.leading, 9).padding(.trailing, 14)
                     .transition(.opacity)
                 }
                 if query.isEmpty, model.place == nil, !rooms.invites.isEmpty {
@@ -187,7 +188,8 @@ struct SpaceStrip: View {
                         } label: {
                             Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40)
                                 .padding(3)
-                                .overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 1.5))
+                                .overlay(Circle().stroke(theme.fg, lineWidth: 1.5).scaleEffect(on ? 1 : 0.86).opacity(on ? 1 : 0))
+                                .animation(.spring(duration: 0.3, bounce: 0.3), value: on)
                                 .overlay(alignment: .bottomTrailing) { SpaceBadge(mentions: badge.mentions, unread: badge.unread) }
                         }
                         .buttonStyle(.plain)
