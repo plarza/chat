@@ -408,7 +408,9 @@ struct InviteRow: View {
                 Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(1)
                 Text(room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 0)
+            // Decline's disc sits close to Join; its 44pt target is the gap between them.
+            HStack(spacing: 2) {
             Button {
                 busy = true
                 Task {
@@ -442,6 +444,7 @@ struct InviteRow: View {
             .buttonStyle(PressScale())
             .disabled(busy)
             .accessibilityLabel("Join \(room.name)")
+            }
         }
         .padding(.leading, 9).padding(.trailing, 14).frame(minHeight: 68)
     }
