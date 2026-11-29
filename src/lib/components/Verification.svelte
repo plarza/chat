@@ -164,7 +164,7 @@
 				{/if}
 				{#if flow.emojis || flow.decimals}
 					<div class="mt-5 grid grid-cols-2 gap-2">
-						<button class="btn-soft btn-lg" disabled={busy} onclick={() => run(() => sdk.confirmSas(false))}>They don't match</button>
+						<button class="btn-soft btn-lg" disabled={busy} onclick={() => run(() => sdk.confirmSas(false))}>They don’t match</button>
 						<button class="btn-primary btn-lg" disabled={busy} onclick={() => run(() => sdk.confirmSas(true))}>They match</button>
 					</div>
 				{/if}
