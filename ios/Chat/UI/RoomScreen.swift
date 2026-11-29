@@ -1,5 +1,6 @@
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A room, or a thread in it: the header, the messages and the composer.
 struct RoomScreen: View {
@@ -367,6 +368,8 @@ struct Composer: View {
     @Environment(\.theme) private var theme
     @FocusState private var focused: Bool
     @State private var photos: [PhotosPickerItem] = []
+    @State private var pickingPhotos = false
+    @State private var pickingFiles = false
     @State private var typingSent = Date.distantPast
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -398,7 +401,10 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: 4) {
                 let (sunken, muted) = (theme.sunken, theme.muted)
-                PhotosPicker(selection: $photos, maxSelectionCount: 10, matching: .images) {
+                Menu {
+                    Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
+                    Button("Files", systemImage: "folder") { pickingFiles = true }
+                } label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
                         .background(sunken, in: .circle)
@@ -406,7 +412,8 @@ struct Composer: View {
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
-                .accessibilityLabel("Add photos")
+                .menuOrder(.fixed)
+                .accessibilityLabel("Attach")
                 TextField(placeholder, text: $draft, axis: .vertical)
                     .font(.system(size: 16.5))
                     .lineLimit(1...6)
@@ -445,6 +452,20 @@ struct Composer: View {
         .animation(.snappy(duration: 0.2), value: editing?.eventId)
         .onChange(of: editing?.eventId) { _, id in if id != nil { focused = true } }
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
+        .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task {
+                for url in urls {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    guard let data = try? Data(contentsOf: url) else { toast("Couldn’t read \(url.lastPathComponent)", danger: true); continue }
+                    let type = UTType(filenameExtension: url.pathExtension)
+                    timeline.sendFile(data, mimetype: type?.preferredMIMEType ?? "application/octet-stream", filename: url.lastPathComponent)
+                }
+                Haptics.tap()
+            }
+        }
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
             photos = []

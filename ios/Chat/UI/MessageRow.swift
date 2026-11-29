@@ -1,4 +1,6 @@
+import QuickLook
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// How messages behave and look, from settings: part of each row's equality, so a change
 /// redraws every row and nothing else does.
@@ -39,6 +41,11 @@ struct MessageRow: View, Equatable {
     @State private var swipe: CGFloat = 0
     @State private var armed = false
     @State private var burst = 0
+    /// A file being fetched to open, then shown in Quick Look (kept while it shows: the SDK
+    /// deletes the temporary file with it).
+    @State private var fetching = false
+    @State private var file: MediaFile?
+    @State private var fileURL: URL?
 
     nonisolated static func == (a: MessageRow, b: MessageRow) -> Bool {
         a.event == b.event && a.grouped == b.grouped && a.tail == b.tail && a.isDM == b.isDM && a.inThread == b.inThread
@@ -262,10 +269,14 @@ struct MessageRow: View, Equatable {
                 if event.edited, rows { Text("(edited)").font(.system(size: 11)).foregroundStyle(theme.subtle) }
             }
             .opacity(kind == .notice ? 0.75 : 1)
-        case .file(_, let filename, let size):
-            attachment(icon: "doc", name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, fg: fg)
-        case .audio(_, let filename, let voice):
-            attachment(icon: "waveform", name: voice ? "Voice message" : filename, detail: nil, fg: fg)
+        case .file(let media, let filename, let size):
+            attachment(icon: "doc", name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, fg: fg) {
+                open(media, filename)
+            }
+        case .audio(let media, let filename, let voice):
+            attachment(icon: "waveform", name: voice ? "Voice message" : filename, detail: nil, fg: fg) {
+                open(media, filename)
+            }
         case .redacted:
             Label("Message deleted", systemImage: "trash").font(.system(size: 15).italic()).opacity(0.6)
         case .utd(let reason):
@@ -283,16 +294,42 @@ struct MessageRow: View, Equatable {
         }
     }
 
-    private func attachment(icon: String, name: String, detail: String?, fg: Color) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 17))
+    private func attachment(icon: String, name: String, detail: String?, fg: Color, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                ZStack {
+                    if fetching { ProgressView().controlSize(.small).tint(fg) }
+                    else { Image(systemName: icon).font(.system(size: 17)) }
+                }
                 .frame(width: 36, height: 36).background(fg.opacity(0.1), in: .circle)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 15, weight: .medium)).lineLimit(1)
-                if let detail { Text(detail).font(.system(size: 12)).opacity(0.6) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    if let detail { Text(detail).font(.system(size: 12)).opacity(0.6) }
+                }
             }
+            .padding(.vertical, 2)
+            .contentShape(.rect)
         }
-        .padding(.vertical, 2)
+        .buttonStyle(.plain)
+        .disabled(fetching)
+        .accessibilityLabel([name, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint("Opens it")
+        .quickLookPreview($fileURL)
+        .onChange(of: fileURL) { _, url in if url == nil { file = nil } }
+    }
+
+    /// Fetches (and decrypts) a file, then shows it in Quick Look.
+    private func open(_ media: MediaRef, _ filename: String) {
+        guard !fetching else { return }
+        fetching = true
+        let mimetype = UTType(filenameExtension: (filename as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        Task {
+            let f = await Media.shared.file(json: media.json, filename: filename, mimetype: mimetype)
+            fetching = false
+            guard let f else { toast("Couldn’t open \(filename)", danger: true); return }
+            file = f
+            fileURL = URL(fileURLWithPath: f.path)
+        }
     }
 
     nonisolated static func mediaSize(media: MediaRef, thumb: MediaRef?) -> CGSize {

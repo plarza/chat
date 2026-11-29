@@ -264,6 +264,14 @@ final class TimelineModel {
         Task { try? await room.typingNotice(isTyping: on) }
     }
 
+    func sendFile(_ data: Data, mimetype: String, filename: String) {
+        guard let timeline else { return }
+        let params = UploadParameters(source: .data(bytes: data, filename: filename), caption: nil, formattedCaption: nil,
+                                      mentions: nil, inReplyTo: nil, extraContentJson: nil)
+        let info = FileInfo(mimetype: mimetype, size: UInt64(data.count), thumbnailInfo: nil, thumbnailSource: nil)
+        _ = try? timeline.sendFile(params: params, fileInfo: info)
+    }
+
     func sendImage(_ data: Data, size: CGSize, mimetype: String, filename: String) {
         guard let timeline else { return }
         let params = UploadParameters(source: .data(bytes: data, filename: filename), caption: nil, formattedCaption: nil,
