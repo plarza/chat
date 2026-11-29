@@ -88,19 +88,23 @@
 
 <div bind:this={el}>
 	{#if preview}
+		<!-- A card on the sunken colour: a wide picture across its top, a small one beside the words. -->
 		<a
-			class="mt-1.5 flex max-w-[480px] gap-3 overflow-hidden rounded-lg border border-line border-l-[3px] border-l-accent/60 bg-sunken p-3 transition-colors hover:border-line-strong {large ? 'flex-col' : ''}"
+			class="link-card group/link mt-1.5 flex max-w-[440px] overflow-hidden rounded-[18px] bg-sunken transition-colors hover:bg-active {large ? 'flex-col' : 'items-center gap-3 p-3 pl-3.5'}"
 			href={url}
 			target="_blank"
 			rel="noreferrer noopener"
 		>
-			<span class="min-w-0 flex-1">
-				<span class="block truncate text-xs text-muted">{preview.site ?? host}</span>
-				{#if preview.title}<span class="mt-0.5 line-clamp-2 block text-[15px] leading-snug font-semibold text-fg">{preview.title}</span>{/if}
-				{#if preview.description}<span class="mt-1 line-clamp-3 block text-sm leading-snug text-fg/80">{preview.description}</span>{/if}
+			{#if image && large}
+				<img src={image} alt="" class="animate-fade aspect-[1.91/1] max-h-64 w-full object-cover" />
+			{/if}
+			<span class="min-w-0 flex-1 {large ? 'px-3.5 pt-2.5 pb-3' : ''}">
+				<span class="flex items-center gap-1 truncate text-[12.5px] text-subtle">{preview.site ?? host}</span>
+				{#if preview.title}<span class="mt-0.5 line-clamp-2 block text-[14.5px] leading-snug font-semibold text-fg">{preview.title}</span>{/if}
+				{#if preview.description}<span class="mt-0.5 line-clamp-2 block text-[13.5px] leading-snug text-muted">{preview.description}</span>{/if}
 			</span>
-			{#if image}
-				<img src={image} alt="" class={large ? 'max-h-64 w-full rounded-md object-cover' : 'size-20 shrink-0 rounded-md object-cover'} />
+			{#if image && !large}
+				<img src={image} alt="" class="animate-fade size-16 shrink-0 rounded-[12px] object-cover" />
 			{/if}
 		</a>
 	{/if}
