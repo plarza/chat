@@ -178,8 +178,11 @@ struct RoomInfoView: View {
     private func mode(_ title: String, _ m: RoomSummary.Mode?, _ room: RoomSummary?) -> some View {
         Button { rooms.setMode(roomId, m, client: session.client); Haptics.selection() } label: {
             SettingsRow(title) {
-                if room?.mode == m { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent) }
+                if room?.mode == m { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
+            // The tick moves to the new choice on a quick spring.
+            .animation(.spring(duration: 0.28, bounce: 0.35), value: room?.mode == m)
         }
         .buttonStyle(PressRowStyle())
         .accessibilityAddTraits(room?.mode == m ? .isSelected : [])
@@ -374,8 +377,11 @@ private struct AccessPage: View {
     private func choice(_ title: String, _ icon: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button { action(); Haptics.selection() } label: {
             SettingsRow(title, icon: icon) {
-                if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent) }
+                if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
+            // The tick moves to the new choice on a quick spring.
+            .animation(.spring(duration: 0.28, bounce: 0.35), value: on)
         }
         .buttonStyle(PressRowStyle())
         .accessibilityAddTraits(on ? .isSelected : [])
