@@ -74,10 +74,21 @@ struct EmojiPicker: View {
                 } label: {
                     Text(e.char).font(.system(size: 30)).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
                 }
-                .buttonStyle(PressScale())
+                .buttonStyle(EmojiPress())
                 .accessibilityLabel(e.name.isEmpty ? e.char : e.name)
             }
         }
+    }
+}
+
+/// Under your finger an emoji grows a little on a soft disc, so you see which one you're on.
+private struct EmojiPress: ButtonStyle {
+    @Environment(\.theme) private var theme
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 1.18 : 1)
+            .background { Circle().fill(theme.active).frame(width: 46, height: 46).opacity(configuration.isPressed ? 1 : 0) }
+            .animation(.spring(duration: 0.22, bounce: 0.4), value: configuration.isPressed)
     }
 }
 
