@@ -335,9 +335,10 @@ struct MessageList: View {
 /// Three dots, breathing, where the next message will be.
 struct TypingBubble: View {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         HStack {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { ctx in
                 let t = ctx.date.timeIntervalSinceReferenceDate
                 HStack(spacing: 4) {
                     ForEach(0..<3) { i in
@@ -532,7 +533,7 @@ struct PinnedView: View {
                         .buttonStyle(PressScale())
                     }
                     if timeline?.ready != true { ProgressView().padding(.top, 40) }
-                    else if events.isEmpty { Text("Nothing pinned").foregroundStyle(theme.subtle).padding(.top, 40) }
+                    else if events.isEmpty { EmptyState(icon: "pin", title: "Nothing pinned", detail: "Pinned messages show up here.") }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 24)

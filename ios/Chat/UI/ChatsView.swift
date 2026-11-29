@@ -39,10 +39,17 @@ struct ChatsView: View {
                                 : .init(icon: "bell.slash", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
                 }
                 if list.isEmpty {
-                    Text(rooms.loaded ? (query.isEmpty ? "No chats yet" : "No chats match “\(query)”") : "")
-                        .font(.ui(size: 14)).foregroundStyle(theme.subtle)
-                        .frame(maxWidth: .infinity).padding(.top, 60)
-                    if !rooms.loaded { ProgressView().padding(.top, 40) }
+                    if !rooms.loaded {
+                        ProgressView().padding(.top, 100)
+                    } else if !query.isEmpty {
+                        EmptyState(icon: "magnifyingglass", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
+                    } else if model.place != nil {
+                        EmptyState(icon: "square.stack", title: "Nothing here yet", detail: "Chats you join in this space show up here.") {
+                            Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
+                        }
+                    } else if rooms.invites.isEmpty {
+                        EmptyState(icon: "bubble.left.and.bubble.right", title: "No chats yet", detail: "When someone messages you or invites you to a chat, it shows up here.")
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -162,7 +169,8 @@ struct SpaceStrip: View {
                             .overlay(Circle().stroke(theme.main, lineWidth: 2))
                             .offset(x: 1, y: 1)
                     }
-                    .overlay { if session.syncing { Circle().trim(from: 0, to: 0.25).stroke(theme.subtle, lineWidth: 2).padding(-3).rotationEffect(.degrees(spin ? 360 : 0)).onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true } } } }
+                    .overlay { if session.syncing { SyncRing().transition(.opacity) } }
+                    .animation(.easeOut(duration: 0.2), value: session.syncing)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
@@ -170,8 +178,25 @@ struct SpaceStrip: View {
         }
         .frame(height: 46)
     }
+}
 
+/// A quarter ring turning round your picture while the first sync runs (still, with Reduce Motion).
+private struct SyncRing: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spin = false
+
+    var body: some View {
+        Circle().trim(from: 0, to: reduceMotion ? 1 : 0.25)
+            .stroke(theme.subtle.opacity(reduceMotion ? 0.5 : 1), lineWidth: 2)
+            .padding(-3)
+            .rotationEffect(.degrees(spin ? 360 : 0))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true }
+            }
+            .accessibilityHidden(true)
+    }
 }
 
 struct SpaceBadge: View {
@@ -193,6 +218,38 @@ struct SpaceBadge: View {
             Circle().fill(theme.fg).frame(width: 9, height: 9).overlay(Circle().stroke(theme.main, lineWidth: 2)).offset(x: 1, y: 1)
         }
     }
+}
+
+/// What a list shows when it has nothing: an icon, a line saying so, and what to do next.
+struct EmptyState<Actions: View>: View {
+    let icon: String
+    let title: String
+    let detail: String
+    @ViewBuilder var actions: Actions
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(theme.subtle)
+                .frame(width: 64, height: 64)
+                .background(theme.sunken, in: .circle)
+                .padding(.bottom, 6)
+            Text(title).font(.ui(size: 17, weight: .semibold))
+            Text(detail).font(.ui(size: 14.5)).foregroundStyle(theme.subtle).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            actions.padding(.top, 8)
+        }
+        .padding(.horizontal, 40)
+        .padding(.top, 80)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+extension EmptyState where Actions == EmptyView {
+    init(icon: String, title: String, detail: String) { self.init(icon: icon, title: title, detail: detail) { EmptyView() } }
 }
 
 /// Rows highlight as a full pill when pressed.

@@ -38,6 +38,7 @@ struct MessageRow: View, Equatable {
     var onMoreReactions: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var swipe: CGFloat = 0
     @State private var armed = false
     @State private var burst = 0
@@ -453,7 +454,7 @@ struct MessageRow: View, Equatable {
         let has = event.reactions.contains { $0.key == config.quickReaction && $0.mine }
         onReact(config.quickReaction)
         Haptics.snap()
-        if !has { burst += 1 }
+        if !has, !reduceMotion { burst += 1 }
     }
 
     /// The quick reaction pops up from the bubble when you add it.

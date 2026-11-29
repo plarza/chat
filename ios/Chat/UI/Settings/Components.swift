@@ -255,6 +255,7 @@ func toast(_ text: String, danger: Bool = false) { Toasts.shared.show(text, dang
 
 struct ToastHost: ViewModifier {
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             if let t = Toasts.shared.current {
@@ -266,7 +267,7 @@ struct ToastHost: ViewModifier {
                     .foregroundStyle(t.danger ? .white : theme.main)
                     .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
                     .padding(.horizontal, 24).padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .id(t.id)
                     .allowsHitTesting(false)
             }
