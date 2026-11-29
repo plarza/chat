@@ -28,7 +28,9 @@ targets:
     sources:
       - path: Chat
     dependencies:
+      # A dynamic framework: embedded, or Release (TestFlight) dies in dyld at launch.
       - package: MatrixRustSDK
+        embed: true
     info:
       path: Chat/Info.plist
       properties:
