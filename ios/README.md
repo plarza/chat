@@ -8,9 +8,15 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
 - Every chat, latest first, with unread counts and drafts; spaces across the top, tapped again to leave.
   Swipe a chat right to mark it read or unread, left to mute it.
 - Messages in bubbles or rows: replies, reactions, threads, edits, deletes, photos, files, link
-  previews, typing, read receipts and pinned messages.
+  previews, typing, read receipts and pinned messages. Pin or unpin from a message's menu; touch and
+  hold a reaction to see who reacted.
+- Attach photos or files from the composer's +; files and audio open in Quick Look.
 - Swipe a message to reply (left or right, as set), double-tap it for your quick reaction, and swipe
   right anywhere to go back.
+- Deleting a message, leaving a chat, ignoring someone, making someone an admin and opening a chat to
+  anyone all ask first.
+- Text follows the system's text size (Dynamic Type, capped where layouts hold); Reduce Motion stills
+  the looping animations; VoiceOver hears who sent each message and when.
 - Photos and videos full screen: pinch or double-tap to zoom, swipe between them, drag down to close.
 - The web app's settings: profile (picture, banner, name colour), notification rules and keywords,
   emoji packs, appearance, verification with another device, recovery, privacy, ignored people,
