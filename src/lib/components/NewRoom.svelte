@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { sdk } from '#lib/client/bridge.ts';
-	import { ui } from '#lib/client/state.svelte.ts';
+	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
@@ -16,6 +16,31 @@
 	let busy = $state(false);
 	let error = $state<string>();
 	let alias = $state('');
+
+	type Person = { userId: string; displayName?: string; avatarUrl?: string };
+	// Before you type: the people you talk to most, your direct chats first, most recent first.
+	const suggested = $derived.by(() => {
+		const me = session.value.userId;
+		const seen = new Set<string>([...(me ? [me] : []), ...picked.map((p) => p.userId)]);
+		const out: Person[] = [];
+		const joined = rooms.order.map((id) => rooms.get(id)).filter((r) => r?.membership === 'joined');
+		for (const pass of [true, false])
+			for (const r of joined)
+				if (!!r!.isDm === pass)
+					for (const h of r!.heroes)
+						if (!seen.has(h.userId) && out.length < 5) {
+							seen.add(h.userId);
+							out.push(h);
+						}
+		return out;
+	});
+	const shown = $derived(query.trim().length >= 2 ? results : kind === 'dm' ? suggested : []);
+	function pick(u: Person) {
+		if (!picked.some((p) => p.userId === u.userId)) picked = [...picked, u];
+		query = '';
+		input?.focus();
+	}
+	let input = $state<HTMLInputElement>();
 
 	let timer: ReturnType<typeof setTimeout>;
 	$effect(() => {
@@ -114,19 +139,18 @@
 					</span>
 				{/each}
 				<!-- svelte-ignore a11y_autofocus -->
-				<input class="h-6 min-w-32 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={kind === 'dm'} />
+				<input bind:this={input} class="h-6 min-w-32 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={kind === 'dm'}
+					onkeydown={(e) => {
+						if (e.key === 'Enter' && query.trim().length >= 2 && results[0]) (e.preventDefault(), pick(results[0]));
+						else if (e.key === 'Backspace' && !query && picked.length) picked = picked.slice(0, -1);
+					}} />
 			</div>
-			{#if results.length}
+			{#if shown.length}
+				{#if shown === suggested}<p class="mt-3.5 mb-1 px-1 text-[13px] font-medium text-muted">Suggested</p>{/if}
 				<ul class="mt-1 space-y-px">
-					{#each results as u (u.userId)}
+					{#each shown as u (u.userId)}
 						<li>
-							<button
-								class="flex h-11 w-full items-center gap-2.5 rounded-full px-2 text-left transition-colors hover:bg-hover"
-								onclick={() => {
-									if (!picked.some((p) => p.userId === u.userId)) picked = [...picked, u];
-									query = '';
-								}}
-							>
+							<button class="flex h-11 w-full items-center gap-2.5 rounded-full px-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover" onclick={() => pick(u)}>
 								<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={26} />
 								<span class="min-w-0 flex-1 leading-tight">
 									<span class="block truncate text-[13px] font-medium">{u.displayName ?? u.userId}</span>
