@@ -1016,6 +1016,10 @@ label.rounded-full:has(> input:focus-visible) {
 		border-top-color: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.06));
 	}
 }
+/* A soft button in a group in the settings dialog: dark groups are the sunken colour already. */
+dialog .settings-group .btn-soft {
+	background: light-dark(var(--color-sunken), var(--color-main));
+}
 .settings-pane .setting {
 	min-height: 52px;
 	padding: 10px 16px;

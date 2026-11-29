@@ -518,7 +518,8 @@
 		<nav class="flex shrink-0 gap-1 border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
 			<p class="label px-2 pt-2 pb-2 max-sm:hidden">Settings</p>
 			{#each tabs as t (t.id)}
-				<button class="row h-9 rounded-full px-3 max-sm:h-10" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
+				<!-- Keyboard shortcuts are for a keyboard: not listed on a phone. -->
+				<button class="row h-9 rounded-full px-3 max-sm:h-10 {t.id === 'keyboard' ? 'pointer-coarse:max-sm:hidden' : ''}" aria-current={ui.settings === t.id ? 'page' : undefined} onclick={() => (ui.settings = t.id)}>
 					<span class="{t.icon} size-4"></span>{t.label}
 				</button>
 			{/each}
