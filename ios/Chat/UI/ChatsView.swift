@@ -25,6 +25,7 @@ struct ChatsView: View {
                 if !list.isEmpty, query.isEmpty, model.place == nil, !rooms.invites.isEmpty { label("Chats") }
                 ForEach(list) { r in
                     Button { model.open(r.id) } label: { RoomRow(room: r) }
+                        .onAppear { rooms.onScreen(r.id) }
                         .buttonStyle(RowStyle())
                         .contextMenu { RoomMenu(room: r) }
                 }

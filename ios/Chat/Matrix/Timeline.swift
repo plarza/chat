@@ -103,7 +103,18 @@ final class TimelineModel {
             }
             ready = true
             // Names and avatars for senders come with the member list.
-            Task { await timeline.fetchMembers() }
+            Task { [weak self, room] in
+                await timeline.fetchMembers()
+                var names: [String: String] = [:]
+                if let members = try? await room.members() {
+                    while let chunk = members.nextChunk(chunkSize: 500) {
+                        for m in chunk { if let n = m.displayName, !n.isEmpty { names[m.userId] = n } }
+                    }
+                }
+                guard let self else { return }
+                self.names = names
+                items = items.map(named)
+            }
             if items.filter({ $0.event != nil }).count < 20 { await paginate() }
         } catch {
             ready = true
@@ -136,13 +147,32 @@ final class TimelineModel {
             case .reset(let v): list = v
             }
         }
-        items = list
+        items = names.isEmpty ? list : list.map(named)
         ready = true
         // Replies only know what they quote once asked.
         for item in list {
             guard let e = item.event, let id = e.eventId, let q = e.replyTo, !q.ready, asked.insert(id).inserted else { continue }
             Task { try? await timeline?.fetchDetailsForEvent(eventId: id) }
         }
+    }
+
+    /// Members' display names by user ID.
+    @ObservationIgnored private var names: [String: String] = [:]
+
+    /// Quotes and thread summaries made before their sender's profile arrived carry the user ID as
+    /// the name: the member's display name instead.
+    private func named(_ item: TItem) -> TItem {
+        guard var e = item.event else { return item }
+        var changed = false
+        if let id = e.replyTo?.senderName, let name = names[id] {
+            e.replyTo?.senderName = name
+            changed = true
+        }
+        if let t = e.threadLatest, let sep = t.range(of: ": "), let name = names[String(t[..<sep.lowerBound])] {
+            e.threadLatest = name + t[sep.lowerBound...]
+            changed = true
+        }
+        return changed ? TItem(id: item.id, kind: .event(e)) : item
     }
 
     // MARK: Actions

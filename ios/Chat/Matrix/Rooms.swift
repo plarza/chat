@@ -217,6 +217,8 @@ final class Rooms {
         held = []
         sdkRooms = [:]
         order = []
+        seen = []
+        pending = []
         byId = [:]
         spaces = []
         spaceFilters = []
@@ -279,7 +281,14 @@ final class Rooms {
             for room in rooms {
                 group.addTask {
                     guard let info = try? await room.roomInfo() else { return nil }
-                    return RoomSummary.from(info, latest: await room.latestEvent())
+                    let latest = await room.latestEvent()
+                    var s = RoomSummary.from(info, latest: latest)
+                    // The sender's profile can lag the message: their name from the room's members.
+                    if case .remote(_, let sender, _, let profile, _) = latest, Convert.name(profile) == nil,
+                       let name = try? await room.memberDisplayName(userId: sender) {
+                        s.latest?.senderName = name
+                    }
+                    return s
                 }
             }
             var out: [RoomSummary] = []
@@ -298,6 +307,31 @@ final class Rooms {
 
     /// Opening a room subscribes it to a bigger sync window, as the web app does.
     func subscribe(_ id: String) { Task { try? await service?.setRoomSubscriptions(roomIds: [id]) } }
+
+    @ObservationIgnored private var seen = Set<String>()
+    @ObservationIgnored private var pending = Set<String>()
+    @ObservationIgnored private var flush: Task<Void, Never>?
+
+    /// Rows on screen subscribe their rooms too, in one batch: the list's sync sends only each room's
+    /// newest event, and when that's a reaction or an edit the row has nothing to show until it gets more.
+    func onScreen(_ id: String) {
+        guard seen.insert(id).inserted else { return }
+        pending.insert(id)
+        flush?.cancel()
+        flush = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard let self, !Task.isCancelled else { return }
+            let ids = Array(pending)
+            pending = []
+            try? await service?.setRoomSubscriptions(roomIds: ids)
+            // Some servers send a subscribed room's history only once it changes: page back the rows
+            // still without a message, one at a time, and let the SDK pick the preview from that.
+            for id in ids where byId[id]?.latest == nil && byId[id]?.isInvite == false {
+                guard let room = sdkRooms[id], let timeline = try? await room.timeline() else { continue }
+                _ = try? await timeline.paginateBackwards(numEvents: 10)
+            }
+        }
+    }
 
     // MARK: Generic diffs
 

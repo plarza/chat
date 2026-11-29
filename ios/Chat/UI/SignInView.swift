@@ -11,6 +11,8 @@ struct SignInView: View {
     @State private var needsPassword = false
     @State private var user = ""
     @State private var password = ""
+    @FocusState private var focus: Field?
+    private enum Field { case user, password }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,7 +49,13 @@ struct SignInView: View {
 
                 if needsPassword {
                     field("person", "Username", $user, secure: false)
+                        .focused($focus, equals: .user)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .password }
                     field("key", "Password", $password, secure: true)
+                        .focused($focus, equals: .password)
+                        .submitLabel(.go)
+                        .onSubmit(signIn)
                 }
                 Button(action: signIn) {
                     ZStack {
@@ -73,12 +81,12 @@ struct SignInView: View {
         HStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
             Group {
-                if secure { SecureField(title, text: text) } else { TextField(title, text: text) }
+                if secure { SecureField(title, text: text).textContentType(.password) }
+                else { TextField(title, text: text).textContentType(.username) }
             }
             .font(.system(size: 16))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
-            .onSubmit(signIn)
         }
         .padding(.horizontal, 18)
         .frame(height: 50)
