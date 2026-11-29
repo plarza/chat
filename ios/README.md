@@ -1,6 +1,6 @@
 # Chat for iPhone
 
-The chat app, native: SwiftUI over matrix-rust-sdk, made to look like the web app.
+The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app's design.
 
 ## Features
 

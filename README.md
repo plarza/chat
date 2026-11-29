@@ -2,34 +2,22 @@
 
 <h1 align="center">Chat</h1>
 
-<p align="center"><b>Matrix chat that never makes you wait.</b><br>
-Rooms open the moment you tap them, and history scrolls at full frame rate.</p>
+<p align="center">A Matrix client for the web and iPhone, built on matrix-rust-sdk.</p>
 
-<p align="center"><img src="docs/showcase.png" alt="Chat in a browser, and on iPhone: the chat list and a conversation"></p>
-
-## Why it's fast
-
-- **The heavy lifting is off the main thread.** On the web, [matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk)
-  runs as WebAssembly in a SharedWorker. Sync, encryption and storage happen there. The page only
-  draws the diffs it's sent, and every tab shares the same client.
-- **The iPhone app is native.** It uses SwiftUI over the same Rust core, with no web view.
-- **Simplified sliding sync only.** The room list comes back in one request, whatever the
-  account's size, and rooms load history only when you open them.
-- **Measured on every change.** `bench/` drives the production build against a real homeserver
-  over a slow, distant link. It times sign-in, switching rooms, scrolling and typing.
+<p align="center"><img src="docs/showcase.webp" alt="Chat in a browser, and on iPhone: the chat list and a conversation"></p>
 
 ## Features
 
 - Spaces, DMs, threads, replies, reactions, edits, pins, mentions, read receipts and typing
-- End-to-end encryption, verification by emoji or QR code, and a recovery key
+- End-to-end encryption, with verification by emoji or QR code and a recovery key
 - Voice and video calls through Element Call
-- Themes based on popular vim and VS Code themes, light and dark, with your own accent and bubble colours
+- Light and dark themes based on vim and VS Code themes, with custom accent and bubble colours
 - Messages in bubbles or rows
-- Sign-in with OAuth, or a password where that's all the server offers
+- Sign-in with OAuth, or with a password on servers that don't offer OAuth
 
-## Use it
+## Running it
 
-It needs a homeserver with simplified sliding sync (MSC4186). Synapse and Tuwunel both support it.
+Chat needs a homeserver with simplified sliding sync (MSC4186), such as Synapse or Tuwunel.
 
 ```sh
 bun install
@@ -39,12 +27,13 @@ bun run build               # a static site in build/
 bun run compress            # .br and .gz copies, for servers that serve them
 ```
 
-`VITE_HOMESERVER` sets the server the sign-in screen suggests. Every route falls back to
-`index.html`, and `_app/immutable/` can be cached forever.
+`VITE_HOMESERVER` sets the server suggested at sign-in. Serve `build/` with every route falling
+back to `index.html`. Files under `_app/immutable/` never change and can be cached forever.
 
-The iPhone app is in [`ios/`](ios/README.md).
+`bench/` measures the production build against a real homeserver over a simulated slow link
+(see [`bench/README.md`](bench/README.md)). The iPhone app is in [`ios/`](ios/README.md).
 
-## How it fits together
+## Architecture
 
 ```
 tab ─┐                         SharedWorker (one per origin)
@@ -54,26 +43,28 @@ tab ─┘  plain data only          └─ matrix-rust-sdk (wasm): Client, Sync
                                     └─ IndexedDB (state, crypto, event cache, media)
 ```
 
-- The worker owns every SDK object and sends the UI plain snapshots and diffs
-  (`src/lib/protocol.ts`). Timelines are reference-counted across tabs: the first subscriber
-  opens one, and the last one closes it.
-- Where SharedWorker is missing (Chrome on Android), the tab holding a Web Lock runs the client
-  in a dedicated worker.
-- Media comes through the SDK, which decrypts it, and is held as blob URLs in an LRU cache.
+- matrix-rust-sdk runs as WebAssembly in a SharedWorker, which every tab shares. The worker owns
+  every SDK object and sends the UI plain snapshots and diffs (`src/lib/protocol.ts`).
+- Timelines are reference-counted across tabs: the first subscriber opens one, and the last one
+  closes it.
+- Where SharedWorker isn't available (Chrome on Android), the tab holding a Web Lock runs the
+  client in a dedicated worker.
+- The SDK fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
+- The iPhone app is SwiftUI over the SDK's Swift bindings.
 - `src/lib/worker/` hosts the SDK, `src/lib/client/` holds the UI's state, and
   `src/lib/components/` holds the UI.
 
 ## Building the SDK
 
 The wasm build and its bindings are committed, so building the app needs only Bun. Run
-`bun run sdk` only to bump or patch matrix-rust-sdk. It builds `bindings/matrix-sdk-ffi` for
+`bun run sdk` to bump or patch matrix-rust-sdk. It builds `bindings/matrix-sdk-ffi` for
 `wasm32-unknown-unknown`, with the patches in `sdk/patches/`:
 
 - uniffi-bindgen-react-native, ported to uniffi 0.32
 - QR code device verification in the FFI
 - wasm builds of the FFI exports that otherwise exist only on native platforms
 
-A cold build takes about 25 minutes; a warm one takes about 3.
+A cold build takes about 25 minutes, and a rebuild about 3.
 
 ## Screenshots
 
