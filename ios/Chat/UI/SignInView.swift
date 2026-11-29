@@ -48,7 +48,7 @@ struct SignInView: View {
             Spacer()
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
-                    Image(systemName: "server.rack").font(.system(size: 15)).foregroundStyle(theme.subtle)
+                    Image(systemName: "server.rack").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
                     TextField("Server", text: $server)
                         .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
@@ -126,6 +126,7 @@ struct SignInView: View {
                     try await session.signInOAuth(anchor: anchor)
                 } else if ways.password {
                     withAnimation(.snappy) { needsPassword = true }
+                    focus = .user
                 } else {
                     error = "\(server) has no sign-in this app supports"
                 }
