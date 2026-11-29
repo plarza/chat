@@ -48,7 +48,10 @@ struct NotificationSettingsPage: View {
                         .accessibilityLabel("Remove \(k)")
                     }
                 }
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
+                    // Lines up with the keywords above it, icon over icon and text over text.
+                    Image(systemName: "plus").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.subtle)
+                        .accessibilityHidden(true)
                     TextField("Add a word that notifies you", text: $keyword)
                         .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
@@ -64,10 +67,12 @@ struct NotificationSettingsPage: View {
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 52)
+                .rowTextInset(icon: true)
             }
             SectionFooter("These rules follow your account to every device you sign in on.")
         }
         .opacity(loaded ? 1 : 0.5)
+        .animation(.easeOut(duration: 0.25), value: loaded)
         .disabled(!loaded)
         .task { await load() }
     }
