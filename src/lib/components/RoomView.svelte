@@ -223,8 +223,11 @@
 			<div class="grid flex-1 place-items-center p-6">
 				<div class="max-w-sm text-center">
 					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={64}  />
-					<h2 class="mt-4 text-xl font-semibold tracking-tight">{room.name}</h2>
-					{#if room.inviterId}<p class="mt-1 text-[13px] text-muted">Invited by {room.inviterName ?? shortName(room.inviterId)}</p>{/if}
+					<h2 class="mt-4 text-xl font-semibold tracking-tight text-balance">{room.name}</h2>
+					{#if room.topic}<p class="mx-auto mt-1.5 line-clamp-3 max-w-[340px] text-[14px] leading-snug text-balance text-muted">{room.topic}</p>{/if}
+					<p class="mt-2 text-[13px] text-subtle tabular-nums">
+						{#if room.inviterId}Invited by <span class="font-medium text-muted">{room.inviterName ?? shortName(room.inviterId)}</span>{/if}{#if room.inviterId && room.memberCount > 1}{' · '}{/if}{#if room.memberCount > 1}{room.memberCount.toLocaleString()} members{/if}
+					</p>
 					<div class="mt-6 flex justify-center gap-2">
 						<button class="btn-soft btn-lg" onclick={() => declineInvite(roomId)}>Decline</button>
 						<button class="btn-primary btn-lg" disabled={joining} onclick={accept}>
