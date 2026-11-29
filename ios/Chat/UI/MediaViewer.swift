@@ -35,6 +35,7 @@ struct MediaViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var chrome = true
     @State private var zoomed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let item = items.first { $0.id == current }
@@ -47,21 +48,26 @@ struct MediaViewer: View {
         .tabViewStyle(.page(indexDisplayMode: .never))
         .background(.black)
         .ignoresSafeArea()
-        .overlay(alignment: .top) { if chrome, let item { topBar(item).transition(.opacity) } }
+        .overlay(alignment: .top) { if chrome, let item { topBar(item).transition(chromeTransition(edge: -1)) } }
         .overlay(alignment: .bottom) {
             if chrome, let caption = item?.caption, !caption.isEmpty {
                 Text(caption).font(.ui(size: 15)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-                    .transition(.opacity)
+                    .transition(chromeTransition(edge: 1))
             }
         }
         .statusBarHidden(!chrome)
-        .animation(.easeOut(duration: 0.2), value: chrome)
+        .animation(.easeOut(duration: 0.22), value: chrome)
         .preferredColorScheme(.dark)
         .toasts()
         .onChange(of: current) { _, _ in zoomed = false; Haptics.selection() }
+    }
+
+    /// The controls drift a little toward their edge as they fade, rather than only blinking out.
+    private func chromeTransition(edge: CGFloat) -> AnyTransition {
+        reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12 * edge))
     }
 
     private func topBar(_ item: MediaItem) -> some View {
