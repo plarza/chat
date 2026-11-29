@@ -15,6 +15,7 @@
 </script>
 
 <script lang="ts">
+	import { vanish } from '#lib/client/motion.ts';
 	import { shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { untrack } from 'svelte';
 	import type { TEvent } from '#lib/protocol.ts';
@@ -424,7 +425,7 @@
 
 <div class="composer relative shrink-0 px-4 pt-2 pb-4 max-md:px-2 max-md:pb-[max(8px,env(safe-area-inset-bottom))] in-data-keyboard:max-md:pb-2">
 	{#if suggestions.length}
-		<ul class="floating animate-pop absolute bottom-full left-4 z-20 mb-0.5 max-h-72 w-[min(420px,calc(100%-32px))] overflow-y-auto rounded-[20px] p-1.5 max-md:left-2 max-md:w-[calc(100%-16px)]" role="listbox">
+		<ul out:vanish={{ y: 4, duration: 90 }} class="floating animate-pop absolute bottom-full left-4 z-20 mb-0.5 max-h-72 w-[min(420px,calc(100%-32px))] overflow-y-auto rounded-[20px] p-1.5 max-md:left-2 max-md:w-[calc(100%-16px)]" role="listbox">
 			{#each suggestions as s, i (i)}
 				<li role="option" aria-selected={i === selected}>
 					<button class="flex h-11 w-full items-center gap-2.5 rounded-[14px] px-2.5 text-left text-sm {i === selected ? 'bg-active' : ''}" onpointerdown={(e) => (e.preventDefault(), complete(s))} onpointerenter={() => (selected = i)}>

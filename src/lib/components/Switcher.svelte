@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+	import { dialogOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
 	import { untrack } from 'svelte';
@@ -68,6 +69,7 @@
 
 <dialog
 	bind:this={dialog}
+	out:dialogOut|global={{ sheet: false }}
 	class="floating animate-pop overflow-hidden p-0 text-fg {anchor ? 'm-0 w-[440px] rounded-[26px] backdrop:bg-transparent' : 'mx-auto mt-[14vh] w-[calc(100vw-32px)] max-w-[560px] backdrop:bg-black/40'}"
 	style={anchor ? `position:fixed;top:${anchor.top - 6}px;left:${anchor.left - 6}px` : ''}
 	oncancel={(e) => (e.preventDefault(), onclose())}

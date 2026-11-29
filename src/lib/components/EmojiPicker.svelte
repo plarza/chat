@@ -20,6 +20,7 @@
 </script>
 
 <script lang="ts">
+	import { sheetOrVanish, vanish } from '#lib/client/motion.ts';
 	import { GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
@@ -131,9 +132,10 @@
 
 {#if picker.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="fixed inset-0 z-50 {narrow() ? 'animate-backdrop bg-black/30' : ''}" onpointerdown={close}></div>
+	<div out:vanish={{ scale: 1, duration: 200 }} class="fixed inset-0 z-50 {narrow() ? 'animate-backdrop bg-black/30' : ''}" onpointerdown={close}></div>
 	{@const sheet = narrow()}
 	<div
+		out:sheetOrVanish={sheet}
 		class="picker fixed z-50 flex flex-col overflow-hidden bg-main {sheet ? 'animate-sheet inset-x-0 rounded-t-[26px] pb-[env(safe-area-inset-bottom)]' : 'animate-pop rounded-[26px]'}"
 		style={sheet ? 'bottom:var(--keyboard,0px);height:min(460px,62dvh)' : `left:${pos.x}px;top:${pos.y}px;width:${W}px;height:${H}px`}
 		role="dialog"

@@ -16,6 +16,7 @@
 </script>
 
 <script lang="ts">
+	import { vanish } from '#lib/client/motion.ts';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
@@ -138,7 +139,7 @@
 {#if o}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="fixed inset-0 z-40" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
-	<div bind:this={el} class="floating animate-pop fixed z-40 w-72 overflow-hidden rounded-[20px] outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
+	<div bind:this={el} out:vanish class="floating animate-pop fixed z-40 w-72 overflow-hidden rounded-[20px] outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
 		{#if ext?.banner}<MxcImage mxc={ext.banner} size={600} class="block h-20 w-full object-cover" />{/if}
 		<div class="flex items-center gap-3 p-3.5 pb-2.5">
 			<button class="flex shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>

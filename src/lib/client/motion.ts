@@ -19,8 +19,8 @@ export function vanish(_node: Element, { duration = 110, y = 0, scale = 0.97 }: 
 }
 
 /** A dialog leaving: down off the screen on a phone, settling back on a wider one, its backdrop with it. */
-export function dialogOut(node: HTMLElement) {
-	const phone = matchMedia('(max-width: 767px)').matches;
+export function dialogOut(node: HTMLElement, { sheet }: { sheet?: boolean } = {}) {
+	const phone = sheet ?? matchMedia('(max-width: 767px)').matches;
 	const duration = reduced() ? 0 : phone ? 240 : 120;
 	if (duration) {
 		const opts = { duration, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' as const };
@@ -46,4 +46,10 @@ export function paneOut(node: HTMLElement) {
 		easing: phone ? (t: number) => 1 - Math.pow(1 - t, 3) : ease,
 		css: phone ? (t: number) => `transform:translateX(${(1 - t) * 100}%)` : (t: number) => `opacity:${t};transform:translateX(${(1 - t) * 10}px)`
 	};
+}
+
+/** A popover that's a sheet on a phone: down off the screen as a sheet, a fade otherwise. */
+export function sheetOrVanish(node: Element, sheet: boolean) {
+	if (!sheet) return vanish(node);
+	return { duration: reduced() ? 0 : 260, easing: ease, css: (t: number) => `transform:translateY(${(1 - t) * 100}%)` };
 }
