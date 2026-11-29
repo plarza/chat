@@ -1,4 +1,4 @@
-import { onColor } from './theme.svelte.ts';
+import { onColor, theme } from './theme.svelte.ts';
 // Per-device preferences, kept in this browser.
 
 function load<T>(key: string, fallback: T): T {
@@ -35,18 +35,13 @@ class Prefs {
 
 	/** Bubbles or rows; until one is picked, bubbles on a phone and rows on a wider screen. */
 	messageLayout = $state<'auto' | 'bubbles' | 'rows'>(load('prefs.messageLayout', 'auto'));
-	/** Bubble colours: a colour (#rrggbb), or 'theme' for the theme's own. */
+	/** Bubble colours: a theme palette place ('p:red'), a colour (#rrggbb), or 'theme'. */
 	bubbleMine = $state<string>(load('prefs.bubbleMine', 'theme'));
 	bubbleTheirs = $state<string>(load('prefs.bubbleTheirs', 'theme'));
-
-	constructor() {
-		applyBubbles(this.bubbleMine, this.bubbleTheirs);
-	}
 
 	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'notifications' | 'sound' | 'messageLayout' | 'bubbleMine' | 'bubbleTheirs'>(key: K, value: this[K]) {
 		this[key] = value;
 		save(`prefs.${key}`, value);
-		if (key === 'bubbleMine' || key === 'bubbleTheirs') applyBubbles(this.bubbleMine, this.bubbleTheirs);
 	}
 }
 
@@ -54,22 +49,27 @@ class Prefs {
  * Bubble colours, from the shared palette or a custom one: yours solid, with text that reads on
  * it; everyone else's a soft tint. 'theme' is the theme's own.
  */
-function applyBubbles(mine: string, theirs: string) {
+function applyBubbles(mine: string | undefined, theirs: string | undefined) {
 	if (typeof document === 'undefined') return;
 	const st = document.documentElement.style;
-	const hex = (v: string) => /^#[0-9a-f]{6}$/i.test(v);
-	if (hex(mine)) {
+	if (mine) {
 		st.setProperty('--bubble-mine', mine);
 		st.setProperty('--bubble-mine-fg', onColor(mine, 3));
 	} else {
 		st.removeProperty('--bubble-mine');
 		st.removeProperty('--bubble-mine-fg');
 	}
-	if (hex(theirs)) st.setProperty('--bubble-theirs', `color-mix(in oklab, ${theirs} 18%, var(--color-main))`);
+	if (theirs) st.setProperty('--bubble-theirs', `color-mix(in oklab, ${theirs} 18%, var(--color-main))`);
 	else st.removeProperty('--bubble-theirs');
 }
 
 export const prefs = new Prefs();
+
+// Bubble colours follow the theme on screen: a palette pick is that theme's colour.
+if (typeof document !== 'undefined')
+	$effect.root(() => {
+		$effect(() => applyBubbles(theme.resolve(prefs.bubbleMine), theme.resolve(prefs.bubbleTheirs)));
+	});
 
 /** Whether messages show as bubbles here: the setting, or for Automatic, whether the screen is narrow. */
 class Layout {

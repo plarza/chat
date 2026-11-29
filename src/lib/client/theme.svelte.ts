@@ -12,7 +12,9 @@ export const LIGHT_THEMES = [
 	{ id: 'default', name: 'Default', swatch: ['#ffffff', '#ffffff', '#ffffff', '#f1f1f4', '#1d1d1f', '#1d1d1f'] },
 	{ id: 'dawn', name: 'Rosé Pine Dawn', swatch: ['#faf4ed', '#faf4ed', '#faf4ed', '#f2e9e1', '#575279', '#b4637a'] },
 	{ id: 'everforest', name: 'Everforest', swatch: ['#fdf6e3', '#fdf6e3', '#fdf6e3', '#efebd4', '#5c6a72', '#35a77c'] },
-	{ id: 'ayu', name: 'Ayu Light', swatch: ['#fcfcfc', '#fcfcfc', '#fcfcfc', '#eef0f2', '#5c6166', '#fa8d3e'] }
+	{ id: 'ayu', name: 'Ayu Light', swatch: ['#fcfcfc', '#fcfcfc', '#fcfcfc', '#eef0f2', '#5c6166', '#fa8d3e'] },
+	{ id: 'gruvbox', name: 'Gruvbox Light', swatch: ['#fbf1c7', '#fbf1c7', '#fbf1c7', '#f2e5bc', '#654735', '#c35e0a'] },
+	{ id: 'one', name: 'One Light', swatch: ['#fafafa', '#fafafa', '#fafafa', '#ececed', '#383a42', '#4078f2'] }
 ] as const;
 
 export const DARK_THEMES = [
@@ -25,23 +27,30 @@ export const DARK_THEMES = [
 ] as const;
 
 /** Accent colours. `theme` keeps the theme's own (Tokyo Night's blue, for one). */
-/** The palette every colour choice offers: eleven colours, a dark and a light neutral, then a custom one. */
-export const PALETTE = [
-	{ id: '#ff3b30', name: 'Red' },
-	{ id: '#ff9500', name: 'Orange' },
-	{ id: '#ffcc00', name: 'Yellow' },
-	{ id: '#34c759', name: 'Green' },
-	{ id: '#00c7be', name: 'Mint' },
-	{ id: '#30b0c7', name: 'Teal' },
-	{ id: '#0a84ff', name: 'Blue' },
-	{ id: '#5865f2', name: 'Blurple' },
-	{ id: '#af52de', name: 'Purple' },
-	{ id: '#ff2d55', name: 'Pink' },
-	{ id: '#a2845e', name: 'Brown' },
-	{ id: '#2c2c2e', name: 'Graphite' },
-	{ id: '#d1d1d6', name: 'Silver' }
-] as const;
-export const ACCENTS = PALETTE;
+/**
+ * Each theme's own colours, in the same thirteen places (eleven hues, a dark and a light neutral):
+ * the accent, name colour and bubble pickers offer the current theme's, and a pick is kept as
+ * its place ('p:red'), so another theme shows its own red.
+ */
+const SLOTS = ['red', 'orange', 'yellow', 'green', 'mint', 'teal', 'blue', 'indigo', 'purple', 'pink', 'brown', 'ink', 'paper'] as const;
+const NAMES: Record<(typeof SLOTS)[number], string> = { red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', mint: 'Mint', teal: 'Teal', blue: 'Blue', indigo: 'Indigo', purple: 'Purple', pink: 'Pink', brown: 'Brown', ink: 'Dark', paper: 'Light' };
+export type Swatch = { id: string; name: string; hex: string };
+const pal = (hexes: string[]): Swatch[] => SLOTS.map((id, i) => ({ id, name: NAMES[id], hex: hexes[i] }));
+const DEFAULT_DARK = pal(['#ff453a', '#ff9f0a', '#ffd60a', '#30d158', '#63e6e2', '#40c8e0', '#0a84ff', '#7983f5', '#bf5af2', '#ff375f', '#ac8e68', '#3a3a3c', '#e5e5ea']);
+export const PALETTES: Record<string, Swatch[]> = {
+	'light:default': pal(['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#30b0c7', '#0a84ff', '#5865f2', '#af52de', '#ff2d55', '#a2845e', '#2c2c2e', '#d1d1d6']),
+	'light:dawn': pal(['#b4637a', '#d7827e', '#ea9d34', '#6d8f6b', '#56949f', '#286983', '#4a6fa5', '#907aa9', '#9a6ba8', '#d0879b', '#a07e6a', '#575279', '#dfdad9']),
+	'light:everforest': pal(['#f85552', '#f57d26', '#dfa000', '#8da101', '#35a77c', '#3a9a8f', '#3a94c5', '#6b7fc4', '#df69ba', '#e66868', '#a8865f', '#5c6a72', '#e0dcc7']),
+	'light:ayu': pal(['#f07171', '#fa8d3e', '#f2ae49', '#86b300', '#4cbf99', '#55b4d4', '#399ee6', '#6c7fd8', '#a37acc', '#ef7a9a', '#b08a62', '#5c6166', '#e1e4e8']),
+	'light:gruvbox': pal(['#c14a4a', '#c35e0a', '#b47109', '#6c782e', '#4c7a5d', '#45707a', '#3f6f8f', '#5f6ca0', '#945e80', '#b85a72', '#8f6a4a', '#654735', '#e5d5ad']),
+	'light:one': pal(['#e45649', '#e07a2f', '#c18401', '#50a14f', '#3fa89b', '#0184bc', '#4078f2', '#5c6bd8', '#a626a4', '#d5508f', '#9a7652', '#383a42', '#e5e5e6']),
+	'dark:default': DEFAULT_DARK,
+	'dark:oled': DEFAULT_DARK,
+	'dark:rosepine': pal(['#eb6f92', '#eb9a7a', '#f6c177', '#95c7a0', '#9ccfd8', '#5fa8b8', '#88a6e0', '#a5a0f0', '#c4a7e7', '#ebbcba', '#b8987e', '#524f67', '#e0def4']),
+	'dark:kanagawa': pal(['#e46876', '#ffa066', '#e6c384', '#98bb6c', '#7aa89f', '#6a9589', '#7e9cd8', '#7f8fd0', '#957fb8', '#d27e99', '#a68a64', '#54546d', '#dcd7ba']),
+	'dark:gruvbox': pal(['#ea6962', '#e78a4e', '#d8a657', '#a9b665', '#89b482', '#6fa89a', '#7daea3', '#8a95c9', '#d3869b', '#e0849a', '#b8956a', '#5a524c', '#d4be98']),
+	'dark:nord': pal(['#bf616a', '#d08770', '#ebcb8b', '#a3be8c', '#8fbcbb', '#88c0d0', '#81a1c1', '#5e81ac', '#b48ead', '#c9869b', '#a58a6f', '#4c566a', '#e5e9f0'])
+};
 /** Until you pick one, the accent is the theme's own (the default theme's is blurple). */
 export const DEFAULT_ACCENT = 'theme';
 
@@ -61,9 +70,20 @@ function lift(hex: string) {
 	return `#${ch(n >> 16)}${ch((n >> 8) & 255)}${ch(n & 255)}`;
 }
 
-/** Applied before the app loads too (app.html), so there's no flash of the default. */
-export function applyAccent(accent: string) {
+/**
+ * The accent on screen: a theme palette colour as it is (each theme's are made for its mode), a
+ * custom one lifted for dark mode, or none for the theme's own. app.html applies the last one
+ * before the app loads, so there's no flash.
+ */
+export function applyAccent(accent: string, resolved?: string) {
 	const s = document.documentElement.style;
+	if (accent.startsWith('p:') && resolved) {
+		s.setProperty('--user-accent', resolved);
+		s.setProperty('--user-accent-fg', onColor(resolved, 3));
+		write('theme.accent.resolved', resolved);
+		return;
+	}
+	write('theme.accent.resolved', '');
 	if (!/^#[0-9a-f]{6}$/i.test(accent)) {
 		s.removeProperty('--user-accent');
 		s.removeProperty('--user-accent-fg');
@@ -86,6 +106,12 @@ function write(key: string, value: string) {
 	} catch {}
 }
 
+/** An accent saved as a default-palette colour becomes that place in the palette. */
+function migrateAccent(v: string) {
+	const hit = PALETTES['light:default'].find((p) => p.hex === v.toLowerCase());
+	return hit ? `p:${hit.id}` : v;
+}
+
 /** A saved theme that's since been removed is the default. */
 function known(list: readonly { id: string }[], id: string) {
 	return list.some((t) => t.id === id) ? id : 'default';
@@ -95,12 +121,32 @@ class Theme {
 	mode = $state<Mode>(read('theme', 'system') as Mode);
 	light = $state(known(LIGHT_THEMES, read('theme.light', 'default')));
 	dark = $state(known(DARK_THEMES, read('theme.dark', 'default')));
-	accent = $state(read('theme.accent', DEFAULT_ACCENT));
+	accent = $state(migrateAccent(read('theme.accent', DEFAULT_ACCENT)));
+	/** The system's dark mode, for 'system'. */
+	systemDark = $state(typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches);
+
+	constructor() {
+		if (typeof matchMedia === 'function') matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => (this.systemDark = e.matches));
+	}
+
+	/** The mode on screen. */
+	get isDark() {
+		return this.mode === 'dark' || (this.mode === 'system' && this.systemDark);
+	}
+	/** The colours on offer: the theme on screen's own. */
+	get palette(): Swatch[] {
+		return this.isDark ? (PALETTES[`dark:${this.dark}`] ?? DEFAULT_DARK) : (PALETTES[`light:${this.light}`] ?? PALETTES['light:default']);
+	}
+	/** A stored colour ('p:red' or '#rrggbb') as a colour here. */
+	resolve(v: string | undefined): string | undefined {
+		if (!v) return undefined;
+		if (v.startsWith('p:')) return this.palette.find((p) => p.id === v.slice(2))?.hex;
+		return /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
+	}
 
 	setAccent(accent: string) {
 		this.accent = accent;
 		write('theme.accent', accent);
-		applyAccent(accent);
 		report();
 	}
 
@@ -114,7 +160,7 @@ class Theme {
 	}
 	/** Picking a theme brings its colour along, unless an accent of your own was chosen. */
 	private followTheme() {
-		if (this.accent === '#5865f2') this.setAccent('theme');
+		if (this.accent === '#5865f2' || this.accent === 'p:indigo') this.setAccent('theme');
 	}
 	setLight(id: string) {
 		this.followTheme();
@@ -137,3 +183,9 @@ class Theme {
 }
 
 export const theme = new Theme();
+
+// The accent follows the theme on screen: a palette pick is that theme's colour.
+if (typeof document !== 'undefined')
+	$effect.root(() => {
+		$effect(() => applyAccent(theme.accent, theme.resolve(theme.accent)));
+	});

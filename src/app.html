@@ -17,7 +17,17 @@
 				const d = localStorage.getItem('theme.dark');
 				if (d && d !== 'default') r.dataset.dark = d;
 				// The accent: keep in step with applyAccent in theme.svelte.ts.
-				const a = localStorage.getItem('theme.accent') ?? 'theme';
+				const stored = localStorage.getItem('theme.accent') ?? 'theme';
+				// A theme palette colour, resolved when it was last shown: as it is.
+				const resolved = stored.startsWith('p:') ? localStorage.getItem('theme.accent.resolved') : '';
+				if (resolved) {
+					const L = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+					const n = parseInt(resolved.slice(1), 16);
+					const lum = 0.2126 * L(n >> 16) + 0.7152 * L((n >> 8) & 255) + 0.0722 * L(n & 255);
+					r.style.setProperty('--user-accent', resolved);
+					r.style.setProperty('--user-accent-fg', 1.05 / (lum + 0.05) >= 3 ? '#ffffff' : '#0b0b0c');
+				}
+				const a = stored;
 				if (/^#[0-9a-f]{6}$/i.test(a)) {
 					const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 					const on = (n) => (1.05 / (0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) + 0.05) >= 4.5 ? '#ffffff' : '#0b0b0c');

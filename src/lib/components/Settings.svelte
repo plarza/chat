@@ -17,7 +17,7 @@
 	import { toast } from './Toast.svelte';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { verifyDevice } from './Verification.svelte';
-	import { DARK_THEMES, LIGHT_THEMES, onColor, PALETTE, theme, type Mode } from '#lib/client/theme.svelte.ts';
+	import { DARK_THEMES, LIGHT_THEMES, onColor, theme, type Mode } from '#lib/client/theme.svelte.ts';
 	import ColorPicker from './ColorPicker.svelte';
 
 	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance';
@@ -216,9 +216,8 @@
 							</span>
 							<ColorPicker
 								label="Name colour"
-								isSelected={(c) => ext?.color?.onDark === legible(c).on_dark}
-								custom={ext?.color && !PALETTE.some((p) => ext?.color?.onDark === legible(p.id).on_dark) ? ext.color.onLight : undefined}
-								onpick={setColor}
+								value={ext?.color ? (theme.palette.find((p) => legible(p.hex).on_dark === ext?.color?.onDark) ? `p:${theme.palette.find((p) => legible(p.hex).on_dark === ext?.color?.onDark)!.id}` : ext.color.onLight) : undefined}
+								onpick={(v) => setColor(theme.resolve(v))}
 							/>
 						</div>
 						<div class="setting">
@@ -423,12 +422,7 @@
 							<span class="min-w-0">
 								<span class="block">Accent</span>
 							</span>
-							<ColorPicker
-								label="Accent"
-								isSelected={(c) => theme.accent.toLowerCase() === c}
-								custom={theme.accent.startsWith('#') && !PALETTE.some((p) => p.id === theme.accent.toLowerCase()) ? theme.accent : undefined}
-								onpick={(c) => theme.setAccent(c ?? 'theme')}
-							/>
+							<ColorPicker label="Accent" value={theme.accent === 'theme' ? undefined : theme.accent} onpick={(v) => theme.setAccent(v ?? 'theme')} />
 						</div>
 						<div class="setting">
 							<span class="min-w-0 flex-1">
@@ -445,7 +439,6 @@
 							</span>
 						</div>
 						{#if layout.bubbles}
-							{@const hex = (v: string) => v.startsWith('#')}
 							<div class="setting">
 								<span class="min-w-0">
 									<span class="block">Your bubbles</span>
@@ -453,9 +446,8 @@
 								<ColorPicker
 									label="Your bubbles"
 									look={(c) => ({ bg: c, fg: onColor(c, 3) })}
-									isSelected={(c) => prefs.bubbleMine.toLowerCase() === c}
-									custom={hex(prefs.bubbleMine) && !PALETTE.some((p) => p.id === prefs.bubbleMine.toLowerCase()) ? prefs.bubbleMine : undefined}
-									onpick={(c) => prefs.set('bubbleMine', c ?? 'theme')}
+									value={prefs.bubbleMine === 'theme' ? undefined : prefs.bubbleMine}
+									onpick={(v) => prefs.set('bubbleMine', v ?? 'theme')}
 								/>
 							</div>
 							<div class="setting">
@@ -465,9 +457,8 @@
 								<ColorPicker
 									label="Everyone else’s bubbles"
 									look={(c) => ({ bg: `color-mix(in oklab, ${c} 18%, var(--color-main))`, fg: 'var(--color-fg)' })}
-									isSelected={(c) => prefs.bubbleTheirs.toLowerCase() === c}
-									custom={hex(prefs.bubbleTheirs) && !PALETTE.some((p) => p.id === prefs.bubbleTheirs.toLowerCase()) ? prefs.bubbleTheirs : undefined}
-									onpick={(c) => prefs.set('bubbleTheirs', c ?? 'theme')}
+									value={prefs.bubbleTheirs === 'theme' ? undefined : prefs.bubbleTheirs}
+									onpick={(v) => prefs.set('bubbleTheirs', v ?? 'theme')}
 								/>
 							</div>
 						{/if}
