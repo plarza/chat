@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+	import Empty from './Empty.svelte';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
 	import { untrack } from 'svelte';
 	import Avatar from './Avatar.svelte';
@@ -90,7 +91,7 @@
 				</button>
 			</li>
 		{:else}
-			<li class="py-10 text-center text-[13px] text-subtle">No matches</li>
+			<li><Empty icon="icon-[lucide--search-x]" title="No chats match" hint="Try part of a name, or explore rooms from the + menu." /></li>
 		{/each}
 	</ul>
 </dialog>

@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+	import Empty from './Empty.svelte';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
@@ -55,7 +56,7 @@
 					<button class="btn-ghost shrink-0" disabled={busy === r.id} onclick={() => act(r, 'forget')}>Forget</button>
 				</li>
 			{:else}
-				<li class="py-16 text-center text-sm text-subtle">No left rooms</li>
+				<li><Empty icon="icon-[lucide--archive]" title="No left rooms" hint="Rooms you leave show up here, so you can rejoin or forget them." /></li>
 			{/each}
 		{/if}
 	</ul>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
 	import type { TEvent } from '#lib/protocol.ts';
@@ -151,7 +152,7 @@
 		<!-- Where to look: the same pills as the settings sections. -->
 		<div class="flex gap-[6px]">
 			{#each [['room', 'This room'], ['all', 'All rooms']] as const as [id, label] (id)}
-				<button type="button" class="h-[34px] rounded-full px-3.5 text-[13.5px] font-medium transition-colors {scope === id ? 'bg-fg text-main' : 'bg-sunken text-muted hover:text-fg'}" aria-pressed={scope === id} onclick={() => (scope = id)}>{label}</button>
+				<button type="button" class="h-[34px] rounded-full px-3.5 text-[13.5px] font-medium transition-colors {scope === id ? 'bg-fg text-main' : 'bg-sunken text-muted hover:text-fg'}" aria-pressed={scope === id} onclick={() => { if (scope === id) return; stop(); scope = id; if (term.trim()) void search(); }}>{label}</button>
 			{/each}
 		</div>
 	</form>
@@ -169,11 +170,13 @@
 		{:else if loading && !hits.length}
 			<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
 		{:else if error}
-			<p class="px-4 py-16 text-center text-sm text-danger">{error}</p>
+			<Empty icon="icon-[lucide--circle-alert]" title="Search didn’t work" hint={error} />
 		{:else if searched && !hits.length && !running}
-			<p class="px-4 py-16 text-center text-sm text-subtle">No results</p>
+			<Empty icon="icon-[lucide--search-x]" title="No messages match “{term.trim()}”" hint={scope === 'room' ? 'Try fewer or different words, or search every room.' : 'Try fewer or different words.'}>
+				{#if scope === 'room'}<button class="btn-soft h-8 px-3.5 text-[13px]" onclick={() => ((scope = 'all'), void search())}>Search every room</button>{/if}
+			</Empty>
 		{:else if !searched && !term.trim()}
-			<p class="px-4 py-16 text-center text-sm text-subtle">Search {scope === 'room' ? 'this room’s' : 'every room’s'} messages</p>
+			<Empty icon="icon-[lucide--text-search]" title={scope === 'room' ? 'Search this room' : 'Search every room'} hint="Type a word or phrase and press Return." />
 		{/if}
 
 		{#each hits as h (h.roomId + h.eventId)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
 	import type { Member } from '#lib/protocol.ts';
@@ -119,7 +120,7 @@
 	{/if}
 
 	<div class="scroll flex-1 px-[12px] pb-4">
-		{#if query && !groups.length}<p class="px-3 py-10 text-center text-sm text-subtle">No matches</p>{/if}
+		{#if query && !groups.length}<Empty icon="icon-[lucide--user-search]" title="No one called “{query.trim()}”" hint="Search by display name or user ID." />{/if}
 		{#if loading}
 			{#each { length: 10 } as _, i (i)}
 				<div class="flex h-[52px] items-center gap-3 pl-[9px]"><span class="size-9 shrink-0 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded-full bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>

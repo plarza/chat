@@ -684,6 +684,12 @@ html {
 		-webkit-user-select: text;
 		user-select: text;
 	}
+	/* Safari zooms the page into a field whose text is under 16px, and doesn't zoom back. */
+	input:not([type='checkbox'], [type='radio'], [type='range']),
+	textarea,
+	select {
+		font-size: max(16px, 1em) !important;
+	}
 	img,
 	a {
 		-webkit-user-drag: none;
@@ -700,6 +706,18 @@ html {
 	}
 	.btn-primary:active {
 		filter: brightness(0.92);
+	}
+}
+
+/* Every button gives a little under a click or a tap, and springs back. */
+@media (prefers-reduced-motion: no-preference) {
+	:is(.btn-primary, .btn-soft, .btn-ghost, .btn-danger, .icon-btn) {
+		transition-property: background-color, color, box-shadow, filter, opacity, transform;
+		transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+	}
+	:is(.btn-primary, .btn-soft, .btn-ghost, .btn-danger, .icon-btn):active:not(:disabled) {
+		transform: scale(0.97);
+		transition-duration: 60ms;
 	}
 }
 

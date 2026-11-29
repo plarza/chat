@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
 	import type { TEvent } from '#lib/protocol.ts';
@@ -40,7 +41,7 @@
 					<Message item={e} grouped={false} {roomId} threadRoot="pinned" />
 				</div>
 			{:else}
-				<p class="px-6 py-16 text-center text-sm text-subtle">Nothing pinned yet</p>
+				<Empty icon="icon-[lucide--pin]" title="Nothing pinned yet" hint="Pin a message from its menu to keep it here for everyone." />
 			{/each}
 		{/if}
 	</div>

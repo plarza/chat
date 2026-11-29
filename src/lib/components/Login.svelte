@@ -218,7 +218,7 @@
 						<span class="icon-[lucide--lock] size-4 shrink-0"></span>
 						<input type="password" placeholder="Password" aria-label="Password" bind:value={password} autocomplete="current-password" required />
 					</span>
-					<button class="go btn-primary w-full" disabled={busy || !username.trim() || !password}>
+					<button class="go btn-primary w-full" disabled={busy}>
 						{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>Signing in{:else}Sign in<span class="arrow icon-[lucide--arrow-right] size-4"></span>{/if}
 					</button>
 				</form>

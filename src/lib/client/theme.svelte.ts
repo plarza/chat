@@ -171,4 +171,26 @@ export const theme = new Theme();
 if (typeof document !== 'undefined')
 	$effect.root(() => {
 		$effect(() => applyAccent(theme.accent, theme.resolve(theme.accent)));
+		// The browser's own bar (Safari's tab bar, a home-screen app's status bar) in the
+		// sidebar's colour, whichever theme is on screen.
+		$effect(() => {
+			void [theme.isDark, theme.light, theme.dark, theme.mode];
+			requestAnimationFrame(syncThemeColor);
+		});
+		matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => requestAnimationFrame(syncThemeColor));
 	});
+
+function syncThemeColor() {
+	const probe = document.createElement('div');
+	probe.style.cssText = 'position:absolute;width:0;height:0;background:var(--color-sidebar)';
+	document.body.append(probe);
+	const colour = getComputedStyle(probe).backgroundColor;
+	probe.remove();
+	let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+	if (!meta) {
+		meta = document.createElement('meta');
+		meta.name = 'theme-color';
+		document.head.append(meta);
+	}
+	meta.content = colour;
+}

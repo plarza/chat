@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { crypto, prefetchRoom, rooms, ui } from '#lib/client/state.svelte.ts';
@@ -153,7 +154,13 @@
 		{/if}
 
 		{#if rooms.loaded && filter && sections.length === 0}
-			<p class="px-3 py-10 text-center text-sm text-subtle">No matches</p>
+			<Empty icon="icon-[lucide--search-x]" title="No chats match" hint="Try part of a name." />
+		{:else if rooms.loaded && sections.length === 0}
+			<!-- Nothing here yet: a new account, or an empty space. Show the way in. -->
+			<Empty icon="icon-[lucide--message-circle]" title={ui.place === 'chats' ? 'No chats yet' : 'Nothing here yet'} hint={ui.place === 'chats' ? 'Message someone, or find a room to join.' : 'Rooms added to this space show up here.'}>
+				<button class="btn-primary h-9 px-4 text-[13.5px]" onclick={() => (creating = ui.place === 'chats' ? 'dm' : 'room')}>{ui.place === 'chats' ? 'New message' : 'New room'}</button>
+				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => openExplore(ui.place === 'chats' ? undefined : ui.place)}>Explore rooms</button>
+			</Empty>
 		{/if}
 
 		{#each sections as section (section.id)}
