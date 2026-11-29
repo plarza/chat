@@ -56,6 +56,12 @@ struct ChatsView: View {
                 if list.isEmpty {
                     if !rooms.loaded {
                         ProgressView().padding(.top, 100)
+                    } else if !query.isEmpty, let place = model.place {
+                        // Nothing in this space: the same search across every chat is one tap away.
+                        let name = rooms.spaces.first { $0.id == place }?.name ?? "this space"
+                        EmptyState(icon: "magnifyingglass", title: "No results", detail: "No chats in \(name) match “\(query.trimmingCharacters(in: .whitespaces))”.") {
+                            Button("Search every chat") { model.place = nil; Haptics.selection() }.buttonStyle(PillButton())
+                        }
                     } else if !query.isEmpty {
                         EmptyState(icon: "magnifyingglass", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
                     } else if model.place != nil {
