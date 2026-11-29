@@ -245,7 +245,7 @@ struct MessageList: View {
                     }
                     }
                 }
-                if !timeline.typing.isEmpty { TypingBubble().padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading))) }
+                if !timeline.typing.isEmpty { TypingBubble(lead: config.layout == .rows ? 64 : room?.isDM == true ? 10 : 48).padding(.top, 8).transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .bottomLeading))) }
                 if !timeline.ready { ProgressView().padding(.top, 60) }
             }
             .padding(.bottom, 8)
@@ -394,6 +394,8 @@ struct MessageList: View {
 
 /// Three dots, breathing, where the next message will be.
 struct TypingBubble: View {
+    /// Where messages' bubbles start, past the avatars, so the dots line up under them.
+    var lead: CGFloat = 10
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
@@ -415,7 +417,7 @@ struct TypingBubble: View {
             }
             Spacer()
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, lead).padding(.trailing, 10)
         .accessibilityLabel("Someone is typing")
     }
 }
