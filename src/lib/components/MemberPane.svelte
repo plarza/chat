@@ -75,6 +75,8 @@
 
 	// Invite: search the user directory as you type; a full @user:server works too.
 	let found = $state<{ userId: string; displayName?: string; avatarUrl?: string }[]>([]);
+	/** The term the results are for: until they arrive, no "no one" message. */
+	let searched = $state('');
 	let searchTimer: ReturnType<typeof setTimeout>;
 	$effect(() => {
 		const q = inviting.trim();
@@ -84,6 +86,7 @@
 			const list: { userId: string; displayName?: string; avatarUrl?: string }[] = await sdk.searchUsers({ term: q, limit: 6 }).catch(() => []);
 			if (/^@[^:]+:.+/.test(q) && !list.some((u) => u.userId === q)) list.unshift({ userId: q });
 			found = list.filter((u) => !members.some((m) => m.userId === u.userId && (m.membership === 'join' || m.membership === 'invite')));
+			searched = q;
 		}, 200);
 	});
 	async function invite(userId: string) {
@@ -155,6 +158,9 @@
 						onblur={() => !inviting && (showInvite = false)}
 						autofocus
 					/>
+					{#if !found.length && searched && searched === inviting.trim()}
+						<p class="animate-fade px-4 pt-2.5 text-[13px] leading-snug text-subtle">No one new by that name. Try their full address, like @name:server.</p>
+					{/if}
 					{#each found as u (u.userId)}
 						<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>
 							<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={36} />
