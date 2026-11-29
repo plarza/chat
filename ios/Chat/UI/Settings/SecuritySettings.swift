@@ -302,9 +302,10 @@ struct VerificationSheet: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
                     ForEach(pairs, id: \.self) { p in
                         VStack(spacing: 6) {
-                            Text(p.symbol).font(.ui(size: 40))
+                            Text(p.symbol).font(.system(size: 40))
                             Text(p.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
                 .padding(.vertical, 8)
@@ -313,6 +314,7 @@ struct VerificationSheet: View {
             case .decimals(let values):
                 header("number", "Do these match?", "")
                 Text(values.map(String.init).joined(separator: "  ")).font(.ui(size: 34, weight: .semibold, design: .monospaced))
+                    .lineLimit(1).minimumScaleFactor(0.5)
                 Spacer()
                 buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
             case .done:
@@ -330,9 +332,14 @@ struct VerificationSheet: View {
         .frame(maxWidth: .infinity)
         .background(theme.main)
         .animation(.snappy(duration: 0.25), value: verification.step)
-        .presentationDetents([.medium])
+        // The emoji need the room the other steps don't.
+        .presentationDetents(Self.tall(verification.step) ? [.large] : [.medium])
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(verification.step != .done && verification.step != .cancelled && verification.step != .failed)
+    }
+
+    private static func tall(_ step: Verification.Step) -> Bool {
+        switch step { case .emoji, .decimals: true; default: false }
     }
 
     private func header(_ icon: String, _ title: String, _ detail: String, tint: Color? = nil) -> some View {
