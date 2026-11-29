@@ -45,7 +45,7 @@ struct AccountSettings: View {
                     .onSubmit(saveName)
                 if nameChanged {
                     Button(action: saveName) {
-                        ZStack { Text("Save").opacity(busy == "name" ? 0 : 1); if busy == "name" { ProgressView() } }
+                        ZStack { Text("Save").opacity(busy == "name" ? 0 : 1); if busy == "name" { ProgressView().tint(theme.accentFg) } }
                     }
                     .buttonStyle(PillButton(prominent: true))
                     .transition(.scale(scale: 0.6).combined(with: .opacity))

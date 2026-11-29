@@ -259,7 +259,7 @@ struct RecoveryView: View {
                 .focused($focused)
                 .padding(16)
                 .background(theme.sunken, in: .rect(cornerRadius: 20, style: .continuous))
-            if let error { Text(error).font(.ui(size: 13)).foregroundStyle(theme.danger) }
+            if let error { Text(error).font(.ui(size: 13)).foregroundStyle(theme.danger).transition(.opacity.combined(with: .offset(y: -4))) }
             Spacer()
             Button {
                 busy = true
@@ -269,13 +269,14 @@ struct RecoveryView: View {
                     busy = false
                 }
             } label: {
-                ZStack { Text("Verify").opacity(busy ? 0 : 1); if busy { ProgressView() } }.frame(maxWidth: .infinity)
+                ZStack { Text("Verify").opacity(busy ? 0 : 1); if busy { ProgressView().tint(theme.accentFg) } }.frame(maxWidth: .infinity)
             }
             .buttonStyle(PillButton(prominent: true))
             .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 || busy)
         }
         .padding(24)
         .padding(.top, 8)
+        .animation(.snappy(duration: 0.25), value: error)
     }
 }
 

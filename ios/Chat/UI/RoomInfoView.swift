@@ -276,7 +276,7 @@ private struct EditRoomPage: View {
                     .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
             }
             Button(action: save) {
-                ZStack { Text("Save").opacity(busy ? 0 : 1); if busy { ProgressView() } }.frame(maxWidth: .infinity)
+                ZStack { Text("Save").opacity(busy ? 0 : 1); if busy { ProgressView().tint(theme.accentFg) } }.frame(maxWidth: .infinity)
             }
             .buttonStyle(PillButton(prominent: true))
             .disabled(busy || (name == (room?.name ?? "") && topic == (room?.topic ?? "")))
