@@ -106,6 +106,8 @@ struct ChatsView: View {
                     .font(.ui(size: 16))
                     .focused($searching)
                     .submitLabel(.search)
+                    // Search on the keyboard opens the best match.
+                    .onSubmit { if !query.isEmpty, let first = list.first { model.open(first.id) } }
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(theme.subtle)
