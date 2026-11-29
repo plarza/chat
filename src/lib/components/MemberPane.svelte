@@ -101,42 +101,13 @@
 	const closePane = () => ui.toggleMembers();
 </script>
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex w-[260px] shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">
-	<!-- The left sidebar's grid: a 12px gutter, text from 24px, avatars inset 9px into their rows. -->
-	<header class="flex h-14 shrink-0 items-center gap-2 pr-[12px] pl-[24px] max-md:pl-[12px]">
-		<button class="icon-btn -ml-1 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-		<h2 class="flex min-w-0 flex-1 items-baseline gap-1.5 text-[17px] font-semibold tracking-[-0.015em]">
-			Members
-			<span class="text-[15px] font-medium tracking-normal text-subtle tabular-nums">{members.filter((m) => m.membership === 'join').length || ''}</span>
-		</h2>
-		{#if perms.canInvite}
-			<button
-				class="grid size-[40px] shrink-0 place-items-center rounded-full transition-colors {showInvite ? 'bg-fg text-main' : 'bg-sunken text-muted hover:bg-active hover:text-fg'}"
-				use:tip={{ text: 'Invite', side: 'bottom' }}
-				aria-label="Invite"
-				aria-pressed={showInvite}
-				onclick={() => (showInvite = !showInvite)}
-			>
-				<span class="icon-[lucide--user-plus] size-[17px]"></span>
-			</button>
-		{/if}
+<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">
+	<!-- The left sidebar's grid: a 12px gutter, text from 24px, avatars inset 9px into their rows.
+	     No title on a wide screen: the open button in the corner says what this is. -->
+	<header class="flex h-14 shrink-0 items-center gap-2 px-[12px] md:hidden">
+		<button class="icon-btn -ml-1 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
+		<h2 class="flex-1 text-[17px] font-semibold tracking-[-0.015em]">Members</h2>
 	</header>
-	{#if showInvite}
-		<form class="animate-fade px-[12px] pt-1 pb-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
-			<!-- svelte-ignore a11y_autofocus -->
-			<input class="h-[40px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Name or @user:server" bind:value={inviting} autofocus />
-			{#each found as u (u.userId)}
-				<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>
-					<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={36} />
-					<span class="min-w-0 flex-1 text-left">
-						<span class="block truncate text-[15px] leading-5 font-medium">{u.displayName ?? shortName(u.userId)}</span>
-						<span class="block truncate text-[12.5px] leading-4 text-subtle">{u.userId}</span>
-					</span>
-					<span class="text-[12.5px] font-medium text-accent">Invite</span>
-				</button>
-			{/each}
-		</form>
-	{/if}
 
 	{#if members.length > 8}
 		<div class="px-[12px] pt-1">
@@ -170,5 +141,36 @@
 				{/each}
 			</ul>
 		{/each}
+		{#if perms.canInvite && !loading && !query}
+			<!-- Adding someone is the list's last row: the field opens in its place. -->
+			{#if showInvite}
+				<form class="animate-fade mt-2" onsubmit={(e) => (e.preventDefault(), found[0] && invite(found[0].userId))}>
+					<!-- svelte-ignore a11y_autofocus -->
+					<input
+						class="h-[40px] w-full rounded-full bg-sunken px-4 text-[14.5px] text-fg outline-none placeholder:text-subtle"
+						placeholder="Name or @user:server"
+						bind:value={inviting}
+						onkeydown={(e) => e.key === 'Escape' && ((showInvite = false), (inviting = ''))}
+						onblur={() => !inviting && (showInvite = false)}
+						autofocus
+					/>
+					{#each found as u (u.userId)}
+						<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>
+							<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={36} />
+							<span class="min-w-0 flex-1 text-left">
+								<span class="block truncate text-[15px] leading-5 font-medium">{u.displayName ?? shortName(u.userId)}</span>
+								<span class="block truncate text-[12.5px] leading-4 text-subtle">{u.userId}</span>
+							</span>
+							<span class="text-[12.5px] font-medium text-accent">Invite</span>
+						</button>
+					{/each}
+				</form>
+			{:else}
+				<button class="row mt-2 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => (showInvite = true)}>
+					<span class="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-muted"><span class="icon-[lucide--plus] size-[17px]"></span></span>
+					<span class="text-[15px] leading-5 font-medium tracking-[-0.01em]">Add people</span>
+				</button>
+			{/if}
+		{/if}
 	</div>
 </aside>

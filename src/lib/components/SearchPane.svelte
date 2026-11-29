@@ -139,26 +139,26 @@
 </script>
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
-	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4">
-		<button class="icon-btn -ml-3 w-8 md:hidden" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
+	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4 md:hidden">
+		<button class="icon-btn -ml-3 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
 		<h2 class="flex-1 text-base font-semibold tracking-tight">Search</h2>
 	</header>
-	<form class="space-y-2.5 border-b border-line p-3" onsubmit={(e) => (e.preventDefault(), search())}>
-		<label class="flex h-10 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+	<form class="space-y-2 px-[12px] pt-1 pb-2" onsubmit={(e) => (e.preventDefault(), search())}>
+		<label class="flex h-[40px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
-			<input class="min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} use:focusOnOpen />
+			<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} use:focusOnOpen />
 		</label>
-		<div class="flex w-fit rounded-lg bg-raised p-0.5">
+		<div class="flex w-fit gap-[4px] rounded-full bg-sunken p-[3px]">
 			{#each [['room', 'This room'], ['all', 'All rooms']] as const as [id, label] (id)}
-				<button type="button" class="h-7 rounded-md px-3 text-[13px] font-medium transition-colors {scope === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" onclick={() => (scope = id)}>{label}</button>
+				<button type="button" class="h-[30px] rounded-full px-3.5 text-[13px] font-medium transition-colors {scope === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.12)]' : 'text-muted hover:text-fg'}" onclick={() => (scope = id)}>{label}</button>
 			{/each}
 		</div>
 	</form>
 
-	<div class="scroll flex-1 p-2">
+	<div class="scroll flex-1 px-[12px] pb-4">
 		{#if running && scanned}
 			<!-- On-device search walks the room's history page by page: show how far it's got. -->
-			<div class="mx-1 mb-2 rounded-lg bg-sunken px-3 py-2.5">
+			<div class="mb-2 rounded-[20px] bg-sunken px-4 py-3">
 				<div class="flex items-center justify-between gap-3 text-xs text-muted">
 					<span class="tabular-nums">Searching messages on this device · {scanned.count.toLocaleString()} so far</span>
 					<button class="font-medium text-fg hover:underline" onclick={stop}>Stop</button>
@@ -174,7 +174,7 @@
 		{/if}
 
 		{#each hits as h (h.roomId + h.eventId)}
-			<button class="flex w-full gap-3 rounded-lg px-2.5 py-2.5 text-left hover:bg-hover" onclick={() => ui.jump(h.roomId, h.eventId)}>
+			<button class="flex w-full gap-3 rounded-[20px] px-3 py-2.5 text-left transition-colors hover:bg-hover" onclick={() => ui.jump(h.roomId, h.eventId)}>
 				<Avatar mxc={h.senderAvatar ?? people.member(h.roomId, h.senderId)?.avatarUrl} name={h.senderName ?? h.senderId} id={h.senderId} size={32} />
 				<span class="min-w-0 flex-1">
 					<span class="flex items-baseline gap-2">
