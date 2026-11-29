@@ -33,10 +33,14 @@
 			<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
 		{:else}
 			{#each pins as e (e.id)}
-				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<!-- The whole card goes to the message; Return does too, from the keyboard. (Not a button:
+				     it holds buttons of its own, its reactions.) -->
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
 				<div
-					class="mx-[12px] mb-1 cursor-pointer rounded-[22px] py-1 transition-colors hover:bg-hover [&_article]:mt-1 [&_article]:pr-3 [&_article]:hover:bg-transparent"
+					class="mx-[12px] mb-1 cursor-pointer rounded-[22px] py-1 transition-colors outline-offset-[-2px] hover:bg-hover [&_article]:mt-1 [&_article]:pr-3 [&_article]:hover:bg-transparent"
+					tabindex="0"
 					onclick={(ev) => !(ev.target as HTMLElement).closest('a, button') && e.eventId && ui.jump(roomId, e.eventId)}
+					onkeydown={(ev) => ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ') && e.eventId && (ev.preventDefault(), ui.jump(roomId, e.eventId))}
 				>
 					<Message item={e} grouped={false} {roomId} threadRoot="pinned" />
 				</div>
