@@ -7,10 +7,11 @@
 // forwards the SDK's diffs as ops on that list.
 
 import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
+import { applyItemOps } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom, openRooms, rememberLatestAgain } from './rooms';
 import { cs } from './api';
-import { ctx, requireClient, whenStopped } from './session';
+import { ctx, requireClient, whenReady, whenStopped } from './session';
 import { timelineItem } from './convert';
 import { marked } from 'marked';
 import {
@@ -49,6 +50,8 @@ interface Open {
 }
 
 const open = new Map<string, Open>();
+/** Timelines being opened for their topic, until they're in `open`. */
+const opening = new Map<string, Promise<TimelineInterface>>();
 /** Timelines created for actions on rooms nobody is viewing. */
 const spare = new Map<string, Promise<TimelineInterface>>();
 
@@ -82,33 +85,15 @@ async function timelineFor(roomId: string, threadRoot?: string): Promise<Timelin
 	const key = keyOf(roomId, threadRoot);
 	const o = open.get(key);
 	if (o) return o.timeline;
-	let t = spare.get(key);
+	// Being opened: wait for that one rather than make another (a page asked for while a room
+	// opens would otherwise load into a timeline nobody sees).
+	let t = opening.get(key) ?? spare.get(key);
 	if (!t) {
 		t = create(roomId, threadRoot);
 		spare.set(key, t);
 		t.catch(() => spare.delete(key));
 	}
 	return t;
-}
-
-function applyOps(items: TItem[], ops: ItemOp[]): TItem[] {
-	let out = items.slice();
-	for (const o of ops) {
-		switch (o.op) {
-			case 'append': out.push(...o.items); break;
-			case 'clear': out = []; break;
-			case 'pushFront': out.unshift(o.item); break;
-			case 'pushBack': out.push(o.item); break;
-			case 'popFront': out.shift(); break;
-			case 'popBack': out.pop(); break;
-			case 'insert': out.splice(o.index, 0, o.item); break;
-			case 'set': out[o.index] = o.item; break;
-			case 'remove': out.splice(o.index, 1); break;
-			case 'truncate': out.length = Math.min(out.length, o.length); break;
-			case 'reset': out = o.items.slice(); break;
-		}
-	}
-	return out;
 }
 
 function toOps(diffs: TimelineDiff[], me: string): ItemOp[] {
@@ -145,7 +130,22 @@ topicStarter('timeline', async (topic, rest) => {
 		openRooms.add(roomId);
 		ctx.roomList?.setRoomSubscriptions([roomId]).catch(() => {});
 	}
-	const timeline = await (sparePromise ?? create(roomId, threadRoot));
+	const pending = sparePromise ?? create(roomId, threadRoot);
+	opening.set(key, pending);
+	let timeline: TimelineInterface;
+	try {
+		timeline = await pending;
+	} catch (e) {
+		if (!threadRoot) {
+			openRooms.delete(roomId);
+			try {
+				ctx.roomList?.removeRoomSubscriptions([roomId]);
+			} catch {}
+		}
+		throw e;
+	} finally {
+		if (opening.get(key) === pending) opening.delete(key);
+	}
 	const o: Open = { key, timeline, items: [], pagination: 'idle', handles: [], queue: Promise.resolve() };
 	open.set(key, o);
 
@@ -155,7 +155,8 @@ topicStarter('timeline', async (topic, rest) => {
 		await timeline.addListener({
 			onUpdate(diffs: TimelineDiff[]) {
 				const ops = toOps(diffs, me);
-				o.items = applyOps(o.items, ops);
+				// In place: what goes out is copied by postMessage.
+				o.items = applyItemOps(o.items, ops);
 				// Replies only know what they quote once asked: fetch any that aren't loaded.
 				for (const op of ops) {
 					const added = op.op === 'append' || op.op === 'reset' ? op.items : 'item' in op ? [op.item] : [];
@@ -216,6 +217,12 @@ topicStarter('timeline', async (topic, rest) => {
 	// six cost some 60 MB for little gain over two.
 }, { ms: 60_000, max: 2, only: (rest) => !rest.includes('|') });
 
+// The session is ready (and rooms can open) a moment before the room list service exists: rooms
+// opened in that moment get their subscription now.
+whenReady(() => {
+	if (openRooms.size) ctx.roomList?.setRoomSubscriptions([...openRooms]).catch(() => {});
+});
+
 whenStopped(() => {
 	for (const o of open.values()) for (const h of o.handles) h.cancel();
 	open.clear();
@@ -247,8 +254,8 @@ handle('searchRoom', async (a: { id: string; roomId: string; term: string; maxEv
 	const me = ctx.userId ?? '';
 	searches.add(a.id);
 	const timeline = await create(a.roomId);
-	let items: TItem[] = [];
-	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => (items = applyOps(items, toOps(diffs, me))) });
+	const items: TItem[] = [];
+	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => void applyItemOps(items, toOps(diffs, me)) });
 	const words = a.term.toLowerCase().split(/\s+/).filter(Boolean);
 	const text = (e: TItem) => {
 		if (e.kind !== 'event') return '';
@@ -292,12 +299,17 @@ handle('paginate', async (a: { roomId: string; threadRoot?: string; count: numbe
 		o.pagination = 'loading';
 		emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: 'loading' } satisfies TimelineEvent);
 	}
-	const hitStart = await t.paginateBackwards(a.count);
-	// Pages served from the local cache don't go through the status stream, so settle it here.
-	if (o) {
-		o.pagination = hitStart ? 'start' : 'idle';
-		emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: o.pagination } satisfies TimelineEvent);
-		snapshot(o);
+	let hitStart = false;
+	try {
+		hitStart = await t.paginateBackwards(a.count);
+	} finally {
+		// Pages served from the local cache don't go through the status stream, so settle it here
+		// (and after a failure, which would otherwise leave it loading).
+		if (o) {
+			o.pagination = hitStart ? 'start' : 'idle';
+			emitDelta(`timeline:${o.key}`, { kind: 'pagination', state: o.pagination } satisfies TimelineEvent);
+			snapshot(o);
+		}
 	}
 	return hitStart;
 });

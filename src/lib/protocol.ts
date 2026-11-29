@@ -314,6 +314,26 @@ export type ItemOp =
 
 export type PaginationState = 'idle' | 'loading' | 'start';
 
+/** Apply a timeline's ops to its list of items, in place. */
+export function applyItemOps(out: TItem[], ops: ItemOp[]): TItem[] {
+	for (const o of ops) {
+		switch (o.op) {
+			case 'append': out.push(...o.items); break;
+			case 'clear': out.length = 0; break;
+			case 'pushFront': out.unshift(o.item); break;
+			case 'pushBack': out.push(o.item); break;
+			case 'popFront': out.shift(); break;
+			case 'popBack': out.pop(); break;
+			case 'insert': out.splice(o.index, 0, o.item); break;
+			case 'set': out[o.index] = o.item; break;
+			case 'remove': out.splice(o.index, 1); break;
+			case 'truncate': out.length = Math.min(out.length, o.length); break;
+			case 'reset': out.length = 0; out.push(...o.items); break;
+		}
+	}
+	return out;
+}
+
 export type TimelineEvent =
 	| { kind: 'snapshot'; items: TItem[]; pagination: PaginationState }
 	| { kind: 'diff'; ops: ItemOp[] }
