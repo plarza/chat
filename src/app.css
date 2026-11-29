@@ -614,10 +614,20 @@ html {
 /* The room's header: a bar on a phone, a floating pill of actions on a wider screen. */
 .room-shell {
 	--head-h: calc(56px + env(safe-area-inset-top));
+	/* The conversation's column: the whole width on a phone, a centred reading width beyond. */
+	--read-w: 100%;
+	/* Where the typing line starts: under the message text, past the avatar. */
+	--typing-inset: 72px;
+}
+@media (max-width: 639px) {
+	.room-shell {
+		--typing-inset: 60px;
+	}
 }
 @media (min-width: 768px) {
 	.room-shell {
 		--head-h: 0px;
+		--read-w: 760px;
 	}
 	.room-pill .icon-btn {
 		border-radius: 999px;
