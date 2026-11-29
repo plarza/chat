@@ -709,6 +709,11 @@ html {
 	}
 }
 
+/* A row in a list draws its ring inside itself: lists contain their rows' paint, which would clip one outside. */
+.row:focus-visible {
+	outline-offset: -2px;
+}
+
 /* A round search field shows it has the keyboard, like the settings fields do. */
 label.rounded-full:has(> input:focus-visible) {
 	box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-accent) 70%, transparent);
