@@ -92,7 +92,7 @@
 					{@render heading('Notify me about this chat')}
 					<div class="settings-group">
 						{#each MODES as m (m.id)}
-							<button class="setting w-full text-left" onclick={() => setMode(m.id)}>
+							<button class="setting w-full text-left" aria-pressed={mode === m.id} onclick={() => setMode(m.id)}>
 								<span class="min-w-0 flex-1">
 									<span class="block">{m.label}</span>
 									{#if m.hint}<span class="block text-[13px] text-subtle">{m.hint}</span>{/if}

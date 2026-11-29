@@ -220,11 +220,9 @@
 {/snippet}
 
 {#snippet choice(label: string, selected: boolean, disabled: boolean, pick: () => void)}
-	<button class="setting w-full text-left disabled:opacity-60" {disabled} onclick={pick} aria-pressed={selected}>
-		<span class="min-w-0">{label}</span>
-		<span class="grid size-5 shrink-0 place-items-center rounded-full border-2 {selected ? 'border-accent' : 'border-line-strong'}">
-			{#if selected}<span class="size-2.5 rounded-full bg-accent"></span>{/if}
-		</span>
+	<button class="setting w-full text-left disabled:cursor-default disabled:text-muted" {disabled} onclick={pick} aria-pressed={selected}>
+		<span class="min-w-0 flex-1">{label}</span>
+		{#if selected}<span class="icon-[lucide--check] size-[18px] shrink-0 text-accent"></span>{/if}
 	</button>
 {/snippet}
 
@@ -331,6 +329,7 @@
 						{/if}
 						{@render choice('Anyone with the address', joinRule === 'public', !canJoinRule, () => setJoinRule('public'))}
 					</div>
+					{#if !canJoinRule}<p class="mt-2 px-1 text-[13px] text-subtle">Your role here can’t change who can join.</p>{/if}
 					{#if joinRule === 'public'}
 						<div class="settings-group mt-3">
 							<div class="setting">
@@ -349,6 +348,7 @@
 							{@render choice('Members, since they joined', history === 'joined', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'joined' }))}
 							{@render choice('Anyone', history === 'world_readable', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'world_readable' }))}
 						</div>
+						{#if !canHistory}<p class="mt-2 px-1 text-[13px] text-subtle">Your role here can’t change who can read history.</p>{/if}
 
 						<p class="label mt-8 mb-2 px-1">Encryption</p>
 						<div class="settings-group">
