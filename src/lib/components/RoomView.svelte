@@ -128,6 +128,8 @@
 	let roomy = $state(typeof innerWidth === 'number' ? innerWidth >= 1100 : true);
 	// A conversation between two people has no member list worth showing.
 	const solo = $derived(!!room?.isDm && room.memberCount <= 2);
+	// The tools pill's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
+	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1));
 	const pane = $derived(
 		ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
 	);
@@ -156,7 +158,7 @@
 		{ondrop}
 	>
 		<header
-			class="room-pill box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:material max-md:pl-1 md:absolute md:top-2.5 md:right-[61.25px] md:z-30 md:box-border md:h-11 md:w-[270.75px] md:gap-[8px] md:p-0 md:shadow-none {inCall
+			class="room-pill box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:material max-md:pl-1 md:absolute md:top-2.5 md:z-30 md:box-border md:p-0 md:shadow-none {inCall
 				? 'relative z-20'
 				: 'absolute inset-x-0 top-0 z-20 md:left-auto'} {room?.membership === 'joined' ? '' : 'md:hidden'}"
 		>
@@ -174,8 +176,8 @@
 			</button>
 			<span class="flex-1 md:hidden"></span>
 			{#if room?.membership === 'joined'}
-				<!-- On a wide screen, two pills as wide as the sidebar under them: calling, then the room's tools. -->
-				<div class="max-md:contents md:material md:flex md:h-11 md:items-center md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] md:gap-0.5">
+				<!-- On a wide screen, two pills spanning the sidebar under them: calling, then the room's tools. -->
+				<div class="tools max-md:contents" style="--cells: 2">
 					<button class="icon-btn {room.call.active ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
 						<span class="icon-[lucide--phone] size-5"></span>
 					</button>
@@ -183,7 +185,7 @@
 						<span class="icon-[lucide--video] size-5"></span>
 					</button>
 				</div>
-				<div class="max-md:contents md:material md:flex md:h-11 md:items-center md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] md:flex-1 md:justify-between">
+				<div class="tools max-md:contents" style="--cells: {toolCells}">
 					<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.pane === 'search'} onclick={() => ui.togglePane('search')}>
 						<span class="icon-[lucide--search] size-5"></span>
 					</button>

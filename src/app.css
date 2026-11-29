@@ -822,6 +822,49 @@ html {
 	.room-pill .icon-btn {
 		border-radius: 999px;
 	}
+	/*
+		The room's buttons, on a wide screen: across the sidebar's width (12px in from each edge),
+		your avatar at the end. Everything 40px tall like the sidebar's controls; two pills (calling,
+		then tools) whose buttons are equal cells, so both pills share one rhythm.
+	*/
+	.room-pill {
+		top: 10px !important;
+		right: 60px !important; /* 12px gutter, 40px avatar, 8px gap */
+		width: 272px; /* the sidebar's 344px, less both gutters, the avatar and its gap */
+		height: 40px !important;
+		gap: 8px !important;
+	}
+	.room-pill .tools {
+		display: flex;
+		flex: var(--cells) 1 0;
+		align-items: center;
+		height: 40px;
+		padding: 4px;
+		gap: 2px;
+		border-radius: 999px;
+		background: var(--color-material);
+		backdrop-filter: blur(28px) saturate(1.8);
+		box-shadow: var(--shadow-float);
+	}
+	.room-pill .tools .icon-btn {
+		flex: 1 1 0;
+		width: auto;
+		height: 32px;
+		min-width: 0;
+		color: var(--color-muted);
+	}
+	.room-pill .tools .icon-btn:hover {
+		background: var(--color-hover);
+		color: var(--color-fg);
+	}
+	.room-pill .tools .icon-btn[aria-pressed='true'] {
+		background: var(--color-active);
+		color: var(--color-fg);
+	}
+	.room-pill .tools .icon-btn > span {
+		width: 18px;
+		height: 18px;
+	}
 }
 .pane {
 	--head-h: 0px;
