@@ -68,22 +68,23 @@
 
 <dialog
 	bind:this={dialog}
-	class="floating animate-pop overflow-hidden p-0 text-fg {anchor ? 'm-0 w-[440px] backdrop:bg-transparent' : 'mx-auto mt-[14vh] w-[calc(100vw-32px)] max-w-[560px] backdrop:bg-black/40'}"
-	style={anchor ? `position:fixed;top:${anchor.top}px;left:${anchor.left}px` : ''}
+	class="floating animate-pop overflow-hidden p-0 text-fg {anchor ? 'm-0 w-[440px] rounded-[26px] backdrop:bg-transparent' : 'mx-auto mt-[14vh] w-[calc(100vw-32px)] max-w-[560px] backdrop:bg-black/40'}"
+	style={anchor ? `position:fixed;top:${anchor.top - 6}px;left:${anchor.left - 6}px` : ''}
 	oncancel={(e) => (e.preventDefault(), onclose())}
 	onclick={(e) => e.target === dialog && onclose()}
 >
-	<div class="flex items-center border-b border-line {anchor ? 'gap-2 pr-2 pl-3' : 'gap-2.5 px-4'}">
+	<!-- Anchored, its field lies exactly over the sidebar's search field it opened from. -->
+	<div class="flex items-center {anchor ? 'm-1.5 h-10 gap-2 rounded-full bg-sunken pr-2 pl-3.5' : 'gap-2.5 border-b border-line px-4'}">
 		<span class="icon-[lucide--search] {anchor ? 'size-4' : 'size-[18px]'} shrink-0 text-subtle"></span>
 		<!-- svelte-ignore a11y_autofocus -->
-		<input class="{anchor ? 'h-9 text-sm' : 'h-12 text-[15px]'} min-w-0 flex-1 bg-transparent outline-none placeholder:text-subtle" {placeholder} bind:value={query} {onkeydown} autofocus />
-		<kbd class="rounded border border-line px-1.5 font-sans text-[11px] text-subtle">esc</kbd>
+		<input class="{anchor ? 'h-10 text-[14.5px]' : 'h-12 text-[15px]'} min-w-0 flex-1 bg-transparent outline-none placeholder:text-subtle" {placeholder} bind:value={query} {onkeydown} autofocus />
+		<kbd class="rounded-full border border-line px-2 font-sans text-[11px] text-subtle">esc</kbd>
 	</div>
-	<ul class="max-h-[50vh] overflow-y-auto p-1.5">
+	<ul class="max-h-[50vh] overflow-y-auto p-1.5 {anchor ? 'pt-0' : ''}">
 		{#each results as r, i (r.id)}
 			{@const where = r.isDm ? 'Direct message' : (rooms.topSpaces.find((s) => s.descendants.includes(r.id))?.name ?? '')}
 			<li>
-				<button class="flex h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left {i === selected ? 'bg-active' : ''}" onclick={() => go(r.id)} onpointerenter={() => (selected = i)}>
+				<button class="flex h-11 w-full items-center gap-2.5 rounded-full px-2.5 text-left {i === selected ? 'bg-active' : ''}" onclick={() => go(r.id)} onpointerenter={() => (selected = i)}>
 					<Avatar mxc={r.avatarUrl} name={r.name} id={r.isDm ? (r.heroes[0]?.userId ?? r.id) : r.id} size={26} />
 					<span class="min-w-0 flex-1 truncate">{r.name}</span>
 					{#if r.unread.mentions > 0}<span class="badge">@{r.unread.mentions}</span>{:else if r.isDm && r.unread.notifications > 0}<span class="badge">{r.unread.notifications}</span>{/if}
