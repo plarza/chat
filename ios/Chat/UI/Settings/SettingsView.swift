@@ -171,7 +171,8 @@ struct AppIconPicker: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.vertical, 16)
+        // Room at the sides too, so the chosen icon's ring never meets the card's edge.
+        .padding(.vertical, 16).padding(.horizontal, 12)
         .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
