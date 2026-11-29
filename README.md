@@ -5,18 +5,7 @@
 <p align="center"><b>Matrix chat that never makes you wait.</b><br>
 Rooms open the moment you tap them, and history scrolls at full frame rate.</p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/desktop-dark.png">
-    <img src="docs/desktop-light.png" alt="Chat in a browser: spaces, rooms, a conversation and its members">
-  </picture>
-</p>
-
-<p align="center">
-  <img src="docs/ios-chats.png" width="300" alt="Chat on iPhone: the chat list">
-  &nbsp;&nbsp;
-  <img src="docs/ios-general.png" width="300" alt="Chat on iPhone: a conversation with a picture">
-</p>
+<p align="center"><img src="docs/showcase.png" alt="Chat in a browser, and on iPhone: the chat list and a conversation"></p>
 
 ## Why it's fast
 
@@ -89,5 +78,6 @@ A cold build takes about 25 minutes; a warm one takes about 3.
 ## Screenshots
 
 The people and conversations in the screenshots are made up (`src/lib/demo/data.ts`). The
-browser shots are the demo build. The iPhone shots come from a homeserver seeded with the same
-data by `bench/showcase.ts`.
+browser shot is the demo build, and the iPhone shots come from a homeserver seeded with the
+same data by `bench/showcase.ts`. `docs/showcase.html` lays them out, and
+`bench/render-showcase.ts` renders it.
