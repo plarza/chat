@@ -9,14 +9,17 @@ export type Mode = 'system' | 'light' | 'dark';
 
 /** Swatches for the settings previews: rail, sidebar, main, raised, text, accent. */
 export const LIGHT_THEMES = [
-	{ id: 'default', name: 'Default', swatch: ['#ebebef', '#f5f5f7', '#ffffff', '#ededef', '#1d1d1f', '#5865f2'] },
-	{ id: 'tokyo', name: 'Tokyo Night Day', swatch: ['#c8cad5', '#d5d7e0', '#e1e2e7', '#d3d5de', '#3760bf', '#2e7de9'] }
+	{ id: 'default', name: 'Default', swatch: ['#ffffff', '#ffffff', '#ffffff', '#f1f1f4', '#1d1d1f', '#1d1d1f'] },
+	{ id: 'github', name: 'GitHub Light', swatch: ['#ffffff', '#ffffff', '#ffffff', '#eff2f5', '#1f2328', '#0969da'] },
+	{ id: 'latte', name: 'Catppuccin Latte', swatch: ['#eff1f5', '#eff1f5', '#eff1f5', '#dce0e8', '#4c4f69', '#8839ef'] },
+	{ id: 'tokyo', name: 'Tokyo Night Day', swatch: ['#e1e2e7', '#e1e2e7', '#e1e2e7', '#d0d3de', '#3760bf', '#2e7de9'] }
 ] as const;
 
 export const DARK_THEMES = [
-	{ id: 'default', name: 'Default', swatch: ['#050506', '#1c1c1e', '#0f0f11', '#232326', '#f2f2f7', '#7983f5'] },
-	{ id: 'oled', name: 'OLED', swatch: ['#000000', '#000000', '#000000', '#141416', '#f4f4f5', '#7c88e8'] },
-	{ id: 'tokyo', name: 'Tokyo Night', swatch: ['#121219', '#16161e', '#1a1b26', '#24283b', '#c0caf5', '#7aa2f7'] }
+	{ id: 'default', name: 'Default', swatch: ['#0f0f11', '#0f0f11', '#0f0f11', '#232326', '#f2f2f7', '#f2f2f7'] },
+	{ id: 'oled', name: 'OLED', swatch: ['#000000', '#000000', '#000000', '#141416', '#f4f4f5', '#f4f4f5'] },
+	{ id: 'mocha', name: 'Catppuccin Mocha', swatch: ['#1e1e2e', '#1e1e2e', '#1e1e2e', '#313244', '#cdd6f4', '#cba6f7'] },
+	{ id: 'tokyo', name: 'Tokyo Night', swatch: ['#1a1b26', '#1a1b26', '#1a1b26', '#292e42', '#c0caf5', '#7aa2f7'] }
 ] as const;
 
 /** Accent colours. `theme` keeps the theme's own (Tokyo Night's blue, for one). */
@@ -28,10 +31,10 @@ export const ACCENTS = [
 	{ id: '#ff9f0a', name: 'Orange' },
 	{ id: '#ff3b30', name: 'Red' },
 	{ id: '#ff375f', name: 'Pink' },
-	{ id: '#af52de', name: 'Purple' },
-	{ id: '#8e8e93', name: 'Graphite' }
+	{ id: '#af52de', name: 'Purple' }
 ] as const;
-export const DEFAULT_ACCENT = '#5865f2';
+/** Until you pick one, the accent is the theme's own (the default theme's is blurple). */
+export const DEFAULT_ACCENT = 'theme';
 
 /** Black or white, whichever reads better on the colour. */
 function onColor(hex: string) {
@@ -95,7 +98,12 @@ class Theme {
 		else r.dataset.theme = m;
 		report();
 	}
+	/** Picking a theme brings its colour along, unless an accent of your own was chosen. */
+	private followTheme() {
+		if (this.accent === '#5865f2') this.setAccent('theme');
+	}
 	setLight(id: string) {
+		this.followTheme();
 		this.light = id;
 		write('theme.light', id);
 		const r = document.documentElement;
@@ -104,6 +112,7 @@ class Theme {
 		report();
 	}
 	setDark(id: string) {
+		this.followTheme();
 		this.dark = id;
 		write('theme.dark', id);
 		const r = document.documentElement;

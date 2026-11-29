@@ -8,6 +8,7 @@
 	import { isChatTab, rooms, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	import { signOut } from '#lib/client/actions.ts';
 	import { toast } from './Toast.svelte';
+	import { tip } from '#lib/client/tooltip.ts';
 	import RoomSettings from './RoomSettings.svelte';
 	import Settings from './Settings.svelte';
 
@@ -19,18 +20,21 @@
 	const tab = $derived(ui.settingsTab ?? 'room');
 
 	// Two separate settings: the chat's, from the gear, and your account's, from your avatar.
-	const CHAT: { id: SettingsTab; label: string }[] = [
-		{ id: 'room', label: 'Room' },
-		{ id: 'access', label: 'Access' },
-		{ id: 'roles', label: 'Roles' },
-		{ id: 'room-notifications', label: 'Notifications' }
+	// The same five places on both: what it is, who gets in or who you are, roles or security,
+	// emoji, notifications or appearance. Icons, named in the heading under them.
+	const CHAT: { id: SettingsTab; label: string; icon: string }[] = [
+		{ id: 'room', label: 'Room', icon: 'icon-[lucide--info]' },
+		{ id: 'access', label: 'Access', icon: 'icon-[lucide--lock]' },
+		{ id: 'roles', label: 'Roles', icon: 'icon-[lucide--shield-check]' },
+		{ id: 'room-emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
+		{ id: 'room-notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' }
 	];
-	const ACCOUNT: { id: SettingsTab; label: string }[] = [
-		{ id: 'account', label: 'Account' },
-		{ id: 'notifications', label: 'Notifications' },
-		{ id: 'emoji', label: 'Emoji' },
-		{ id: 'security', label: 'Security' },
-		{ id: 'appearance', label: 'Appearance' }
+	const ACCOUNT: { id: SettingsTab; label: string; icon: string }[] = [
+		{ id: 'account', label: 'Account', icon: 'icon-[lucide--circle-user]' },
+		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield-check]' },
+		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
+		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
+		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
 	];
 	const pills = $derived(isChatTab(tab) ? CHAT : ACCOUNT);
 
@@ -45,31 +49,15 @@
 		sdk.setNotificationMode({ roomId, mode: m }).catch((e) => toast(e.message, 'danger'));
 	}
 
-	// Keep the chosen pill in view, clear of the edges; fade an edge only where there's more.
-	let strip = $state<HTMLElement>();
-	let more = $state({ left: false, right: false });
-	function measure() {
-		if (!strip) return;
-		more = { left: strip.scrollLeft > 1, right: strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 };
-	}
-	$effect(() => {
-		void tab;
-		if (!strip) return;
-		const el = strip.querySelector<HTMLElement>('[aria-current="page"]');
-		if (!el) return;
-		const s = strip.getBoundingClientRect();
-		const r = el.getBoundingClientRect();
-		if (r.left < s.left + 32) strip.scrollBy({ left: r.left - s.left - 32, behavior: 'smooth' });
-		else if (r.right > s.right - 32) strip.scrollBy({ left: r.right - s.right + 32, behavior: 'smooth' });
-		queueMicrotask(measure);
-	});
 </script>
 
-{#snippet pill(t: { id: SettingsTab; label: string })}
+{#snippet pill(t: { id: SettingsTab; label: string; icon: string })}
 	<button
-		class="h-[34px] shrink-0 rounded-full px-3.5 text-[13.5px] font-medium transition-colors {tab === t.id ? 'bg-fg text-main' : 'bg-sunken text-muted hover:text-fg'}"
+		class="grid h-10 flex-1 place-items-center rounded-full transition-colors {tab === t.id ? 'bg-fg text-main' : 'bg-sunken text-muted hover:bg-active hover:text-fg'}"
 		aria-current={tab === t.id ? 'page' : undefined}
-		onclick={() => (ui.settingsTab = t.id)}>{t.label}</button
+		aria-label={t.label}
+		use:tip={{ text: t.label, side: 'bottom' }}
+		onclick={() => (ui.settingsTab = t.id)}><span class="{t.icon} size-[19px]"></span></button
 	>
 {/snippet}
 
@@ -83,9 +71,10 @@
 		<h2 class="flex-1 text-[17px] font-semibold tracking-[-0.015em]">{isChatTab(tab) ? 'Chat settings' : 'Settings'}</h2>
 	</header>
 
-	<nav bind:this={strip} onscroll={measure} class:more-left={more.left} class:more-right={more.right} class="pills flex shrink-0 items-center gap-[6px] overflow-x-auto px-[12px] pb-3" aria-label="Settings sections">
+	<nav class="flex shrink-0 items-center gap-[6px] px-[12px]" aria-label="Settings sections">
 		{#each pills as t (t.id)}{@render pill(t)}{/each}
 	</nav>
+	<h2 class="shrink-0 px-[28px] pt-5 pb-3 text-[20px] font-semibold tracking-[-0.02em]">{pills.find((p) => p.id === tab)?.label}</h2>
 
 	<div class="settings-pane scroll flex-1 px-[12px] pb-8">
 		{#key tab}
@@ -96,6 +85,8 @@
 					<RoomSettings embedded {roomId} show={['access']} />
 				{:else if tab === 'roles'}
 					<RoomSettings embedded {roomId} show={['roles', 'banned']} />
+				{:else if tab === 'room-emoji'}
+					<RoomSettings embedded {roomId} show={['emoji']} />
 				{:else if tab === 'emoji'}
 					<Settings embedded show={['emoji']} />
 				{:else if tab === 'notifications'}
@@ -132,21 +123,3 @@
 		{/key}
 	</div>
 </aside>
-
-<style>
-	.pills {
-		scrollbar-width: none;
-	}
-	.pills.more-right {
-		mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-	}
-	.pills.more-left {
-		mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent);
-	}
-	.pills.more-left.more-right {
-		mask-image: linear-gradient(to right, transparent, #000 28px, #000 calc(100% - 28px), transparent);
-	}
-	.pills::-webkit-scrollbar {
-		display: none;
-	}
-</style>

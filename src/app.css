@@ -40,8 +40,8 @@
 	--color-warning: light-dark(var(--l-warning), var(--d-warning));
 
 	/* Your own messages: the page inverted, never a colour. */
-	--color-mine: var(--color-fg);
-	--color-mine-fg: var(--color-main);
+	--color-mine: light-dark(var(--l-mine, var(--l-fg)), var(--d-mine, var(--d-fg)));
+	--color-mine-fg: light-dark(var(--l-mine-fg, var(--l-main)), var(--d-mine-fg, var(--d-main)));
 	/*
 		Material: only for surfaces floating over moving content (the header and composer over the
 		timeline, panes, menus). Translucent, so what scrolls beneath tints them.
@@ -83,25 +83,78 @@
 	--l-warning: #c27c0e;
 }
 /* Light: Tokyo Night Day */
+/*
+	Themes follow the redesign: one surface for rail, sidebar and room; fields (sunken) and other
+	people's bubbles (raised) a clear step off it; your bubbles in the theme's signature colour.
+*/
+/* Light: Tokyo Night Day */
 :root[data-light='tokyo'] {
-	--l-rail: #c8cad5;
-	--l-sidebar: #d5d7e0;
+	--l-rail: #e1e2e7;
+	--l-sidebar: #e1e2e7;
 	--l-main: #e1e2e7;
-	--l-raised: #d3d5de;
-	--l-float: #e9e9ed;
-	--l-sunken: #d7d8df;
-	--l-hover: rgb(55 96 191 / 0.07);
-	--l-active: rgb(55 96 191 / 0.12);
+	--l-raised: #d0d3de;
+	--l-float: #eeeff3;
+	--l-sunken: #d3d5df;
+	--l-hover: rgb(55 96 191 / 0.06);
+	--l-active: rgb(55 96 191 / 0.11);
 	--l-line: rgb(55 96 191 / 0.12);
 	--l-line-strong: rgb(55 96 191 / 0.2);
 	--l-fg: #3760bf;
-	--l-muted: #6172b0;
-	--l-subtle: #8990b3;
+	--l-muted: #5a6bab;
+	--l-subtle: #7a82a8;
 	--l-accent: #2e7de9;
 	--l-mention: #8c6c3e;
 	--l-danger: #f52a65;
 	--l-success: #587539;
 	--l-warning: #8c6c3e;
+	--l-mine: #2e7de9;
+	--l-mine-fg: #ffffff;
+}
+/* Light: GitHub Light */
+:root[data-light='github'] {
+	--l-rail: #ffffff;
+	--l-sidebar: #ffffff;
+	--l-main: #ffffff;
+	--l-raised: #eff2f5;
+	--l-float: #ffffff;
+	--l-sunken: #f0f3f6;
+	--l-hover: rgb(31 35 40 / 0.04);
+	--l-active: rgb(31 35 40 / 0.08);
+	--l-line: rgb(31 35 40 / 0.09);
+	--l-line-strong: rgb(31 35 40 / 0.15);
+	--l-fg: #1f2328;
+	--l-muted: #59636e;
+	--l-subtle: #6e7781;
+	--l-accent: #0969da;
+	--l-mention: #0969da;
+	--l-danger: #d1242f;
+	--l-success: #1a7f37;
+	--l-warning: #9a6700;
+	--l-mine: #0969da;
+	--l-mine-fg: #ffffff;
+}
+/* Light: Catppuccin Latte */
+:root[data-light='latte'] {
+	--l-rail: #eff1f5;
+	--l-sidebar: #eff1f5;
+	--l-main: #eff1f5;
+	--l-raised: #dce0e8;
+	--l-float: #f6f7fa;
+	--l-sunken: #e2e5ec;
+	--l-hover: rgb(76 79 105 / 0.05);
+	--l-active: rgb(76 79 105 / 0.1);
+	--l-line: rgb(76 79 105 / 0.1);
+	--l-line-strong: rgb(76 79 105 / 0.17);
+	--l-fg: #4c4f69;
+	--l-muted: #5c5f77;
+	--l-subtle: #7c7f93;
+	--l-accent: #8839ef;
+	--l-mention: #1e66f5;
+	--l-danger: #d20f39;
+	--l-success: #40a02b;
+	--l-warning: #df8e1d;
+	--l-mine: #8839ef;
+	--l-mine-fg: #ffffff;
 }
 
 /* Dark: Default */
@@ -140,24 +193,49 @@
 }
 /* Dark: Tokyo Night */
 :root[data-dark='tokyo'] {
-	--d-rail: #121219;
-	--d-sidebar: #16161e;
+	--d-rail: #1a1b26;
+	--d-sidebar: #1a1b26;
 	--d-main: #1a1b26;
-	--d-raised: #24283b;
-	--d-float: #1f2335;
-	--d-sunken: #16161e;
+	--d-raised: #292e42;
+	--d-float: #222436;
+	--d-sunken: #24283b;
 	--d-hover: rgb(192 202 245 / 0.05);
-	--d-active: rgb(192 202 245 / 0.09);
-	--d-line: rgb(169 177 214 / 0.09);
-	--d-line-strong: rgb(169 177 214 / 0.16);
+	--d-active: rgb(192 202 245 / 0.1);
+	--d-line: rgb(169 177 214 / 0.1);
+	--d-line-strong: rgb(169 177 214 / 0.17);
 	--d-fg: #c0caf5;
 	--d-muted: #a9b1d6;
-	--d-subtle: #737aa2;
+	--d-subtle: #7982a9;
 	--d-accent: #7aa2f7;
 	--d-mention: #e0af68;
 	--d-danger: #f7768e;
 	--d-success: #9ece6a;
 	--d-warning: #e0af68;
+	--d-mine: #7aa2f7;
+	--d-mine-fg: #16161e;
+}
+/* Dark: Catppuccin Mocha */
+:root[data-dark='mocha'] {
+	--d-rail: #1e1e2e;
+	--d-sidebar: #1e1e2e;
+	--d-main: #1e1e2e;
+	--d-raised: #313244;
+	--d-float: #262637;
+	--d-sunken: #2a2b3d;
+	--d-hover: rgb(205 214 244 / 0.05);
+	--d-active: rgb(205 214 244 / 0.1);
+	--d-line: rgb(205 214 244 / 0.09);
+	--d-line-strong: rgb(205 214 244 / 0.16);
+	--d-fg: #cdd6f4;
+	--d-muted: #bac2de;
+	--d-subtle: #8f94b0;
+	--d-accent: #cba6f7;
+	--d-mention: #89b4fa;
+	--d-danger: #f38ba8;
+	--d-success: #a6e3a1;
+	--d-warning: #f9e2af;
+	--d-mine: #cba6f7;
+	--d-mine-fg: #11111b;
 }
 
 /* Mode: system unless chosen. */

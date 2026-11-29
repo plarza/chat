@@ -432,7 +432,7 @@
 						<div class="setting">
 							<span>Accent</span>
 							<!-- Two even rows: half the swatches (and the custom one) in each. -->
-							<span class="grid shrink-0 gap-2" style="grid-template-columns: repeat({Math.ceil((ACCENTS.length + 1 + (theme.light !== 'default' || theme.dark !== 'default' || theme.accent === 'theme' ? 1 : 0)) / 2)}, 28px)">
+							<span class="grid shrink-0 gap-2" style="grid-template-columns: repeat({Math.ceil((ACCENTS.length + 2) / 2)}, 28px)">
 								{#each ACCENTS as a (a.id)}
 									<button
 										class="size-7 rounded-full transition-shadow {theme.accent === a.id ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
@@ -450,7 +450,7 @@
 								>
 									<input type="color" class="absolute inset-0 cursor-pointer opacity-0" value={/^#/.test(theme.accent) ? theme.accent : '#5865f2'} oninput={(e) => theme.setAccent(e.currentTarget.value)} aria-label="Custom accent" />
 								</label>
-								{#if theme.light !== 'default' || theme.dark !== 'default' || theme.accent === 'theme'}
+								{#if ACCENTS.length}
 								<button
 									class="grid size-7 place-items-center rounded-full text-white transition-shadow {theme.accent === 'theme' ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'}"
 									style="background:linear-gradient(135deg, var(--l-accent) 50%, var(--d-accent) 50%)"

@@ -51,7 +51,7 @@ class Prefs {
 
 /** Your bubbles: solid. `bg` and `fg` are CSS colours. */
 export const MINE = [
-	{ id: 'ink', name: 'Ink', bg: 'var(--color-fg)', fg: 'var(--color-main)' },
+	{ id: 'ink', name: 'Theme', bg: 'var(--color-mine)', fg: 'var(--color-mine-fg)' },
 	{ id: 'accent', name: 'Accent', bg: 'var(--color-accent)', fg: 'var(--color-accent-fg)' },
 	{ id: 'blue', name: 'Blue', bg: '#0a84ff', fg: '#fff' },
 	{ id: 'green', name: 'Green', bg: '#30b257', fg: '#fff' },

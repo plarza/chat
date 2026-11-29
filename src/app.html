@@ -17,7 +17,7 @@
 				const d = localStorage.getItem('theme.dark');
 				if (d && d !== 'default') r.dataset.dark = d;
 				// The accent: keep in step with applyAccent in theme.svelte.ts.
-				const a = localStorage.getItem('theme.accent') ?? '#5865f2';
+				const a = localStorage.getItem('theme.accent') ?? 'theme';
 				if (/^#[0-9a-f]{6}$/i.test(a)) {
 					const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 					const on = (n) => (1.05 / (0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255) + 0.05) >= 4.5 ? '#ffffff' : '#0b0b0c');
