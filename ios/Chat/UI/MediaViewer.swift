@@ -74,12 +74,11 @@ struct MediaViewer: View {
             .accessibilityLabel("Close")
             VStack(spacing: 1) {
                 Text(item.sender).font(.ui(size: 15, weight: .semibold)).lineLimit(1)
-                Text(item.date.formatted(date: .abbreviated, time: .shortened)).font(.ui(size: 12)).opacity(0.7)
+                // Where you are among the chat's photos goes under the date, so the title stays centred.
+                let place = items.firstIndex(of: item).flatMap { i in items.count > 1 ? " · \(i + 1) of \(items.count)" : nil } ?? ""
+                Text(item.date.formatted(date: .abbreviated, time: .shortened) + place).font(.ui(size: 12).monospacedDigit()).opacity(0.7).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            if let i = items.firstIndex(of: item), items.count > 1 {
-                Text("\(i + 1) of \(items.count)").font(.ui(size: 12, weight: .medium).monospacedDigit()).opacity(0.7).fixedSize()
-            }
             MediaActions(item: item)
         }
         .foregroundStyle(.white)

@@ -248,7 +248,9 @@ struct MessageList: View {
         .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: Bool.self) { g in
-            g.contentSize.height - g.contentOffset.y - g.containerSize.height < 120
+            // How far the last message is below the composer's top edge; the header and composer
+            // are insets, so they're taken out (the header grows with text size).
+            g.contentSize.height - (g.visibleRect.maxY - g.contentInsets.bottom) < 120
         } action: { _, near in
             nearBottom = near
             if near { unseen = 0; timeline.markRead() }
@@ -432,7 +434,7 @@ struct Composer: View {
                     Capsule().fill(theme.accent).frame(width: 3, height: 30)
                     Button { if let id = e.eventId { onJump(id) } } label: {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(editing != nil ? "Editing" : "Replying to \(e.displayName)").font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+                            Text(editing != nil ? "Editing" : e.isOwn ? "Replying to yourself" : "Replying to \(e.displayName)").font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
                             Text(Convert.preview(e.content)).font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -656,7 +658,7 @@ struct NoticeRun: View {
                 Haptics.selection()
             } label: {
                 HStack(spacing: 5) {
-                    Text(expanded ? "\(run.count) changes" : summary).lineLimit(1)
+                    Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(.center)
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
