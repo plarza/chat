@@ -37,19 +37,26 @@ struct ChatsSettings: View {
                 ToggleRow(title: "Haptics", subtitle: "A tap you can feel when you send, reply or react", icon: "iphone.radiowaves.left.and.right", isOn: $prefs.haptics)
             }
         }
+        // On the page, not the row: a sheet on a row in a group makes a row of its own.
+        .sheet(isPresented: $choosing) { EmojiPicker { prefs.quickReaction = $0 }.themedSheet() }
     }
 
     private var reactionPicker: some View {
         let custom = Prefs.reactions.contains(prefs.quickReaction) ? nil : prefs.quickReaction
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Quick reaction").font(.ui(size: 16))
+            // Icon and title line up with the rows around it; the choices use the card's whole width.
+            HStack(spacing: 12) {
+                Image(systemName: "face.smiling").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.muted)
+                    .accessibilityHidden(true)
+                Text("Quick reaction").font(.ui(size: 16))
+            }
             HStack(spacing: 0) {
                 ForEach(Prefs.reactions + (custom.map { [$0] } ?? []), id: \.self) { e in
                     let on = prefs.quickReaction == e
                     Button { prefs.quickReaction = e; Haptics.selection() } label: {
                         Text(e).font(.system(size: 26))
                             .frame(width: 46, height: 46)
-                            .background(on ? theme.raised : .clear, in: .circle)
+                            .background(on ? theme.active : .clear, in: .circle)
                             .overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 2))
                             .contentShape(.circle)
                     }
@@ -68,9 +75,9 @@ struct ChatsSettings: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .sheet(isPresented: $choosing) { EmojiPicker { prefs.quickReaction = $0 }.themedSheet() }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .rowTextInset(icon: true)
     }
 }
 
