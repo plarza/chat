@@ -51,12 +51,17 @@ struct RoomInfoView: View {
                     if let topic = room?.topic, !topic.isEmpty {
                         Text(topic).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
                     }
-                    if room?.isDM != true, let alias = room.flatMap({ rooms.room($0.id)?.canonicalAlias() }) {
-                        Button { UIPasteboard.general.string = alias; Haptics.tap(); toast("Copied") } label: {
-                            Label(alias, systemImage: "number").font(.ui(size: 13, weight: .medium)).foregroundStyle(theme.subtle)
+                    // The chat's address, or in a DM who it's with: tap to copy.
+                    if let (address, icon) = room?.isDM == true ? room?.dmUserId.map({ ($0, "person") })
+                        : room.flatMap({ rooms.room($0.id)?.canonicalAlias() }).map({ ($0, "number") }) {
+                        Button { UIPasteboard.general.string = address; Haptics.tap(); toast("Copied") } label: {
+                            Label(address, systemImage: icon).font(.ui(size: 13, weight: .medium)).foregroundStyle(theme.subtle)
+                                .lineLimit(1).truncationMode(.middle)
                                 .padding(.horizontal, 10).frame(minHeight: 30).background(theme.sunken, in: .capsule)
+                                .frame(minHeight: 44).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("Copies it")
                     }
                 }
                 .frame(maxWidth: .infinity)
