@@ -31,7 +31,10 @@ struct RoomScreen: View {
         ZStack {
             if let timeline {
                 MessageList(timeline: timeline, room: room, inThread: threadRoot != nil,
-                            root: threadRoot.flatMap { id in model.openTimeline(room: roomId)?.items.lazy.compactMap(\.event).first { $0.eventId == id } },
+                            root: threadRoot.flatMap { id in
+                                (model.openTimeline(room: roomId)?.items ?? []).lazy.compactMap(\.event).first { $0.eventId == id }
+                                    ?? timeline.items.lazy.compactMap(\.event).first { $0.eventId == id }
+                            },
                             media: media, jump: $jump,
                             replying: $replying, editing: $editing, draft: $draft) { item in
                     viewing = Viewing(items: timeline.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
@@ -173,7 +176,8 @@ struct MessageList: View {
     }
 
     var body: some View {
-        let rows = Self.rows(timeline.items)
+        // A thread's own timeline carries its first message too: it's shown once, above the replies.
+        let rows = Self.rows(root?.eventId.map { id in timeline.items.filter { $0.event?.eventId != id } } ?? timeline.items)
         let readUpTo = rows.lastIndex { !($0.item.event?.readBy.isEmpty ?? true) } ?? -1
         let config = config
         ScrollView {
