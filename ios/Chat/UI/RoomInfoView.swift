@@ -24,6 +24,8 @@ struct RoomInfoView: View {
     @State private var can = Permissions()
     @State private var confirmLeave = false
     @State private var ignoring: Member?
+    /// Making someone an admin as one yourself can't be undone: asks first.
+    @State private var promoting: Member?
     @State private var query = ""
 
     enum Page: Hashable { case edit, access }
@@ -113,6 +115,9 @@ struct RoomInfoView: View {
         .toasts()
         .presentationDragIndicator(.visible)
         .task { await load() }
+        .confirmationDialog("Make \(promoting?.name ?? "them") an admin?", isPresented: Binding(get: { promoting != nil }, set: { if !$0 { promoting = nil } }), titleVisibility: .visible) {
+            Button("Make admin") { if let m = promoting { setPower(m, 100) }; promoting = nil }
+        } message: { Text("They’ll have the same power as you, so you won’t be able to undo it.") }
         .confirmationDialog("Ignore \(ignoring?.name ?? "them")?", isPresented: Binding(get: { ignoring != nil }, set: { if !$0 { ignoring = nil } }), titleVisibility: .visible) {
             Button("Ignore", role: .destructive) {
                 if let m = ignoring {
@@ -137,7 +142,7 @@ struct RoomInfoView: View {
             Section(m.id) {
                 Button("Copy user ID", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.id }
                 if can.roles, m.id != session.userId, m.power < can.myPower {
-                    if m.power < 100, can.myPower >= 100 { Button("Make admin", systemImage: "crown") { setPower(m, 100) } }
+                    if m.power < 100, can.myPower >= 100 { Button("Make admin", systemImage: "crown") { promoting = m } }
                     if m.power != 50, can.myPower > 50 { Button("Make moderator", systemImage: "shield") { setPower(m, 50) } }
                     if m.power > 0 { Button("Make member", systemImage: "person") { setPower(m, 0) } }
                 }
@@ -310,6 +315,9 @@ private struct AccessPage: View {
     @State private var join: Join?
     @State private var history: History?
     @State private var confirmEncrypt = false
+    /// Opening a chat to anyone, which asks first.
+    @State private var opening: Opening?
+    enum Opening: Identifiable { case join, history; var id: Self { self } }
 
     var body: some View {
         SettingsPage(title: "Access") {
@@ -318,7 +326,7 @@ private struct AccessPage: View {
                 SettingsGroup {
                     choice("Only people invited", "envelope", join == .invite) { setJoin(.invite) }
                     choice("Anyone can ask to join", "hand.raised", join == .knock) { setJoin(.knock) }
-                    choice("Anyone", "globe", join == .open) { setJoin(.open) }
+                    choice("Anyone", "globe", join == .open) { if join != .open { opening = .join } }
                 }
             }
             if can.history {
@@ -327,7 +335,7 @@ private struct AccessPage: View {
                     choice("Members, since they joined", "person.badge.clock", history == .joined) { setHistory(.joined) }
                     choice("Members, since they were invited", "envelope.badge", history == .invited) { setHistory(.invited) }
                     choice("All members", "person.2", history == .shared) { setHistory(.shared) }
-                    choice("Anyone", "eye", history == .world_readable) { setHistory(.world_readable) }
+                    choice("Anyone", "eye", history == .world_readable) { if history != .world_readable { opening = .history } }
                 }
                 SectionFooter("A change applies to messages from now on.")
             }
@@ -344,6 +352,11 @@ private struct AccessPage: View {
             SectionFooter("Once on, encryption can’t be turned off.")
         }
         .task { await load() }
+        .confirmationDialog(opening == .join ? "Let anyone join?" : "Let anyone read it?", isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } }), titleVisibility: .visible, presenting: opening) { o in
+            Button(o == .join ? "Let anyone join" : "Let anyone read") { o == .join ? setJoin(.open) : setHistory(.world_readable) }
+        } message: { o in
+            Text(o == .join ? "Anyone with the address can join without an invite." : "Anyone can read what’s said from now on, without joining.")
+        }
         .confirmationDialog("Turn on encryption?", isPresented: $confirmEncrypt, titleVisibility: .visible) {
             Button("Turn on") {
                 Task {
