@@ -10,6 +10,7 @@ struct RoomScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(Rooms.self) private var rooms
     @Environment(Prefs.self) private var prefs
+    @Environment(Presences.self) private var presences
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var timeline: TimelineModel?
@@ -135,7 +136,14 @@ struct RoomScreen: View {
             return t.typing.count > 2 ? "Several people are typing…" : names.joined(separator: " and ") + (t.typing.count == 1 ? " is typing…" : " are typing…")
         }
         guard threadRoot == nil, let room else { return room?.name }
-        if room.isDM { return nil }
+        if room.isDM {
+            // In a conversation, whether they're around (the header's avatar keeps it fresh).
+            switch room.dmUserId.flatMap({ presences.of[$0] }) {
+            case .online: return "Online"
+            case .away: return "Away"
+            default: return nil
+            }
+        }
         return room.memberCount == 1 ? "1 member" : "\(room.memberCount) members"
     }
 }
