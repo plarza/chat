@@ -1011,6 +1011,11 @@ label.rounded-full:has(> input:focus-visible) {
 	box-shadow: none;
 	background: var(--color-main);
 }
+/* A dialog floats on the float colour, which a dark theme's sunken colour all but matches: sunken
+   things in it (fields, soft buttons) are a step off the dialog itself instead. */
+dialog {
+	--color-sunken: color-mix(in oklab, var(--color-fg) 7%, var(--color-float));
+}
 /* In a dialog, the same round, borderless field as the settings. */
 dialog .field {
 	border: 0;
