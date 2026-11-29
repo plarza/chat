@@ -612,10 +612,10 @@ struct PinnedView: View {
                             HStack(alignment: .top, spacing: 12) {
                                 Avatar(url: e.senderAvatar, name: e.displayName, id: e.senderId, size: 34)
                                 VStack(alignment: .leading, spacing: 3) {
-                                    HStack {
-                                        Text(e.displayName).font(.ui(size: 14.5, weight: .semibold))
-                                        Spacer()
-                                        Text(Format.listTime(e.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
+                                    HStack(alignment: .firstTextBaseline) {
+                                        Text(e.displayName).font(.ui(size: 15, weight: .semibold)).lineLimit(1)
+                                        Spacer(minLength: 8)
+                                        Text(Format.listTime(e.date)).font(.ui(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(theme.subtle)
                                     }
                                     Text(Convert.preview(e.content)).font(.ui(size: 15)).foregroundStyle(theme.muted).lineLimit(4)
                                         .multilineTextAlignment(.leading)

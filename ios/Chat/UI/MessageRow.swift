@@ -193,7 +193,7 @@ struct MessageRow: View, Equatable {
                 if !grouped {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
-                        Text(Format.time(event.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
+                        Text(Format.time(event.date)).font(.ui(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(theme.subtle)
                         if pinned { Image(systemName: "pin.fill").font(.ui(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
                     }
                     .accessibilityHidden(true)
