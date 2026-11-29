@@ -72,7 +72,7 @@ struct SessionsSettings: View {
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(theme.muted)
                 .frame(width: 38, height: 38).background(theme.raised, in: .rect(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(d.name ?? d.id).font(.system(size: 16)).lineLimit(1)
+                Text(d.name ?? d.id).font(.ui(size: 16)).lineLimit(1)
                 Group {
                     if isMe {
                         Text(session.verified == true ? "Verified" : "Not verified").foregroundStyle(session.verified == true ? theme.success : theme.warning)
@@ -81,7 +81,7 @@ struct SessionsSettings: View {
                         Text(detail(d))
                     }
                 }
-                .font(.system(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
+                .font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
             }
             Spacer(minLength: 8)
             Menu {

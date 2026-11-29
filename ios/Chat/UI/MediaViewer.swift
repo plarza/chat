@@ -50,7 +50,7 @@ struct MediaViewer: View {
         .overlay(alignment: .top) { if chrome, let item { topBar(item).transition(.opacity) } }
         .overlay(alignment: .bottom) {
             if chrome, let caption = item?.caption, !caption.isEmpty {
-                Text(caption).font(.system(size: 15)).foregroundStyle(.white)
+                Text(caption).font(.ui(size: 15)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
@@ -72,12 +72,12 @@ struct MediaViewer: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Close")
             VStack(spacing: 1) {
-                Text(item.sender).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Text(item.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 12)).opacity(0.7)
+                Text(item.sender).font(.ui(size: 15, weight: .semibold)).lineLimit(1)
+                Text(item.date.formatted(date: .abbreviated, time: .shortened)).font(.ui(size: 12)).opacity(0.7)
             }
             .frame(maxWidth: .infinity)
             if let i = items.firstIndex(of: item), items.count > 1 {
-                Text("\(i + 1) of \(items.count)").font(.system(size: 12, weight: .medium).monospacedDigit()).opacity(0.7).fixedSize()
+                Text("\(i + 1) of \(items.count)").font(.ui(size: 12, weight: .medium).monospacedDigit()).opacity(0.7).fixedSize()
             }
             MediaActions(item: item)
         }

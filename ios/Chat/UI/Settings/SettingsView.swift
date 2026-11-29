@@ -42,7 +42,7 @@ struct SettingsView: View {
                 .padding(.top, 20)
 
                 Text("Chat \(Bundle.main.version)")
-                    .font(.system(size: 12.5)).foregroundStyle(theme.subtle)
+                    .font(.ui(size: 12.5)).foregroundStyle(theme.subtle)
                     .frame(maxWidth: .infinity).padding(.top, 24)
             }
             .navigationDestination(for: Page.self) { page in
@@ -73,8 +73,8 @@ struct SettingsView: View {
         HStack(spacing: 14) {
             Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 60)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.displayName ?? session.userId ?? "").font(.system(size: 19, weight: .semibold)).tracking(-0.3).lineLimit(1)
-                Text(session.userId ?? "").font(.system(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
+                Text(session.displayName ?? session.userId ?? "").font(.ui(size: 19, weight: .semibold)).tracking(-0.3).lineLimit(1)
+                Text(session.userId ?? "").font(.ui(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
             }
             Spacer(minLength: 8)
             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)

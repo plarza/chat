@@ -86,13 +86,13 @@ struct RoomScreen: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Text(threadRoot == nil ? (room?.name ?? "") : "Thread")
-                                .font(.system(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
+                                .font(.ui(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
                             if room?.isEncrypted == true, threadRoot == nil {
                                 Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(theme.subtle)
                             }
                         }
                         if let sub = subtitle(room) {
-                            Text(sub).font(.system(size: 12.5)).foregroundStyle(timeline?.typing.isEmpty == false ? theme.accent : theme.subtle).lineLimit(1)
+                            Text(sub).font(.ui(size: 12.5)).foregroundStyle(timeline?.typing.isEmpty == false ? theme.accent : theme.subtle).lineLimit(1)
                                 .contentTransition(.opacity)
                         }
                     }
@@ -109,7 +109,7 @@ struct RoomScreen: View {
                         .frame(width: 44, height: 44).contentShape(.rect)
                         .overlay(alignment: .topTrailing) {
                             if room.pinned.count > 1 {
-                                Text("\(room.pinned.count)").font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                                Text("\(room.pinned.count)").font(.ui(size: 9.5, weight: .bold).monospacedDigit())
                                     .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
                                     .background(theme.raised, in: .capsule).offset(x: -6, y: 6)
                             }
@@ -197,16 +197,16 @@ struct MessageList: View {
                             .id(row.id)
                     case .day(let d):
                         Text(Format.day(d))
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.ui(size: 12, weight: .semibold))
                             .foregroundStyle(theme.subtle)
-                            .padding(.horizontal, 10).frame(height: 24)
+                            .padding(.horizontal, 10).frame(minHeight: 24)
                             .background(theme.sunken, in: .capsule)
                             .padding(.top, 18).padding(.bottom, 6)
                             .id(row.id)
                     case .readMarker:
                         HStack(spacing: 8) {
                             Rectangle().fill(theme.accent.opacity(0.5)).frame(height: 1)
-                            Text("New").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
+                            Text("New").font(.ui(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
                         }
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .id(row.id)
@@ -257,7 +257,7 @@ struct MessageList: View {
                         .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
                         .overlay(alignment: .top) {
                             if unseen > 0 {
-                                Text(unseen > 99 ? "99+" : "\(unseen)").font(.system(size: 11, weight: .bold).monospacedDigit())
+                                Text(unseen > 99 ? "99+" : "\(unseen)").font(.ui(size: 11, weight: .bold).monospacedDigit())
                                     .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
                                     .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg)
                                     .offset(y: -8)
@@ -283,7 +283,7 @@ struct MessageList: View {
                 .allowsHitTesting(false)
             HStack(spacing: 10) {
                 Rectangle().fill(theme.line).frame(height: 1)
-                Text(e.threadCount == 0 ? "No replies yet" : e.threadCount == 1 ? "1 reply" : "\(e.threadCount) replies").font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.subtle).fixedSize()
+                Text(e.threadCount == 0 ? "No replies yet" : e.threadCount == 1 ? "1 reply" : "\(e.threadCount) replies").font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.subtle).fixedSize()
                 Rectangle().fill(theme.line).frame(height: 1)
             }
             .padding(.horizontal, 16).padding(.top, 14)
@@ -381,8 +381,8 @@ struct Composer: View {
                     Capsule().fill(theme.accent).frame(width: 3, height: 32)
                     Button { if let id = e.eventId { onJump(id) } } label: {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(editing != nil ? "Editing" : "Replying to \(e.displayName)").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
-                            Text(Convert.preview(e.content)).font(.system(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
+                            Text(editing != nil ? "Editing" : "Replying to \(e.displayName)").font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
+                            Text(Convert.preview(e.content)).font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
@@ -415,7 +415,7 @@ struct Composer: View {
                 .menuOrder(.fixed)
                 .accessibilityLabel("Attach")
                 TextField(placeholder, text: $draft, axis: .vertical)
-                    .font(.system(size: 16.5))
+                    .font(.ui(size: 16.5))
                     .lineLimit(1...6)
                     .focused($focused)
                     .padding(.vertical, 11)
@@ -517,11 +517,11 @@ struct PinnedView: View {
                                 Avatar(url: e.senderAvatar, name: e.displayName, id: e.senderId, size: 34)
                                 VStack(alignment: .leading, spacing: 3) {
                                     HStack {
-                                        Text(e.displayName).font(.system(size: 14.5, weight: .semibold))
+                                        Text(e.displayName).font(.ui(size: 14.5, weight: .semibold))
                                         Spacer()
-                                        Text(Format.listTime(e.date)).font(.system(size: 12)).foregroundStyle(theme.subtle)
+                                        Text(Format.listTime(e.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
                                     }
-                                    Text(Convert.preview(e.content)).font(.system(size: 15)).foregroundStyle(theme.muted).lineLimit(4)
+                                    Text(Convert.preview(e.content)).font(.ui(size: 15)).foregroundStyle(theme.muted).lineLimit(4)
                                         .multilineTextAlignment(.leading)
                                 }
                             }

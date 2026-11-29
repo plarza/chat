@@ -27,8 +27,8 @@ struct EmojiPicker: View {
                         .buttonStyle(.plain).accessibilityLabel("Clear")
                 }
             }
-            .font(.system(size: 16))
-            .padding(.horizontal, 14).frame(height: 44)
+            .font(.ui(size: 16))
+            .padding(.horizontal, 14).frame(minHeight: 44)
             .background(theme.sunken, in: .capsule)
             .padding(.horizontal, 14).padding(.top, 20).padding(.bottom, 8)
 
@@ -56,7 +56,7 @@ struct EmojiPicker: View {
         Section {
             grid(emoji)
         } header: {
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+            Text(title).font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6).padding(.vertical, 8)
                 .background(theme.main)
@@ -72,7 +72,7 @@ struct EmojiPicker: View {
                     onPick(e.char)
                     dismiss()
                 } label: {
-                    Text(e.char).font(.system(size: 30)).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
+                    Text(e.char).font(.ui(size: 30)).frame(maxWidth: .infinity, minHeight: 46).contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
                 .accessibilityLabel(e.name.isEmpty ? e.char : e.name)

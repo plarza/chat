@@ -48,7 +48,7 @@ struct EmojiSection: View {
                                 if busy { ProgressView() } else { Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(theme.muted) }
                             }
                             .frame(width: 60, height: 60)
-                            Text("Add").font(.system(size: 12)).foregroundStyle(theme.subtle)
+                            Text("Add").font(.ui(size: 12)).foregroundStyle(theme.subtle)
                         }
                     }
                     .buttonStyle(PressScale())
@@ -58,7 +58,7 @@ struct EmojiSection: View {
                         VStack(spacing: 6) {
                             RemoteImage(mxc: e.url, size: 60, fit: true) { theme.raised }
                                 .frame(width: 60, height: 60)
-                            Text(e.shortcode).font(.system(size: 12)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
+                            Text(e.shortcode).font(.ui(size: 12)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
                         }
                         .contextMenu {
                             Button("Copy :\(e.shortcode):", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):" }
@@ -78,7 +78,7 @@ struct EmojiSection: View {
                     ForEach(roomPacks) { p in
                         SettingsRow(p.name, subtitle: "\(rooms.summary(p.roomId)?.name ?? p.roomId) · \(p.count) \(p.count == 1 ? "image" : "images")") {
                             Button("Remove") { Task { await removeRoomPack(p) } }
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.ui(size: 14, weight: .semibold))
                                 .padding(.horizontal, 14).frame(minHeight: 34)
                                 .background(theme.raised, in: .capsule)
                                 .buttonStyle(.plain)

@@ -17,7 +17,7 @@ struct RootView: View {
                 SignInView()
             case .failed(let message) where session.client == nil:
                 VStack(spacing: 14) {
-                    Text(message).font(.system(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                    Text(message).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
                     Button("Try again") { Task { await session.boot() } }.buttonStyle(PillButton(prominent: true))
                 }
                 .padding(32)
@@ -57,9 +57,9 @@ struct PillButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 15, weight: .semibold))
+            .font(.ui(size: 15, weight: .semibold))
             .padding(.horizontal, 20)
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .background(prominent ? (danger ? theme.danger : theme.accent) : (danger ? theme.danger.opacity(0.12) : theme.sunken), in: .capsule)
             .foregroundStyle(prominent ? (danger ? .white : theme.accentFg) : (danger ? theme.danger : theme.fg))
             .opacity(configuration.isPressed ? 0.75 : 1)

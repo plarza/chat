@@ -80,7 +80,7 @@ struct SecuritySettings: View {
                     ForEach(ignored, id: \.self) { id in
                         SettingsRow(id, icon: "person.slash") {
                             Button("Unignore") { unignore(id) }
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.ui(size: 14, weight: .semibold))
                                 .padding(.horizontal, 14).frame(minHeight: 34)
                                 .background(theme.raised, in: .capsule)
                                 .buttonStyle(.plain)
@@ -123,12 +123,12 @@ struct SecuritySettings: View {
     private func keyCard(_ key: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Your new recovery key").font(.system(size: 14, weight: .semibold))
+                Text("Your new recovery key").font(.ui(size: 14, weight: .semibold))
                 Spacer()
-                Button { shownKey = nil } label: { Text("Done").font(.system(size: 14, weight: .semibold)).frame(minWidth: 44, minHeight: 36) }
+                Button { shownKey = nil } label: { Text("Done").font(.ui(size: 14, weight: .semibold)).frame(minWidth: 44, minHeight: 36) }
                     .buttonStyle(.plain)
             }
-            Text(key).font(.system(size: 16, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Text(key).font(.ui(size: 16, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button { UIPasteboard.general.string = key; Haptics.tap(); toast("Copied") } label: { Label("Copy", systemImage: "doc.on.doc") }
                     .buttonStyle(PillButton())
@@ -235,17 +235,17 @@ struct RecoveryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Verify this device").font(.system(size: 24, weight: .bold)).tracking(-0.4)
-            Text("Enter your recovery key to read your encrypted messages here.").font(.system(size: 15)).foregroundStyle(theme.muted)
+            Text("Verify this device").font(.ui(size: 24, weight: .bold)).tracking(-0.4)
+            Text("Enter your recovery key to read your encrypted messages here.").font(.ui(size: 15)).foregroundStyle(theme.muted)
             TextField("Recovery key", text: $key, axis: .vertical)
-                .font(.system(size: 16, design: .monospaced))
+                .font(.ui(size: 16, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .lineLimit(2...4)
                 .focused($focused)
                 .padding(16)
                 .background(theme.sunken, in: .rect(cornerRadius: 20, style: .continuous))
-            if let error { Text(error).font(.system(size: 13)).foregroundStyle(theme.danger) }
+            if let error { Text(error).font(.ui(size: 13)).foregroundStyle(theme.danger) }
             Spacer()
             Button {
                 busy = true
@@ -302,8 +302,8 @@ struct VerificationSheet: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
                     ForEach(pairs, id: \.self) { p in
                         VStack(spacing: 6) {
-                            Text(p.symbol).font(.system(size: 40))
-                            Text(p.name).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7)
+                            Text(p.symbol).font(.ui(size: 40))
+                            Text(p.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7)
                         }
                     }
                 }
@@ -312,7 +312,7 @@ struct VerificationSheet: View {
                 buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
             case .decimals(let values):
                 header("number", "Do these match?", "")
-                Text(values.map(String.init).joined(separator: "  ")).font(.system(size: 34, weight: .semibold, design: .monospaced))
+                Text(values.map(String.init).joined(separator: "  ")).font(.ui(size: 34, weight: .semibold, design: .monospaced))
                 Spacer()
                 buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
             case .done:
@@ -339,8 +339,8 @@ struct VerificationSheet: View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 34, weight: .medium)).foregroundStyle(tint ?? theme.fg)
                 .frame(width: 72, height: 72).background(theme.sunken, in: .circle)
-            Text(title).font(.system(size: 21, weight: .bold)).tracking(-0.3).multilineTextAlignment(.center)
-            if !detail.isEmpty { Text(detail).font(.system(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center) }
+            Text(title).font(.ui(size: 21, weight: .bold)).tracking(-0.3).multilineTextAlignment(.center)
+            if !detail.isEmpty { Text(detail).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center) }
         }
     }
 

@@ -29,7 +29,7 @@ struct SectionLabel: View {
     init(_ text: String, inset: Bool = true) { self.text = text; self.inset = inset }
     @Environment(\.theme) private var theme
     var body: some View {
-        Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+        Text(text).font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
             .padding(.horizontal, inset ? 16 : 2).padding(.top, 26).padding(.bottom, 10)
     }
 }
@@ -40,7 +40,7 @@ struct SectionFooter: View {
     init(_ text: String) { self.text = text }
     @Environment(\.theme) private var theme
     var body: some View {
-        Text(text).font(.system(size: 13)).foregroundStyle(theme.subtle)
+        Text(text).font(.ui(size: 13)).foregroundStyle(theme.subtle)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16).padding(.top, 8)
     }
@@ -83,11 +83,11 @@ struct SettingsRow<Trailing: View>: View {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.muted)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 16)).lineLimit(2).minimumScaleFactor(0.85)
-                if let subtitle { Text(subtitle).font(.system(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
+                Text(title).font(.ui(size: 16)).lineLimit(2).minimumScaleFactor(0.85)
+                if let subtitle { Text(subtitle).font(.ui(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 8)
-            trailing.font(.system(size: 15))
+            trailing.font(.ui(size: 15))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, subtitle == nil ? 0 : 10)
@@ -189,7 +189,7 @@ struct Segmented<T: Hashable>: View {
                     withAnimation(.snappy(duration: 0.2)) { selection = value }
                     Haptics.selection()
                 } label: {
-                    Text(label).font(.system(size: 14, weight: .medium))
+                    Text(label).font(.ui(size: 14, weight: .medium))
                         .lineLimit(1).fixedSize()
                         .padding(.horizontal, 11).frame(minWidth: 44, minHeight: 34)
                         .background(selection == value ? theme.fg : .clear, in: .capsule)
@@ -218,7 +218,7 @@ struct FieldBox: View {
         Group {
             if secure { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
         }
-        .font(.system(size: 16, design: mono ? .monospaced : .default))
+        .font(.ui(size: 16, design: mono ? .monospaced : .default))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .padding(.horizontal, 16)
@@ -259,7 +259,7 @@ struct ToastHost: ViewModifier {
         content.overlay(alignment: .top) {
             if let t = Toasts.shared.current {
                 Text(t.text)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.ui(size: 14, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     .background(t.danger ? theme.danger : theme.fg, in: .capsule)

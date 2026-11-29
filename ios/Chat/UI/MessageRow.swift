@@ -113,7 +113,7 @@ struct MessageRow: View, Equatable {
             if case .call = event.content { Image(systemName: "phone.fill").font(.system(size: 11)) }
             Text(Convert.preview(event.content))
         }
-        .font(.system(size: 12.5))
+        .font(.ui(size: 12.5))
         .foregroundStyle(theme.subtle)
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
@@ -146,7 +146,7 @@ struct MessageRow: View, Equatable {
             VStack(alignment: event.isOwn ? .trailing : .leading, spacing: 3) {
                 if !event.isOwn, !isDM, !grouped {
                     Text(event.displayName)
-                        .font(.system(size: 12.5, weight: .medium))
+                        .font(.ui(size: 12.5, weight: .medium))
                         .foregroundStyle(theme.subtle)
                         .padding(.horizontal, 12)
                 }
@@ -178,8 +178,8 @@ struct MessageRow: View, Equatable {
             VStack(alignment: .leading, spacing: 3) {
                 if !grouped {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(event.displayName).font(.system(size: 15.5, weight: .semibold)).lineLimit(1)
-                        Text(Format.time(event.date)).font(.system(size: 12)).foregroundStyle(theme.subtle)
+                        Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
+                        Text(Format.time(event.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
                     }
                 }
                 Group {
@@ -227,7 +227,7 @@ struct MessageRow: View, Equatable {
             RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12)) }
                 .frame(width: 160, height: 160)
         case .text(_, _, _) where event.jumbo:
-            Text(Convert.preview(event.content)).font(.system(size: 44)).padding(.vertical, 2)
+            Text(Convert.preview(event.content)).font(.ui(size: 44)).padding(.vertical, 2)
         default:
             VStack(alignment: .leading, spacing: 4) {
                 if let q = event.replyTo { quote(q, fg: fg) }
@@ -244,7 +244,7 @@ struct MessageRow: View, Equatable {
     }
 
     private func captionView(_ caption: String, fg: Color) -> some View {
-        Text(caption).font(.system(size: 16.5)).padding(.horizontal, 12).padding(.vertical, 8)
+        Text(caption).font(.ui(size: 16.5)).padding(.horizontal, 12).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(rows ? theme.raised : mine ? theme.mine : theme.theirs).foregroundStyle(rows ? theme.fg : fg)
     }
@@ -263,10 +263,10 @@ struct MessageRow: View, Equatable {
             let text = Text(RichText.attributed(body: body, html: html, mention: mine ? fg : theme.mention, code: fg.opacity(0.12)))
             HStack(alignment: .lastTextBaseline, spacing: 6) {
                 (kind == .emote ? Text("* \(event.displayName) ").italic() + text.italic() : text)
-                    .font(.system(size: 16.5))
+                    .font(.ui(size: 16.5))
                     .tint(mine ? fg : theme.accent)
                     .textSelection(.disabled)
-                if event.edited, rows { Text("(edited)").font(.system(size: 11)).foregroundStyle(theme.subtle) }
+                if event.edited, rows { Text("(edited)").font(.ui(size: 11)).foregroundStyle(theme.subtle) }
             }
             .opacity(kind == .notice ? 0.75 : 1)
         case .file(let media, let filename, let size):
@@ -278,19 +278,19 @@ struct MessageRow: View, Equatable {
                 open(media, filename)
             }
         case .redacted:
-            Label("Message deleted", systemImage: "trash").font(.system(size: 15).italic()).opacity(0.6)
+            Label("Message deleted", systemImage: "trash").font(.ui(size: 15).italic()).opacity(0.6)
         case .utd(let reason):
-            Label(reason, systemImage: "lock").font(.system(size: 15).italic()).opacity(0.6)
+            Label(reason, systemImage: "lock").font(.ui(size: 15).italic()).opacity(0.6)
         case .poll(let q, let answers):
             VStack(alignment: .leading, spacing: 6) {
-                Label(q, systemImage: "chart.bar").font(.system(size: 16, weight: .semibold))
-                ForEach(answers, id: \.self) { a in Text("• \(a)").font(.system(size: 15)) }
+                Label(q, systemImage: "chart.bar").font(.ui(size: 16, weight: .semibold))
+                ForEach(answers, id: \.self) { a in Text("• \(a)").font(.ui(size: 15)) }
             }
         case .location(let body):
-            Label(body, systemImage: "mappin.and.ellipse").font(.system(size: 16))
+            Label(body, systemImage: "mappin.and.ellipse").font(.ui(size: 16))
         default:
             Text(Convert.preview(event.content).isEmpty ? "Unsupported message" : Convert.preview(event.content))
-                .font(.system(size: 15).italic()).opacity(0.6)
+                .font(.ui(size: 15).italic()).opacity(0.6)
         }
     }
 
@@ -303,8 +303,8 @@ struct MessageRow: View, Equatable {
                 }
                 .frame(width: 36, height: 36).background(fg.opacity(0.1), in: .circle)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(name).font(.system(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                    if let detail { Text(detail).font(.system(size: 12)).opacity(0.6) }
+                    Text(name).font(.ui(size: 15, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                    if let detail { Text(detail).font(.ui(size: 12)).opacity(0.6) }
                 }
             }
             .padding(.vertical, 2)
@@ -364,8 +364,8 @@ struct MessageRow: View, Equatable {
             HStack(spacing: 8) {
                 Capsule().fill((mine ? theme.mineFg : theme.accent).opacity(0.6)).frame(width: 3)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(q.senderName ?? "Reply").font(.system(size: 13, weight: .semibold))
-                    Text(q.ready ? q.text : "Loading…").font(.system(size: 13)).lineLimit(2).opacity(0.75)
+                    Text(q.senderName ?? "Reply").font(.ui(size: 13, weight: .semibold))
+                    Text(q.ready ? q.text : "Loading…").font(.ui(size: 13)).lineLimit(2).opacity(0.75)
                 }
                 Spacer(minLength: 0)
             }
@@ -383,8 +383,8 @@ struct MessageRow: View, Equatable {
             ForEach(event.reactions) { r in
                 Button { onReact(r.key); Haptics.tap() } label: {
                     HStack(spacing: 4) {
-                        Text(r.key).font(.system(size: 15))
-                        Text("\(r.count)").font(.system(size: 12.5, weight: .semibold).monospacedDigit())
+                        Text(r.key).font(.ui(size: 15))
+                        Text("\(r.count)").font(.ui(size: 12.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(r.mine ? theme.accent : theme.muted)
                             .contentTransition(.numericText())
                     }
@@ -408,8 +408,8 @@ struct MessageRow: View, Equatable {
         Button(action: onThread) {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 12, weight: .medium))
-                Text(event.threadCount == 1 ? "1 reply" : "\(event.threadCount) replies").font(.system(size: 13, weight: .semibold))
-                if let latest = event.threadLatest { Text(latest).font(.system(size: 13)).foregroundStyle(theme.subtle).lineLimit(1) }
+                Text(event.threadCount == 1 ? "1 reply" : "\(event.threadCount) replies").font(.ui(size: 13, weight: .semibold))
+                if let latest = event.threadLatest { Text(latest).font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1) }
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.subtle)
             }
             .padding(.horizontal, 12)
@@ -425,7 +425,7 @@ struct MessageRow: View, Equatable {
     private var retry: some View {
         Button(action: onRetry) {
             Label("Not sent · Tap to retry", systemImage: "exclamationmark.circle")
-                .font(.system(size: 12.5, weight: .medium)).foregroundStyle(theme.danger)
+                .font(.ui(size: 12.5, weight: .medium)).foregroundStyle(theme.danger)
                 .frame(minHeight: 32).contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -441,10 +441,10 @@ struct MessageRow: View, Equatable {
                 else if read { Text("· Read") }
             }
         }
-        .font(.system(size: 11, weight: .medium).monospacedDigit())
+        .font(.ui(size: 11, weight: .medium).monospacedDigit())
         .foregroundStyle(theme.subtle)
         .padding(.horizontal, 8)
-        .frame(height: footerHeight - 3)
+        .frame(minHeight: footerHeight - 3)
     }
 
     // MARK: Double tap
@@ -458,7 +458,7 @@ struct MessageRow: View, Equatable {
 
     /// The quick reaction pops up from the bubble when you add it.
     private var burstView: some View {
-        Text(config.quickReaction).font(.system(size: 34))
+        Text(config.quickReaction).font(.ui(size: 34))
             .keyframeAnimator(initialValue: BurstFrame(), trigger: burst) { view, f in
                 view.scaleEffect(f.scale).offset(y: f.y).opacity(f.opacity)
             } keyframes: { _ in
@@ -528,9 +528,9 @@ struct LinkCard: View {
                                 .frame(height: 130).frame(maxWidth: .infinity).clipped()
                         }
                         VStack(alignment: .leading, spacing: 2) {
-                            if let site = info.site { Text(site).font(.system(size: 12, weight: .medium)).opacity(0.6).lineLimit(1) }
-                            if let title = info.title { Text(title).font(.system(size: 14.5, weight: .semibold)).lineLimit(2) }
-                            if let detail = info.detail { Text(detail).font(.system(size: 13)).opacity(0.75).lineLimit(3) }
+                            if let site = info.site { Text(site).font(.ui(size: 12, weight: .medium)).opacity(0.6).lineLimit(1) }
+                            if let title = info.title { Text(title).font(.ui(size: 14.5, weight: .semibold)).lineLimit(2) }
+                            if let detail = info.detail { Text(detail).font(.ui(size: 13)).opacity(0.75).lineLimit(3) }
                         }
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)

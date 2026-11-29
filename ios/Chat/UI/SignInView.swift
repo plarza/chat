@@ -23,11 +23,11 @@ struct SignInView: View {
                 .clipShape(.rect(cornerRadius: 22, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
             Text("Chat")
-                .font(.system(size: 30, weight: .bold))
+                .font(.ui(size: 30, weight: .bold))
                 .tracking(-0.6)
                 .padding(.top, 20)
             Text("Sign in with your Matrix account")
-                .font(.system(size: 15))
+                .font(.ui(size: 15))
                 .foregroundStyle(theme.muted)
                 .padding(.top, 6)
             Spacer()
@@ -35,7 +35,7 @@ struct SignInView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "server.rack").font(.system(size: 15)).foregroundStyle(theme.subtle)
                     TextField("Server", text: $server)
-                        .font(.system(size: 16))
+                        .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
@@ -44,7 +44,7 @@ struct SignInView: View {
                         .onChange(of: server) { needsPassword = false }
                 }
                 .padding(.horizontal, 18)
-                .frame(height: 50)
+                .frame(minHeight: 50)
                 .background(theme.sunken, in: .capsule)
 
                 if needsPassword {
@@ -68,7 +68,7 @@ struct SignInView: View {
                 .disabled(busy || server.trimmingCharacters(in: .whitespaces).isEmpty || (needsPassword && (user.isEmpty || password.isEmpty)))
 
                 if let error {
-                    Text(error).font(.system(size: 13)).foregroundStyle(theme.danger).multilineTextAlignment(.center).padding(.top, 4)
+                    Text(error).font(.ui(size: 13)).foregroundStyle(theme.danger).multilineTextAlignment(.center).padding(.top, 4)
                 }
             }
             .padding(.horizontal, 24)
@@ -84,12 +84,12 @@ struct SignInView: View {
                 if secure { SecureField(title, text: text).textContentType(.password) }
                 else { TextField(title, text: text).textContentType(.username) }
             }
-            .font(.system(size: 16))
+            .font(.ui(size: 16))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         }
         .padding(.horizontal, 18)
-        .frame(height: 50)
+        .frame(minHeight: 50)
         .background(theme.sunken, in: .capsule)
     }
 

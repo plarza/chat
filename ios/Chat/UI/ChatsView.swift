@@ -40,7 +40,7 @@ struct ChatsView: View {
                 }
                 if list.isEmpty {
                     Text(rooms.loaded ? (query.isEmpty ? "No chats yet" : "No chats match “\(query)”") : "")
-                        .font(.system(size: 14)).foregroundStyle(theme.subtle)
+                        .font(.ui(size: 14)).foregroundStyle(theme.subtle)
                         .frame(maxWidth: .infinity).padding(.top, 60)
                     if !rooms.loaded { ProgressView().padding(.top, 40) }
                 }
@@ -66,7 +66,7 @@ struct ChatsView: View {
 
     private func label(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 13, weight: .semibold))
+            .font(.ui(size: 13, weight: .semibold))
             .foregroundStyle(theme.subtle)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12)
@@ -80,7 +80,7 @@ struct ChatsView: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
                 TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
-                    .font(.system(size: 16))
+                    .font(.ui(size: 16))
                     .focused($searching)
                     .submitLabel(.search)
                 if !query.isEmpty {
@@ -94,7 +94,7 @@ struct ChatsView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .frame(height: 40)
+            .frame(minHeight: 40)
             .background(theme.sunken, in: .capsule)
             .padding(.horizontal, 12)
         }
@@ -107,9 +107,9 @@ struct ChatsView: View {
         if session.verified == false {
             Button { model.showRecovery = true } label: {
                 Label("Verify this device", systemImage: "exclamationmark.shield.fill")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.ui(size: 15, weight: .semibold))
                     .padding(.horizontal, 18)
-                    .frame(height: 46)
+                    .frame(minHeight: 46)
                     .foregroundStyle(theme.warning)
                     .background(theme.float, in: .capsule)
                     .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
@@ -182,7 +182,7 @@ struct SpaceBadge: View {
     var body: some View {
         if mentions > 0 {
             Text(mentions > 99 ? "99+" : "\(mentions)")
-                .font(.system(size: 10, weight: .bold).monospacedDigit())
+                .font(.ui(size: 10, weight: .bold).monospacedDigit())
                 .padding(.horizontal, 4)
                 .frame(minWidth: 16, minHeight: 16)
                 .background(theme.accent, in: .capsule)
@@ -217,13 +217,13 @@ struct RoomRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(room.name)
-                        .font(.system(size: 16, weight: room.isUnread ? .semibold : .medium))
+                        .font(.ui(size: 16, weight: room.isUnread ? .semibold : .medium))
                         .tracking(-0.15)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if let latest = room.latest {
                         Text(Format.listTime(latest.date))
-                            .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                            .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(room.isUnread ? theme.accent : theme.subtle)
                     }
                 }
@@ -232,7 +232,7 @@ struct RoomRow: View {
                         if let draft { Text("Draft: ").foregroundStyle(theme.danger) + Text(draft.replacingOccurrences(of: "\n", with: " ")) }
                         else { Text(previewText) }
                     }
-                    .font(.system(size: 14.5))
+                    .font(.ui(size: 14.5))
                     .foregroundStyle(room.isUnread ? theme.muted : theme.subtle)
                     .lineLimit(1)
                     Spacer(minLength: 4)
@@ -241,7 +241,7 @@ struct RoomRow: View {
                             .accessibilityLabel("Muted")
                     } else if badge.count > 0 {
                         Text(badge.mention && !room.isDM ? "@\(badge.count)" : "\(badge.count)")
-                            .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                            .font(.ui(size: 12, weight: .semibold).monospacedDigit())
                             .padding(.horizontal, 6)
                             .frame(minWidth: 20, minHeight: 20)
                             .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
@@ -256,7 +256,7 @@ struct RoomRow: View {
         }
         .padding(.leading, 9)
         .padding(.trailing, 14)
-        .frame(height: 68)
+        .frame(minHeight: 68)
         .contentShape(.rect)
     }
 
@@ -278,8 +278,8 @@ struct InviteRow: View {
         HStack(spacing: 12) {
             Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48)
             VStack(alignment: .leading, spacing: 2) {
-                Text(room.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                Text(room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.system(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
+                Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(1)
+                Text(room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
             }
             Spacer()
             Button {
@@ -307,8 +307,8 @@ struct InviteRow: View {
                     Text("Join").opacity(busy ? 0 : 1)
                     if busy { ProgressView().controlSize(.small).tint(theme.main) }
                 }
-                .font(.system(size: 14, weight: .semibold))
-                .padding(.horizontal, 16).frame(height: 32)
+                .font(.ui(size: 14, weight: .semibold))
+                .padding(.horizontal, 16).frame(minHeight: 32)
                 .background(theme.fg, in: .capsule).foregroundStyle(theme.main)
                 .padding(.vertical, 6).contentShape(.rect)
             }
@@ -316,7 +316,7 @@ struct InviteRow: View {
             .disabled(busy)
             .accessibilityLabel("Join \(room.name)")
         }
-        .padding(.leading, 9).padding(.trailing, 14).frame(height: 68)
+        .padding(.leading, 9).padding(.trailing, 14).frame(minHeight: 68)
     }
 }
 

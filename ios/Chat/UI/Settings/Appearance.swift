@@ -12,7 +12,7 @@ struct PickerRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 16))
+            Text(title).font(.ui(size: 16))
             let swatches = Palette.of(theme)
             let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
             LazyVGrid(columns: columns, spacing: 10) {
@@ -41,7 +41,7 @@ struct PickerRow: View {
             Circle().fill(fill)
             Circle().strokeBorder(theme.dark ? .white.opacity(0.16) : .black.opacity(0.1), lineWidth: 1)
             if bubble != nil {
-                Text("Aa").font(.system(size: 10, weight: .bold))
+                Text("Aa").font(.ui(size: 10, weight: .bold))
                     .foregroundStyle(bubble == .mine ? onColor(hex, min: 3) : theme.fg)
             }
         }

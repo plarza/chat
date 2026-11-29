@@ -50,14 +50,14 @@ struct NotificationSettingsPage: View {
                 }
                 HStack(spacing: 10) {
                     TextField("Add a word that notifies you", text: $keyword)
-                        .font(.system(size: 16))
+                        .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.done)
                         .onSubmit { Task { await addKeyword() } }
                     if !keyword.trimmingCharacters(in: .whitespaces).isEmpty {
                         Button("Add") { Task { await addKeyword() } }
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.ui(size: 15, weight: .semibold))
                             .foregroundStyle(theme.accent)
                             .frame(minWidth: 44, minHeight: 44)
                     }

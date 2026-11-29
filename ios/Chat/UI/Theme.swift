@@ -145,3 +145,34 @@ struct Themed: ViewModifier {
 extension View {
     func themed() -> some View { modifier(Themed()) }
 }
+
+// MARK: Text size
+
+/// The web app's type sizes, scaled with the system's text size (Dynamic Type), up to a cap
+/// where the layout still holds.
+@MainActor enum TextScale {
+    static var category: UIContentSizeCategory = .large
+    private static let metrics = UIFontMetrics(forTextStyle: .body)
+
+    static func scaled(_ size: CGFloat) -> CGFloat {
+        let capped = min(category, .accessibilityMedium)
+        return metrics.scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
+    }
+}
+
+extension Font {
+    /// A system font at one of the design's sizes, following the system's text size.
+    @MainActor static func ui(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        .system(size: TextScale.scaled(size), weight: weight, design: design)
+    }
+}
+
+/// Redraws everything when the system's text size changes, so every font picks it up.
+struct FollowsTextSize: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        TextScale.category = UIContentSizeCategory(size)
+        return content.id(size)
+    }
+}

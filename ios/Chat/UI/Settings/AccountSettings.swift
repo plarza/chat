@@ -127,13 +127,13 @@ struct AccountSettings: View {
                 .buttonStyle(PressScale())
                 .accessibilityLabel("Change profile picture")
                 VStack(spacing: 2) {
-                    Text(session.displayName ?? "").font(.system(size: 21, weight: .semibold)).tracking(-0.3).lineLimit(1)
+                    Text(session.displayName ?? "").font(.ui(size: 21, weight: .semibold)).tracking(-0.3).lineLimit(1)
                         .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
-                    Text(session.userId ?? "").font(.system(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
+                    Text(session.userId ?? "").font(.ui(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
                 }
                 if banner == nil && busy != "banner" {
                     Button { pickBanner = true } label: {
-                        Label("Add a banner", systemImage: "photo").font(.system(size: 13.5, weight: .medium))
+                        Label("Add a banner", systemImage: "photo").font(.ui(size: 13.5, weight: .medium))
                             .padding(.horizontal, 14).frame(minHeight: 34)
                             .background(theme.sunken, in: .capsule)
                             .foregroundStyle(theme.muted)
@@ -155,7 +155,7 @@ struct AccountSettings: View {
         } label: {
             SettingsRow(title) {
                 HStack(spacing: 8) {
-                    Text(value).font(.system(size: 14, design: mono ? .monospaced : .default)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
+                    Text(value).font(.ui(size: 14, design: mono ? .monospaced : .default)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
                     Image(systemName: "doc.on.doc").font(.system(size: 13)).foregroundStyle(theme.subtle)
                 }
             }

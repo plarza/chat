@@ -42,12 +42,12 @@ struct ChatsSettings: View {
     private var reactionPicker: some View {
         let custom = Prefs.reactions.contains(prefs.quickReaction) ? nil : prefs.quickReaction
         return VStack(alignment: .leading, spacing: 10) {
-            Text("Quick reaction").font(.system(size: 16))
+            Text("Quick reaction").font(.ui(size: 16))
             HStack(spacing: 0) {
                 ForEach(Prefs.reactions + (custom.map { [$0] } ?? []), id: \.self) { e in
                     let on = prefs.quickReaction == e
                     Button { prefs.quickReaction = e; Haptics.selection() } label: {
-                        Text(e).font(.system(size: 26))
+                        Text(e).font(.ui(size: 26))
                             .frame(width: 46, height: 46)
                             .background(on ? theme.raised : .clear, in: .circle)
                             .overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 2))
@@ -108,7 +108,7 @@ private struct GesturePreview: View {
         let sign: CGFloat = prefs.replyDirection == .left ? -1 : 1
         let dx: CGFloat = prefs.swipeToReply && step == .swipe ? 56 * sign : 0
         return HStack {
-            Text(text).font(.system(size: 15)).padding(.horizontal, 12).padding(.vertical, 8)
+            Text(text).font(.ui(size: 15)).padding(.horizontal, 12).padding(.vertical, 8)
                 .background(theme.raised, in: .rect(cornerRadius: 18, style: .continuous))
                 .offset(x: dx)
                 .background(alignment: prefs.replyDirection == .left ? .trailing : .leading) {
@@ -127,13 +127,13 @@ private struct GesturePreview: View {
         let pressed = prefs.doubleTapToReact && step == .tap
         return HStack {
             Spacer(minLength: 40)
-            Text(text).font(.system(size: 15)).padding(.horizontal, 12).padding(.vertical, 8)
+            Text(text).font(.ui(size: 15)).padding(.horizontal, 12).padding(.vertical, 8)
                 .background(theme.mine, in: .rect(cornerRadius: 18, style: .continuous))
                 .foregroundStyle(theme.mineFg)
                 .scaleEffect(pressed ? 0.94 : 1)
                 .overlay(alignment: .bottomLeading) {
-                    Text(prefs.quickReaction).font(.system(size: 13))
-                        .padding(.horizontal, 6).frame(height: 22)
+                    Text(prefs.quickReaction).font(.ui(size: 13))
+                        .padding(.horizontal, 6).frame(minHeight: 22)
                         .background(theme.main, in: .capsule)
                         .overlay(Capsule().stroke(theme.line, lineWidth: 1))
                         .offset(x: -8, y: 14)

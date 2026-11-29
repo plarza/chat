@@ -9,6 +9,7 @@ struct ChatApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(FollowsTextSize())
                 .themed()
                 .environment(model)
                 .environment(model.session)

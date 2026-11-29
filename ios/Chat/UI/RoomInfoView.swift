@@ -45,13 +45,13 @@ struct RoomInfoView: View {
             SettingsPage(title: "") {
                 VStack(spacing: 10) {
                     Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 88, presenceOf: room?.isDM == true ? room?.dmUserId : nil)
-                    Text(room?.name ?? "").font(.system(size: 22, weight: .bold)).tracking(-0.4).multilineTextAlignment(.center)
+                    Text(room?.name ?? "").font(.ui(size: 22, weight: .bold)).tracking(-0.4).multilineTextAlignment(.center)
                     if let topic = room?.topic, !topic.isEmpty {
-                        Text(topic).font(.system(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                        Text(topic).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
                     }
                     if room?.isDM != true, let alias = room.flatMap({ rooms.room($0.id)?.canonicalAlias() }) {
                         Button { UIPasteboard.general.string = alias; Haptics.tap(); toast("Copied") } label: {
-                            Label(alias, systemImage: "number").font(.system(size: 13, weight: .medium)).foregroundStyle(theme.subtle)
+                            Label(alias, systemImage: "number").font(.ui(size: 13, weight: .medium)).foregroundStyle(theme.subtle)
                                 .padding(.horizontal, 10).frame(minHeight: 30).background(theme.sunken, in: .capsule)
                         }
                         .buttonStyle(.plain)
@@ -85,8 +85,8 @@ struct RoomInfoView: View {
                             Image(systemName: "magnifyingglass").foregroundStyle(theme.subtle)
                             TextField("Search members", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
                         }
-                        .font(.system(size: 15.5))
-                        .padding(.horizontal, 14).frame(height: 42)
+                        .font(.ui(size: 15.5))
+                        .padding(.horizontal, 14).frame(minHeight: 42)
                         .background(theme.sunken, in: .capsule)
                         .padding(.bottom, 8)
                     }
@@ -149,13 +149,13 @@ struct RoomInfoView: View {
             HStack(spacing: 12) {
                 Avatar(url: m.avatarURL, name: m.name, id: m.id, size: 38, presenceOf: m.id)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(m.name).font(.system(size: 16, weight: .medium)).lineLimit(1)
-                    if m.name != m.id { Text(m.id).font(.system(size: 12.5)).foregroundStyle(theme.subtle).lineLimit(1) }
+                    Text(m.name).font(.ui(size: 16, weight: .medium)).lineLimit(1)
+                    if m.name != m.id { Text(m.id).font(.ui(size: 12.5)).foregroundStyle(theme.subtle).lineLimit(1) }
                 }
                 Spacer()
                 if let role = m.role {
-                    Text(role).font(.system(size: 12, weight: .semibold)).foregroundStyle(theme.muted)
-                        .padding(.horizontal, 8).frame(height: 22).background(theme.raised, in: .capsule)
+                    Text(role).font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.muted)
+                        .padding(.horizontal, 8).frame(minHeight: 22).background(theme.raised, in: .capsule)
                 }
             }
             .padding(.horizontal, 14).frame(minHeight: 58)
@@ -247,7 +247,7 @@ private struct EditRoomPage: View {
             if can.topic {
                 SectionLabel("Topic")
                 TextField("What it’s about", text: $topic, axis: .vertical)
-                    .font(.system(size: 16)).lineLimit(2...6)
+                    .font(.ui(size: 16)).lineLimit(2...6)
                     .padding(16)
                     .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
             }
