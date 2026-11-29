@@ -89,6 +89,7 @@ struct RoomScreen: View {
                                 .font(.ui(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
                             if room?.isEncrypted == true, threadRoot == nil {
                                 Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(theme.subtle)
+                                    .accessibilityLabel("Encrypted")
                             }
                         }
                         if let sub = subtitle(room) {
@@ -482,7 +483,11 @@ struct Composer: View {
                 for url in urls {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    guard let data = try? Data(contentsOf: url) else { toast("Couldn’t read \(url.lastPathComponent)", danger: true); continue }
+                    // Off the main thread: a big file shouldn't stall the screen.
+                    guard let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value else {
+                        toast("Couldn’t read \(url.lastPathComponent)", danger: true)
+                        continue
+                    }
                     let type = UTType(filenameExtension: url.pathExtension)
                     timeline.sendFile(data, mimetype: type?.preferredMIMEType ?? "application/octet-stream", filename: url.lastPathComponent)
                 }
