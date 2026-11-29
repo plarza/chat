@@ -178,10 +178,10 @@
 			{#if room?.membership === 'joined'}
 				<!-- On a wide screen, two pills spanning the sidebar under them: calling, then the room's tools. -->
 				<div class="tools max-md:contents" style="--cells: 2">
-					<button class="icon-btn {room.call.active ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
+					<button class="icon-btn {room.call.active && !inCall ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: inCall && ui.callVoice ? 'In a voice call' : room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active && !inCall ? 'Join call' : 'Voice call'} aria-pressed={inCall && ui.callVoice} onclick={() => !(inCall && ui.callVoice) && ((ui.callVoice = true), (ui.callRoom = roomId))}>
 						<span class="icon-[lucide--phone] size-5"></span>
 					</button>
-					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
+					<button class="icon-btn max-md:hidden" use:tip={{ text: inCall && !ui.callVoice ? 'In a video call' : 'Video call', side: 'bottom' }} aria-label="Video call" aria-pressed={inCall && !ui.callVoice} onclick={() => !(inCall && !ui.callVoice) && ((ui.callVoice = false), (ui.callRoom = roomId))}>
 						<span class="icon-[lucide--video] size-5"></span>
 					</button>
 				</div>
