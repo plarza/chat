@@ -314,3 +314,5 @@
 		border-radius: 18px;
 	}
 </style>
+
+<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && picker.open) { e.preventDefault(); e.stopPropagation(); close(); } }} />

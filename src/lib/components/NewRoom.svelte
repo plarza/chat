@@ -87,25 +87,25 @@
 	<div class="space-y-4">
 		{#if kind !== 'dm'}
 			<label class="block">
-				<span class="mb-1.5 block text-[13px] font-medium text-muted">Name</span>
+				<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Name</span>
 				<!-- svelte-ignore a11y_autofocus -->
 				<input class="field" bind:value={name} placeholder={kind === 'space' ? 'Design Club' : 'general'} autofocus />
 			</label>
 			<label class="block">
-				<span class="mb-1.5 block text-[13px] font-medium text-muted">Topic</span>
+				<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Topic</span>
 				<input class="field" bind:value={topic} />
 			</label>
 			<div class="flex items-center justify-between gap-3">
-				<span class="text-[13px] font-medium text-muted">Public</span>
+				<span class="px-1 text-[13px] font-medium text-muted">Public <span class="font-normal text-subtle">· anyone can find and join it</span></span>
 				<Toggle checked={isPublic} onchange={(on) => (isPublic = on)} label="Public" />
 			</div>
 		{/if}
 
 		<div>
-			<span class="mb-1.5 block text-[13px] font-medium text-muted">{kind === 'dm' ? 'To' : 'Invite'}</span>
-			<div class="flex min-h-9 flex-wrap items-center gap-1 rounded-lg border border-line-strong bg-main px-1.5 py-1 focus-within:border-accent focus-within:ring-3 focus-within:ring-accent/20">
+			<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">{kind === 'dm' ? 'To' : 'Invite'}</span>
+			<div class="flex min-h-10 flex-wrap items-center gap-1 rounded-[20px] bg-sunken px-2 py-2 transition-shadow focus-within:ring-2 focus-within:ring-accent">
 				{#each picked as p (p.userId)}
-					<span class="flex h-6 items-center gap-1.5 rounded-full bg-raised pr-1 pl-0.5 text-[13px]">
+					<span class="flex h-6 items-center gap-1.5 rounded-full bg-main pr-1 pl-0.5 text-[13px] shadow-[0_0_0_1px_var(--color-line)]">
 						<Avatar mxc={p.avatarUrl} name={p.displayName ?? p.userId} id={p.userId} size={20} />
 						{p.displayName ?? p.userId}
 						<button class="grid size-4 place-items-center rounded-full text-subtle hover:bg-active hover:text-fg" aria-label="Remove" onclick={() => (picked = picked.filter((x) => x.userId !== p.userId))}>
@@ -114,14 +114,14 @@
 					</span>
 				{/each}
 				<!-- svelte-ignore a11y_autofocus -->
-				<input class="h-6 min-w-32 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={kind === 'dm'} />
+				<input class="h-6 min-w-32 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={kind === 'dm'} />
 			</div>
 			{#if results.length}
 				<ul class="mt-1 space-y-px">
 					{#each results as u (u.userId)}
 						<li>
 							<button
-								class="flex h-10 w-full items-center gap-2.5 rounded-lg px-2 text-left hover:bg-hover"
+								class="flex h-11 w-full items-center gap-2.5 rounded-full px-2 text-left transition-colors hover:bg-hover"
 								onclick={() => {
 									if (!picked.some((p) => p.userId === u.userId)) picked = [...picked, u];
 									query = '';
@@ -147,9 +147,12 @@
 		</button>
 
 		{#if kind === 'room'}
-			<div class="flex gap-2 border-t border-line pt-4">
-				<input class="field" bind:value={alias} placeholder="#room:server" />
-				<button class="btn-soft h-9" disabled={busy || !alias.trim()} onclick={join}>Join</button>
+			<div class="border-t border-line pt-4">
+				<label for="join-alias" class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Or join one by its address</label>
+				<form class="flex gap-2" onsubmit={(e) => (e.preventDefault(), join())}>
+					<input id="join-alias" class="field" bind:value={alias} placeholder="#room:server" spellcheck="false" autocapitalize="off" />
+					<button class="btn-soft h-10 px-4" disabled={busy || !alias.trim()}>Join</button>
+				</form>
 			</div>
 		{/if}
 	</div>

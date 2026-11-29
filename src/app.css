@@ -709,6 +709,11 @@ html {
 	}
 }
 
+/* A round search field shows it has the keyboard, like the settings fields do. */
+label.rounded-full:has(> input:focus-visible) {
+	box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-accent) 70%, transparent);
+}
+
 /* Every button gives a little under a click or a tap, and springs back. */
 @media (prefers-reduced-motion: no-preference) {
 	:is(.btn-primary, .btn-soft, .btn-ghost, .btn-danger, .icon-btn) {
@@ -1000,6 +1005,20 @@ html {
 	border: 0;
 	box-shadow: none;
 	background: var(--color-main);
+}
+/* In a dialog, the same round, borderless field as the settings. */
+dialog .field {
+	border: 0;
+	border-radius: 999px;
+	padding: 0 16px;
+	background: var(--color-sunken);
+}
+dialog textarea.field {
+	border-radius: 20px;
+	padding: 10px 16px;
+}
+dialog .field:focus {
+	box-shadow: 0 0 0 2px var(--color-accent);
 }
 .settings-pane .field {
 	border: 0;

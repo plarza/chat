@@ -114,13 +114,13 @@
 
 <Dialog title={space ? `Explore ${space.name}` : 'Explore rooms'} onclose={close} width={600}>
 	<div class="flex gap-2">
-		<label class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-lg bg-hover px-3 text-subtle transition-colors focus-within:bg-active focus-within:text-fg">
+		<label class="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
 			<!-- svelte-ignore a11y_autofocus -->
 			<input class="min-w-0 flex-1 bg-transparent text-[15px] text-fg outline-none placeholder:text-subtle" placeholder="Search" bind:value={query} autofocus />
 		</label>
 		{#if !explore.spaceId}
-			<form class="flex h-10 w-44 items-center gap-1.5 rounded-lg bg-hover px-3 focus-within:bg-active" onsubmit={(e) => (e.preventDefault(), serverInput.trim() && (server = serverInput.trim()))}>
+			<form class="flex h-10 w-44 items-center gap-1.5 rounded-full bg-sunken px-3.5 transition-shadow focus-within:ring-2 focus-within:ring-accent" onsubmit={(e) => (e.preventDefault(), serverInput.trim() && (server = serverInput.trim()))}>
 				<span class="icon-[lucide--server] size-4 shrink-0 text-subtle"></span>
 				<input class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg" placeholder={server} bind:value={serverInput} spellcheck="false" aria-label="Server" />
 			</form>
