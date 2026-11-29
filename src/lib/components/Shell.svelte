@@ -134,7 +134,7 @@
 	>
 		<!-- You, in the corner, apart from the room's own buttons. (On a phone it's in the space strip.) -->
 		<!-- The same height as the room's pill beside it (h-11 on the 15px root). -->
-		<AccountButton size={41.25} class="absolute top-2.5 right-2.5 z-30 max-md:hidden" />
+		<AccountButton size={41.25} class="absolute top-2.5 right-[12px] z-30 max-md:hidden" />
 		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !narrow())}
 			{#key ui.roomId}
 				<RoomView roomId={ui.roomId} />

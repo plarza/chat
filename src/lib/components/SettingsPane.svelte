@@ -21,7 +21,7 @@
 
 	// Two separate settings: the chat's, from the gear, and your account's, from your avatar.
 	// The same five places on both: what it is, who gets in or who you are, roles or security,
-	// emoji, notifications or appearance. Icons, named in the heading under them.
+	// emoji, notifications or appearance. Icons, named on hover.
 	const CHAT: { id: SettingsTab; label: string; icon: string }[] = [
 		{ id: 'room', label: 'Room', icon: 'icon-[lucide--info]' },
 		{ id: 'access', label: 'Access', icon: 'icon-[lucide--lock]' },
@@ -71,10 +71,10 @@
 		<h2 class="flex-1 text-[17px] font-semibold tracking-[-0.015em]">{isChatTab(tab) ? 'Chat settings' : 'Settings'}</h2>
 	</header>
 
-	<nav class="flex shrink-0 items-center gap-[6px] px-[12px]" aria-label="Settings sections">
+	<nav class="flex shrink-0 items-center gap-[6px] px-[12px] pb-4" aria-label="Settings sections">
 		{#each pills as t (t.id)}{@render pill(t)}{/each}
 	</nav>
-	<h2 class="shrink-0 px-[28px] pt-5 pb-3 text-[20px] font-semibold tracking-[-0.02em]">{pills.find((p) => p.id === tab)?.label}</h2>
+
 
 	<div class="settings-pane scroll flex-1 px-[12px] pb-8">
 		{#key tab}

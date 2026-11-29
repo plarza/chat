@@ -156,7 +156,7 @@
 		{ondrop}
 	>
 		<header
-			class="room-pill material box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:pl-1 md:absolute md:top-2.5 md:right-[60px] md:z-30 md:box-border md:h-11 md:gap-0.5 md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] {inCall
+			class="room-pill box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:material max-md:pl-1 md:absolute md:top-2.5 md:right-[61.25px] md:z-30 md:box-border md:h-11 md:w-[270.75px] md:gap-[8px] md:p-0 md:shadow-none {inCall
 				? 'relative z-20'
 				: 'absolute inset-x-0 top-0 z-20 md:left-auto'} {room?.membership === 'joined' ? '' : 'md:hidden'}"
 		>
@@ -174,28 +174,33 @@
 			</button>
 			<span class="flex-1 md:hidden"></span>
 			{#if room?.membership === 'joined'}
-				<button class="icon-btn {room.call.active ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--phone] size-5"></span>
-				</button>
-				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
-					<span class="icon-[lucide--video] size-5"></span>
-				</button>
-				<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={ui.pane === 'settings' && isChatTab(ui.settingsTab)} onclick={() => ui.togglePane('settings')}>
-					<span class="icon-[lucide--settings] size-5"></span>
-				</button>
-				{#if room.pinned.length}
-					<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pane === 'pins'} onclick={() => ui.togglePane('pins')}>
-						<span class="icon-[lucide--pin] size-5"></span>
+				<!-- On a wide screen, two pills as wide as the sidebar under them: calling, then the room's tools. -->
+				<div class="max-md:contents md:material md:flex md:h-11 md:items-center md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] md:gap-0.5">
+					<button class="icon-btn {room.call.active ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active ? 'Join call' : 'Voice call'} onclick={() => ((ui.callVoice = true), (ui.callRoom = roomId))}>
+						<span class="icon-[lucide--phone] size-5"></span>
 					</button>
-				{/if}
-				<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.pane === 'search'} onclick={() => ui.togglePane('search')}>
-					<span class="icon-[lucide--search] size-5"></span>
-				</button>
-				{#if !solo}
-					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.pane === 'members'} onclick={() => ui.togglePane('members')}>
-						<span class="icon-[lucide--users] size-5"></span>
+					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Video call', side: 'bottom' }} aria-label="Video call" onclick={() => ((ui.callVoice = false), (ui.callRoom = roomId))}>
+						<span class="icon-[lucide--video] size-5"></span>
 					</button>
-				{/if}
+				</div>
+				<div class="max-md:contents md:material md:flex md:h-11 md:items-center md:rounded-full md:p-1 md:shadow-[var(--shadow-float)] md:flex-1 md:justify-between">
+					<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.pane === 'search'} onclick={() => ui.togglePane('search')}>
+						<span class="icon-[lucide--search] size-5"></span>
+					</button>
+					{#if room.pinned.length}
+						<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pane === 'pins'} onclick={() => ui.togglePane('pins')}>
+							<span class="icon-[lucide--pin] size-5"></span>
+						</button>
+					{/if}
+					{#if !solo}
+						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.pane === 'members'} onclick={() => ui.togglePane('members')}>
+							<span class="icon-[lucide--users] size-5"></span>
+						</button>
+					{/if}
+					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={ui.pane === 'settings' && isChatTab(ui.settingsTab)} onclick={() => ui.togglePane('settings')}>
+						<span class="icon-[lucide--settings] size-5"></span>
+					</button>
+				</div>
 				<button class="icon-btn md:hidden" aria-label="More" onclick={moreMenu}>
 					<span class="icon-[lucide--ellipsis] size-5"></span>
 				</button>
