@@ -143,26 +143,24 @@ struct AppearanceSettings: View {
 struct AppIconPicker: View {
     struct Choice: Identifiable { let id: String?; let name: String; let preview: String }
     static let choices: [Choice] = [
-        Choice(id: nil, name: "Chat", preview: "Icons/AppIcon"),
-        Choice(id: "Federation", name: "Federation", preview: "Icons/Federation"),
-        Choice(id: "DotMatrix", name: "Dot Matrix", preview: "Icons/DotMatrix"),
+        Choice(id: nil, name: "Chunky", preview: "Icons/Chunky"),
+        Choice(id: "Chat", name: "Chat", preview: "Icons/Chat"),
         Choice(id: "Lattice", name: "Lattice", preview: "Icons/Lattice"),
         Choice(id: "Smile", name: "Smile", preview: "Icons/Smile"),
-        Choice(id: "Pinwheel", name: "Pinwheel", preview: "Icons/Pinwheel"),
     ]
 
     @Environment(\.theme) private var theme
     @State private var current = UIApplication.shared.alternateIconName
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 16) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 16) {
             ForEach(Self.choices, id: \.name) { c in
                 let on = current == c.id
                 Button { pick(c.id) } label: {
                     Image(c.preview).resizable().aspectRatio(1, contentMode: .fit)
-                        .frame(width: 72, height: 72)
+                        .frame(width: 62, height: 62)
                         .padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
+                        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
                         .frame(maxWidth: .infinity)
                     .contentShape(.rect)
                 }

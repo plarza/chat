@@ -19,21 +19,8 @@
     {
       "layers": [
         {
-          "image-name": "l1.svg",
-          "name": "l1",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.94902,0.94902,0.96863,1.00000"
-              }
-            }
-          ]
-        },
-        {
-          "image-name": "l0.svg",
-          "name": "l0",
+          "image-name": "pixels.svg",
+          "name": "pixels",
           "glass": true,
           "fill-specializations": [
             {

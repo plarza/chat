@@ -1,14 +1,35 @@
 {
   "fill": {
-    "automatic-gradient": "srgb:0.34510,0.39608,0.94902,1.00000"
+    "linear-gradient": [
+      "srgb:0.69020,0.48627,1.00000,1.00000",
+      "srgb:0.41569,0.18039,0.84706,1.00000"
+    ],
+    "orientation": {
+      "start": {
+        "x": 0.5,
+        "y": 0
+      },
+      "stop": {
+        "x": 0.5,
+        "y": 1
+      }
+    }
   },
   "groups": [
     {
       "layers": [
         {
-          "image-name": "l0.svg",
-          "name": "l0",
-          "glass": true
+          "image-name": "pixels.svg",
+          "name": "pixels",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.88627,0.83137,1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
