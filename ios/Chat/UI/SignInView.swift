@@ -15,15 +15,30 @@ struct SignInView: View {
     private enum Field { case user, password }
 
     var body: some View {
+        // Scrolls only when it doesn't fit (big text, the keyboard up); otherwise it's centred.
+        GeometryReader { g in
+            ScrollView {
+                content.frame(minHeight: g.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .animation(.snappy(duration: 0.25), value: error)
+        .onChange(of: error) { _, e in if let e { AccessibilityNotification.Announcement(e).post(); Haptics.error() } }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             Spacer()
             Image("Icon")
                 .resizable()
                 .frame(width: 88, height: 88)
+                .accessibilityHidden(true)
                 .clipShape(.rect(cornerRadius: 22, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
             Text("Chat")
                 .font(.ui(size: 30, weight: .bold))
+                .accessibilityAddTraits(.isHeader)
                 .tracking(-0.6)
                 .padding(.top, 20)
             Text("Sign in with your Matrix account")
@@ -75,8 +90,7 @@ struct SignInView: View {
             .padding(.bottom, 24)
         }
         .frame(maxWidth: 440)
-        .animation(.snappy(duration: 0.25), value: error)
-        .onChange(of: error) { _, e in if let e { AccessibilityNotification.Announcement(e).post(); Haptics.error() } }
+        .frame(maxWidth: .infinity)
     }
 
     private func field(_ icon: String, _ title: String, _ text: Binding<String>, secure: Bool) -> some View {
