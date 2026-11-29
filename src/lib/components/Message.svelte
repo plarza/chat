@@ -410,7 +410,6 @@
 		border-radius: 18px;
 		background: var(--bubble-theirs, var(--color-raised));
 		color: var(--bubble-theirs-fg, var(--color-fg));
-		box-shadow: var(--bubble-theirs-ring, none);
 		max-width: 100%;
 	}
 	.bubble :global(.prose-msg) {

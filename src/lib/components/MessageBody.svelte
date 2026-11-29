@@ -76,5 +76,5 @@
 	use:enhance
 	{onclick}
 >
-	{#if emote}<span class="not-italic">* {emote} </span>{/if}{@html rendered}{#if edited}<span class="ml-1 text-[11px] text-subtle select-none">(edited)</span>{/if}
+	{#if emote}<span class="not-italic">* {emote} </span>{/if}{@html rendered}{#if edited}<span class="edited ml-1 text-[11px] select-none">(edited)</span>{/if}
 </div>

@@ -42,12 +42,12 @@ export const ACCENTS = PALETTE;
 export const DEFAULT_ACCENT = 'theme';
 
 /** Black or white, whichever reads better on the colour. */
-function onColor(hex: string) {
+export function onColor(hex: string, min = 4.5) {
 	const n = parseInt(hex.slice(1), 16);
 	const lin = (c: number) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 	const L = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-	// White unless it falls short of 4.5:1.
-	return 1.05 / (L + 0.05) >= 4.5 ? '#ffffff' : '#0b0b0c';
+	// White unless it falls short of `min` (4.5:1 for small text; 3:1 for bubbles, like texting apps).
+	return 1.05 / (L + 0.05) >= min ? '#ffffff' : '#0b0b0c';
 }
 
 /** The dark-mode accent, in sRGB: 84% the colour, 16% white (close to the CSS mix). */

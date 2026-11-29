@@ -1,3 +1,4 @@
+import { onColor } from './theme.svelte.ts';
 // Per-device preferences, kept in this browser.
 
 function load<T>(key: string, fallback: T): T {
@@ -34,9 +35,9 @@ class Prefs {
 
 	/** Bubbles or rows; until one is picked, bubbles on a phone and rows on a wider screen. */
 	messageLayout = $state<'auto' | 'bubbles' | 'rows'>(load('prefs.messageLayout', 'auto'));
-	/** Bubble colours: yours, and everyone else's (ids from MINE and THEIRS). */
-	bubbleMine = $state<string>(load('prefs.bubbleMine', 'ink'));
-	bubbleTheirs = $state<string>(load('prefs.bubbleTheirs', 'grey'));
+	/** Bubble colours: a colour (#rrggbb), or 'theme' for the theme's own. */
+	bubbleMine = $state<string>(load('prefs.bubbleMine', 'theme'));
+	bubbleTheirs = $state<string>(load('prefs.bubbleTheirs', 'theme'));
 
 	constructor() {
 		applyBubbles(this.bubbleMine, this.bubbleTheirs);
@@ -49,39 +50,23 @@ class Prefs {
 	}
 }
 
-/** Your bubbles: solid. `bg` and `fg` are CSS colours. */
-export const MINE = [
-	{ id: 'ink', name: 'Theme', bg: 'var(--color-mine)', fg: 'var(--color-mine-fg)' },
-	{ id: 'accent', name: 'Accent', bg: 'var(--color-accent)', fg: 'var(--color-accent-fg)' },
-	{ id: 'blue', name: 'Blue', bg: '#0a84ff', fg: '#fff' },
-	{ id: 'green', name: 'Green', bg: '#30b257', fg: '#fff' },
-	{ id: 'teal', name: 'Teal', bg: '#1a9fb0', fg: '#fff' },
-	{ id: 'purple', name: 'Purple', bg: '#8e5cf7', fg: '#fff' },
-	{ id: 'pink', name: 'Pink', bg: '#f23d6b', fg: '#fff' },
-	{ id: 'orange', name: 'Orange', bg: '#f5820b', fg: '#fff' }
-] as const;
-/** Everyone else's: soft, so yours stand out. */
-export const THEIRS = [
-	{ id: 'grey', name: 'Grey', bg: 'var(--color-raised)', fg: 'var(--color-fg)' },
-	{ id: 'blue', name: 'Blue', bg: 'light-dark(#e3eeff, #1b2840)', fg: 'var(--color-fg)' },
-	{ id: 'green', name: 'Green', bg: 'light-dark(#e2f5e7, #18301f)', fg: 'var(--color-fg)' },
-	{ id: 'teal', name: 'Teal', bg: 'light-dark(#dff4f6, #152e32)', fg: 'var(--color-fg)' },
-	{ id: 'purple', name: 'Purple', bg: 'light-dark(#ede6ff, #261d3d)', fg: 'var(--color-fg)' },
-	{ id: 'pink', name: 'Pink', bg: 'light-dark(#ffe6ec, #3a1b24)', fg: 'var(--color-fg)' },
-	{ id: 'sand', name: 'Sand', bg: 'light-dark(#f3ece0, #2e2920)', fg: 'var(--color-fg)' },
-	{ id: 'outline', name: 'Outline', bg: 'transparent', fg: 'var(--color-fg)' }
-] as const;
-
+/**
+ * Bubble colours, from the shared palette or a custom one: yours solid, with text that reads on
+ * it; everyone else's a soft tint. 'theme' is the theme's own.
+ */
 function applyBubbles(mine: string, theirs: string) {
 	if (typeof document === 'undefined') return;
-	const m = MINE.find((x) => x.id === mine) ?? MINE[0];
-	const t = THEIRS.find((x) => x.id === theirs) ?? THEIRS[0];
 	const st = document.documentElement.style;
-	st.setProperty('--bubble-mine', m.bg);
-	st.setProperty('--bubble-mine-fg', m.fg);
-	st.setProperty('--bubble-theirs', t.bg);
-	st.setProperty('--bubble-theirs-fg', t.fg);
-	st.setProperty('--bubble-theirs-ring', t.id === 'outline' ? 'inset 0 0 0 1px var(--color-line-strong)' : 'none');
+	const hex = (v: string) => /^#[0-9a-f]{6}$/i.test(v);
+	if (hex(mine)) {
+		st.setProperty('--bubble-mine', mine);
+		st.setProperty('--bubble-mine-fg', onColor(mine, 3));
+	} else {
+		st.removeProperty('--bubble-mine');
+		st.removeProperty('--bubble-mine-fg');
+	}
+	if (hex(theirs)) st.setProperty('--bubble-theirs', `color-mix(in oklab, ${theirs} 18%, var(--color-main))`);
+	else st.removeProperty('--bubble-theirs');
 }
 
 export const prefs = new Prefs();

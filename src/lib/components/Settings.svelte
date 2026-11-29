@@ -12,12 +12,12 @@
 	import NotificationSettings from './NotificationSettings.svelte';
 	import PackEditor from './PackEditor.svelte';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
-	import { layout, MINE, prefs, THEIRS } from '#lib/client/prefs.svelte.ts';
+	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { toast } from './Toast.svelte';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { verifyDevice } from './Verification.svelte';
-	import { DARK_THEMES, LIGHT_THEMES, PALETTE, theme, type Mode } from '#lib/client/theme.svelte.ts';
+	import { DARK_THEMES, LIGHT_THEMES, onColor, PALETTE, theme, type Mode } from '#lib/client/theme.svelte.ts';
 	import ColorPicker from './ColorPicker.svelte';
 
 	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance';
@@ -449,27 +449,32 @@
 							</span>
 						</div>
 						{#if layout.bubbles}
-							{#snippet bubbleSwatches(list: readonly { id: string; name: string; bg: string; fg: string }[], current: string, pick: (id: string) => void)}
-								<span class="grid shrink-0 gap-2" style="grid-template-columns: repeat({Math.ceil(list.length / 2)}, 28px)">
-									{#each list as b (b.id)}
-										<button
-											class="grid size-7 place-items-center rounded-full text-[10px] font-semibold transition-shadow {current === b.id ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : 'hover:shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-line-strong)]'} {b.id === 'outline' ? 'shadow-[inset_0_0_0_1.5px_var(--color-line-strong)]' : ''}"
-											style="background:{b.bg};color:{b.fg}"
-											use:tip={b.name}
-											aria-label={b.name}
-											aria-pressed={current === b.id}
-											onclick={() => pick(b.id)}>Aa</button
-										>
-									{/each}
-								</span>
-							{/snippet}
+							{@const hex = (v: string) => v.startsWith('#')}
 							<div class="setting">
-								<span>Your bubbles</span>
-								{@render bubbleSwatches(MINE, prefs.bubbleMine, (id) => prefs.set('bubbleMine', id))}
+								<span class="min-w-0">
+									<span class="block">Your bubbles</span>
+									<span class="block text-[13px] text-subtle">{hex(prefs.bubbleMine) ? 'Pick it again for the theme’s' : 'The theme’s own'}</span>
+								</span>
+								<ColorPicker
+									label="Your bubbles"
+									look={(c) => ({ bg: c, fg: onColor(c, 3) })}
+									isSelected={(c) => prefs.bubbleMine.toLowerCase() === c}
+									custom={hex(prefs.bubbleMine) && !PALETTE.some((p) => p.id === prefs.bubbleMine.toLowerCase()) ? prefs.bubbleMine : undefined}
+									onpick={(c) => prefs.set('bubbleMine', c ?? 'theme')}
+								/>
 							</div>
 							<div class="setting">
-								<span>Everyone else’s</span>
-								{@render bubbleSwatches(THEIRS, prefs.bubbleTheirs, (id) => prefs.set('bubbleTheirs', id))}
+								<span class="min-w-0">
+									<span class="block">Everyone else’s</span>
+									<span class="block text-[13px] text-subtle">{hex(prefs.bubbleTheirs) ? 'Pick it again for the theme’s' : 'The theme’s own'}</span>
+								</span>
+								<ColorPicker
+									label="Everyone else’s bubbles"
+									look={(c) => ({ bg: `color-mix(in oklab, ${c} 18%, var(--color-main))`, fg: 'var(--color-fg)' })}
+									isSelected={(c) => prefs.bubbleTheirs.toLowerCase() === c}
+									custom={hex(prefs.bubbleTheirs) && !PALETTE.some((p) => p.id === prefs.bubbleTheirs.toLowerCase()) ? prefs.bubbleTheirs : undefined}
+									onpick={(c) => prefs.set('bubbleTheirs', c ?? 'theme')}
+								/>
 							</div>
 						{/if}
 					</div>

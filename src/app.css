@@ -986,3 +986,9 @@ html {
 .setting > .picker {
 	justify-content: space-between !important;
 }
+
+/* "(edited)": the text colour around it, quieter, so it reads on any bubble or row. */
+.edited {
+	color: currentColor;
+	opacity: 0.6;
+}
