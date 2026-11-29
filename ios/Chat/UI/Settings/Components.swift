@@ -47,7 +47,17 @@ struct SectionFooter: View {
     }
 }
 
-/// A group of rows on one soft surface, with hairlines between.
+extension ContainerValues {
+    /// Where a row's text starts, so the hairline above it starts there too (past its icon).
+    @Entry var rowTextInset: CGFloat = 16
+}
+
+extension View {
+    /// Lines the hairline above this row up with its text: past an icon when there is one.
+    func rowTextInset(icon: Bool) -> some View { containerValue(\.rowTextInset, icon ? 54 : 16) }
+}
+
+/// A group of rows on one soft surface, with hairlines between that start where the text does.
 struct SettingsGroup<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.theme) private var theme
@@ -55,7 +65,7 @@ struct SettingsGroup<Content: View>: View {
         VStack(spacing: 0) {
             Group(subviews: content) { subviews in
                 ForEach(Array(subviews.enumerated()), id: \.offset) { i, v in
-                    if i > 0 { theme.line.frame(height: 0.5).padding(.leading, 16) }
+                    if i > 0 { theme.line.frame(height: 0.5).padding(.leading, v.containerValues.rowTextInset) }
                     v
                 }
             }
@@ -97,6 +107,7 @@ struct SettingsRow<Trailing: View>: View {
         .padding(.vertical, subtitle == nil ? 0 : 10)
         .frame(minHeight: 52)
         .contentShape(.rect)
+        .rowTextInset(icon: icon != nil)
     }
 }
 
@@ -125,6 +136,7 @@ struct NavRow<Value: Hashable>: View {
             }
         }
         .buttonStyle(PressRowStyle())
+        .rowTextInset(icon: icon != nil)
     }
 }
 
@@ -147,6 +159,7 @@ struct ToggleRow: View {
         .disabled(disabled)
         .opacity(disabled ? 0.45 : 1)
         .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+        .rowTextInset(icon: icon != nil)
     }
 }
 
@@ -166,6 +179,7 @@ struct ActionRow: View {
         }
         .buttonStyle(PressRowStyle())
         .disabled(busy)
+        .rowTextInset(icon: icon != nil)
     }
 }
 

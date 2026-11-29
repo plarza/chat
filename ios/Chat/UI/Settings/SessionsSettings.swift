@@ -95,6 +95,7 @@ struct SessionsSettings: View {
         }
         .padding(.leading, 14).padding(.trailing, 6)
         .frame(minHeight: 64)
+        .containerValue(\.rowTextInset, 64)
     }
 
     private func detail(_ d: Device) -> String {
