@@ -452,7 +452,6 @@ struct MessageRow: View, Equatable {
                 .accessibilityHint("Touch and hold to see who reacted")
             }
         }
-        .padding(.horizontal, 2)
         .padding(.top, -2)
         .animation(.spring(duration: 0.32, bounce: 0.35), value: event.reactions)
     }
