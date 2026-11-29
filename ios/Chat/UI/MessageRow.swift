@@ -228,6 +228,8 @@ struct MessageRow: View, Equatable {
                     captionView(caption, fg: fg)
                 }
             }
+            // The caption wraps to the photo's width, so the two make one bubble.
+            .frame(width: Self.mediaSize(media: media, thumb: thumb).width)
             .clipShape(rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners))
             .opacity(event.sending ? 0.6 : 1)
         case .sticker(let media, _):

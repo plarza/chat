@@ -67,20 +67,23 @@ struct SettingsRow<Trailing: View>: View {
     let title: String
     var subtitle: String?
     var icon: String?
+    /// The icon's colour, when it should match the title's (a destructive row's red).
+    var iconTint: Color?
     @ViewBuilder var trailing: Trailing
     @Environment(\.theme) private var theme
 
-    init(_ title: String, subtitle: String? = nil, icon: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: String, subtitle: String? = nil, icon: String? = nil, iconTint: Color? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
+        self.iconTint = iconTint
         self.trailing = trailing()
     }
 
     var body: some View {
         HStack(spacing: 12) {
             if let icon {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.muted)
+                Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(iconTint ?? theme.muted)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.ui(size: 16)).lineLimit(2).minimumScaleFactor(0.85)
@@ -157,7 +160,7 @@ struct ActionRow: View {
 
     var body: some View {
         Button(action: action) {
-            SettingsRow(title, icon: icon) { if busy { ProgressView() } }
+            SettingsRow(title, icon: icon, iconTint: danger ? theme.danger : nil) { if busy { ProgressView() } }
                 .foregroundStyle(danger ? theme.danger : theme.fg)
         }
         .buttonStyle(PressRowStyle())
