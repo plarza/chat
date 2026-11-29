@@ -10,11 +10,11 @@ export type Mode = 'system' | 'light' | 'dark';
 /** Swatches for the settings previews: rail, sidebar, main, raised, text, accent. */
 export const LIGHT_THEMES = [
 	{ id: 'default', name: 'Default', swatch: ['#ffffff', '#ffffff', '#ffffff', '#f1f1f4', '#1d1d1f', '#1d1d1f'] },
-	{ id: 'dawn', name: 'Rosé Pine Dawn', swatch: ['#faf4ed', '#faf4ed', '#faf4ed', '#f2e9e1', '#575279', '#b4637a'] },
-	{ id: 'everforest', name: 'Everforest', swatch: ['#fdf6e3', '#fdf6e3', '#fdf6e3', '#efebd4', '#5c6a72', '#35a77c'] },
-	{ id: 'ayu', name: 'Ayu Light', swatch: ['#fcfcfc', '#fcfcfc', '#fcfcfc', '#eef0f2', '#5c6166', '#fa8d3e'] },
-	{ id: 'gruvbox', name: 'Gruvbox Light', swatch: ['#fbf1c7', '#fbf1c7', '#fbf1c7', '#f2e5bc', '#654735', '#c35e0a'] },
-	{ id: 'one', name: 'One Light', swatch: ['#fafafa', '#fafafa', '#fafafa', '#ececed', '#383a42', '#4078f2'] }
+	{ id: 'dawn', name: 'Rosé Pine Dawn', swatch: ['#faf4ed', '#faf4ed', '#faf4ed', '#f2e9e1', '#575279', '#ab5e74'] },
+	{ id: 'everforest', name: 'Everforest', swatch: ['#fdf6e3', '#fdf6e3', '#fdf6e3', '#efebd4', '#5c6a72', '#287f5e'] },
+	{ id: 'ayu', name: 'Ayu Light', swatch: ['#fcfcfc', '#fcfcfc', '#fcfcfc', '#eef0f2', '#5c6166', '#cd7433'] },
+	{ id: 'gruvbox', name: 'Gruvbox Light', swatch: ['#fbf1c7', '#fbf1c7', '#fbf1c7', '#f2e5bc', '#654735', '#ae5409'] },
+	{ id: 'one', name: 'One Light', swatch: ['#fafafa', '#fafafa', '#fafafa', '#ececed', '#383a42', '#3c71e3'] }
 ] as const;
 
 export const DARK_THEMES = [
