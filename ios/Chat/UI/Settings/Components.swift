@@ -300,12 +300,13 @@ struct ToastHost: ViewModifier {
                     .foregroundStyle(t.danger ? .white : theme.main)
                     .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
                     .padding(.horizontal, 24).padding(.top, 8)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    // Drops in from under the status bar and settles; leaves the way it came.
+                    .transition(reduceMotion ? .opacity : .offset(y: -44).combined(with: .scale(scale: 0.88, anchor: .top)).combined(with: .opacity))
                     .id(t.id)
                     .allowsHitTesting(false)
             }
         }
-        .animation(.snappy(duration: 0.25), value: Toasts.shared.current)
+        .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.3), value: Toasts.shared.current)
     }
 }
 
