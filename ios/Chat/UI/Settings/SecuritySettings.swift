@@ -275,6 +275,22 @@ struct VerificationSheet: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
+        // Scrolls only when big text leaves it no room.
+        GeometryReader { g in
+            ScrollView {
+                steps.frame(minHeight: g.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .background(theme.main)
+        .animation(.snappy(duration: 0.25), value: verification.step)
+        // The emoji need the room the other steps don't.
+        .presentationDetents(Self.tall(verification.step) ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .interactiveDismissDisabled(verification.step != .done && verification.step != .cancelled && verification.step != .failed)
+    }
+
+    private var steps: some View {
         VStack(spacing: 18) {
             switch verification.step {
             case .incoming(let name):
@@ -330,12 +346,6 @@ struct VerificationSheet: View {
         .padding(24)
         .padding(.top, 12)
         .frame(maxWidth: .infinity)
-        .background(theme.main)
-        .animation(.snappy(duration: 0.25), value: verification.step)
-        // The emoji need the room the other steps don't.
-        .presentationDetents(Self.tall(verification.step) ? [.large] : [.medium])
-        .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(verification.step != .done && verification.step != .cancelled && verification.step != .failed)
     }
 
     private static func tall(_ step: Verification.Step) -> Bool {
