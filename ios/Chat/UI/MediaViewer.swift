@@ -60,6 +60,7 @@ struct MediaViewer: View {
         .statusBarHidden(!chrome)
         .animation(.easeOut(duration: 0.2), value: chrome)
         .preferredColorScheme(.dark)
+        .toasts()
         .onChange(of: current) { _, _ in zoomed = false; Haptics.selection() }
     }
 

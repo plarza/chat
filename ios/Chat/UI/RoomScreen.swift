@@ -582,6 +582,7 @@ struct PinnedView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(theme.main, for: .navigationBar)
         }
+        .toasts()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task {
