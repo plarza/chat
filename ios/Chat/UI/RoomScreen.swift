@@ -461,7 +461,8 @@ struct Composer: View {
                 }
                 .padding(.leading, 16).padding(.trailing, 0).padding(.top, 2)
                 .overlay(alignment: .bottom) { theme.line.frame(height: 0.5).padding(.horizontal, 14) }
-                .transition(.opacity)
+                // Slides up out of the field, as if the message behind it were lifted in.
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             HStack(alignment: .bottom, spacing: 4) {
                 let (sunken, muted) = (theme.sunken, theme.muted)
@@ -509,7 +510,10 @@ struct Composer: View {
             .padding(.trailing, canSend ? 0 : 10)
         }
         .background(theme.float, in: .rect(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+        .clipShape(.rect(cornerRadius: 22, style: .continuous))
+        // The edge firms up while you're writing.
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(focused ? theme.lineStrong : theme.line, lineWidth: focused ? 1 : 0.5))
+        .animation(.easeOut(duration: 0.2), value: focused)
         .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.08), radius: 14, y: 4)
         .padding(.horizontal, 10)
         .padding(.bottom, 6)

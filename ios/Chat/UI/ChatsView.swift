@@ -99,7 +99,8 @@ struct ChatsView: View {
             .font(.ui(size: 13, weight: .semibold))
             .foregroundStyle(theme.subtle)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
+            // In line with the pictures below it.
+            .padding(.horizontal, 9)
             .padding(.top, 14)
             .padding(.bottom, 4)
     }
