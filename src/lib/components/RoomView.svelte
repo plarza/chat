@@ -113,7 +113,7 @@
 	function moreMenu(e: MouseEvent) {
 		if (!room) return;
 		const items: MenuItem[] = [
-			{ label: 'Video call', icon: 'icon-[lucide--video]', action: () => ((ui.callVoice = false), (ui.callRoom = roomId)) },
+			{ label: 'Video call', icon: 'icon-[lucide--video]', action: () => ui.call(roomId, false) },
 		];
 		if (!solo) items.push({ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.toggleMembers() });
 		if (room.pinned.length) items.push({ label: `Pinned messages (${room.pinned.length})`, icon: 'icon-[lucide--pin]', action: () => ui.togglePane('pins') });
@@ -178,10 +178,10 @@
 			{#if room?.membership === 'joined'}
 				<!-- On a wide screen, two pills spanning the sidebar under them: calling, then the room's tools. -->
 				<div class="tools max-md:contents" style="--cells: 2">
-					<button class="icon-btn {room.call.active && !inCall ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: inCall && ui.callVoice ? 'In a voice call' : room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active && !inCall ? 'Join call' : 'Voice call'} aria-pressed={inCall && ui.callVoice} onclick={() => !(inCall && ui.callVoice) && ((ui.callVoice = true), (ui.callRoom = roomId))}>
+					<button class="icon-btn {room.call.active && !inCall ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: inCall && ui.callVoice ? 'In a voice call' : room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active && !inCall ? 'Join call' : 'Voice call'} aria-pressed={inCall && ui.callVoice} onclick={() => ui.call(roomId, true)}>
 						<span class="icon-[lucide--phone] size-5"></span>
 					</button>
-					<button class="icon-btn max-md:hidden" use:tip={{ text: inCall && !ui.callVoice ? 'In a video call' : 'Video call', side: 'bottom' }} aria-label="Video call" aria-pressed={inCall && !ui.callVoice} onclick={() => !(inCall && !ui.callVoice) && ((ui.callVoice = false), (ui.callRoom = roomId))}>
+					<button class="icon-btn max-md:hidden" use:tip={{ text: inCall && !ui.callVoice ? 'In a video call' : 'Video call', side: 'bottom' }} aria-label="Video call" aria-pressed={inCall && !ui.callVoice} onclick={() => ui.call(roomId, false)}>
 						<span class="icon-[lucide--video] size-5"></span>
 					</button>
 				</div>

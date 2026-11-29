@@ -321,6 +321,13 @@ class Ui {
 		save('ui.members', this.members);
 	}
 
+	/** A call in a room. Where a pane would cover it (below 1100px, panes float over the room), the pane goes. */
+	call(roomId: string, voice: boolean) {
+		if (typeof innerWidth === 'number' && innerWidth < 1100) this.closePanes();
+		this.callVoice = voice;
+		this.callRoom = roomId;
+	}
+
 	/** One pane at a time: closing it leaves none, rather than revealing one underneath. */
 	private closePanes() {
 		this.threadRoot = undefined;
