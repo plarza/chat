@@ -2,6 +2,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { shortcodeFrom, type PackContent, type PackImage, type Usage } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
+	import Empty from './Empty.svelte';
 	import { toast } from './Toast.svelte';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 
@@ -93,6 +94,10 @@
 	}
 </script>
 
+{#if !editable && !entries.length}
+	<!-- Nothing here, and nothing you can add: say so plainly, without an empty frame. -->
+	<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji here" hint="People who can change this room’s settings can add some." />
+{:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	class="pack {dragging ? 'dragging' : ''}"
@@ -119,7 +124,7 @@
 	</div>
 
 	{#if !entries.length && !uploading}
-		<p class="hint">{editable ? 'Drop images here, or add them with +. PNG, GIF and WebP all work.' : 'No images yet.'}</p>
+		<p class="hint">Drop images here, or add them with +. PNG, GIF and WebP all work.</p>
 	{/if}
 
 	{#if open && current}
@@ -149,6 +154,7 @@
 		</div>
 	{/if}
 </div>
+{/if}
 
 <style>
 	.pack {
