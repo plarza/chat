@@ -54,6 +54,8 @@ nonisolated struct TReaction: Equatable, Sendable, Identifiable {
     var key: String
     var count: Int
     var mine: Bool
+    /// Who reacted (user IDs), first first.
+    var senders: [String] = []
     var id: String { key }
 }
 
@@ -267,7 +269,7 @@ nonisolated enum Convert {
             eventId: eventId, txnId: txnId, senderId: e.sender, senderName: name, senderAvatar: avatar(e.senderProfile),
             isOwn: e.isOwn, date: date(e.timestamp), content: content, edited: edited, editable: e.isEditable,
             canReply: e.canBeRepliedTo,
-            reactions: e.reactions.map { r in TReaction(key: r.key, count: r.senders.count, mine: r.senders.contains { $0.senderId == me }) },
+            reactions: e.reactions.map { r in TReaction(key: r.key, count: r.senders.count, mine: r.senders.contains { $0.senderId == me }, senders: r.senders.map(\.senderId)) },
             readBy: receipts, sending: sending, failed: failed,
             replyTo: msg?.inReplyTo.map { quote($0.eventId(), $0.event()) },
             threadCount: msg?.threadSummary.map { Int($0.numReplies()) } ?? 0,

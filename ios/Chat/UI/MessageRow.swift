@@ -34,6 +34,8 @@ struct MessageRow: View, Equatable {
     var onDelete: () -> Void
     var onRetry: () -> Void
     var onPin: () -> Void = {}
+    /// Someone's name, from their user ID (for who reacted).
+    var nameOf: (String) -> String = { $0 }
     var onThread: () -> Void
     var onView: (MediaItem) -> Void
     var onJump: (String) -> Void
@@ -407,7 +409,14 @@ struct MessageRow: View, Equatable {
                     .contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
+                .contextMenu {
+                    Section("Reacted with \(r.key)") {
+                        ForEach(r.senders, id: \.self) { id in Text(nameOf(id)) }
+                    }
+                    Button(r.mine ? "Remove \(r.key)" : "Add \(r.key)", systemImage: r.mine ? "minus.circle" : "plus.circle") { onReact(r.key) }
+                }
                 .accessibilityLabel("\(r.key) \(r.count)\(r.mine ? ", including you" : "")")
+                .accessibilityHint("Touch and hold to see who reacted")
             }
         }
         .padding(.horizontal, 2)

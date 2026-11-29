@@ -59,7 +59,7 @@ final class TimelineModel {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var listeners: [AnyObject] = []
     @ObservationIgnored private var asked = Set<String>()
-    @ObservationIgnored private let me: String
+    @ObservationIgnored let me: String
 
     /// The room's pinned messages rather than its history.
     let pinned: Bool

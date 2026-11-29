@@ -191,6 +191,7 @@ struct MessageList: View {
                                    onDelete: { deleting = e },
                                    onRetry: { timeline.retry(e) },
                                    onPin: { timeline.pin(e, !(e.eventId.map { room?.pinned.contains($0) == true } ?? false)) },
+                                   nameOf: { id in Self.name(of: id, in: timeline) },
                                    onThread: { if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) } },
                                    onView: onView,
                                    onJump: { jump = $0 },
@@ -313,6 +314,11 @@ struct MessageList: View {
             await timeline.paginate()
         }
         toast("That message isn’t available", danger: true)
+    }
+
+    static func name(of id: String, in timeline: TimelineModel) -> String {
+        if id == timeline.me { return "You" }
+        return timeline.items.lazy.compactMap(\.event).last { $0.senderId == id }?.displayName ?? id
     }
 
     struct Row: Identifiable {
