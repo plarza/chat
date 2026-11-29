@@ -152,6 +152,7 @@ struct MessageRow: View, Equatable {
                         .font(.ui(size: 12.5, weight: .medium))
                         .foregroundStyle(theme.subtle)
                         .padding(.horizontal, 12)
+                        .accessibilityHidden(true)
                 }
                 bubble
                     .overlay(alignment: event.isOwn ? .topLeading : .topTrailing) { burstView }
@@ -184,6 +185,7 @@ struct MessageRow: View, Equatable {
                         Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
                         Text(Format.time(event.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
                     }
+                    .accessibilityHidden(true)
                 }
                 Group {
                     switch event.content {
@@ -269,6 +271,9 @@ struct MessageRow: View, Equatable {
                     .font(.ui(size: 16.5))
                     .tint(mine ? fg : theme.accent)
                     .textSelection(.disabled)
+                    // Who said it and when, which the screen shows only once per run.
+                    .accessibilityLabel(kind == .emote ? Text("\(event.displayName) ") + text : Text("\(event.isOwn ? "You" : event.displayName): ") + text)
+                    .accessibilityValue(spokenTime)
                 if event.edited, rows { Text("(edited)").font(.ui(size: 11)).foregroundStyle(theme.subtle) }
             }
             .opacity(kind == .notice ? 0.75 : 1)
@@ -346,6 +351,7 @@ struct MessageRow: View, Equatable {
         let size = Self.mediaSize(media: media, thumb: thumb)
         let video = if case .video = event.content { true } else { false }
         let id = event.eventId ?? event.txnId ?? media.json
+        let who = event.isOwn ? "You" : event.displayName
         return Button { if let item = MediaItem.from(event, id: id) { onView(item) } } label: {
             RemoteImage(json: (thumb ?? media).json, size: size.longest) { theme.raised }
                 .frame(width: size.width, height: size.height)
@@ -359,7 +365,9 @@ struct MessageRow: View, Equatable {
         }
         .buttonStyle(.plain)
         .matchedTransitionSource(id: id, in: self.media)
-        .accessibilityLabel(video ? "Video" : "Photo")
+        .accessibilityLabel("\(video ? "Video" : "Photo") from \(who)")
+        .accessibilityValue(spokenTime)
+        .accessibilityHint("Opens it full screen")
     }
 
     private func quote(_ q: TQuote, fg: Color) -> some View {
@@ -447,7 +455,15 @@ struct MessageRow: View, Equatable {
         .font(.ui(size: 11, weight: .medium).monospacedDigit())
         .foregroundStyle(theme.subtle)
         .padding(.horizontal, 8)
+        .accessibilityHidden(true)
         .frame(minHeight: footerHeight - 3)
+    }
+
+    private var spokenTime: String {
+        var parts = [Format.time(event.date)]
+        if event.edited { parts.append("edited") }
+        if event.isOwn { if event.sending { parts.append("sending") } else if read { parts.append("read") } }
+        return parts.joined(separator: ", ")
     }
 
     // MARK: Double tap
