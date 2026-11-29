@@ -172,7 +172,7 @@
 			<p class="flex items-center gap-1.5 text-[14px] text-subtle italic"><span class="icon-[lucide--lock] size-3.5"></span>{c.cause}</p>
 		{:else if c.type === 'location'}
 			<a
-				class="mt-1 inline-flex h-8 items-center gap-2 rounded-lg border border-line px-3 text-[13px] font-medium text-fg hover:bg-hover"
+				class="mt-1 inline-flex h-8 items-center gap-2 rounded-full bg-sunken pr-3.5 pl-3 text-[13px] font-medium text-fg transition-colors hover:bg-active"
 				href={`https://www.openstreetmap.org/?mlat=${c.geoUri.slice(4).split(',')[0]}&mlon=${c.geoUri.slice(4).split(',')[1]?.split(';')[0]}`}
 				target="_blank"
 				rel="noreferrer"
@@ -181,16 +181,16 @@
 			</a>
 		{:else if c.type === 'poll'}
 			{@const total = c.answers.reduce((n, x) => n + x.votes, 0)}
-			<div class="mt-1.5 w-full max-w-[400px] rounded-xl border border-line p-3">
-				<p class="mb-2.5 font-semibold">{c.question}</p>
+			<div class="mt-1.5 w-full max-w-[400px] rounded-[22px] bg-sunken p-3.5">
+				<p class="mb-3 px-1 font-semibold">{c.question}</p>
 				<div class="space-y-1.5">
 					{#each c.answers as a (a.id)}
 						<button
-							class="relative block h-9 w-full overflow-hidden rounded-lg border border-line px-3 text-left text-[14px] transition-colors hover:border-line-strong disabled:hover:border-line"
+							class="press relative block h-10 w-full overflow-hidden rounded-full bg-main px-4 text-left text-[14px] transition-colors hover:bg-hover disabled:hover:bg-main"
 							disabled={c.ended}
 							onclick={() => item.eventId && sdk.pollVote({ roomId, pollId: item.eventId, answers: [a.id] })}
 						>
-							<span class="absolute inset-y-0 left-0 bg-accent-soft transition-[width]" style="width:{total ? (a.votes / total) * 100 : 0}%"></span>
+							<span class="absolute inset-0 origin-left bg-accent-soft transition-transform duration-500 ease-[cubic-bezier(0.2,0.9,0.3,1)]" style="transform:scaleX({total ? a.votes / total : 0})"></span>
 							<span class="relative flex justify-between"><span>{a.text}</span><span class="text-[13px] text-subtle tabular-nums">{a.votes}</span></span>
 						</button>
 					{/each}

@@ -58,7 +58,7 @@
 						</button>
 					{/if}
 					<button
-						class="-mr-2 flex h-8 items-center justify-end rounded-lg px-2 whitespace-nowrap transition-colors {recording === id ? 'bg-accent-soft ring-2 ring-accent' : 'hover:bg-hover'}"
+						class="-mr-2 flex h-8 items-center justify-end rounded-full px-2.5 whitespace-nowrap transition-colors {recording === id ? 'bg-accent-soft ring-2 ring-accent' : 'hover:bg-hover'}"
 						aria-label="Change {SHORTCUTS[id].label}"
 						onclick={() => (recording = recording === id ? undefined : id)}
 						onblur={() => recording === id && (recording = undefined)}

@@ -46,7 +46,7 @@
 			<li class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></li>
 		{:else}
 			{#each list as r (r.id)}
-				<li class="flex items-center gap-3 rounded-lg px-2 py-2 hover:bg-hover">
+				<li class="flex items-center gap-3 rounded-[20px] px-2.5 py-2 transition-colors duration-75 hover:bg-hover">
 					<Avatar mxc={r.avatarUrl} name={r.name} id={r.id} size={36} shape={r.isSpace ? 'squircle' : 'circle'} />
 					<span class="min-w-0 flex-1">
 						<span class="block truncate font-medium">{r.name}</span>
