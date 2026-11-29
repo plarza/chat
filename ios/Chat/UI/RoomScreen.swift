@@ -416,10 +416,11 @@ struct Composer: View {
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        VStack(spacing: 6) {
+        // One card: what you're replying to or editing on top, then the field.
+        VStack(spacing: 0) {
             if let e = replying ?? editing {
                 HStack(spacing: 10) {
-                    Capsule().fill(theme.accent).frame(width: 3, height: 32)
+                    Capsule().fill(theme.accent).frame(width: 3, height: 30)
                     Button { if let id = e.eventId { onJump(id) } } label: {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(editing != nil ? "Editing" : "Replying to \(e.displayName)").font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
@@ -437,8 +438,9 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(editing != nil ? "Stop editing" : "Cancel reply")
                 }
-                .padding(.leading, 20).padding(.trailing, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.leading, 16).padding(.trailing, 0).padding(.top, 2)
+                .overlay(alignment: .bottom) { theme.line.frame(height: 0.5).padding(.horizontal, 14) }
+                .transition(.opacity)
             }
             HStack(alignment: .bottom, spacing: 4) {
                 let (sunken, muted) = (theme.sunken, theme.muted)
@@ -481,11 +483,11 @@ struct Composer: View {
                 }
             }
             .padding(.trailing, canSend ? 0 : 10)
-            .background(theme.float, in: .rect(cornerRadius: 22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
-            .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.08), radius: 14, y: 4)
-            .padding(.horizontal, 10)
         }
+        .background(theme.float, in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+        .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.08), radius: 14, y: 4)
+        .padding(.horizontal, 10)
         .padding(.bottom, 6)
         .padding(.top, 4)
         .animation(.snappy(duration: 0.2), value: canSend)
