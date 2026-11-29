@@ -35,14 +35,6 @@ back to `index.html`. Files under `_app/immutable/` never change and can be cach
 
 ## Architecture
 
-```
-tab ─┐                         SharedWorker (one per origin)
-tab ─┼─ MessagePort ──────────▶ hub.ts: requests + topics
-tab ─┘  plain data only          └─ matrix-rust-sdk (wasm): Client, SyncService,
-                                    RoomListService, Timeline, Encryption, WidgetDriver
-                                    └─ IndexedDB (state, crypto, event cache, media)
-```
-
 - matrix-rust-sdk runs as WebAssembly in a SharedWorker, which every tab shares. The worker owns
   every SDK object and sends the UI plain snapshots and diffs (`src/lib/protocol.ts`).
 - Timelines are reference-counted across tabs: the first subscriber opens one, and the last one
@@ -65,10 +57,3 @@ The wasm build and its bindings are committed, so building the app needs only Bu
 - wasm builds of the FFI exports that otherwise exist only on native platforms
 
 A cold build takes about 25 minutes, and a rebuild about 3.
-
-## Screenshots
-
-The people and conversations in the screenshots are made up (`src/lib/demo/data.ts`). The
-browser shot is the demo build, and the iPhone shots come from a homeserver seeded with the
-same data by `bench/showcase.ts`. `docs/showcase.html` lays them out, and
-`bench/render-showcase.ts` renders it.
