@@ -159,7 +159,7 @@ struct MessageRow: View, Equatable {
                 bubble
                     .overlay(alignment: event.isOwn ? .topLeading : .topTrailing) { burstView }
                     .alignmentGuide(.bubbleBottom) { $0[.bottom] }
-                    .contextMenu { menu }
+                    .contextMenu { menu.tint(theme.fg) }
                     .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
                 if !event.reactions.isEmpty { reactions }
                 if event.threadCount > 0, !inThread { threadLink }
@@ -203,7 +203,7 @@ struct MessageRow: View, Equatable {
                     }
                 }
                 .overlay(alignment: .topTrailing) { burstView }
-                .contextMenu { menu }
+                .contextMenu { menu.tint(theme.fg) }
                 .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
                 if !event.reactions.isEmpty { reactions }
                 if event.threadCount > 0, !inThread { threadLink }

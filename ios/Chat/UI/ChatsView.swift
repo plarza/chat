@@ -44,7 +44,7 @@ struct ChatsView: View {
                     Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id]) }
                         .onAppear { rooms.onScreen(r.id) }
                         .buttonStyle(RowStyle())
-                        .contextMenu { RoomMenu(room: r) { leaving = r } }
+                        .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
                         .modifier(SwipeActions(
                             leading: r.isUnread
                                 ? .init(icon: "envelope.open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
