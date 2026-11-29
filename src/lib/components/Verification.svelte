@@ -104,7 +104,7 @@
 			<span class="{icon} size-[22px]"></span>
 		</span>
 		<p class="mt-3 text-[15px] font-semibold">{title}</p>
-		{#if detail}<p class="mt-0.5 text-[13px] text-muted">{detail}</p>{/if}
+		{#if detail}<p class="mt-1 max-w-[300px] text-[13px] leading-snug text-balance text-muted">{detail}</p>{/if}
 	</div>
 {/snippet}
 
@@ -112,7 +112,7 @@
 	<Dialog title={isSelf ? 'Verify device' : 'Verify user'} onclose={close} width={420}>
 		<div class="pb-1">
 			{#if flow.step === 'requesting'}
-				{@render state('icon-[lucide--smartphone]', 'accent', `Waiting for ${flow.userId ? shortName(flow.userId) : 'your other device'}`)}
+				{@render state('icon-[lucide--smartphone]', 'accent', `Waiting for ${flow.userId ? shortName(flow.userId) : 'your other device'}`, flow.userId ? 'They’ll see a request to accept.' : 'Open Chat on a device you’re already signed in on and accept the request.')}
 				<div class="mt-5 grid place-items-center"><span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span></div>
 			{:else if flow.step === 'incoming'}
 				{@render state(
@@ -128,12 +128,12 @@
 			{:else if flow.step === 'ready'}
 				{#if scanning}
 					<!-- svelte-ignore a11y_media_has_caption -->
-					<video bind:this={video} class="aspect-square w-full rounded-xl bg-black object-cover" playsinline muted></video>
+					<video bind:this={video} class="aspect-square w-full rounded-[20px] bg-black object-cover" playsinline muted></video>
 					<button class="btn-soft btn-lg mt-3 w-full" onclick={stopScan}>Cancel</button>
 				{:else}
 					{#if qr}
 						<div class="grid place-items-center">
-							<svg viewBox="0 0 {qr.size} {qr.size}" class="size-52 rounded-xl bg-white p-3 shadow-[0_0_0_1px_var(--color-line)]" shape-rendering="crispEdges" role="img" aria-label="Verification QR code">
+							<svg viewBox="0 0 {qr.size} {qr.size}" class="size-52 rounded-[20px] bg-white p-3 shadow-[0_0_0_1px_var(--color-line)]" shape-rendering="crispEdges" role="img" aria-label="Verification QR code">
 								<path d={qr.path} fill="#000" />
 							</svg>
 						</div>
@@ -148,12 +148,13 @@
 					</div>
 				{/if}
 			{:else if flow.step === 'sas'}
+				{#if flow.emojis || flow.decimals}<p class="mb-4 text-center text-[14px] text-muted text-balance">Check these appear on the other screen, in the same order.</p>{/if}
 				{#if flow.emojis}
 					<div class="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
 						{#each flow.emojis as e, i (i)}
-							<div class="flex flex-col items-center gap-1.5 rounded-lg bg-sunken px-1 py-3">
+							<div class="flex min-w-0 flex-col items-center gap-1.5 rounded-[14px] bg-sunken px-0.5 py-3">
 								<span class="text-[28px] leading-none">{e.symbol}</span>
-								<span class="w-full truncate text-center text-[10.5px] text-muted">{e.description}</span>
+								<span class="w-full truncate text-center text-[10px] tracking-[-0.01em] text-muted" title={e.description}>{e.description}</span>
 							</div>
 						{/each}
 					</div>
@@ -177,7 +178,7 @@
 			{:else if flow.step === 'waiting'}
 				<div class="grid place-items-center py-10"><span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span></div>
 			{:else if flow.step === 'done'}
-				{@render state('icon-[lucide--check]', 'good', 'Verified')}
+				{@render state('icon-[lucide--check]', 'good', 'Verified', isSelf ? 'This device can read your encrypted messages.' : 'You’ll be told if their identity ever changes.')}
 				<button class="btn-primary btn-lg mt-6 w-full" onclick={close}>Done</button>
 			{:else if flow.step === 'cancelled' || flow.step === 'failed'}
 				{@render state('icon-[lucide--x]', 'bad', flow.step === 'cancelled' ? 'Cancelled' : 'Failed', flow.reason)}
