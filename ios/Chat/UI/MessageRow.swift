@@ -121,7 +121,7 @@ struct MessageRow: View, Equatable {
 
     private var notice: some View {
         HStack(spacing: 6) {
-            if case .call = event.content { Image(systemName: "phone.fill").font(.system(size: 11)) }
+            if case .call = event.content { Image(systemName: "phone.fill").font(.ui(size: 11)) }
             Text(Convert.preview(event.content))
         }
         .font(.ui(size: 12.5))
@@ -192,7 +192,7 @@ struct MessageRow: View, Equatable {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
                         Text(Format.time(event.date)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
-                        if pinned { Image(systemName: "pin.fill").font(.system(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
+                        if pinned { Image(systemName: "pin.fill").font(.ui(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
                     }
                     .accessibilityHidden(true)
                 }
@@ -240,7 +240,7 @@ struct MessageRow: View, Equatable {
             .clipShape(rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners))
             .opacity(event.sending ? 0.6 : 1)
         case .sticker(let media, _):
-            RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12)) }
+            RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12, style: .continuous)) }
                 .frame(width: 160, height: 160)
         case .text(_, _, _) where event.jumbo:
             Text(Convert.preview(event.content)).font(.ui(size: 44)).padding(.vertical, 2)
@@ -456,10 +456,10 @@ struct MessageRow: View, Equatable {
     private var threadLink: some View {
         Button(action: onThread) {
             HStack(spacing: 6) {
-                Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 12, weight: .medium))
+                Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 12, weight: .medium))
                 Text(event.threadCount == 1 ? "1 reply" : "\(event.threadCount) replies").font(.ui(size: 13, weight: .semibold))
                 if let latest = event.threadLatest { Text(latest).font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1) }
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.subtle)
+                Image(systemName: "chevron.right").font(.ui(size: 10, weight: .bold)).foregroundStyle(theme.subtle)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 32)
@@ -483,11 +483,11 @@ struct MessageRow: View, Equatable {
     /// The time under the last message of a run, and for yours whether it's been read.
     private var footer: some View {
         HStack(spacing: 4) {
-            if pinned { Image(systemName: "pin.fill").font(.system(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
+            if pinned { Image(systemName: "pin.fill").font(.ui(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
             Text(Format.time(event.date))
             if event.edited { Text("· Edited") }
             if event.isOwn {
-                if event.sending { Image(systemName: "clock").font(.system(size: 9.5, weight: .semibold)) }
+                if event.sending { Image(systemName: "clock").font(.ui(size: 9.5, weight: .semibold)) }
                 else if read { Text("· Read") }
             }
         }

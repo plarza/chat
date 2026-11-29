@@ -92,7 +92,7 @@ struct RoomScreen: View {
                             Text(threadRoot == nil ? (room?.name ?? "") : "Thread")
                                 .font(.ui(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
                             if room?.isEncrypted == true, threadRoot == nil {
-                                Image(systemName: "lock.fill").font(.system(size: 10)).foregroundStyle(theme.subtle)
+                                Image(systemName: "lock.fill").font(.ui(size: 10)).foregroundStyle(theme.subtle)
                                     .accessibilityLabel("Encrypted")
                             }
                         }
@@ -678,7 +678,7 @@ struct NoticeRun: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(.center)
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "chevron.right").font(.ui(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .font(.ui(size: 12.5))
