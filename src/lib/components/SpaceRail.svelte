@@ -2,17 +2,12 @@
 	import Avatar from './Avatar.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
-	import { openMenu } from './Menu.svelte';
-	import NewRoom from './NewRoom.svelte';
-	import { openExplore } from './Explore.svelte';
-	import { leftRooms } from './LeftRooms.svelte';
 	import AccountButton from './AccountButton.svelte';
 
 	// Spaces only: a space opens with a click and closes with another, back to every chat. Its
 	// menu is a right-click, or holding it on a phone.
-	let { onspacemenu }: { onspacemenu?: (e: MouseEvent, spaceId: string) => void } = $props();
+	let { onspacemenu, onadd }: { onspacemenu?: (e: MouseEvent, spaceId: string) => void; onadd?: (e: MouseEvent) => void } = $props();
 
-	let creating = $state(false);
 
 	// Drag to reorder spaces. `drop` is the space the dragged one lands before (undefined: last).
 	let dragging = $state<string>();
@@ -111,21 +106,15 @@
 
 	<button
 		class="tile grid place-items-center bg-sunken text-muted hover:text-fg"
-		use:tip={{ text: 'Add a space', side: 'bottom' }}
-		aria-label="Add a space"
-		onclick={(e) =>
-			openMenu(e, [
-				{ label: 'New space', icon: 'icon-[lucide--plus]', action: () => (creating = true) },
-				{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore() },
-				{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
-			])}
+		use:tip={{ text: 'New', side: 'bottom' }}
+		aria-label="New"
+		onclick={(e) => onadd?.(e)}
 	>
 		<span class="icon-[lucide--plus] size-[17px]"></span>
 	</button>
 	<AccountButton size={40} class="ml-0.5 md:hidden" />
 </div>
 
-{#if creating}<NewRoom kind="space" onclose={() => (creating = false)} />{/if}
 
 <style>
 	/* Every tile is the same 40px circle; the strip leaves room around them for the ring and marks. */
