@@ -25,6 +25,9 @@ class Topic {
 	subscribers = new Set<Peer>();
 	stop?: () => void;
 	starting?: Promise<void>;
+	/** Failed to start: when it tries again, and how many times it has. */
+	retry?: ReturnType<typeof setTimeout>;
+	failures = 0;
 	/** Latest snapshot, replayed to new subscribers. */
 	last?: unknown;
 	constructor(public name: string) {}
@@ -112,37 +115,56 @@ async function subscribe(peer: Peer, name: string) {
 	}
 	t.subscribers.add(peer);
 	if (t.last !== undefined) peer.post({ t: 'ev', topic: name, data: t.last });
-	if (t.subscribers.size === 1 && !t.stop && !t.starting) {
-		const [prefix, ...rest] = name.split(':');
-		const starter = starters.get(prefix);
-		if (starter) {
-			const topic = t;
-			topic.starting = (async () => {
-				try {
-					const stop = await starter(name, rest.join(':'));
-					if (stop) topic.stop = stop;
-				} catch (e) {
-					console.error(`[hub] starting ${name} failed`, e);
-				} finally {
-					topic.starting = undefined;
-				}
-				// Everyone may have left while it started.
-				if (topic.subscribers.size === 0) release(topic);
-			})();
+	if (t.subscribers.size === 1 && !t.stop && !t.starting && t.retry === undefined) start(t);
+}
+
+/**
+ * Start a topic for its subscribers. One that fails to start (a room the client doesn't know
+ * yet, a request that failed) tries again while anyone is still waiting on it, rather than
+ * leaving them waiting for good.
+ */
+function start(topic: Topic) {
+	const [prefix, ...rest] = topic.name.split(':');
+	const starter = starters.get(prefix);
+	if (!starter) return;
+	topic.starting = (async () => {
+		let failed = false;
+		try {
+			const stop = await starter(topic.name, rest.join(':'));
+			if (stop) topic.stop = stop;
+			topic.failures = 0;
+		} catch (e) {
+			failed = true;
+			topic.failures++;
+			console.error(`[hub] starting ${topic.name} failed (${topic.failures})`, e);
+		} finally {
+			topic.starting = undefined;
 		}
-	}
+		// Everyone may have left while it started.
+		if (topic.subscribers.size === 0) return release(topic);
+		if (failed && topics.get(topic.name) === topic) {
+			topic.retry = setTimeout(() => {
+				topic.retry = undefined;
+				if (topic.subscribers.size > 0 && !topic.stop && !topic.starting && topics.get(topic.name) === topic) start(topic);
+			}, Math.min(10_000, 500 * 2 ** (topic.failures - 1)));
+		}
+	})();
 }
 
 function release(t: Topic) {
 	if (t.starting) return; // released once it has started
+	clearTimeout(t.retry);
+	t.retry = undefined;
+	t.failures = 0;
 	try {
 		t.stop?.();
 	} catch (e) {
 		console.error(`[hub] stopping ${t.name} failed`, e);
 	}
 	t.stop = undefined;
-	// Global topics keep their snapshot; per-room topics are dropped entirely.
-	if (t.name.includes(':')) topics.delete(t.name);
+	// Global topics keep their snapshot; per-room topics are dropped entirely (unless a new
+	// topic of that name has taken this one's place).
+	if (t.name.includes(':') && topics.get(t.name) === t) topics.delete(t.name);
 }
 
 function unsubscribe(peer: Peer, name: string) {

@@ -12,6 +12,7 @@ import type {
 	TItem,
 	VerificationFlow
 } from '#lib/protocol.ts';
+import { applyItemOps } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
 import { forget, remembered, rememberedTimeline, rememberState, rememberTimeline, type Remembered } from './cache.ts';
 
@@ -356,14 +357,19 @@ export class TimelineView {
 
 	private stopped = false;
 
+	/** A page failed: not before then again (offline, the view would ask every frame). */
+	private retryAt = 0;
+
 	paginate(count = 40) {
-		if (this.pagination !== 'idle') return;
+		if (this.pagination !== 'idle' || Date.now() < this.retryAt) return;
 		this.pagination = 'loading';
 		sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(
 			(hitStart) => (this.pagination = hitStart ? 'start' : 'idle'),
 			(e) => {
 				console.warn('[timeline] paginate failed', e);
+				this.retryAt = Date.now() + 2000;
 				this.pagination = 'idle';
+				setTimeout(() => !this.stopped && this.paginate(count), 2000);
 			}
 		);
 	}
@@ -404,25 +410,7 @@ export function prefetchRoom(roomId: string) {
 	}, 15_000);
 }
 
-function applyItems(items: TItem[], ops: ItemOp[]): TItem[] {
-	let out = items.slice();
-	for (const o of ops) {
-		switch (o.op) {
-			case 'append': out.push(...o.items); break;
-			case 'clear': out = []; break;
-			case 'pushFront': out.unshift(o.item); break;
-			case 'pushBack': out.push(o.item); break;
-			case 'popFront': out.shift(); break;
-			case 'popBack': out.pop(); break;
-			case 'insert': out.splice(o.index, 0, o.item); break;
-			case 'set': out[o.index] = o.item; break;
-			case 'remove': out.splice(o.index, 1); break;
-			case 'truncate': out.length = Math.min(out.length, o.length); break;
-			case 'reset': out = o.items.slice(); break;
-		}
-	}
-	return out;
-}
+const applyItems = (items: TItem[], ops: ItemOp[]): TItem[] => applyItemOps(items.slice(), ops);
 
 // ---------------------------------------------------------------------------------------------
 // Wiring

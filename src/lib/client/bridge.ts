@@ -1,6 +1,6 @@
 // The UI's end of the worker protocol: typed requests and topic subscriptions.
 
-import type { Api, ApiArg, ApiMethod, FromWorker, TopicData, ToWorker } from '#lib/protocol.ts';
+import { applyItemOps, type Api, type ApiArg, type ApiMethod, type FromWorker, type TimelineEvent, type TopicData, type ToWorker } from '#lib/protocol.ts';
 
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
 
@@ -10,7 +10,31 @@ const whenConnected = new Promise<void>((r) => (connected = r));
 let nextId = 1;
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
 const listeners = new Map<string, Set<(data: any) => void>>();
+/** What a listener joining a topic late gets: its state as of the latest event. */
 const lastEvent = new Map<string, unknown>();
+
+/**
+ * A timeline's events are a snapshot and then changes to it, so the state a late listener
+ * needs (a room opened after hovering it warmed the timeline) is the snapshot with every change
+ * since applied, not the last change. Kept as a copy of its own: the listeners' arrays aren't
+ * touched.
+ */
+function latest(topic: string, data: unknown, last: unknown): unknown {
+	if (!topic.startsWith('timeline:')) return data;
+	const ev = data as TimelineEvent;
+	if (ev.kind === 'snapshot') return { ...ev, items: ev.items.slice() };
+	const was = last as Extract<TimelineEvent, { kind: 'snapshot' }> | undefined;
+	if (!was) return undefined;
+	if (ev.kind === 'diff') applyItemOps(was.items, ev.ops);
+	else was.pagination = ev.state;
+	return was;
+}
+
+function replay(topic: string, last: unknown): unknown {
+	if (!topic.startsWith('timeline:')) return last;
+	const was = last as Extract<TimelineEvent, { kind: 'snapshot' }>;
+	return { ...was, items: was.items.slice() };
+}
 
 export const tabId = crypto.randomUUID();
 
@@ -57,7 +81,9 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 		}
 		case 'ev': {
 			if (msg.topic === 'session') setReady((msg.data as { status?: string }).status === 'ready');
-			lastEvent.set(msg.topic, msg.data);
+			const last = latest(msg.topic, msg.data, lastEvent.get(msg.topic));
+			if (last === undefined) lastEvent.delete(msg.topic);
+			else lastEvent.set(msg.topic, last);
 			for (const fn of listeners.get(msg.topic) ?? []) fn(msg.data);
 			return;
 		}
@@ -208,7 +234,11 @@ export function subscribe<K extends string>(topic: K, fn: (data: TopicData<K>) =
 	const first = set.size === 0;
 	set.add(fn);
 	if (first) sendSub(topic);
-	else if (lastEvent.has(topic)) queueMicrotask(() => fn(lastEvent.get(topic) as TopicData<K>));
+	else if (lastEvent.has(topic))
+		queueMicrotask(() => {
+			// Unless it left again, or the state went (the worker restarted) in the meantime.
+			if (set.has(fn) && lastEvent.has(topic)) fn(replay(topic, lastEvent.get(topic)) as TopicData<K>);
+		});
 	return () => {
 		set!.delete(fn);
 		if (set!.size === 0) {
