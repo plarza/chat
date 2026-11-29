@@ -240,6 +240,7 @@ final class Toasts {
     func show(_ text: String, danger: Bool = false) {
         current = Item(text: text, danger: danger)
         if danger { Haptics.error() }
+        AccessibilityNotification.Announcement(text).post()
         hide?.cancel()
         hide = Task { [weak self] in
             try? await Task.sleep(for: .seconds(danger ? 3.5 : 2))

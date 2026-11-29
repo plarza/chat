@@ -8,6 +8,7 @@ struct ChatsView: View {
     @Environment(\.theme) private var theme
     @State private var query = ""
     @FocusState private var searching: Bool
+    @State private var leaving: RoomSummary?
 
     private var list: [RoomSummary] {
         let base = rooms.rooms(in: model.place).filter { !$0.isInvite }
@@ -28,7 +29,7 @@ struct ChatsView: View {
                     Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id]) }
                         .onAppear { rooms.onScreen(r.id) }
                         .buttonStyle(RowStyle())
-                        .contextMenu { RoomMenu(room: r) }
+                        .contextMenu { RoomMenu(room: r) { leaving = r } }
                         .modifier(SwipeActions(
                             leading: r.isUnread
                                 ? .init(icon: "envelope.open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
@@ -53,6 +54,14 @@ struct ChatsView: View {
         .background(theme.main)
         .toolbar(.hidden, for: .navigationBar)
         .animation(.snappy(duration: 0.25), value: model.place)
+        .confirmationDialog("Leave \(leaving?.name ?? "this chat")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
+            Button("Leave", role: .destructive) {
+                if let r = leaving { Task { do { try await rooms.leave(r.id); Haptics.success() } catch { Toasts.shared.error(error) } } }
+                leaving = nil
+            }
+        } message: {
+            Text(leaving?.isDM == true ? "You won’t see new messages in this conversation." : "You’ll need an invite or the address to join again.")
+        }
     }
 
     private func label(_ text: String) -> some View {
@@ -77,7 +86,11 @@ struct ChatsView: View {
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(theme.subtle)
+                            .frame(width: 44, height: 40).contentShape(.rect)
                     }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, -12)
+                    .accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 14)
@@ -123,6 +136,7 @@ struct SpaceStrip: View {
                         let badge = rooms.badge(space: s.id)
                         Button {
                             model.place = on ? nil : s.id
+                            Haptics.selection()
                         } label: {
                             Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40)
                                 .padding(3)
@@ -131,6 +145,9 @@ struct SpaceStrip: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(s.name)
+                        .accessibilityValue(badge.mentions > 0 ? "\(badge.mentions) mentions" : badge.unread ? "Unread" : "")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityHint(on ? "Shows every chat" : "Shows this space’s chats")
                     }
                 }
                 .padding(.horizontal, 9)
@@ -221,6 +238,7 @@ struct RoomRow: View {
                     Spacer(minLength: 4)
                     if room.mode == .mute {
                         Image(systemName: "bell.slash").font(.system(size: 12)).foregroundStyle(theme.subtle)
+                            .accessibilityLabel("Muted")
                     } else if badge.count > 0 {
                         Text(badge.mention && !room.isDM ? "@\(badge.count)" : "\(badge.count)")
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
@@ -228,8 +246,10 @@ struct RoomRow: View {
                             .frame(minWidth: 20, minHeight: 20)
                             .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
                             .foregroundStyle(badge.mention ? theme.accentFg : theme.muted)
+                            .accessibilityLabel(badge.mention ? "\(badge.count) mentions" : "\(badge.count) unread")
                     } else if badge.dot {
                         Circle().fill(theme.accent).frame(width: 9, height: 9)
+                            .accessibilityLabel("Unread")
                     }
                 }
             }
@@ -262,15 +282,39 @@ struct InviteRow: View {
                 Text(room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.system(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
             }
             Spacer()
-            Button("Join") {
+            Button {
                 busy = true
-                Task { try? await rooms.join(room.id); busy = false }
+                Task {
+                    do { try await rooms.leave(room.id); Haptics.tap() } catch { Toasts.shared.error(error) }
+                    busy = false
+                }
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.muted)
+                    .frame(width: 32, height: 32).background(theme.sunken, in: .circle)
+                    .frame(width: 44, height: 44).contentShape(.rect)
             }
-            .font(.system(size: 14, weight: .semibold))
-            .padding(.horizontal, 14).frame(height: 30)
-            .background(theme.fg, in: .capsule).foregroundStyle(theme.main)
-            .buttonStyle(.plain)
+            .buttonStyle(PressScale())
             .disabled(busy)
+            .accessibilityLabel("Decline")
+            Button {
+                busy = true
+                Task {
+                    do { try await rooms.join(room.id); Haptics.success() } catch { Toasts.shared.error(error) }
+                    busy = false
+                }
+            } label: {
+                ZStack {
+                    Text("Join").opacity(busy ? 0 : 1)
+                    if busy { ProgressView().controlSize(.small).tint(theme.main) }
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 16).frame(height: 32)
+                .background(theme.fg, in: .capsule).foregroundStyle(theme.main)
+                .padding(.vertical, 6).contentShape(.rect)
+            }
+            .buttonStyle(PressScale())
+            .disabled(busy)
+            .accessibilityLabel("Join \(room.name)")
         }
         .padding(.leading, 9).padding(.trailing, 14).frame(height: 68)
     }
@@ -279,6 +323,7 @@ struct InviteRow: View {
 /// A chat's long-press menu: notifications and mark as read.
 struct RoomMenu: View {
     let room: RoomSummary
+    let onLeave: () -> Void
     @Environment(Rooms.self) private var rooms
     @Environment(Session.self) private var session
 
@@ -291,7 +336,7 @@ struct RoomMenu: View {
             Button { rooms.setMode(room.id, .mentions, client: session.client) } label: { Label("Mentions only", systemImage: room.mode == .mentions ? "checkmark" : "") }
             Button { rooms.setMode(room.id, .mute, client: session.client) } label: { Label("Mute", systemImage: room.mode == .mute ? "checkmark" : "") }
         }
-        Button("Leave", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { Task { try? await rooms.leave(room.id) } }
+        Button("Leave", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive, action: onLeave)
     }
 }
 

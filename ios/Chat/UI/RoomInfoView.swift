@@ -23,6 +23,7 @@ struct RoomInfoView: View {
     @State private var members: [Member] = []
     @State private var can = Permissions()
     @State private var confirmLeave = false
+    @State private var ignoring: Member?
     @State private var query = ""
 
     enum Page: Hashable { case edit, access }
@@ -112,6 +113,14 @@ struct RoomInfoView: View {
         .toasts()
         .presentationDragIndicator(.visible)
         .task { await load() }
+        .confirmationDialog("Ignore \(ignoring?.name ?? "them")?", isPresented: Binding(get: { ignoring != nil }, set: { if !$0 { ignoring = nil } }), titleVisibility: .visible) {
+            Button("Ignore", role: .destructive) {
+                if let m = ignoring {
+                    Task { do { try await session.client?.ignoreUser(userId: m.id); Haptics.success(); toast("Ignored \(m.name)") } catch { Toasts.shared.error(error) } }
+                }
+                ignoring = nil
+            }
+        } message: { Text("You won’t see their messages or invites. Undo it in Settings → Security.") }
         .confirmationDialog("Leave \(room?.name ?? "this chat")?", isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave", role: .destructive) {
                 Task {
@@ -133,9 +142,7 @@ struct RoomInfoView: View {
                     if m.power > 0 { Button("Make member", systemImage: "person") { setPower(m, 0) } }
                 }
                 if m.id != session.userId {
-                    Button("Ignore", systemImage: "person.slash", role: .destructive) {
-                        Task { do { try await session.client?.ignoreUser(userId: m.id); toast("Ignored \(m.name)") } catch { Toasts.shared.error(error) } }
-                    }
+                    Button("Ignore", systemImage: "person.slash", role: .destructive) { ignoring = m }
                 }
             }
         } label: {

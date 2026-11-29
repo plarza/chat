@@ -157,6 +157,7 @@ struct MessageList: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var highlighted: String?
     @State private var reacting: TEvent?
+    @State private var deleting: TEvent?
     /// Messages that arrived while scrolled up.
     @State private var unseen = 0
     @State private var lastCount = 0
@@ -185,7 +186,7 @@ struct MessageList: View {
                                    onReact: { timeline.react(e, $0) },
                                    onReply: { replying = e; editing = nil },
                                    onEdit: { editing = e; replying = nil; if case .text(let body, _, _) = e.content { draft = body } },
-                                   onDelete: { timeline.delete(e) },
+                                   onDelete: { deleting = e },
                                    onRetry: { timeline.retry(e) },
                                    onThread: { if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) } },
                                    onView: onView,
@@ -234,6 +235,14 @@ struct MessageList: View {
             if !nearBottom, new > old, timeline.items.last?.event?.isOwn == false { unseen += new - old }
         }
         .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
+        .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Delete for everyone", role: .destructive) {
+                if let e = deleting { timeline.delete(e); Haptics.success() }
+                deleting = nil
+            }
+        } message: {
+            Text("It’s removed for everyone in the chat. This can’t be undone.")
+        }
         .sheet(isPresented: Binding(get: { reacting != nil }, set: { if !$0 { reacting = nil } })) {
             EmojiPicker { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
         }

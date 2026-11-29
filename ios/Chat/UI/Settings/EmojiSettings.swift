@@ -24,6 +24,7 @@ struct EmojiSection: View {
     @State private var upload: (data: Data, size: CGSize, mime: String)?
     @State private var shortcode = ""
     @State private var busy = false
+    @State private var deleting: Emote?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -61,7 +62,7 @@ struct EmojiSection: View {
                         }
                         .contextMenu {
                             Button("Copy :\(e.shortcode):", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):" }
-                            Button("Delete", systemImage: "trash", role: .destructive) { Task { await remove(e) } }
+                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
                         }
                         .accessibilityLabel(":\(e.shortcode):")
                     }
@@ -89,6 +90,9 @@ struct EmojiSection: View {
         .task { await load() }
         .photosPicker(isPresented: $picking, selection: $item, matching: .images)
         .onChange(of: item) { _, i in if let i { item = nil; Task { await prepare(i) } } }
+        .confirmationDialog("Delete :\(deleting?.shortcode ?? ""):?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { if let e = deleting { Task { await remove(e) } }; deleting = nil }
+        } message: { Text("It stops showing in messages that use it.") }
         .alert("Name it", isPresented: Binding(get: { upload != nil }, set: { if !$0 { upload = nil } })) {
             TextField("shortcode", text: $shortcode).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Cancel", role: .cancel) { upload = nil }
