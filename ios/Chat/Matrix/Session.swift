@@ -74,6 +74,12 @@ nonisolated final class SyncStateListener: SyncServiceStateObserver, @unchecked 
     func onUpdate(state: SyncServiceState) { out.send(state) }
 }
 
+/// A room whose send queue stopped after a failed send.
+nonisolated final class SendQueueErrors: SendQueueRoomErrorListener, @unchecked Sendable {
+    let out = Forward<String>()
+    func onError(roomId: String, error: ClientError) { out.send(roomId) }
+}
+
 nonisolated final class SyncIndicatorListener: RoomListServiceSyncIndicatorListener, @unchecked Sendable {
     let out = Forward<Bool>()
     func onUpdate(syncIndicator: RoomListServiceSyncIndicator) { out.send(syncIndicator == .show) }
@@ -291,6 +297,22 @@ final class Session {
 
         client.enableSendQueueUploadProgress(enable: true)
         await client.enableAllSendQueues(enable: true)
+        // A send that fails on a blip (a dropped connection, a slow or restarting server) turns off
+        // that room's send queue, and the SDK leaves it off: everything sent there afterwards stays
+        // pending. Turn it back on after a short wait, longer each time it fails again soon after.
+        let sendErrors = SendQueueErrors()
+        handles.append(client.subscribeToSendQueueStatus(listener: sendErrors))
+        var failures: [String: (count: Int, at: Date)] = [:]
+        listen(sendErrors.out) { [weak client] roomId in
+            let recent = failures[roomId].map { Date.now.timeIntervalSince($0.at) < 300 } ?? false
+            let count = recent ? (failures[roomId]?.count ?? 0) + 1 : 1
+            failures[roomId] = (count, .now)
+            let wait = min(60, pow(2, Double(count - 1)))
+            Task {
+                try? await Task.sleep(for: .seconds(wait))
+                (try? client?.getRoom(roomId: roomId))?.enableSendQueue(enable: true)
+            }
+        }
         do {
             let sync = try await client.syncService().withOfflineMode().finish()
             self.sync = sync
@@ -299,7 +321,11 @@ final class Session {
 
             let state = SyncStateListener()
             handles.append(sync.state(listener: state))
-            listen(state.out) { [weak self] s in self?.offline = s == .offline }
+            listen(state.out) { [weak self, weak client] s in
+                self?.offline = s == .offline
+                // Back online: anything that was waiting goes out now.
+                if s == .running, let client { Task { await client.enableAllSendQueues(enable: true) } }
+            }
             let indicator = SyncIndicatorListener()
             handles.append(roomList.syncIndicator(delayBeforeShowingInMs: 800, delayBeforeHidingInMs: 300, listener: indicator))
             listen(indicator.out) { [weak self] on in self?.syncing = on }

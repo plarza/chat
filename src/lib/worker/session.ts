@@ -227,6 +227,37 @@ async function discardPending() {
 // Running
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * A send that fails on a blip (a dropped connection, a slow or restarting server) turns off that
+ * room's send queue, and the SDK leaves it off: everything sent there afterwards sits pending for
+ * ever. Turn it back on after a short wait, longer each time it fails again soon after, and send
+ * whatever was waiting.
+ */
+function keepSending(client: ClientInterface) {
+	const failures = new Map<string, { count: number; at: number; timer?: ReturnType<typeof setTimeout> }>();
+	handles.push(
+		client.subscribeToSendQueueStatus({
+			onError(roomId: string, error: unknown) {
+				console.warn('[send] the queue stopped in', roomId, error);
+				const now = Date.now();
+				const f = failures.get(roomId);
+				const count = f && now - f.at < 5 * 60_000 ? f.count + 1 : 1;
+				if (f?.timer) clearTimeout(f.timer);
+				const wait = Math.min(60_000, 1000 * 2 ** (count - 1));
+				const timer = setTimeout(() => {
+					try {
+						client.getRoom(roomId)?.enableSendQueue(true);
+					} catch (e) {
+						console.warn('[send] couldn’t restart the queue in', roomId, e);
+					}
+				}, wait);
+				failures.set(roomId, { count, at: now, timer });
+			}
+		})
+	);
+	self.addEventListener('online', () => client.enableAllSendQueues(true));
+}
+
 async function start(client: ClientInterface) {
 	ctx.client = client;
 	ctx.userId = client.userId();
@@ -251,6 +282,7 @@ async function start(client: ClientInterface) {
 
 	client.enableSendQueueUploadProgress(true);
 	client.enableAllSendQueues(true);
+	keepSending(client);
 
 	ctx.sync = await client.syncService().withOfflineMode().finish();
 	ctx.roomList = ctx.sync.roomListService();
@@ -266,6 +298,8 @@ async function start(client: ClientInterface) {
 					[SyncServiceState.Offline]: 'offline'
 				};
 				setState({ sync: map[s] ?? 'idle' });
+				// Back online: anything that was waiting goes out now.
+				if (s === SyncServiceState.Running) client.enableAllSendQueues(true);
 			}
 		}),
 		ctx.roomList.syncIndicator(800, 300, {
