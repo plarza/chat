@@ -175,7 +175,7 @@ struct RoomInfoView: View {
                 Spacer()
                 if let role = m.role {
                     Text(role).font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.muted)
-                        .padding(.horizontal, 8).frame(minHeight: 22).background(theme.raised, in: .capsule)
+                        .padding(.horizontal, 8).frame(minHeight: 22).background(theme.active, in: .capsule)
                 }
             }
             .padding(.horizontal, 14).frame(minHeight: 58)

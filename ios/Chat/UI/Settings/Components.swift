@@ -223,7 +223,7 @@ struct Segmented<T: Hashable>: View {
             }
         }
         .padding(2)
-        .background(theme.raised.opacity(0.6), in: .capsule)
+        .background(theme.active, in: .capsule)
         // Never squeezed: the row's title gives way first.
         .fixedSize()
     }

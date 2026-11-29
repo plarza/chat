@@ -268,7 +268,7 @@ private struct NameColorRow: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
             Button { pick(nil) } label: {
                 Image(systemName: "nosign").font(.system(size: 16)).foregroundStyle(theme.subtle)
-                    .frame(width: 34, height: 34).background(theme.raised, in: .circle)
+                    .frame(width: 34, height: 34).background(theme.active, in: .circle)
                     .padding(3).overlay(Circle().stroke(value == nil ? theme.fg : .clear, lineWidth: 2))
                     .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
             }

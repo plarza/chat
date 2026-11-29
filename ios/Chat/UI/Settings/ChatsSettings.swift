@@ -60,7 +60,7 @@ struct ChatsSettings: View {
                 }
                 Button { choosing = true } label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44).background(theme.raised, in: .circle)
+                        .frame(width: 44, height: 44).background(theme.active, in: .circle)
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
@@ -114,7 +114,7 @@ private struct GesturePreview: View {
                 .background(alignment: prefs.replyDirection == .left ? .trailing : .leading) {
                     Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(theme.muted)
-                        .frame(width: 30, height: 30).background(theme.raised, in: .circle)
+                        .frame(width: 30, height: 30).background(theme.active, in: .circle)
                         .scaleEffect(dx == 0 ? 0.3 : 1).opacity(dx == 0 ? 0 : 1)
                         .offset(x: prefs.replyDirection == .left ? -6 : 6)
                 }

@@ -70,7 +70,7 @@ struct SessionsSettings: View {
         HStack(spacing: 12) {
             Image(systemName: Self.icon(d.name))
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(theme.muted)
-                .frame(width: 38, height: 38).background(theme.raised, in: .rect(cornerRadius: 11, style: .continuous))
+                .frame(width: 38, height: 38).background(theme.active, in: .rect(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(d.name ?? d.id).font(.ui(size: 16)).lineLimit(1)
                 Group {

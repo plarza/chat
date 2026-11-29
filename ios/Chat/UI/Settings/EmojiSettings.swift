@@ -83,7 +83,7 @@ struct EmojiSection: View {
                             Button("Remove") { Task { await removeRoomPack(p) } }
                                 .font(.ui(size: 14, weight: .semibold))
                                 .padding(.horizontal, 14).frame(minHeight: 34)
-                                .background(theme.raised, in: .capsule)
+                                .background(theme.active, in: .capsule)
                                 .buttonStyle(.plain)
                         }
                     }
