@@ -30,7 +30,7 @@
 
 	/* The accent you pick (Appearance), else the theme's. Slightly lifted in dark mode. */
 	--color-accent: var(--user-accent, light-dark(var(--l-accent), var(--d-accent)));
-	--color-accent-fg: var(--user-accent-fg, oklch(1 0 0));
+	--color-accent-fg: var(--user-accent-fg, light-dark(var(--l-accent-fg, oklch(1 0 0)), var(--d-accent-fg, oklch(1 0 0))));
 	--color-accent-soft: color-mix(in oklab, var(--color-accent) 15%, transparent);
 	/* A mention needs you, like anything unread: it takes the accent. */
 	--color-mention: var(--color-accent);
@@ -83,81 +83,84 @@
 	--l-warning: #c27c0e;
 }
 /* Light: Tokyo Night Day */
-/*
-	Themes follow the redesign: one surface for rail, sidebar and room; fields (sunken) and other
-	people's bubbles (raised) a clear step off it; your bubbles in the theme's signature colour.
-*/
-/* Light: Tokyo Night Day */
-:root[data-light='tokyo'] {
-	--l-rail: #e1e2e7;
-	--l-sidebar: #e1e2e7;
-	--l-main: #e1e2e7;
-	--l-raised: #d0d3de;
-	--l-float: #eeeff3;
-	--l-sunken: #d3d5df;
-	--l-hover: rgb(55 96 191 / 0.06);
-	--l-active: rgb(55 96 191 / 0.11);
-	--l-line: rgb(55 96 191 / 0.12);
-	--l-line-strong: rgb(55 96 191 / 0.2);
-	--l-fg: #3760bf;
-	--l-muted: #5a6bab;
-	--l-subtle: #7a82a8;
-	--l-accent: #2e7de9;
-	--l-mention: #8c6c3e;
-	--l-danger: #f52a65;
-	--l-success: #587539;
-	--l-warning: #8c6c3e;
-	--l-mine: #2e7de9;
-	--l-mine-fg: #ffffff;
-}
-/* Light: GitHub Light */
-:root[data-light='github'] {
-	--l-rail: #ffffff;
-	--l-sidebar: #ffffff;
-	--l-main: #ffffff;
-	--l-raised: #eff2f5;
-	--l-float: #ffffff;
-	--l-sunken: #f0f3f6;
-	--l-hover: rgb(31 35 40 / 0.04);
-	--l-active: rgb(31 35 40 / 0.08);
-	--l-line: rgb(31 35 40 / 0.09);
-	--l-line-strong: rgb(31 35 40 / 0.15);
-	--l-fg: #1f2328;
-	--l-muted: #59636e;
-	--l-subtle: #6e7781;
-	--l-accent: #0969da;
-	--l-mention: #0969da;
-	--l-danger: #d1242f;
-	--l-success: #1a7f37;
-	--l-warning: #9a6700;
-	--l-mine: #0969da;
-	--l-mine-fg: #ffffff;
-}
-/* Light: Catppuccin Latte */
-:root[data-light='latte'] {
-	--l-rail: #eff1f5;
-	--l-sidebar: #eff1f5;
-	--l-main: #eff1f5;
-	--l-raised: #dce0e8;
-	--l-float: #f6f7fa;
-	--l-sunken: #e2e5ec;
-	--l-hover: rgb(76 79 105 / 0.05);
-	--l-active: rgb(76 79 105 / 0.1);
-	--l-line: rgb(76 79 105 / 0.1);
-	--l-line-strong: rgb(76 79 105 / 0.17);
-	--l-fg: #4c4f69;
-	--l-muted: #5c5f77;
-	--l-subtle: #7c7f93;
-	--l-accent: #8839ef;
-	--l-mention: #1e66f5;
-	--l-danger: #d20f39;
-	--l-success: #40a02b;
-	--l-warning: #df8e1d;
-	--l-mine: #8839ef;
-	--l-mine-fg: #ffffff;
-}
 
 /* Dark: Default */
+/*
+	Themes, each from a real editor theme's palette, built for this design: one surface for rail,
+	sidebar and room; fields (sunken) and others' bubbles (raised) a clear step off it; your
+	bubbles in the theme's signature colour.
+*/
+/* Light: Rosé Pine Dawn */
+:root[data-light='dawn'] {
+	--l-rail: #faf4ed;
+	--l-sidebar: #faf4ed;
+	--l-main: #faf4ed;
+	--l-raised: #f2e9e1;
+	--l-float: #fffaf3;
+	--l-sunken: #f2e9e1;
+	--l-hover: rgb(87 82 121 / 0.05);
+	--l-active: rgb(87 82 121 / 0.1);
+	--l-line: rgb(87 82 121 / 0.1);
+	--l-line-strong: rgb(87 82 121 / 0.17);
+	--l-fg: #575279;
+	--l-muted: #6e6a8c;
+	--l-subtle: #8c88a3;
+	--l-accent: #b4637a;
+	--l-mention: #286983;
+	--l-danger: #b4637a;
+	--l-success: #286983;
+	--l-warning: #ea9d34;
+	--l-mine: #b4637a;
+	--l-mine-fg: #fffaf3;
+}
+/* Light: Everforest Light */
+:root[data-light='everforest'] {
+	--l-rail: #fdf6e3;
+	--l-sidebar: #fdf6e3;
+	--l-main: #fdf6e3;
+	--l-raised: #efebd4;
+	--l-float: #fffbef;
+	--l-sunken: #f0ecd5;
+	--l-hover: rgb(92 106 114 / 0.05);
+	--l-active: rgb(92 106 114 / 0.1);
+	--l-line: rgb(92 106 114 / 0.1);
+	--l-line-strong: rgb(92 106 114 / 0.17);
+	--l-fg: #5c6a72;
+	--l-muted: #6e7b82;
+	--l-subtle: #8a9790;
+	--l-accent: #35a77c;
+	--l-mention: #3a94c5;
+	--l-danger: #f85552;
+	--l-success: #8da101;
+	--l-warning: #dfa000;
+	--l-mine: #35a77c;
+	--l-mine-fg: #fffbef;
+}
+/* Light: Ayu Light */
+:root[data-light='ayu'] {
+	--l-rail: #fcfcfc;
+	--l-sidebar: #fcfcfc;
+	--l-main: #fcfcfc;
+	--l-raised: #eef0f2;
+	--l-float: #ffffff;
+	--l-sunken: #f0f2f4;
+	--l-hover: rgb(92 97 102 / 0.05);
+	--l-active: rgb(92 97 102 / 0.1);
+	--l-line: rgb(92 97 102 / 0.1);
+	--l-line-strong: rgb(92 97 102 / 0.17);
+	--l-fg: #5c6166;
+	--l-muted: #6c7076;
+	--l-subtle: #8a9199;
+	--l-accent: #fa8d3e;
+	--l-mention: #399ee6;
+	--l-danger: #e65050;
+	--l-success: #6cbf43;
+	--l-warning: #f2ae49;
+	--l-mine: #fa8d3e;
+	--l-accent-fg: #2b2118;
+	--l-mine-fg: #2b2118;
+}
+
 :root {
 	--d-rail: #0f0f11;
 	--d-sidebar: #0f0f11;
@@ -191,51 +194,102 @@
 	--d-line: oklch(1 0 0 / 0.1);
 	--d-line-strong: oklch(1 0 0 / 0.16);
 }
-/* Dark: Tokyo Night */
-:root[data-dark='tokyo'] {
-	--d-rail: #1a1b26;
-	--d-sidebar: #1a1b26;
-	--d-main: #1a1b26;
-	--d-raised: #292e42;
-	--d-float: #222436;
-	--d-sunken: #24283b;
-	--d-hover: rgb(192 202 245 / 0.05);
-	--d-active: rgb(192 202 245 / 0.1);
-	--d-line: rgb(169 177 214 / 0.1);
-	--d-line-strong: rgb(169 177 214 / 0.17);
-	--d-fg: #c0caf5;
-	--d-muted: #a9b1d6;
-	--d-subtle: #7982a9;
-	--d-accent: #7aa2f7;
-	--d-mention: #e0af68;
-	--d-danger: #f7768e;
-	--d-success: #9ece6a;
-	--d-warning: #e0af68;
-	--d-mine: #7aa2f7;
-	--d-mine-fg: #16161e;
+
+/* Dark: Rosé Pine */
+:root[data-dark='rosepine'] {
+	--d-rail: #191724;
+	--d-sidebar: #191724;
+	--d-main: #191724;
+	--d-raised: #26233a;
+	--d-float: #1f1d2e;
+	--d-sunken: #221f33;
+	--d-hover: rgb(224 222 244 / 0.05);
+	--d-active: rgb(224 222 244 / 0.1);
+	--d-line: rgb(224 222 244 / 0.08);
+	--d-line-strong: rgb(224 222 244 / 0.15);
+	--d-fg: #e0def4;
+	--d-muted: #c4c1dc;
+	--d-subtle: #908caa;
+	--d-accent: #c4a7e7;
+	--d-mention: #9ccfd8;
+	--d-danger: #eb6f92;
+	--d-success: #9ccfd8;
+	--d-warning: #f6c177;
+	--d-mine: #ebbcba;
+	--d-mine-fg: #191724;
+	--d-accent-fg: #191724;
 }
-/* Dark: Catppuccin Mocha */
-:root[data-dark='mocha'] {
-	--d-rail: #1e1e2e;
-	--d-sidebar: #1e1e2e;
-	--d-main: #1e1e2e;
-	--d-raised: #313244;
-	--d-float: #262637;
-	--d-sunken: #2a2b3d;
-	--d-hover: rgb(205 214 244 / 0.05);
-	--d-active: rgb(205 214 244 / 0.1);
-	--d-line: rgb(205 214 244 / 0.09);
-	--d-line-strong: rgb(205 214 244 / 0.16);
-	--d-fg: #cdd6f4;
-	--d-muted: #bac2de;
-	--d-subtle: #8f94b0;
-	--d-accent: #cba6f7;
-	--d-mention: #89b4fa;
-	--d-danger: #f38ba8;
-	--d-success: #a6e3a1;
-	--d-warning: #f9e2af;
-	--d-mine: #cba6f7;
-	--d-mine-fg: #11111b;
+/* Dark: Kanagawa */
+:root[data-dark='kanagawa'] {
+	--d-rail: #1f1f28;
+	--d-sidebar: #1f1f28;
+	--d-main: #1f1f28;
+	--d-raised: #2a2a37;
+	--d-float: #252530;
+	--d-sunken: #2a2a37;
+	--d-hover: rgb(220 215 186 / 0.05);
+	--d-active: rgb(220 215 186 / 0.1);
+	--d-line: rgb(220 215 186 / 0.08);
+	--d-line-strong: rgb(220 215 186 / 0.15);
+	--d-fg: #dcd7ba;
+	--d-muted: #c8c093;
+	--d-subtle: #8a8980;
+	--d-accent: #7e9cd8;
+	--d-mention: #e6c384;
+	--d-danger: #e46876;
+	--d-success: #98bb6c;
+	--d-warning: #e6c384;
+	--d-mine: #7e9cd8;
+	--d-mine-fg: #1f1f28;
+	--d-accent-fg: #1f1f28;
+}
+/* Dark: Gruvbox Material */
+:root[data-dark='gruvbox'] {
+	--d-rail: #282828;
+	--d-sidebar: #282828;
+	--d-main: #282828;
+	--d-raised: #3c3836;
+	--d-float: #32302f;
+	--d-sunken: #32302f;
+	--d-hover: rgb(212 190 152 / 0.05);
+	--d-active: rgb(212 190 152 / 0.1);
+	--d-line: rgb(212 190 152 / 0.09);
+	--d-line-strong: rgb(212 190 152 / 0.16);
+	--d-fg: #d4be98;
+	--d-muted: #bdae93;
+	--d-subtle: #928374;
+	--d-accent: #e78a4e;
+	--d-mention: #d8a657;
+	--d-danger: #ea6962;
+	--d-success: #a9b665;
+	--d-warning: #d8a657;
+	--d-mine: #d8a657;
+	--d-mine-fg: #282828;
+	--d-accent-fg: #282828;
+}
+/* Dark: Nord */
+:root[data-dark='nord'] {
+	--d-rail: #2e3440;
+	--d-sidebar: #2e3440;
+	--d-main: #2e3440;
+	--d-raised: #3b4252;
+	--d-float: #353c4a;
+	--d-sunken: #3b4252;
+	--d-hover: rgb(236 239 244 / 0.05);
+	--d-active: rgb(236 239 244 / 0.1);
+	--d-line: rgb(236 239 244 / 0.09);
+	--d-line-strong: rgb(236 239 244 / 0.16);
+	--d-fg: #eceff4;
+	--d-muted: #d8dee9;
+	--d-subtle: #9aa5ba;
+	--d-accent: #88c0d0;
+	--d-mention: #ebcb8b;
+	--d-danger: #bf616a;
+	--d-success: #a3be8c;
+	--d-warning: #ebcb8b;
+	--d-mine: #88c0d0;
+	--d-mine-fg: #2e3440;
+	--d-accent-fg: #2e3440;
 }
 
 /* Mode: system unless chosen. */

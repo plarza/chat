@@ -213,7 +213,6 @@
 						<div class="setting">
 							<span class="min-w-0">
 								<span class="block whitespace-nowrap">Name colour</span>
-								<span class="block text-[13px] text-subtle">{ext?.color ? 'Pick it again to clear' : 'Default'}</span>
 							</span>
 							<ColorPicker
 								label="Name colour"
@@ -355,7 +354,6 @@
 						<div class="setting">
 							<span class="min-w-0 flex-1">
 								<span class="block">Reset identity</span>
-								<span class="block text-[13px] text-subtle">Only if you’ve lost every device and your recovery key</span>
 							</span>
 							{#if !reset}
 								<button
@@ -424,7 +422,6 @@
 						<div class="setting">
 							<span class="min-w-0">
 								<span class="block">Accent</span>
-								<span class="block text-[13px] text-subtle">{theme.accent.startsWith('#') ? 'Pick it again for the theme’s' : 'The theme’s own'}</span>
 							</span>
 							<ColorPicker
 								label="Accent"
@@ -436,7 +433,6 @@
 						<div class="setting">
 							<span class="min-w-0 flex-1">
 								<span class="block">Messages</span>
-								<span class="block text-[13px] text-subtle">Bubbles, like texting, or rows, like a chat room</span>
 							</span>
 							<span class="flex shrink-0 rounded-lg bg-raised p-0.5">
 								{#each [['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
@@ -453,7 +449,6 @@
 							<div class="setting">
 								<span class="min-w-0">
 									<span class="block">Your bubbles</span>
-									<span class="block text-[13px] text-subtle">{hex(prefs.bubbleMine) ? 'Pick it again for the theme’s' : 'The theme’s own'}</span>
 								</span>
 								<ColorPicker
 									label="Your bubbles"
@@ -466,7 +461,6 @@
 							<div class="setting">
 								<span class="min-w-0">
 									<span class="block">Everyone else’s</span>
-									<span class="block text-[13px] text-subtle">{hex(prefs.bubbleTheirs) ? 'Pick it again for the theme’s' : 'The theme’s own'}</span>
 								</span>
 								<ColorPicker
 									label="Everyone else’s bubbles"

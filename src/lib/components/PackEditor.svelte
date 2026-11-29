@@ -107,7 +107,7 @@
 	{/each}
 	{#if editable}
 		<div class="setting">
-			<span class="text-sm text-muted">PNG, GIF or WebP. The file name becomes the shortcode.</span>
+			<span class="text-sm text-muted">PNG, GIF or WebP</span>
 			<button class="btn-soft shrink-0" disabled={uploading > 0} onclick={() => input?.click()}>
 				{#if uploading}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{:else}<span class="icon-[lucide--upload] size-4"></span>{/if}Upload
 			</button>

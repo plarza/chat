@@ -218,12 +218,9 @@
 	<Select value={current} {disabled} options={roleOptions(current).map((r) => ({ value: r.level, label: r.label, disabled: r.level > myLevel }))} onchange={set} />
 {/snippet}
 
-{#snippet choice(label: string, hint: string, selected: boolean, disabled: boolean, pick: () => void)}
+{#snippet choice(label: string, selected: boolean, disabled: boolean, pick: () => void)}
 	<button class="setting w-full text-left disabled:opacity-60" {disabled} onclick={pick} aria-pressed={selected}>
-		<span class="min-w-0">
-			<span class="block">{label}</span>
-			<span class="block text-sm text-muted">{hint}</span>
-		</span>
+		<span class="min-w-0">{label}</span>
 		<span class="grid size-5 shrink-0 place-items-center rounded-full border-2 {selected ? 'border-accent' : 'border-line-strong'}">
 			{#if selected}<span class="size-2.5 rounded-full bg-accent"></span>{/if}
 		</span>
@@ -245,10 +242,7 @@
 					{#if Object.keys(get(ROOM_PACK).images ?? {}).length}
 						<div class="settings-group mt-6">
 							<div class="setting">
-								<span class="min-w-0">
-									<span class="block">Use in all your rooms</span>
-									<span class="block text-sm text-muted">Just for you</span>
-								</span>
+								<span class="min-w-0">Use in all your rooms</span>
 								<Toggle checked={emotes.enabled[roomId]?.[''] !== undefined} onchange={(on) => emotes.setEverywhere(roomId, '', on)} label="Use in all your rooms" />
 							</div>
 						</div>
@@ -321,11 +315,11 @@
 					{@const canJoinRule = canSet('m.room.join_rules')}
 					<p class="label mt-6 mb-2 px-1">Who can join</p>
 					<div class="settings-group">
-						{@render choice('Invited people', 'Only people you invite', joinRule === 'invite', !canJoinRule, () => setJoinRule('invite'))}
+						{@render choice('Invited people', joinRule === 'invite', !canJoinRule, () => setJoinRule('invite'))}
 						{#if parents.length}
-							{@render choice('Space members', `Anyone in ${parents.map((id) => rooms.get(id)?.name ?? 'its space').join(', ')}`, joinRule === 'restricted', !canJoinRule, () => setJoinRule('restricted'))}
+							{@render choice(`Members of ${parents.map((id) => rooms.get(id)?.name ?? 'its space').join(', ')}`, joinRule === 'restricted', !canJoinRule, () => setJoinRule('restricted'))}
 						{/if}
-						{@render choice('Anyone', 'Anyone with the address can join', joinRule === 'public', !canJoinRule, () => setJoinRule('public'))}
+						{@render choice('Anyone with the address', joinRule === 'public', !canJoinRule, () => setJoinRule('public'))}
 					</div>
 					{#if joinRule === 'public'}
 						<div class="settings-group mt-3">
@@ -340,19 +334,16 @@
 						{@const canHistory = canSet('m.room.history_visibility')}
 						<p class="label mt-8 mb-2 px-1">Who can read history</p>
 						<div class="settings-group">
-							{@render choice('Members', 'All history, once they join', history === 'shared', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'shared' }))}
-							{@render choice('Members, since they were invited', 'Nothing from before their invite', history === 'invited', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'invited' }))}
-							{@render choice('Members, since they joined', 'Nothing from before they joined', history === 'joined', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'joined' }))}
-							{@render choice('Anyone', 'Readable without joining', history === 'world_readable', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'world_readable' }))}
+							{@render choice('Members', history === 'shared', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'shared' }))}
+							{@render choice('Members, since they were invited', history === 'invited', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'invited' }))}
+							{@render choice('Members, since they joined', history === 'joined', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'joined' }))}
+							{@render choice('Anyone', history === 'world_readable', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'world_readable' }))}
 						</div>
 
 						<p class="label mt-8 mb-2 px-1">Encryption</p>
 						<div class="settings-group">
 							<div class="setting">
-								<span class="min-w-0">
-									<span class="block">End-to-end encryption</span>
-									<span class="block text-sm text-muted">{encrypted ? 'Messages can only be read by members' : 'Can’t be turned off once on'}</span>
-								</span>
+								<span class="min-w-0">End-to-end encryption</span>
 								{#if encrypted}
 									<span class="text-sm text-success">On</span>
 								{:else if confirmEncrypt}
@@ -428,7 +419,6 @@
 					</div>
 				{:else if tab === 'emoji'}
 					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
-					<p class="mt-1 text-sm text-muted">Everyone in the {isSpace ? 'space' : 'room'} can use these here.</p>
 					{@render emojiBody()}
 				{:else if tab === 'banned'}
 					<h2 class="text-lg font-semibold tracking-tight">Banned</h2>

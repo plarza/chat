@@ -39,7 +39,7 @@
 	const pills = $derived(isChatTab(tab) ? CHAT : ACCOUNT);
 
 	const MODES = [
-		{ id: 'default', label: 'Default', hint: 'Your general settings' },
+		{ id: 'default', label: 'Default', hint: undefined },
 		{ id: 'all', label: 'All messages', hint: undefined },
 		{ id: 'mentions', label: 'Mentions only', hint: undefined },
 		{ id: 'mute', label: 'Mute', hint: undefined }

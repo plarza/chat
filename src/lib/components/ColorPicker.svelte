@@ -1,6 +1,6 @@
 <script lang="ts">
-	// One colour picker for every colour choice (accent, name colour): the 11 colours of the
-	// palette and a custom one, in two rows of six. Picking the chosen colour again clears it.
+	// One colour picker for every colour choice (accent, name colour, bubbles): the palette's
+	// eleven colours, two neutrals and a custom one, in two rows of seven. Picking the chosen colour again clears it.
 	import { PALETTE } from '#lib/client/theme.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 
@@ -38,7 +38,7 @@
 <style>
 	.picker {
 		display: grid;
-		grid-template-columns: repeat(6, 28px);
+		grid-template-columns: repeat(7, 28px);
 		gap: 8px;
 		flex: none;
 	}
@@ -50,12 +50,16 @@
 		height: 28px;
 		border-radius: 999px;
 		cursor: pointer;
+		/* A faint edge, so the neutrals show on any surface. */
+		--edge: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.16));
+		box-shadow: var(--edge);
 		transition:
 			box-shadow 120ms,
 			transform 120ms;
 	}
 	.swatch:hover {
 		box-shadow:
+			var(--edge),
 			0 0 0 2px var(--swatch-bg, var(--color-main)),
 			0 0 0 4px var(--color-line-strong);
 	}
@@ -64,6 +68,7 @@
 	}
 	.swatch.on {
 		box-shadow:
+			var(--edge),
 			0 0 0 2px var(--swatch-bg, var(--color-main)),
 			0 0 0 4px var(--color-fg);
 	}

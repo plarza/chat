@@ -10,20 +10,22 @@ export type Mode = 'system' | 'light' | 'dark';
 /** Swatches for the settings previews: rail, sidebar, main, raised, text, accent. */
 export const LIGHT_THEMES = [
 	{ id: 'default', name: 'Default', swatch: ['#ffffff', '#ffffff', '#ffffff', '#f1f1f4', '#1d1d1f', '#1d1d1f'] },
-	{ id: 'github', name: 'GitHub Light', swatch: ['#ffffff', '#ffffff', '#ffffff', '#eff2f5', '#1f2328', '#0969da'] },
-	{ id: 'latte', name: 'Catppuccin Latte', swatch: ['#eff1f5', '#eff1f5', '#eff1f5', '#dce0e8', '#4c4f69', '#8839ef'] },
-	{ id: 'tokyo', name: 'Tokyo Night Day', swatch: ['#e1e2e7', '#e1e2e7', '#e1e2e7', '#d0d3de', '#3760bf', '#2e7de9'] }
+	{ id: 'dawn', name: 'Rosé Pine Dawn', swatch: ['#faf4ed', '#faf4ed', '#faf4ed', '#f2e9e1', '#575279', '#b4637a'] },
+	{ id: 'everforest', name: 'Everforest', swatch: ['#fdf6e3', '#fdf6e3', '#fdf6e3', '#efebd4', '#5c6a72', '#35a77c'] },
+	{ id: 'ayu', name: 'Ayu Light', swatch: ['#fcfcfc', '#fcfcfc', '#fcfcfc', '#eef0f2', '#5c6166', '#fa8d3e'] }
 ] as const;
 
 export const DARK_THEMES = [
 	{ id: 'default', name: 'Default', swatch: ['#0f0f11', '#0f0f11', '#0f0f11', '#232326', '#f2f2f7', '#f2f2f7'] },
 	{ id: 'oled', name: 'OLED', swatch: ['#000000', '#000000', '#000000', '#141416', '#f4f4f5', '#f4f4f5'] },
-	{ id: 'mocha', name: 'Catppuccin Mocha', swatch: ['#1e1e2e', '#1e1e2e', '#1e1e2e', '#313244', '#cdd6f4', '#cba6f7'] },
-	{ id: 'tokyo', name: 'Tokyo Night', swatch: ['#1a1b26', '#1a1b26', '#1a1b26', '#292e42', '#c0caf5', '#7aa2f7'] }
+	{ id: 'rosepine', name: 'Rosé Pine', swatch: ['#191724', '#191724', '#191724', '#26233a', '#e0def4', '#ebbcba'] },
+	{ id: 'kanagawa', name: 'Kanagawa', swatch: ['#1f1f28', '#1f1f28', '#1f1f28', '#2a2a37', '#dcd7ba', '#7e9cd8'] },
+	{ id: 'gruvbox', name: 'Gruvbox', swatch: ['#282828', '#282828', '#282828', '#3c3836', '#d4be98', '#d8a657'] },
+	{ id: 'nord', name: 'Nord', swatch: ['#2e3440', '#2e3440', '#2e3440', '#3b4252', '#eceff4', '#88c0d0'] }
 ] as const;
 
 /** Accent colours. `theme` keeps the theme's own (Tokyo Night's blue, for one). */
-/** The palette every colour choice offers (accent, name colour): eleven, then a custom one. */
+/** The palette every colour choice offers: eleven colours, a dark and a light neutral, then a custom one. */
 export const PALETTE = [
 	{ id: '#ff3b30', name: 'Red' },
 	{ id: '#ff9500', name: 'Orange' },
@@ -35,7 +37,9 @@ export const PALETTE = [
 	{ id: '#5865f2', name: 'Blurple' },
 	{ id: '#af52de', name: 'Purple' },
 	{ id: '#ff2d55', name: 'Pink' },
-	{ id: '#a2845e', name: 'Brown' }
+	{ id: '#a2845e', name: 'Brown' },
+	{ id: '#2c2c2e', name: 'Graphite' },
+	{ id: '#d1d1d6', name: 'Silver' }
 ] as const;
 export const ACCENTS = PALETTE;
 /** Until you pick one, the accent is the theme's own (the default theme's is blurple). */
@@ -82,10 +86,15 @@ function write(key: string, value: string) {
 	} catch {}
 }
 
+/** A saved theme that's since been removed is the default. */
+function known(list: readonly { id: string }[], id: string) {
+	return list.some((t) => t.id === id) ? id : 'default';
+}
+
 class Theme {
 	mode = $state<Mode>(read('theme', 'system') as Mode);
-	light = $state(read('theme.light', 'default'));
-	dark = $state(read('theme.dark', 'default'));
+	light = $state(known(LIGHT_THEMES, read('theme.light', 'default')));
+	dark = $state(known(DARK_THEMES, read('theme.dark', 'default')));
 	accent = $state(read('theme.accent', DEFAULT_ACCENT));
 
 	setAccent(accent: string) {
