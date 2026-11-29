@@ -21,13 +21,16 @@ struct SettingsPage<Content: View>: View {
     }
 }
 
+/// A heading over a group. `inset` lines it up with the text inside a group's rounded surface;
+/// without, with the edge of content that has none (a grid of tiles).
 struct SectionLabel: View {
     let text: String
-    init(_ text: String) { self.text = text }
+    var inset = true
+    init(_ text: String, inset: Bool = true) { self.text = text; self.inset = inset }
     @Environment(\.theme) private var theme
     var body: some View {
         Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
-            .padding(.horizontal, 16).padding(.top, 26).padding(.bottom, 8)
+            .padding(.horizontal, inset ? 16 : 2).padding(.top, 26).padding(.bottom, 10)
     }
 }
 

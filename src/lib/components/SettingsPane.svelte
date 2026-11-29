@@ -34,7 +34,8 @@
 		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield-check]' },
 		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
 		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
-		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
+		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' },
+		{ id: 'keyboard', label: 'Keyboard', icon: 'icon-[lucide--keyboard]' }
 	];
 	const pills = $derived(isChatTab(tab) ? CHAT : ACCOUNT);
 
@@ -116,6 +117,8 @@
 					</div>
 				{:else if tab === 'security'}
 					<Settings embedded show={['security', 'sessions']} />
+				{:else if tab === 'keyboard'}
+					<Settings embedded show={['keyboard']} />
 				{:else}
 					<Settings embedded show={['appearance']} />
 				{/if}

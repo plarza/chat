@@ -131,9 +131,9 @@ struct AppearanceSettings: View {
             .padding(.top, 20)
             SectionLabel("App icon")
             AppIconPicker()
-            SectionLabel("Light theme")
+            SectionLabel("Light", inset: false)
             ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme)
-            SectionLabel("Dark theme")
+            SectionLabel("Dark", inset: false)
             ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme)
         }
     }

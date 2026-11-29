@@ -19,8 +19,9 @@
 	import { verifyDevice } from './Verification.svelte';
 	import { DARK_THEMES, LIGHT_THEMES, onColor, theme, type Mode } from '#lib/client/theme.svelte.ts';
 	import ColorPicker from './ColorPicker.svelte';
+	import KeyboardSettings from './KeyboardSettings.svelte';
 
-	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance';
+	type SettingsTab = 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance' | 'keyboard';
 	let { embedded = false, show = [] }: { embedded?: boolean; show?: SettingsTab[] } = $props();
 
 	const tabs = [
@@ -29,7 +30,8 @@
 		{ id: 'sessions', label: 'Sessions', icon: 'icon-[lucide--monitor-smartphone]' },
 		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]' },
 		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile-plus]' },
-		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' }
+		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]' },
+		{ id: 'keyboard', label: 'Keyboard', icon: 'icon-[lucide--keyboard]' }
 	] as const;
 
 	const me = $derived(session.value);
@@ -103,7 +105,7 @@
 	);
 	// Privacy: stored in account data, read by the worker when it sends receipts and typing.
 	const PRIVACY = 'network.aza.chat.privacy';
-	let privacy = $state<{ readReceipts?: boolean; typing?: boolean }>({});
+	let privacy = $state<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }>({});
 	$effect(() => {
 		if (!(embedded ? show.includes('security') : ui.settings === 'security')) return;
 		sdk.getAccountData(PRIVACY).then((d) => (privacy = (d as typeof privacy) ?? {})).catch(() => {});
@@ -111,7 +113,11 @@
 	});
 	function setPrivacy(change: typeof privacy) {
 		privacy = { ...privacy, ...change };
-		sdk.setAccountData({ type: PRIVACY, content: privacy }).catch((e) => toast(e.message, 'danger'));
+		sdk.setAccountData({ type: PRIVACY, content: privacy })
+			.then(() => {
+				if ('presence' in change) return sdk.presenceRefresh();
+			})
+			.catch((e) => toast(e.message, 'danger'));
 	}
 
 	const needsKey = $derived(c.recovery === 'incomplete' || (c.recovery === 'enabled' && c.verification === 'unverified'));
@@ -244,8 +250,7 @@
 						{/if}
 					</div>
 				{:else if tab === 'emoji'}
-					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
-					<p class="label mt-6 mb-2 px-1">Your emoji and stickers</p>
+					<h2 class="mb-4 text-lg font-semibold tracking-tight">Emoji</h2>
 					<PackEditor content={emotes.user?.content ?? {}} editable onsave={(c) => emotes.saveUser(c)} />
 					{#if emotes.global.length}
 						<p class="label mt-6 mb-2 px-1">From rooms, in every room</p>
@@ -265,6 +270,8 @@
 					<NotificationSettings />
 				{:else if tab === 'sessions'}
 					<Sessions />
+				{:else if tab === 'keyboard'}
+					<KeyboardSettings />
 				{:else if tab === 'security'}
 					<h2 class="text-lg font-semibold tracking-tight">Security</h2>
 
@@ -336,6 +343,7 @@
 					<div class="settings-group">
 						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
 						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
+						{@render toggle('Show when you’re online', privacy.presence !== false, (on) => setPrivacy({ presence: on }))}
 						{@render toggle('Link previews', prefs.linkPreviews, (on) => prefs.set('linkPreviews', on))}
 						{#if prefs.linkPreviews}
 							{@render toggle('Link previews in encrypted rooms', prefs.linkPreviewsEncrypted, (on) => prefs.set('linkPreviewsEncrypted', on))}
@@ -464,36 +472,31 @@
 						{/if}
 					</div>
 
+					<!-- Each theme as itself: its background, a message to you and one from you. Names are in
+					     the tooltip; the colours say which is which. -->
 					{#snippet themeCard(t: { id: string; name: string; swatch: readonly string[] }, selected: boolean, pick: () => void)}
-						{@const [rail, side, main, raised, fg, accent] = t.swatch}
-						<button class="group text-left" aria-pressed={selected} onclick={pick}>
-							<span class="block overflow-hidden rounded-xl border border-line transition-shadow {selected ? 'shadow-[0_0_0_2px_var(--color-float),0_0_0_4px_var(--color-fg)]' : 'group-hover:shadow-[0_0_0_2px_var(--color-float),0_0_0_4px_var(--color-line-strong)]'}">
-								<span class="flex aspect-[16/10]" style="background:{main}">
-									<span class="flex w-[32%] flex-col gap-1.5 p-2" style="background:{side}">
-										<span class="mb-0.5 flex gap-1"><span class="size-2 rounded-[3px]" style="background:{fg}"></span><span class="size-2 rounded-[3px] opacity-30" style="background:{fg}"></span><span class="size-2 rounded-[3px] opacity-30" style="background:{fg}"></span></span>
-										<span class="h-1.5 w-3/4 rounded-full opacity-60" style="background:{fg}"></span>
-										<span class="h-1.5 w-full rounded-full" style="background:{raised}"></span>
-										<span class="h-1.5 w-2/3 rounded-full opacity-35" style="background:{fg}"></span>
-									</span>
-									<span class="flex flex-1 flex-col justify-end gap-1.5 p-2.5">
-										<span class="h-1.5 w-1/2 rounded-full opacity-40" style="background:{fg}"></span>
-										<span class="h-1.5 w-3/4 rounded-full opacity-25" style="background:{fg}"></span>
-										<span class="mt-1 h-3 w-full rounded" style="background:{raised}"><span class="ml-auto block h-full w-3 rounded" style="background:{accent}"></span></span>
-									</span>
-								</span>
-							</span>
-							<span class="mt-2 block px-0.5 text-sm {selected ? 'font-medium text-fg' : 'text-muted'}">{t.name}</span>
+						{@const [, , main, raised, , accent] = t.swatch}
+						<button
+							class="theme-tile {selected ? 'selected' : ''}"
+							style="background:{main}"
+							aria-label={t.name}
+							aria-pressed={selected}
+							use:tip={t.name}
+							onclick={pick}
+						>
+							<span class="h-[18%] w-[64%] rounded-full" style="background:{raised}"></span>
+							<span class="h-[18%] w-[48%] self-end rounded-full" style="background:{accent}"></span>
 						</button>
 					{/snippet}
 
-					<p class="label mt-6 mb-2 px-1">Light theme</p>
+					<p class="theme-label">Light</p>
 					<div class="grid grid-cols-3 gap-3">
 						{#each LIGHT_THEMES as t (t.id)}
 							{@render themeCard(t, theme.light === t.id, () => theme.setLight(t.id))}
 						{/each}
 					</div>
 
-					<p class="label mt-6 mb-2 px-1">Dark theme</p>
+					<p class="theme-label">Dark</p>
 					<div class="grid grid-cols-3 gap-3">
 						{#each DARK_THEMES as t (t.id)}
 							{@render themeCard(t, theme.dark === t.id, () => theme.setDark(t.id))}
@@ -531,3 +534,29 @@
 	</div>
 </Dialog>
 {/if}
+
+<style>
+	.theme-label {
+		margin: 24px 0 10px;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--color-subtle);
+	}
+	.theme-tile {
+		display: flex;
+		aspect-ratio: 4 / 3;
+		flex-direction: column;
+		justify-content: center;
+		gap: 9%;
+		padding: 0 12%;
+		border-radius: 16px;
+		box-shadow: inset 0 0 0 1px var(--color-line);
+		transition: box-shadow 120ms;
+	}
+	.theme-tile:hover {
+		box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-line-strong);
+	}
+	.theme-tile.selected {
+		box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-fg);
+	}
+</style>

@@ -67,46 +67,40 @@ struct ThemeGrid: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 14) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
             ForEach(themes) { t in
                 let on = selected == t.id
-                Button { selected = t.id } label: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        preview(t)
-                            .padding(3)
-                            .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2))
-                        Text(t.name).font(.system(size: 12.5, weight: on ? .semibold : .regular))
-                            .foregroundStyle(on ? theme.fg : theme.muted).lineLimit(2).padding(.leading, 4)
-                    }
+                Button { selected = t.id; Haptics.selection() } label: {
+                    preview(t)
+                        .padding(3)
+                        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2))
+                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressScale())
+                .accessibilityLabel(t.name)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
     }
 
+    /// The theme as itself, as the web app draws it: its background, a message to you and one
+    /// from you (the names are for VoiceOver; the colours say which is which).
     private func preview(_ t: Theme) -> some View {
-        let pal = Palette.of(t)
-        return RoundedRectangle(cornerRadius: 16, style: .continuous)
+        RoundedRectangle(cornerRadius: 16, style: .continuous)
             .fill(t.main)
-            .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 3) { ForEach(0..<3) { i in Circle().fill(t.fg.opacity(i == 0 ? 1 : 0.3)).frame(width: 6, height: 6) } }
-                    Capsule().fill(t.fg.opacity(0.55)).frame(width: 28, height: 4)
-                    Capsule().fill(t.raised).frame(width: 40, height: 4)
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Capsule().fill(t.mine).frame(width: 34, height: 10)
+            .overlay {
+                GeometryReader { g in
+                    VStack(spacing: g.size.height * 0.09) {
+                        Capsule().fill(t.raised).frame(width: g.size.width * 0.64 * 0.76, height: g.size.height * 0.18)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Capsule().fill(t.mine).frame(width: g.size.width * 0.48 * 0.76, height: g.size.height * 0.18)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    HStack {
-                        Capsule().fill(t.raised).frame(width: 40, height: 10)
-                        Spacer()
-                        Circle().fill(Color(hex: pal.first { $0.id == "blue" }?.hex ?? "#0a84ff") ?? .blue).frame(width: 0, height: 0)
-                    }
+                    .padding(.horizontal, g.size.width * 0.12)
+                    .frame(maxHeight: .infinity)
                 }
-                .padding(9)
             }
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(theme.line, lineWidth: 1))
-            .aspectRatio(1.4, contentMode: .fit)
+            .aspectRatio(4 / 3, contentMode: .fit)
     }
 }
