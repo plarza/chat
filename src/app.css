@@ -709,6 +709,21 @@ html {
 	}
 }
 
+/* On a touchscreen, small buttons answer a fingertip: an invisible 40px target around them. In the
+   components layer, so a button placed with \`absolute\` stays put. */
+@layer components {
+	@media (pointer: coarse) {
+		:is(.icon-btn, .hit) {
+			position: relative;
+		}
+		:is(.icon-btn, .hit)::after {
+			content: '';
+			position: absolute;
+			inset: min(0px, calc((100% - 40px) / 2));
+		}
+	}
+}
+
 /* A row in a list draws its ring inside itself: lists contain their rows' paint, which would clip one outside. */
 .row:focus-visible {
 	outline-offset: -2px;

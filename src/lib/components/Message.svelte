@@ -203,8 +203,10 @@
 		<div class="mt-1.5 flex flex-wrap items-center gap-1 select-none">
 			{#each item.reactions as r (r.key)}
 				<button
-					class="flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
-					use:tip={r.senders.map(nameOf).join(', ')} aria-label={r.senders.map(nameOf).join(', ')}
+					class="hit flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
+					use:tip={r.senders.map(nameOf).join(', ')}
+					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
+					aria-pressed={r.mine}
 					onclick={() => react(r.key)}
 				>
 					{#if r.key.startsWith('mxc://')}
@@ -216,7 +218,7 @@
 				</button>
 			{/each}
 			{#if canReact}
-			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 hover:bg-hover hover:text-fg" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
+			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
 					<span class="icon-[lucide--smile-plus] size-4"></span>
 				</button>
 			{/if}
