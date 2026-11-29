@@ -25,13 +25,18 @@
 	import MxcImage from './MxcImage.svelte';
 	import { narrow, touch } from '#lib/client/native.ts';
 
+	// Eight 40px cells a row inside a 16px margin; tall enough for six rows under the search and
+	// the sections.
+	const COLS = 8;
 	const W = 352;
-	const H = 400;
+	const H = 432;
 
 	let all = $state.raw<Emoji[]>([]);
 	let query = $state('');
-	let hovered = $state<Emoji>();
+	let hovered = $state<{ glyph?: string; url?: string; name: string; code?: string }>();
 	let grid = $state<HTMLDivElement>();
+	/** The section scrolled to: its button is the filled one. */
+	let current = $state<string>();
 
 	$effect(() => {
 		if (picker.open && !all.length) loadEmoji().then((d) => (all = d));
@@ -47,6 +52,14 @@
 	});
 	const results = $derived(query ? searchEmoji(all, query, 120) : []);
 	const recent = $derived(picker.open ? recentEmoji() : []);
+	const byUnicode = $derived(new Map(all.map((e) => [e.unicode, e])));
+
+	/** Sections, in order: recent, the room's and your packs, then the standard groups. */
+	const sections = $derived([
+		...(recent.length && !stickerMode ? [{ id: 'recent', name: 'Recent', icon: 'icon-[lucide--clock]' }] : []),
+		...packs.map((p) => ({ id: `pack:${p.pack.id}`, name: p.pack.name, icon: '', pack: p })),
+		...(stickerMode ? [] : GROUPS.map((g) => ({ id: `g:${g.id}`, name: g.name, icon: g.icon })))
+	]);
 
 	const pos = $derived.by(() => {
 		const o = picker.open;
@@ -66,127 +79,238 @@
 	function close() {
 		picker.open = undefined;
 		query = '';
+		hovered = undefined;
+		current = undefined;
 	}
-	function jump(id: number) {
-		grid?.querySelector(`[data-group="${id}"]`)?.scrollIntoView({ block: 'start' });
+	function jump(id: string) {
+		const el = grid?.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
+		if (el && grid) grid.scrollTo({ top: el.offsetTop - grid.offsetTop });
+		current = id;
 	}
-	function jumpPack(id: string) {
-		grid?.querySelector(`[data-pack="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'start' });
+	// Which section the top of the grid is in.
+	let frame = 0;
+	function spy() {
+		if (frame) return;
+		frame = requestAnimationFrame(() => {
+			frame = 0;
+			if (!grid) return;
+			const top = grid.scrollTop + 4;
+			let id: string | undefined = sections[0]?.id;
+			for (const h of grid.querySelectorAll<HTMLElement>('[data-section]')) {
+				if (h.offsetTop - grid.offsetTop <= top) id = h.dataset.section;
+				else break;
+			}
+			current = id;
+		});
 	}
+	$effect(() => {
+		if (picker.open && !query && sections.length) queueMicrotask(spy);
+	});
+
+	const name = (label: string) => label.charAt(0).toUpperCase() + label.slice(1);
+	const show = (e: Emoji) => (hovered = { glyph: e.unicode, name: name(e.label), code: e.shortcodes[0] });
 </script>
+
+{#snippet cell(e: Emoji)}
+	<button class="cell text-[26px]" aria-label={e.label} onclick={() => pick(e.unicode)} onpointerenter={() => show(e)} onfocus={() => show(e)}>{e.unicode}</button>
+{/snippet}
+{#snippet custom(e: Emote)}
+	<button
+		class="cell {stickerMode ? 'sticker' : ''}"
+		aria-label=":{e.shortcode}:"
+		onclick={() => pickCustom(e)}
+		onpointerenter={() => (hovered = { url: e.url, name: e.body || e.shortcode, code: e.shortcode })}
+	>
+		<MxcImage mxc={e.url} size={stickerMode ? 96 : 32} alt=":{e.shortcode}:" class={stickerMode ? 'size-[68px] object-contain' : 'size-7 object-contain'} />
+	</button>
+{/snippet}
+{#snippet heading(id: string, text: string)}
+	<p class="heading" data-section={id}>{text}</p>
+{/snippet}
 
 {#if picker.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="fixed inset-0 z-50 {narrow() ? 'animate-backdrop bg-black/30' : ''}" onpointerdown={close}></div>
 	{@const sheet = narrow()}
 	<div
-		class="floating fixed z-50 flex flex-col overflow-hidden {sheet ? 'animate-sheet inset-x-0 rounded-b-none pb-[env(safe-area-inset-bottom)]' : 'animate-pop'}"
-		style={sheet ? 'bottom:var(--keyboard,0px);height:min(440px,60dvh)' : `left:${pos.x}px;top:${pos.y}px;width:${W}px;height:${H}px`}
+		class="picker fixed z-50 flex flex-col overflow-hidden bg-main {sheet ? 'animate-sheet inset-x-0 rounded-t-[26px] pb-[env(safe-area-inset-bottom)]' : 'animate-pop rounded-[26px]'}"
+		style={sheet ? 'bottom:var(--keyboard,0px);height:min(460px,62dvh)' : `left:${pos.x}px;top:${pos.y}px;width:${W}px;height:${H}px`}
 		role="dialog"
 		aria-label={stickerMode ? 'Stickers' : 'Emoji'}
 	>
-		<div class="flex items-center gap-2 border-b border-line px-3">
-			<span class="icon-[lucide--search] size-4 text-subtle"></span>
-			<!-- svelte-ignore a11y_autofocus -->
-			<input
-				class="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-subtle"
-				placeholder="Search"
-				bind:value={query}
-				autofocus={!touch}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') close();
-					if (e.key === 'Enter') {
-						if (customResults[0]) pickCustom(customResults[0]);
-						else if (results[0] && !stickerMode) pick(results[0].unicode);
-					}
-				}}
-			/>
+		<div class="shrink-0 px-3 pt-3">
+			<label class="flex h-10 items-center gap-2 rounded-full bg-sunken pr-2 pl-3.5 text-subtle focus-within:text-fg">
+				<span class="icon-[lucide--search] size-4 shrink-0"></span>
+				<!-- svelte-ignore a11y_autofocus -->
+				<input
+					class="h-full min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle"
+					placeholder={stickerMode ? 'Search stickers' : 'Search emoji'}
+					bind:value={query}
+					autofocus={!touch}
+					onkeydown={(e) => {
+						if (e.key === 'Escape') close();
+						if (e.key === 'Enter') {
+							if (customResults[0]) pickCustom(customResults[0]);
+							else if (results[0] && !stickerMode) pick(results[0].unicode);
+						}
+					}}
+				/>
+				{#if query}
+					<button class="grid size-7 place-items-center rounded-full text-subtle hover:bg-active hover:text-fg" aria-label="Clear" onclick={() => (query = '')}><span class="icon-[lucide--x] size-4"></span></button>
+				{/if}
+			</label>
 		</div>
-		{#if !query && (!stickerMode || packs.length > 1)}
-			<div class="flex gap-0.5 overflow-x-auto border-b border-line px-1.5 py-1 {stickerMode ? '' : 'justify-between'}">
-				{#each packs as p (p.pack.id)}
-					<button class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-hover" aria-label={p.pack.name} title={p.pack.name} onclick={() => jumpPack(p.pack.id)}>
-						<MxcImage mxc={p.pack.avatar ?? p.images[0].url} size={32} alt={p.pack.name} class="size-5 rounded object-contain" />
+
+		{#if !query && sections.length > 1}
+			<nav class="sections flex shrink-0 items-center gap-0.5 overflow-x-auto px-3 pt-2 pb-1" aria-label="Sections">
+				{#each sections as sec (sec.id)}
+					<button class="section {current === sec.id ? 'on' : ''}" aria-label={sec.name} title={sec.name} onclick={() => jump(sec.id)}>
+						{#if 'pack' in sec && sec.pack}
+							<MxcImage mxc={sec.pack.pack.avatar ?? sec.pack.images[0].url} size={32} alt={sec.name} class="size-5 rounded-full object-cover" />
+						{:else}
+							<span class="{sec.icon} size-[17px]"></span>
+						{/if}
 					</button>
 				{/each}
-				{#if !stickerMode}
-					{#each GROUPS as g (g.id)}
-						<button class="icon-btn size-7 shrink-0 rounded-md" aria-label={g.name} onclick={() => jump(g.id)}><span class="{g.icon} size-4"></span></button>
-					{/each}
-				{/if}
-			</div>
+			</nav>
 		{/if}
-		<div bind:this={grid} class="scroll min-h-0 flex-1 px-2 pb-2">
-			{#snippet cell(e: Emoji)}
-				<button
-					class="grid size-9 place-items-center rounded-md text-[22px] leading-none hover:bg-hover"
-					title={e.shortcodes[0] ? `:${e.shortcodes[0]}:` : e.label}
-					onclick={() => pick(e.unicode)}
-					onpointerenter={() => (hovered = e)}>{e.unicode}</button
-				>
-			{/snippet}
-			{#snippet custom(e: Emote)}
-				<button
-					class="grid place-items-center rounded-md hover:bg-hover {stickerMode ? 'size-20' : 'size-9'}"
-					title=":{e.shortcode}:"
-					onclick={() => pickCustom(e)}
-					onpointerenter={() => (hovered = { unicode: '', label: e.shortcode, shortcodes: [e.shortcode], group: -1, url: e.url } as never)}
-				>
-					<MxcImage mxc={e.url} size={stickerMode ? 96 : 32} alt=":{e.shortcode}:" class={stickerMode ? 'size-[72px] object-contain' : 'size-7 object-contain'} />
-				</button>
-			{/snippet}
+
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div bind:this={grid} class="scroll relative min-h-0 flex-1 px-4 pb-2" onscroll={spy} onpointerleave={() => (hovered = undefined)}>
 			{#if stickerMode && !packs.length}
 				<p class="px-6 py-16 text-center text-sm text-subtle">No stickers yet. Add some in Settings › Emoji.</p>
 			{:else if query}
 				{#if customResults.length}
-					<div class="grid pt-2 {stickerMode ? 'grid-cols-4' : 'grid-cols-9'}">
+					<div class="cells pt-2 {stickerMode ? 'stickers' : ''}">
 						{#each customResults as e (e.pack + e.shortcode)}{@render custom(e)}{/each}
 					</div>
 				{/if}
-				{#if !stickerMode}
-					<div class="grid grid-cols-9 pt-2">
+				{#if !stickerMode && results.length}
+					<div class="cells pt-2">
 						{#each results as e (e.unicode)}{@render cell(e)}{/each}
 					</div>
 				{/if}
-				{#if all.length && !results.length && !customResults.length}<p class="py-8 text-center text-sm text-subtle">Nothing found</p>{/if}
-			{:else if stickerMode}
-				{#each packs as p (p.pack.id)}
-					<p class="label sticky top-0 bg-float py-2" data-pack={p.pack.id}>{p.pack.name}</p>
-					<div class="grid grid-cols-4">
-						{#each p.images as e (e.shortcode)}{@render custom(e)}{/each}
-					</div>
-				{/each}
+				{#if all.length && !results.length && !customResults.length}
+					<p class="py-14 text-center text-[14px] text-subtle">No emoji for “{query}”</p>
+				{/if}
 			{:else}
-				{#if recent.length}
-					<p class="label sticky top-0 bg-float py-2">Recent</p>
-					<div class="grid grid-cols-9">
+				{#if recent.length && !stickerMode}
+					{@render heading('recent', 'Recent')}
+					<div class="cells">
 						{#each recent as u (u)}
-							<button class="grid size-9 place-items-center rounded-md text-[22px] leading-none hover:bg-hover" onclick={() => pick(u)}>{u}</button>
+							{@const e = byUnicode.get(u)}
+							{#if e}{@render cell(e)}{:else}<button class="cell text-[26px]" onclick={() => pick(u)}>{u}</button>{/if}
 						{/each}
 					</div>
 				{/if}
 				{#each packs as p (p.pack.id)}
-					<p class="label sticky top-0 bg-float py-2" data-pack={p.pack.id}>{p.pack.name}</p>
-					<div class="grid grid-cols-9">
+					{@render heading(`pack:${p.pack.id}`, p.pack.name)}
+					<div class="cells {stickerMode ? 'stickers' : ''}">
 						{#each p.images as e (e.shortcode)}{@render custom(e)}{/each}
 					</div>
 				{/each}
-				{#each byGroup as g (g.id)}
-					<p class="label sticky top-0 bg-float py-2" data-group={g.id}>{g.name}</p>
-					<div class="grid grid-cols-9" style="content-visibility:auto;contain-intrinsic-size:auto {Math.ceil(g.emoji.length / 9) * 36}px">
-						{#each g.emoji as e (e.unicode)}{@render cell(e)}{/each}
-					</div>
-				{/each}
+				{#if !stickerMode}
+					{#each byGroup as g (g.id)}
+						{@render heading(`g:${g.id}`, g.name)}
+						<div class="cells" style="content-visibility:auto;contain-intrinsic-size:auto {Math.ceil(g.emoji.length / COLS) * 40}px">
+							{#each g.emoji as e (e.unicode)}{@render cell(e)}{/each}
+						</div>
+					{/each}
+				{/if}
 			{/if}
 		</div>
-		<div class="flex h-10 items-center gap-2 border-t border-line px-3 text-sm">
-			{#if hovered && (hovered as { url?: string }).url}
-				<MxcImage mxc={(hovered as unknown as { url: string }).url} size={32} class="size-6 object-contain" />
-				<span class="truncate text-muted">:{hovered.shortcodes[0]}:</span>
-			{:else if hovered}
-				<span class="text-xl">{hovered.unicode}</span>
-				<span class="truncate text-muted">{hovered.shortcodes[0] ? `:${hovered.shortcodes[0]}:` : hovered.label}</span>
+
+		<!-- What's under the pointer: big, with its name and shortcode. -->
+		<div class="flex h-12 shrink-0 items-center gap-2.5 px-4">
+			{#if hovered}
+				{#if hovered.url}<MxcImage mxc={hovered.url} size={32} class="size-7 object-contain" />{:else}<span class="text-[26px] leading-none">{hovered.glyph}</span>{/if}
+				<span class="min-w-0 flex-1 truncate text-[14px] font-medium text-fg">{hovered.name}</span>
+				{#if hovered.code}<span class="shrink-0 truncate text-[12.5px] text-subtle">:{hovered.code}:</span>{/if}
+			{:else}
+				<span class="text-[13px] text-subtle">{stickerMode ? 'Pick a sticker' : 'Pick an emoji'}</span>
 			{/if}
 		</div>
 	</div>
 {/if}
+
+<style>
+	.picker {
+		box-shadow:
+			0 0 0 0.5px light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.1)),
+			0 12px 40px -8px rgb(0 0 0 / 0.22),
+			0 2px 8px rgb(0 0 0 / 0.06);
+	}
+	.sections {
+		scrollbar-width: none;
+		justify-content: space-between;
+	}
+	.sections::-webkit-scrollbar {
+		display: none;
+	}
+	.section {
+		display: grid;
+		place-items: center;
+		flex: none;
+		width: 34px;
+		height: 34px;
+		border-radius: 999px;
+		color: var(--color-subtle);
+		transition:
+			background-color 100ms,
+			color 100ms;
+	}
+	.section:hover {
+		color: var(--color-fg);
+		background: var(--color-hover);
+	}
+	.section.on {
+		color: var(--color-fg);
+		background: var(--color-sunken);
+	}
+	/* A section's name stays at the top while its emoji scroll under it, on the picker's own surface. */
+	.heading {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		display: flex;
+		align-items: flex-end;
+		height: 34px;
+		padding: 0 4px 6px;
+		background: var(--color-main);
+		font-size: 12.5px;
+		font-weight: 600;
+		color: var(--color-subtle);
+	}
+	.cells {
+		display: grid;
+		grid-template-columns: repeat(8, 40px);
+		justify-content: space-between;
+	}
+	.cells.stickers {
+		grid-template-columns: repeat(4, 76px);
+	}
+	.cell {
+		display: grid;
+		place-items: center;
+		width: 40px;
+		height: 40px;
+		border-radius: 12px;
+		line-height: 1;
+		transition:
+			background-color 80ms,
+			transform 120ms;
+	}
+	.cell:hover,
+	.cell:focus-visible {
+		background: var(--color-sunken);
+		outline: none;
+	}
+	.cell:active {
+		transform: scale(0.9);
+	}
+	.cell.sticker {
+		width: 76px;
+		height: 76px;
+		border-radius: 18px;
+	}
+</style>

@@ -64,18 +64,27 @@
 		return () => (live = false);
 	});
 
-	// Beside the anchor, kept inside the viewport.
+	// Beside the anchor, kept inside the viewport: placed again whenever the card grows (its
+	// actions arrive after it opens). Its layout size, not its rect: it opens mid-scale.
 	$effect(() => {
 		if (!o || !el) return;
-		const r = el.getBoundingClientRect();
+		const card = el;
 		const a = o.anchor;
-		const right = a.right + 8 + r.width <= innerWidth - 8;
-		pos = {
-			x: right ? a.right + 8 : Math.max(8, a.left - r.width - 8),
-			y: Math.max(8, Math.min(a.top, innerHeight - r.height - 8))
+		const place = () => {
+			const w = card.offsetWidth;
+			const h = card.offsetHeight;
+			const right = a.right + 8 + w <= innerWidth - 8;
+			pos = {
+				x: right ? a.right + 8 : Math.max(8, a.left - w - 8),
+				y: Math.max(8, Math.min(a.top, innerHeight - h - 8))
+			};
 		};
+		place();
+		const ro = new ResizeObserver(place);
+		ro.observe(card);
 		focused = -1;
-		el.focus();
+		card.focus();
+		return () => ro.disconnect();
 	});
 
 	const close = () => (profileCard.open = undefined);

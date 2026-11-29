@@ -235,25 +235,25 @@
 
 {#snippet toolbar(cls: string, withTime = false)}
 	{#if c.type !== 'redacted' && hovered}
-		<div class="floating z-10 flex items-center gap-px rounded-lg p-0.5 {cls}" role="toolbar">
+		<div class="floating z-10 flex items-center gap-px rounded-full p-1 {cls}" role="toolbar">
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
 				{#each quick as q (q)}
-					<button class="grid size-8 place-items-center rounded-md text-[17px] hover:bg-hover" use:tip={`React ${q}`} aria-label={`React ${q}`} onclick={() => react(q)}>{q}</button>
+					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" use:tip={`React ${q}`} aria-label={`React ${q}`} onclick={() => react(q)}>{q}</button>
 				{/each}
-				<button class="icon-btn size-8 rounded-md" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
 				<span class="mx-0.5 h-5 w-px bg-line"></span>
 			{/if}
 			{#if item.canReply}
-				<button class="icon-btn size-8 rounded-md" use:tip={'Reply'} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" use:tip={'Reply'} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
 			{/if}
 			{#if !threadRoot && item.eventId}
-				<button class="icon-btn size-8 rounded-md" use:tip={'Thread'} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" use:tip={'Thread'} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
 			{/if}
 			{#if item.isOwn && item.editable && c.type === 'text'}
-				<button class="icon-btn size-8 rounded-md" use:tip={'Edit'} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" use:tip={'Edit'} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
 			{/if}
-			<button class="icon-btn size-8 rounded-md" use:tip={'More'} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
+			<button class="icon-btn size-8 rounded-full" use:tip={'More'} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
 		</div>
 	{/if}
 {/snippet}
@@ -338,7 +338,7 @@
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
+		class="group relative rounded-[18px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}

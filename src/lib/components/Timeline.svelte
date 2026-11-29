@@ -364,7 +364,8 @@
 					{/if}
 				{/each}
 			</div>
-			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + 24px)"></div>
+			<!-- Room under the last message for the typing line, kept even when nobody types so nothing jumps. -->
+			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + 40px)"></div>
 		</div>
 	</div>
 
@@ -379,7 +380,7 @@
 	{/if}
 
 	{#if typingText}
-		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 2px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
+		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 10px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>

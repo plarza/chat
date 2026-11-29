@@ -22,12 +22,39 @@ export const GROUPS = [
 
 let data: Promise<Emoji[]> | undefined;
 
+// Emoji newer than this device's font draw as an empty box, or a joined sequence falls apart into
+// its parts. Only the newest blocks and joined sequences can do that, so only those are drawn on
+// a scratch canvas: in colour and one emoji wide, or left out.
+let canvas: CanvasRenderingContext2D | null | undefined;
+let unit = 0;
+function drawable(u: string): boolean {
+	const cp = u.codePointAt(0) ?? 0;
+	if (cp < 0x1fa70 && !u.includes('\u200d')) return true;
+	if (canvas === undefined) {
+		canvas = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+		if (canvas) {
+			canvas.canvas.width = canvas.canvas.height = 32;
+			canvas.font = '24px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+			canvas.textBaseline = 'top';
+			unit = canvas.measureText('😀').width;
+		}
+	}
+	if (!canvas) return true;
+	if (canvas.measureText(u).width > unit * 1.4) return false;
+	canvas.clearRect(0, 0, 32, 32);
+	canvas.fillStyle = '#000';
+	canvas.fillText(u, 0, 0);
+	const px = canvas.getImageData(0, 0, 32, 32).data;
+	for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 0 && (px[i] !== px[i + 1] || px[i + 1] !== px[i + 2])) return true;
+	return false;
+}
+
 export function loadEmoji(): Promise<Emoji[]> {
 	data ??= Promise.all([import('emojibase-data/en/compact.json'), import('emojibase-data/en/shortcodes/github.json')]).then(
 		([compact, codes]) => {
 			const shortcodes = codes.default as Record<string, string | string[]>;
 			return (compact.default as { hexcode: string; label: string; unicode: string; group?: number; tags?: string[] }[])
-				.filter((e) => e.group !== undefined && e.group !== 2)
+				.filter((e) => e.group !== undefined && e.group !== 2 && drawable(e.unicode))
 				.map((e) => {
 					const sc = shortcodes[e.hexcode];
 					return {

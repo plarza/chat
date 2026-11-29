@@ -125,15 +125,16 @@
 	<SpaceRail onspacemenu={spaceMenu} onadd={addMenu} />
 
 	<div class="px-[12px] pt-[2px] pb-2">
-		<label class="flex h-[40px] min-w-0 items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg" data-search>
-			<span class="icon-[lucide--search] size-4 shrink-0"></span>
+		<!-- On the list's grid: the icon centred over the avatars, the text where names start, ⌘K ending with the times. -->
+		<label class="flex h-[40px] min-w-0 items-center gap-[24px] rounded-full bg-sunken pr-[15px] pl-[22px] text-subtle transition-colors focus-within:text-fg" data-search>
+			<span class="icon-[lucide--search] size-[16px] shrink-0"></span>
 			<input
 				class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle"
 				placeholder={ui.place === 'chats' ? 'Search' : `Search ${title}`}
 				bind:value={filter}
 				onkeydown={(e) => e.key === 'Escape' && (filter = '')}
 			/>
-			{#if !filter}<button class="hidden rounded-full px-1.5 text-[11px] font-medium text-subtle tabular-nums hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
+			{#if !filter}<button class="hidden rounded-full text-[11px] font-medium text-subtle tabular-nums hover:text-fg md:block" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>{/if}
 		</label>
 	</div>
 
