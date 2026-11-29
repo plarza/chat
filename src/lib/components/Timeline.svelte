@@ -382,9 +382,9 @@
 	const typingText = $derived.by(() => {
 		const names = typing.map((id) => people.member(roomId, id)?.displayName ?? shortName(id));
 		if (names.length === 0) return '';
-		if (names.length === 1) return `${names[0]} is typing…`;
-		if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
-		return 'Several people are typing…';
+		if (names.length === 1) return `${names[0]} is typing`;
+		if (names.length === 2) return `${names[0]} and ${names[1]} are typing`;
+		return 'Several people are typing';
 	});
 </script>
 
@@ -473,7 +473,7 @@
 
 	{#if typingText && atBottom && !around}
 		<p out:vanish={{ scale: 1, duration: 120 }} class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 3px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
-			<span class="flex gap-0.5"><span class="typing-dot size-1 rounded-full bg-muted"></span><span class="typing-dot size-1 rounded-full bg-muted [animation-delay:160ms]"></span><span class="typing-dot size-1 rounded-full bg-muted [animation-delay:320ms]"></span></span>
+			<span class="typing-dots text-muted" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
 			{typingText}
 		</p>
 	{/if}
@@ -490,7 +490,7 @@
 				<!-- Scrolled up while someone types: the dots come along on the way back down. -->
 				<button class="floating animate-pop pointer-events-auto grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label={typingText ? `Jump to latest · ${typingText}` : 'Jump to latest'} title={typingText || undefined} onclick={toBottom}>
 					{#if typingText}
-						<span class="flex gap-[3px]"><span class="typing-dot size-1 rounded-full bg-current"></span><span class="typing-dot size-1 rounded-full bg-current [animation-delay:160ms]"></span><span class="typing-dot size-1 rounded-full bg-current [animation-delay:320ms]"></span></span>
+						<span class="flex items-center gap-[3px]" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
 					{:else}
 						<span class="icon-[lucide--arrow-down] size-4"></span>
 					{/if}

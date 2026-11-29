@@ -1373,21 +1373,43 @@ input:active:not(:disabled) + .switch::after {
 	animation: arrive-in 280ms var(--ease-snap);
 }
 
-/* Typing: three dots in a soft wave, not a bounce. */
-@keyframes typing-dot {
-	0%,
-	60%,
-	100% {
-		opacity: 0.35;
-		transform: none;
-	}
-	30% {
-		opacity: 1;
-		transform: translateY(-2px);
-	}
+/* Typing: three round dots in a small bubble, lighting up one after another. Opacity and scale
+   only: a dot a few pixels wide nudged up and down smears between pixels instead of moving. */
+.typing-dots {
+	display: inline-flex;
+	height: 18px;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 3px;
+	padding: 0 6px;
+	border-radius: 999px;
+	background: var(--color-sunken);
 }
 .typing-dot {
-	animation: typing-dot 1.2s ease-in-out infinite;
+	width: 5px;
+	height: 5px;
+	flex-shrink: 0;
+	border-radius: 999px;
+	background: currentColor;
+	animation: typing-dot 1.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.typing-dot:nth-child(2) {
+	animation-delay: 0.18s;
+}
+.typing-dot:nth-child(3) {
+	animation-delay: 0.36s;
+}
+@keyframes typing-dot {
+	0%,
+	70%,
+	100% {
+		opacity: 0.3;
+		transform: scale(0.78);
+	}
+	35% {
+		opacity: 1;
+		transform: scale(1);
+	}
 }
 
 /* A conversation opening beside the list settles in rather than snapping. (On a phone it slides in.) */
