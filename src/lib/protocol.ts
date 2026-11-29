@@ -435,7 +435,10 @@ export interface Api {
 	accountUrl(): string | undefined;
 	setDisplayName(name: string): void;
 	setAvatar(args: { data: ArrayBuffer; mimetype: string }): void;
-	setPresence(args: { online: boolean }): void;
+	/** You're using the app: online now, away after five minutes without. */
+	presenceActive(): void;
+	/** Apply the privacy choice for presence now. */
+	presenceRefresh(): void;
 	/** Global account data, as JSON. */
 	getAccountData(type: string): unknown;
 	setAccountData(args: { type: string; content: unknown }): void;

@@ -186,7 +186,7 @@ function save(key: string, value: unknown) {
 
 /** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
 export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
-export type AccountSettingsTab = 'account' | 'notifications' | 'emoji' | 'security' | 'appearance';
+export type AccountSettingsTab = 'account' | 'notifications' | 'emoji' | 'security' | 'appearance' | 'keyboard';
 export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
 const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
 export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
@@ -198,6 +198,12 @@ class Ui {
 	members = $state<boolean>(load('ui.members', true));
 	/** Last room opened in each place. */
 	lastRoom = $state<Record<string, string>>(load('ui.lastRoom', {}));
+	/** Rooms in the order you last opened them, the latest first: ⌘K lists them so. */
+	recent = $state<string[]>(load('ui.recent', []));
+	/** The rooms opened in this tab, for going back (⌘[) and forward (⌘]) through them. */
+	private trail: string[] = [];
+	private trailAt = -1;
+	private travelling = false;
 	/** On narrow screens: which column shows. */
 	mobileView = $state<'list' | 'room'>('list');
 	/** The pinned messages pane is open. */
@@ -208,7 +214,7 @@ class Ui {
 	settingsTab = $state<SettingsTab | undefined>(undefined);
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
-	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance'>(false);
+	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'emoji' | 'appearance' | 'keyboard'>(false);
 
 	constructor() {
 		// Narrow screens show members over the conversation: start with them closed.
@@ -216,6 +222,10 @@ class Ui {
 		const fromHash = decodeURIComponent(location.hash.slice(1));
 		if (fromHash.startsWith('!')) this.roomId = fromHash;
 		else this.roomId = this.lastRoom[this.place];
+		if (this.roomId) {
+			this.trail = [this.roomId];
+			this.trailAt = 0;
+		}
 	}
 
 	/** A message to show: the open room scrolls to it, loading history around it if needed. */
@@ -243,8 +253,31 @@ class Ui {
 			this.lastRoom = { ...this.lastRoom, [this.place]: roomId };
 			save('ui.lastRoom', this.lastRoom);
 			this.mobileView = 'room';
+			if (this.recent[0] !== roomId) {
+				this.recent = [roomId, ...this.recent.filter((r) => r !== roomId)].slice(0, 50);
+				save('ui.recent', this.recent);
+			}
+			if (!this.travelling && this.trail[this.trailAt] !== roomId) {
+				this.trail = [...this.trail.slice(0, this.trailAt + 1), roomId].slice(-100);
+				this.trailAt = this.trail.length - 1;
+			}
 		}
 		history.replaceState(history.state, '', roomId ? `#${encodeURIComponent(roomId)}` : location.pathname);
+	}
+
+	/** Back (`by` -1) or forward (1) through the rooms opened in this tab. */
+	travel(by: -1 | 1) {
+		const at = this.trailAt + by;
+		const id = this.trail[at];
+		if (!id) return false;
+		this.trailAt = at;
+		this.travelling = true;
+		try {
+			this.reveal(id);
+		} finally {
+			this.travelling = false;
+		}
+		return true;
 	}
 
 	/** Open a room from anywhere, switching to the place it lives in. */

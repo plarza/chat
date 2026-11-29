@@ -11,7 +11,7 @@ import { applyItemOps } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom, openRooms, rememberLatestAgain } from './rooms';
 import { cs } from './api';
-import { ctx, requireClient, whenReady, whenStopped } from './session';
+import { ctx, privacy, requireClient, whenReady, whenStopped } from './session';
 import { timelineItem } from './convert';
 import { marked } from 'marked';
 import {
@@ -387,16 +387,6 @@ handle('retrySend', async (a: { roomId: string; threadRoot?: string; itemId: str
 	const t = await timelineFor(a.roomId, a.threadRoot);
 	await t.retrySend(itemRef(open.get(keyOf(a.roomId, a.threadRoot)), a.itemId), new SendTarget.Event());
 });
-
-/** Privacy choices, kept in account data so they follow the account to every device. */
-async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean }> {
-	try {
-		const raw = await requireClient().accountData('network.aza.chat.privacy');
-		return raw ? JSON.parse(raw) : {};
-	} catch {
-		return {};
-	}
-}
 
 // A read receipt says what you've seen. `fully` also moves your fully-read marker, which is
 // where the "New" divider sits: done when you mark a room read, or leave it having read it.

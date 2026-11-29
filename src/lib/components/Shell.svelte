@@ -18,37 +18,51 @@
 	import { swipeBack, DURATION } from '#lib/client/gestures.ts';
 	import { narrow, native, ready } from '#lib/client/native.ts';
 	import { onMount } from 'svelte';
+	import { isChord, shortcuts, type ShortcutId } from '#lib/client/shortcuts.svelte.ts';
+	import { trackPresence } from '#lib/client/presence.ts';
 
+
+	/** The next room up or down the sidebar's list; with `unread`, the next unread one. */
+	function stepRoom(down: boolean, unread: boolean) {
+		const all = [...document.querySelectorAll<HTMLButtonElement>('aside li button.row')];
+		const list = unread ? all.filter((b) => b.dataset.unread || b.getAttribute('aria-current') === 'page') : all;
+		const i = list.findIndex((b) => b.getAttribute('aria-current') === 'page');
+		const next = list[i + (down ? 1 : -1)];
+		next?.click();
+		return !!next;
+	}
 
 	function onkeydown(e: KeyboardEvent) {
-		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-			e.preventDefault();
-			switcher.open = !switcher.open;
-		}
-		// Alt+Up/Down moves between rooms in the current list; with Shift, between unread ones.
-		if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-			const all = [...document.querySelectorAll<HTMLButtonElement>('aside li button.row')];
-			const list = e.shiftKey ? all.filter((b) => b.dataset.unread || b.getAttribute('aria-current') === 'page') : all;
-			const i = list.findIndex((b) => b.getAttribute('aria-current') === 'page');
-			const next = list[i + (e.key === 'ArrowDown' ? 1 : -1)];
-			if (next) {
-				e.preventDefault();
-				next.click();
-			}
-			return;
-		}
-		if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return;
+		if (!isChord(e)) return;
 		const t = e.target as HTMLElement;
 		const inField = t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
-		const composer = document.querySelector<HTMLTextAreaElement>('section textarea');
-		// Escape marks the open room read and returns to the newest message.
-		if (e.key === 'Escape' && !inField && ui.roomId) {
+		const dialogOpen = !!document.querySelector('dialog[open]');
+		const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+		// A shortcut on a plain key (Escape, a letter) leaves fields and dialogs alone.
+		const can = (id: ShortcutId) => shortcuts.matches(id, e) && !(plain && (inField || dialogOpen));
+		const run = (done: boolean | void) => {
+			if (done === false) return;
+			e.preventDefault();
+			e.stopPropagation();
+		};
+		if (shortcuts.matches('search', e)) return run(void (switcher.open = !switcher.open));
+		if (dialogOpen) return;
+		if (can('previousChat')) return run(stepRoom(false, false));
+		if (can('nextChat')) return run(stepRoom(true, false));
+		if (can('previousUnread')) return run(stepRoom(false, true));
+		if (can('nextUnread')) return run(stepRoom(true, true));
+		if (can('back')) return run(ui.travel(-1));
+		if (can('forward')) return run(ui.travel(1));
+		if (e.defaultPrevented) return;
+		// Marks the open room read and returns to the newest message.
+		if (can('markRead') && ui.roomId) {
 			sdk.markRead({ roomId: ui.roomId, fully: true }).catch(() => {});
 			document.querySelector('section [aria-label="Jump to latest"]')?.dispatchEvent(new MouseEvent('click'));
 			return;
 		}
 		// Typing anywhere goes to the composer.
-		if (!inField && composer && !composer.disabled && e.key.length === 1) composer.focus();
+		const composer = document.querySelector<HTMLTextAreaElement>('section textarea');
+		if (plain && !inField && composer && !composer.disabled && e.key.length === 1) composer.focus();
 	}
 
 	// The open room was left or forgotten: fall back to the place's list. Only a room the worker
@@ -110,6 +124,7 @@
 
 	// iOS keeps the app in memory: back from the background, focus is reported again.
 	onMount(() => native?.on('open-room', ({ roomId }: { roomId: string }) => roomId && ui.reveal(roomId)));
+	onMount(trackPresence);
 </script>
 
 <svelte:window {onkeydown} />

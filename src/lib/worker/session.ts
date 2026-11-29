@@ -339,9 +339,44 @@ handle('setDisplayName', (name: string) => requireClient().setDisplayName(name))
 handle('setAvatar', async (args: { data: ArrayBuffer; mimetype: string }) => {
 	await requireClient().uploadAvatar(args.mimetype, new Uint8Array(args.data) as any);
 });
-handle('setPresence', (args: { online: boolean }) =>
-	requireClient().setPresence(args.online ? PresenceState.Online : PresenceState.Unavailable, false)
-);
+// Privacy choices, in account data so every device follows them (Settings → Security).
+export async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }> {
+	try {
+		const raw = await requireClient().accountData('network.aza.chat.privacy');
+		return raw ? JSON.parse(raw) : {};
+	} catch {
+		return {};
+	}
+}
+
+// Your own presence. Any tab you're using says so (at most every half minute); you're online
+// while one has been used in the last five minutes, and away after. The SDK sends it with each
+// sync too, so it stays put between the updates sent here. Turned off in Privacy: offline.
+const AWAY_AFTER = 5 * 60_000;
+let lastActive = 0;
+let sentPresence: PresenceState | undefined;
+async function applyPresence() {
+	const client = ctx.client;
+	if (!client) return;
+	const want = (await privacy()).presence === false ? PresenceState.Offline : Date.now() - lastActive < AWAY_AFTER ? PresenceState.Online : PresenceState.Unavailable;
+	if (want === sentPresence) return;
+	sentPresence = want;
+	await client.setPresence(want, true).catch(() => (sentPresence = undefined));
+}
+setInterval(() => void applyPresence(), 30_000);
+whenStopped(() => {
+	sentPresence = undefined;
+	lastActive = 0;
+});
+handle('presenceActive', async () => {
+	lastActive = Date.now();
+	await applyPresence();
+});
+/** Privacy changed: apply it now, whatever was sent last. */
+handle('presenceRefresh', async () => {
+	sentPresence = undefined;
+	await applyPresence();
+});
 
 handle('getAccountData', async (type: string) => {
 	const raw = await requireClient().accountData(type);

@@ -15,6 +15,7 @@
 </script>
 
 <script lang="ts">
+	import { shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
@@ -363,6 +364,15 @@
 			}
 			if (e.key === 'Escape') {
 				suggestions = [];
+				return;
+			}
+		}
+		// Over to the messages, to pick one with the keyboard.
+		if (shortcuts.matches('selectMessages', e)) {
+			const timeline = (e.currentTarget as HTMLElement).closest('section, aside')?.querySelector('[data-timeline]');
+			if (timeline) {
+				e.preventDefault();
+				timeline.dispatchEvent(new Event('selectmessages'));
 				return;
 			}
 		}
