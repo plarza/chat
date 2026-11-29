@@ -100,8 +100,11 @@
 	// The hover toolbar is only built while it can be seen: a long history is hundreds of
 	// messages, and it was a fifth of every message's elements, hidden.
 	let hovered = $state(false);
+	/** Too near the top for the toolbar above it (under the room's floating buttons, or cut off): it goes below. */
+	let low = $state(false);
 	function enter(e: PointerEvent | FocusEvent) {
 		if (e instanceof PointerEvent && e.pointerType === 'touch') return;
+		low = (e.currentTarget as HTMLElement).getBoundingClientRect().top < 64;
 		hovered = true;
 		loadPermissions();
 	}
@@ -330,7 +333,7 @@
 				{:else}
 					<div class="bubble relative {item.isOwn ? 'mine' : ''} {c.type === 'redacted' || c.type === 'utd' ? 'quiet' : ''}">{@render content()}</div>
 				{/if}
-				{@render toolbar(item.isOwn ? 'absolute bottom-[calc(100%-8px)] right-1' : 'absolute bottom-[calc(100%-8px)] left-1', true)}
+				{@render toolbar(`absolute ${low ? 'top-[calc(100%-8px)]' : 'bottom-[calc(100%-8px)]'} ${item.isOwn ? 'right-1' : 'left-1'}`, true)}
 			</div>
 			{@render failedLine()}
 			{@render reactionRow()}
@@ -407,7 +410,7 @@
 		{/if}
 
 		<!-- Above the message, so it never covers the words you're reading. -->
-		{@render toolbar('absolute bottom-[calc(100%-6px)] right-3')}
+		{@render toolbar(`absolute right-3 ${low ? 'top-[calc(100%-6px)]' : 'bottom-[calc(100%-6px)]'}`)}
 	</article>
 {/if}
 <style>
