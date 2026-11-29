@@ -401,7 +401,8 @@
 			</div>
 		{/if}
 
-		{@render toolbar('absolute -top-3.5 right-3')}
+		<!-- Above the message, so it never covers the words you're reading. -->
+		{@render toolbar('absolute bottom-[calc(100%-6px)] right-3')}
 	</article>
 {/if}
 <style>

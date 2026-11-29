@@ -10,6 +10,9 @@
 	import { burst, messageGestures } from '#lib/client/gestures.ts';
 	import { haptic } from '#lib/client/native.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
+	import { isMac, shortcuts } from '#lib/client/shortcuts.svelte.ts';
+	import { openMessageDialog } from './MessageDialogs.svelte';
+	import { pickEmoji } from './EmojiPicker.svelte';
 
 	let {
 		view,
@@ -163,8 +166,10 @@
 	function restore() {
 		if (!scroller) return;
 		checkMarker();
-		if (stick) scroller.scrollTop = scroller.scrollHeight;
-		else if (anchor?.el.isConnected) {
+		if (stick) {
+			scroller.scrollTop = scroller.scrollHeight;
+			atBottom = true;
+		} else if (anchor?.el.isConnected) {
 			const drift = anchor.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
 			if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
 		}
@@ -236,6 +241,7 @@
 			// current anchor rather than re-measuring against the new layout.
 			const mine = !!scroller && Math.abs(scroller.scrollTop - ours) < 1;
 			checkMarker(!mine);
+			if (scroller) atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
 			if (mine) return;
 			measure();
 			more();
@@ -243,11 +249,24 @@
 	}
 	$effect(() => () => cancelAnimationFrame(scrollFrame));
 
-	// Read receipts: mark read while the newest message is on screen and the tab is focused.
+	// Read receipts: mark read while the newest message is on screen and the window is in front.
+	// Coming back to the window counts as reading what arrived while it was away.
+	let active = $state(typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus());
+	$effect(() => {
+		const update = () => (active = document.visibilityState === 'visible' && document.hasFocus());
+		addEventListener('focus', update);
+		addEventListener('blur', update);
+		document.addEventListener('visibilitychange', update);
+		return () => {
+			removeEventListener('focus', update);
+			removeEventListener('blur', update);
+			document.removeEventListener('visibilitychange', update);
+		};
+	});
 	let markTimer: ReturnType<typeof setTimeout>;
 	$effect(() => {
 		void view.items.length;
-		if (!atBottom || !view.ready || around) return;
+		if (!atBottom || !active || !view.ready || around) return;
 		const r = rooms.get(roomId);
 		if (!threadRoot && r && r.unread.messages === 0 && r.unread.notifications === 0 && !r.unread.marked) return;
 		clearTimeout(markTimer);
@@ -297,6 +316,67 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
+	// Selecting messages with the keyboard (Cinny's timeline navigation): the composer's
+	// shortcut selects the newest; arrows move; keys act on the selected one.
+	let selectedId = $state<string>();
+	const articles = () => [...(list?.querySelectorAll<HTMLElement>('article[data-item-id]') ?? [])];
+	function select(el: HTMLElement | undefined) {
+		if (!el) return;
+		selectedId = el.dataset.itemId;
+		el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+	}
+	$effect(() => {
+		void rows;
+		const id = selectedId;
+		for (const el of list?.querySelectorAll('[data-selected]') ?? []) el.removeAttribute('data-selected');
+		if (id) list?.querySelector(`article[data-item-id="${CSS.escape(id)}"]`)?.setAttribute('data-selected', '');
+	});
+	const composerEl = () => scroller?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea');
+	function backToComposer() {
+		selectedId = undefined;
+		composerEl()?.focus();
+	}
+	function onselectkeydown(e: KeyboardEvent) {
+		if (!selectedId) return;
+		const els = articles();
+		const at = els.findIndex((el) => el.dataset.itemId === selectedId);
+		const item = findEvent(selectedId);
+		const up = e.key === 'ArrowUp' || (isMac && e.ctrlKey && e.key === 'k');
+		const down = e.key === 'ArrowDown' || (isMac && e.ctrlKey && e.key === 'j');
+		let done = true;
+		if (up) select(els[Math.max(0, at - 1)]);
+		else if (down) {
+			if (at === els.length - 1) backToComposer();
+			else select(els[at + 1]);
+		} else if (e.key === 'Escape') backToComposer();
+		else if (item && shortcuts.matches('reply', e) && item.canReply) {
+			composerFor(roomId, threadRoot).reply(item);
+			backToComposer();
+		} else if (item && shortcuts.matches('edit', e) && item.isOwn && item.editable && item.content.type === 'text') {
+			composerFor(roomId, threadRoot).edit(item);
+			backToComposer();
+		} else if (item && shortcuts.matches('forwardMessage', e) && item.eventId) openMessageDialog('forward', { roomId, threadRoot, eventId: item.eventId });
+		else if (item && shortcuts.matches('react', e) && els[at]) {
+			const id = item.id;
+			pickEmoji(els[at], (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => console.warn(err)), { roomId });
+		} else done = false;
+		if (done) {
+			e.preventDefault();
+			e.stopPropagation();
+		}
+	}
+	/** From the composer (its shortcut sends `selectmessages`): select the newest message. */
+	$effect(() => {
+		const el = scroller;
+		if (!el) return;
+		const start = () => {
+			el.focus({ preventScroll: true });
+			select(articles().at(-1));
+		};
+		el.addEventListener('selectmessages', start);
+		return () => el.removeEventListener('selectmessages', start);
+	});
+
 	const typingText = $derived.by(() => {
 		const names = typing.map((id) => people.member(roomId, id)?.displayName ?? shortName(id));
 		if (names.length === 0) return '';
@@ -306,11 +386,21 @@
 	});
 </script>
 
-<svelte:window onfocus={() => (atBottom = atBottom)} />
 
 <div class="relative min-h-0 flex-1">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div bind:this={scroller} class="scroll h-full overflow-x-hidden [overflow-anchor:none]" {onscroll} {ontouchstart} {ontouchmove}>
+	<div
+		bind:this={scroller}
+		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none]"
+		tabindex="-1"
+		data-timeline
+		aria-label="Messages"
+		{onscroll}
+		{ontouchstart}
+		{ontouchmove}
+		onkeydown={onselectkeydown}
+		onfocusout={(e) => !scroller?.contains(e.relatedTarget as Node) && !document.querySelector('dialog[open]') && (selectedId = undefined)}
+	>
 		<div bind:this={content} class="flex min-h-full flex-col justify-end" style="padding-top: var(--head-h, 0px); padding-right: var(--pane-w, 0px)">
 			<div class="read-col shrink-0">
 				{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
@@ -365,7 +455,7 @@
 				{/each}
 			</div>
 			<!-- Room under the last message for the typing line, kept even when nobody types so nothing jumps. -->
-			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + 40px)"></div>
+			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + 24px)"></div>
 		</div>
 	</div>
 
@@ -380,7 +470,7 @@
 	{/if}
 
 	{#if typingText}
-		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 10px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
+		<p class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 3px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
 			<span class="flex gap-0.5"><span class="size-1 animate-bounce rounded-full bg-muted"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:120ms]"></span><span class="size-1 animate-bounce rounded-full bg-muted [animation-delay:240ms]"></span></span>
 			{typingText}
 		</p>
@@ -401,3 +491,10 @@
 		</div>
 	{/if}
 </div>
+
+<style>
+	:global(article[data-selected]) {
+		background-color: var(--color-hover);
+		box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--color-accent) 70%, transparent);
+	}
+</style>

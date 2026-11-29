@@ -14,7 +14,6 @@
 	import { short } from '#lib/client/format.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import SpaceRail from './SpaceRail.svelte';
-	import { openSwitcher } from './Switcher.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
 
 	// The pointer resting on a room for a moment: it's probably next.
@@ -122,10 +121,10 @@
 {/snippet}
 
 <aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
-	<SpaceRail onspacemenu={spaceMenu} onadd={addMenu} />
+	<SpaceRail onspacemenu={spaceMenu} />
 
-	<div class="px-[12px] pt-[2px] pb-2">
-		<label class="search" data-search>
+	<div class="flex items-center gap-2 px-[12px] pt-[2px] pb-2">
+		<label class="search min-w-0 flex-1" data-search>
 			<span class="icon-[lucide--search] size-[16px] shrink-0"></span>
 			<input
 				placeholder={ui.place === 'chats' ? 'Search' : `Search ${title}`}
@@ -134,10 +133,11 @@
 			/>
 			{#if filter}
 				<button class="clear" aria-label="Clear" onclick={() => (filter = '')}><span class="icon-[lucide--x] size-3.5"></span></button>
-			{:else}
-				<button class="key max-md:hidden" tabindex="-1" onclick={openSwitcher} use:tip={'Jump to any chat'}>⌘K</button>
 			{/if}
 		</label>
+		<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" use:tip={'New'} aria-label="New" onclick={addMenu}>
+			<span class="icon-[lucide--plus] size-[18px]"></span>
+		</button>
 	</div>
 
 	<div class="scroll flex-1 px-[12px]" style="padding-bottom: calc({footerH}px + 12px)">
@@ -260,22 +260,6 @@
 	}
 	.search input::placeholder {
 		color: var(--color-subtle);
-	}
-	.search .key {
-		display: grid;
-		place-items: center;
-		height: 22px;
-		padding: 0 7px;
-		border-radius: 999px;
-		background: var(--color-main);
-		font-size: 11.5px;
-		font-weight: 500;
-		line-height: 1;
-		color: var(--color-subtle);
-		flex: none;
-	}
-	.search .key:hover {
-		color: var(--color-fg);
 	}
 	.search .clear {
 		display: grid;

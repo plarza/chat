@@ -34,13 +34,21 @@
 		const list = q
 			? all.filter((r) => r.name.toLowerCase().includes(q) || r.alias?.toLowerCase().includes(q))
 					.sort((a, b) => Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)))
-			: all;
+			: byRecent(all);
 		return list.slice(0, 12);
 	});
 	$effect(() => {
 		void query;
 		selected = 0;
 	});
+
+	/** The rooms you opened last first, without the one you're in (so ⌘K, Enter goes back to the
+	 * one before), then the rest by their latest activity. */
+	function byRecent<T extends { id: string }>(all: T[]): T[] {
+		const rank = new Map(ui.recent.map((id, i) => [id, i]));
+		const others = all.filter((r) => r.id !== ui.roomId || !!onpick);
+		return others.sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+	}
 
 	function go(id: string) {
 		if (onpick) return onpick(id);

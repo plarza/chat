@@ -74,7 +74,20 @@
 	}
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && lightbox.open && close()} />
+<svelte:window
+	onkeydown={(e) => {
+		if (!lightbox.open || e.metaKey || e.ctrlKey || e.altKey) return;
+		if (e.key === 'Escape') close();
+		else if (e.key === '+' || e.key === '=') zoom = Math.min(5, zoom * 1.25);
+		else if (e.key === '-') zoom = Math.max(1, zoom / 1.25);
+		else if (e.key === '0') {
+			zoom = 1;
+			pan = { x: 0, y: 0 };
+		} else return;
+		e.preventDefault();
+		if (zoom === 1) pan = { x: 0, y: 0 };
+	}}
+/>
 
 {#if lightbox.open}
 	{@const o = lightbox.open}

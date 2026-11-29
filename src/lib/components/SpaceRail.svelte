@@ -6,7 +6,7 @@
 
 	// Spaces only: a space opens with a click and closes with another, back to every chat. Its
 	// menu is a right-click, or holding it on a phone.
-	let { onspacemenu, onadd }: { onspacemenu?: (e: MouseEvent, spaceId: string) => void; onadd?: (e: MouseEvent) => void } = $props();
+	let { onspacemenu }: { onspacemenu?: (e: MouseEvent, spaceId: string) => void } = $props();
 
 
 	// Drag to reorder spaces. `drop` is the space the dragged one lands before (undefined: last).
@@ -104,14 +104,6 @@
 		{/each}
 	</nav>
 
-	<button
-		class="tile grid place-items-center bg-sunken text-muted hover:text-fg"
-		use:tip={{ text: 'New', side: 'bottom' }}
-		aria-label="New"
-		onclick={(e) => onadd?.(e)}
-	>
-		<span class="icon-[lucide--plus] size-[17px]"></span>
-	</button>
 	<AccountButton size={40} class="ml-0.5 md:hidden" />
 </div>
 
@@ -148,14 +140,11 @@
 			box-shadow 120ms,
 			transform 120ms;
 	}
-	.tile.grid {
-		display: grid;
-	}
 	.tile:active {
 		transform: scale(0.95);
 	}
 	/* The open space: a ring set off from the tile. */
-	.tile.current:not(.grid) {
+	.tile.current {
 		box-shadow:
 			0 0 0 2px var(--color-sidebar),
 			0 0 0 3.5px var(--color-fg);

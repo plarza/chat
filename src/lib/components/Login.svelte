@@ -12,6 +12,15 @@
 	let error = $state<string | undefined>(session.value.error);
 	let waitingForPopup = $state(false);
 	let blockedUrl = $state<string | undefined>();
+	/** The sign-in page open in its own window, to bring back if it's lost behind this one. */
+	let popupUrl = $state<string>();
+	let popup: Window | null = null;
+	let stopWatching: (() => void) | undefined;
+
+	/** Gives up on a server that doesn't answer, rather than spinning for ever. */
+	function within<T>(ms: number, p: Promise<T>, what: string): Promise<T> {
+		return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(what)), ms))]);
+	}
 
 	async function discover(e: SubmitEvent) {
 		e.preventDefault();
@@ -19,7 +28,7 @@
 		error = undefined;
 		details = undefined;
 		try {
-			const d = await sdk.discover(server);
+			const d = await within(20_000, sdk.discover(server), `${server.trim()} didn’t answer. Check the address, or try again.`);
 			if (!d.slidingSync) {
 				error = `${server} doesn't support sliding sync`;
 				return;
@@ -68,12 +77,13 @@
 				await sdk.finishOAuth(callback);
 				return;
 			}
-			const popup = window.open(url, 'oauth', 'popup,width=520,height=720');
-			if (!popup) {
+			popupUrl = url;
+			const w = window.open(url, 'oauth', 'popup,width=520,height=720');
+			if (!w) {
 				blockedUrl = url;
 				return;
 			}
-			watch(popup);
+			watch(w);
 		} catch (err) {
 			error = (err as Error).message;
 		} finally {
@@ -83,21 +93,37 @@
 
 	function openBlocked() {
 		if (!blockedUrl) return;
-		const popup = window.open(blockedUrl, 'oauth', 'popup,width=520,height=720');
+		const w = window.open(blockedUrl, 'oauth', 'popup,width=520,height=720');
 		blockedUrl = undefined;
-		if (popup) watch(popup);
+		if (w) watch(w);
 	}
 
-	function watch(popup: Window) {
+	/** Bring the sign-in window back to the front, or open it again if it's gone. */
+	function reopen() {
+		if (popup && !popup.closed) return popup.focus();
+		if (popupUrl) popup = window.open(popupUrl, 'oauth', 'popup,width=520,height=720');
+	}
+
+	function cancelOAuth() {
+		stopWatching?.();
+		popup?.close();
+		void sdk.abortOAuth();
+	}
+
+	// The sign-in page reports back on a BroadcastChannel from /oauth/callback. Waiting doesn't
+	// end when the window seems closed: a page that cuts itself off from its opener (as some sign-in
+	// providers' do) reads as closed while you're still signing in there.
+	function watch(w: Window) {
+		popup = w;
 		waitingForPopup = true;
 		const channel = new BroadcastChannel('chat-oauth');
-		const done = () => {
-			clearInterval(timer);
+		stopWatching = () => {
 			channel.close();
 			waitingForPopup = false;
+			stopWatching = undefined;
 		};
 		channel.onmessage = async (ev: MessageEvent<{ url: string }>) => {
-			done();
+			stopWatching?.();
 			busy = true;
 			try {
 				await sdk.finishOAuth(ev.data.url);
@@ -107,17 +133,6 @@
 				busy = false;
 			}
 		};
-		// The user closed the popup without finishing.
-		const timer = setInterval(() => {
-			if (popup.closed) {
-				setTimeout(() => {
-					if (waitingForPopup) {
-						done();
-						void sdk.abortOAuth();
-					}
-				}, 500);
-			}
-		}, 500);
 	}
 
 	async function passwordLogin(e: SubmitEvent) {
@@ -163,10 +178,22 @@
 						<span class="mb-1.5 block text-[13px] font-medium text-muted">Homeserver</span>
 						<input class="field h-10" bind:value={server} autocomplete="url" spellcheck="false" autocapitalize="off" required disabled={busy || waitingForPopup} />
 					</label>
-					<button class="btn-primary btn-lg w-full" disabled={busy || waitingForPopup || !server.trim()}>
-						{#if busy || waitingForPopup}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
-						Continue
-					</button>
+					{#if waitingForPopup}
+						<div class="rounded-xl bg-sunken p-3.5 text-[13.5px] text-muted" role="status">
+							<p class="flex items-center gap-2 text-fg">
+								<span class="icon-[lucide--loader-circle] size-4 shrink-0 animate-spin text-subtle"></span>Finish signing in in the window that opened.
+							</p>
+							<div class="mt-3 flex gap-2">
+								<button type="button" class="btn-soft h-8 flex-1" onclick={reopen}>Show it again</button>
+								<button type="button" class="btn-ghost h-8 flex-1" onclick={cancelOAuth}>Cancel</button>
+							</div>
+						</div>
+					{:else}
+						<button class="btn-primary btn-lg w-full" disabled={busy || !server.trim()}>
+							{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
+							Continue
+						</button>
+					{/if}
 					{#if blockedUrl}
 						<button type="button" class="btn-soft btn-lg w-full" onclick={openBlocked}>
 							Open sign-in window<span class="icon-[lucide--arrow-up-right] size-4 text-subtle"></span>
