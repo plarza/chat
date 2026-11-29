@@ -500,6 +500,7 @@ struct Composer: View {
                     Button(action: send) {
                         Image(systemName: editing != nil ? "checkmark" : "arrow.up")
                             .font(.system(size: 16, weight: .bold))
+                            .contentTransition(.symbolEffect(.replace))
                             .frame(width: 36, height: 36)
                             .background(theme.accent, in: .circle)
                             .foregroundStyle(theme.accentFg)

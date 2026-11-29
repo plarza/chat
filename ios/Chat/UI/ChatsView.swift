@@ -313,6 +313,8 @@ struct RowStyle: ButtonStyle {
         configuration.label
             .background(configuration.isPressed ? theme.active : .clear, in: .capsule)
             .contentShape(.capsule)
+            // Lights at once, lets go softly.
+            .animation(configuration.isPressed ? nil : .easeOut(duration: 0.22), value: configuration.isPressed)
     }
 }
 
