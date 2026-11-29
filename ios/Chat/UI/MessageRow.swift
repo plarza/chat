@@ -515,7 +515,7 @@ struct MessageRow: View, Equatable {
         if event.eventId != nil {
             ControlGroup {
                 ForEach((Prefs.reactions.contains(config.quickReaction) ? [] : [config.quickReaction]) + Prefs.reactions, id: \.self) { e in
-                    Button { onReact(e) } label: { Text(e) }
+                    Button { onReact(e); Haptics.tap() } label: { Text(e) }
                         .accessibilityLabel(event.reactions.contains { $0.key == e && $0.mine } ? "Remove \(e)" : "React \(e)")
                 }
                 Button(action: onMoreReactions) { Label("More reactions", systemImage: "plus") }
@@ -526,7 +526,7 @@ struct MessageRow: View, Equatable {
         if !inThread, event.eventId != nil { Button("Reply in thread", systemImage: "bubble.left.and.bubble.right", action: onThread) }
         if event.editable, case .text = event.content { Button("Edit", systemImage: "pencil", action: onEdit) }
         if case .text(let body, _, _) = event.content {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap() }
+            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap(); toast("Copied") }
         }
         if event.eventId != nil, !inThread, event.content != .redacted {
             Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin", action: onPin)

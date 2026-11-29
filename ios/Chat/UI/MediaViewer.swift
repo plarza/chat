@@ -98,7 +98,7 @@ private struct MediaActions: View {
             if let image {
                 ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", systemImage: "square.and.arrow.up") }
                 Button("Save to Photos", systemImage: "square.and.arrow.down") { save(image) }
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.image = image; Haptics.tap() }
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.image = image; Haptics.tap(); toast("Copied") }
             } else if item.video {
                 Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await saveVideo() } }
             }

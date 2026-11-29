@@ -61,7 +61,7 @@ struct EmojiSection: View {
                             Text(e.shortcode).font(.ui(size: 12)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
                         }
                         .contextMenu {
-                            Button("Copy :\(e.shortcode):", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):" }
+                            Button("Copy :\(e.shortcode):", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):"; Haptics.tap(); toast("Copied") }
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
                         }
                         .accessibilityLabel(":\(e.shortcode):")

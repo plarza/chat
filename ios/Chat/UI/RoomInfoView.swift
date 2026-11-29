@@ -140,7 +140,7 @@ struct RoomInfoView: View {
     private func memberRow(_ m: Member) -> some View {
         Menu {
             Section(m.id) {
-                Button("Copy user ID", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.id }
+                Button("Copy user ID", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.id; Haptics.tap(); toast("Copied") }
                 if can.roles, m.id != session.userId, m.power < can.myPower {
                     if m.power < 100, can.myPower >= 100 { Button("Make admin", systemImage: "crown") { promoting = m } }
                     if m.power != 50, can.myPower > 50 { Button("Make moderator", systemImage: "shield") { setPower(m, 50) } }
