@@ -671,6 +671,8 @@
 	*::before,
 	*::after {
 		animation-duration: 0.01ms !important;
+		/* Once, so a looping one (typing dots, a spinner) holds still instead of flickering. */
+		animation-iteration-count: 1 !important;
 		transition-duration: 0.01ms !important;
 	}
 }
