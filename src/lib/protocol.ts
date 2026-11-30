@@ -234,7 +234,8 @@ export type TContent =
 	| { type: 'redacted'; reason?: string }
 	| { type: 'utd'; cause: string }
 	/** Room state, membership and profile changes, already described in words. */
-	| { type: 'notice'; text: string; userId?: string }
+	/** `update`: a change to the chat itself (who's in it, names, topic, settings), not something said. */
+	| { type: 'notice'; text: string; userId?: string; update?: boolean }
 	| { type: 'call'; text: string; active: boolean }
 	| { type: 'unsupported'; eventType: string };
 

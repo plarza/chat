@@ -31,7 +31,8 @@ nonisolated enum TContent: Equatable, Sendable {
     case sticker(media: MediaRef, body: String)
     case location(body: String)
     case poll(question: String, answers: [String])
-    case notice(String)
+    /// `update`: a change to the chat itself (who's in it, names, topic, settings), not something said.
+    case notice(String, update: Bool = false)
     case call(String)
     case redacted
     case utd(String)
@@ -157,15 +158,15 @@ nonisolated enum Convert {
             case .knockDenied: "was turned away"
             default: "changed their membership"
             }
-            return .notice("\(who) \(verb)" + (reason.map { ": \($0)" } ?? ""))
+            return .notice("\(who) \(verb)" + (reason.map { ": \($0)" } ?? ""), update: true)
         case .profileChange(let displayName, let prev, _, _):
             if displayName != prev {
-                if let displayName, let prev { return .notice("\(prev) is now \(displayName)") }
-                if let displayName { return .notice("\(sender) set their name to \(displayName)") }
-                return .notice("\(prev ?? sender) removed their display name")
+                if let displayName, let prev { return .notice("\(prev) is now \(displayName)", update: true) }
+                if let displayName { return .notice("\(sender) set their name to \(displayName)", update: true) }
+                return .notice("\(prev ?? sender) removed their display name", update: true)
             }
-            return .notice("\(sender) changed their avatar")
-        case .state(_, let content): return .notice(state(content, sender))
+            return .notice("\(sender) changed their avatar", update: true)
+        case .state(_, let content): return .notice(state(content, sender), update: true)
         case .callInvite: return .call("\(sender) started a call")
         case .rtcNotification: return .call("\(sender) started a call")
         case .failedToParseMessageLike, .failedToParseState: return .unsupported
@@ -228,7 +229,7 @@ nonisolated enum Convert {
         case .poll(let q, _): q
         case .redacted: "Deleted"
         case .utd: "Encrypted message"
-        case .notice(let s), .call(let s): s
+        case .notice(let s, _), .call(let s): s
         case .unsupported: ""
         }
     }

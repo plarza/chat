@@ -35,6 +35,8 @@ class Prefs {
 
 	/** "Message deleted" where a deleted message was. */
 	showDeleted = $state(load('prefs.showDeleted', true));
+	/** Lines about the chat itself: who joined or left, name, topic and picture changes. */
+	showUpdates = $state(load('prefs.showUpdates', true));
 
 	/** Bubbles or rows; until one is picked, bubbles on a phone and rows on a wider screen. */
 	messageLayout = $state<'auto' | 'bubbles' | 'rows'>(load('prefs.messageLayout', 'auto'));
@@ -42,7 +44,7 @@ class Prefs {
 	bubbleMine = $state<string>(load('prefs.bubbleMine', 'theme'));
 	bubbleTheirs = $state<string>(load('prefs.bubbleTheirs', 'theme'));
 
-	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'showDeleted' | 'notifications' | 'sound' | 'messageLayout' | 'bubbleMine' | 'bubbleTheirs'>(key: K, value: this[K]) {
+	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'showDeleted' | 'showUpdates' | 'notifications' | 'sound' | 'messageLayout' | 'bubbleMine' | 'bubbleTheirs'>(key: K, value: this[K]) {
 		this[key] = value;
 		save(`prefs.${key}`, value);
 	}

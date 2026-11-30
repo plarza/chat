@@ -456,6 +456,7 @@
 							</span>
 						</div>
 						{@render toggle('Show deleted messages', prefs.showDeleted, (on) => prefs.set('showDeleted', on))}
+						{@render toggle('Show chat updates', prefs.showUpdates, (on) => prefs.set('showUpdates', on))}
 					</div>
 
 					<div class="settings-group mt-5">

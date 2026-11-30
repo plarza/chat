@@ -95,12 +95,18 @@
 	});
 
 	/**
-	 * Without the deleted messages, where they're hidden: except one that starts a thread, which is
-	 * the way into it. A day with nothing left in it loses its divider.
+	 * Without the deleted messages and chat updates, where they're hidden: except a message that
+	 * starts a thread, which is the way into it. A day with nothing left in it loses its divider.
 	 */
 	function visible(items: TItem[]): TItem[] {
-		if (prefs.showDeleted) return items;
-		const kept = items.filter((i) => i.kind !== 'event' || i.content.type !== 'redacted' || !!i.thread || (!!threadRoot && i.eventId === threadRoot));
+		if (prefs.showDeleted && prefs.showUpdates) return items;
+		const kept = items.filter(
+			(i) =>
+				i.kind !== 'event' ||
+				!!i.thread ||
+				(!!threadRoot && i.eventId === threadRoot) ||
+				(i.content.type === 'redacted' ? prefs.showDeleted : i.content.type === 'notice' && i.content.update ? prefs.showUpdates : true)
+		);
 		return kept.filter((i, n) => i.kind !== 'day' || (kept[n + 1] !== undefined && kept[n + 1].kind !== 'day'));
 	}
 

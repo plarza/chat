@@ -192,19 +192,19 @@ export function itemContent(c: TimelineItemContent, senderName: string): TConten
 			const who = c.inner.userDisplayName ?? c.inner.userId;
 			const verb = c.inner.change === undefined ? 'changed their membership' : (membershipVerb[c.inner.change] ?? 'changed their membership');
 			const reason = c.inner.reason ? `: ${c.inner.reason}` : '';
-			return { type: 'notice', text: `${who} ${verb}${reason}`, userId: c.inner.userId };
+			return { type: 'notice', text: `${who} ${verb}${reason}`, userId: c.inner.userId, update: true };
 		}
 		case TimelineItemContent_Tags.ProfileChange: {
 			const p = c.inner;
 			if (p.displayName !== p.prevDisplayName) {
-				if (!p.displayName) return { type: 'notice', text: `${p.prevDisplayName} removed their display name` };
-				if (!p.prevDisplayName) return { type: 'notice', text: `${senderName} set their name to ${p.displayName}` };
-				return { type: 'notice', text: `${p.prevDisplayName} is now ${p.displayName}` };
+				if (!p.displayName) return { type: 'notice', text: `${p.prevDisplayName} removed their display name`, update: true };
+				if (!p.prevDisplayName) return { type: 'notice', text: `${senderName} set their name to ${p.displayName}`, update: true };
+				return { type: 'notice', text: `${p.prevDisplayName} is now ${p.displayName}`, update: true };
 			}
-			return { type: 'notice', text: `${senderName} changed their avatar` };
+			return { type: 'notice', text: `${senderName} changed their avatar`, update: true };
 		}
 		case TimelineItemContent_Tags.State:
-			return { type: 'notice', text: stateText(c.inner.content, senderName) };
+			return { type: 'notice', text: stateText(c.inner.content, senderName), update: true };
 		case TimelineItemContent_Tags.CallInvite:
 			return { type: 'call', text: `${senderName} started a call`, active: false };
 		case TimelineItemContent_Tags.RtcNotification:

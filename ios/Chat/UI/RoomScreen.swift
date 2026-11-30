@@ -200,14 +200,14 @@ struct MessageList: View {
     var body: some View {
         // A thread's own timeline carries its first message too: it's shown once, above the replies.
         let items = root?.eventId.map { id in timeline.items.filter { $0.event?.eventId != id } } ?? timeline.items
-        let rows = Self.rows(prefs.showDeleted ? items : Self.withoutDeleted(items))
+        let rows = Self.rows(prefs.showDeleted && prefs.showUpdates ? items : Self.visible(items, deleted: prefs.showDeleted, updates: prefs.showUpdates))
         let readUpTo = rows.lastIndex { !($0.item.event?.readBy.isEmpty ?? true) } ?? -1
         let config = config
         ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1)
-                    // With deleted messages hidden a page of history can add nothing to see: ask again.
-                    .id(prefs.showDeleted ? 0 : timeline.items.count)
+                    // With deleted messages or updates hidden a page of history can add nothing to see: ask again.
+                    .id(prefs.showDeleted && prefs.showUpdates ? 0 : timeline.items.count)
                     .onAppear { Task { await timeline.paginate() } }
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -388,10 +388,14 @@ struct MessageList: View {
 
     /// Without the deleted messages, except one that starts a thread (it's the way in); a day with
     /// nothing left in it loses its label.
-    static func withoutDeleted(_ items: [TItem]) -> [TItem] {
+    /// Without deleted messages or chat updates, where they're hidden: except a message that starts
+    /// a thread, the way into it. A day with nothing left in it loses its divider.
+    static func visible(_ items: [TItem], deleted: Bool, updates: Bool) -> [TItem] {
         let kept = items.filter { i in
-            guard let e = i.event, e.content == .redacted else { return true }
-            return e.threadCount > 0
+            guard let e = i.event, e.threadCount == 0 else { return true }
+            if e.content == .redacted { return deleted }
+            if case .notice(_, update: true) = e.content { return updates }
+            return true
         }
         func isDay(_ i: TItem) -> Bool { if case .day = i.kind { true } else { false } }
         return kept.enumerated().filter { n, i in !isDay(i) || (n + 1 < kept.count && !isDay(kept[n + 1])) }.map(\.element)

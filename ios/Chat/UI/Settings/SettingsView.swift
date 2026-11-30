@@ -134,6 +134,7 @@ struct AppearanceSettings: View {
                     Segmented(options: [(Appearance.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
                 }
                 ToggleRow(title: "Show deleted messages", isOn: $prefs.showDeleted)
+                ToggleRow(title: "Show chat updates", isOn: $prefs.showUpdates)
             }
             SettingsGroup {
                 PickerRow(title: "Accent", value: $appearance.accent)

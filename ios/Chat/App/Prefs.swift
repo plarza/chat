@@ -17,6 +17,8 @@ final class Prefs {
     var haptics: Bool { didSet { save("haptics", haptics) } }
     /// “Message deleted” where a deleted message was.
     var showDeleted: Bool { didSet { save("showDeleted", showDeleted) } }
+    /// Lines about the chat itself: who joined or left, name, topic and picture changes.
+    var showUpdates: Bool { didSet { save("showUpdates", showUpdates) } }
     /// Previews ask the homeserver to fetch the link.
     var linkPreviews: Bool { didSet { save("linkPreviews", linkPreviews) } }
     /// Off by default: the server would see links from encrypted conversations.
@@ -29,7 +31,7 @@ final class Prefs {
 
     init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["swipeToReply": true, "doubleTapToReact": true, "swipeBackAnywhere": true, "haptics": true, "linkPreviews": true, "showDeleted": true])
+        d.register(defaults: ["swipeToReply": true, "doubleTapToReact": true, "swipeBackAnywhere": true, "haptics": true, "linkPreviews": true, "showDeleted": true, "showUpdates": true])
         swipeToReply = d.bool(forKey: "swipeToReply")
         replyDirection = ReplyDirection(rawValue: d.string(forKey: "replyDirection") ?? "") ?? .left
         doubleTapToReact = d.bool(forKey: "doubleTapToReact")
@@ -37,6 +39,7 @@ final class Prefs {
         swipeBackAnywhere = d.bool(forKey: "swipeBackAnywhere")
         haptics = d.bool(forKey: "haptics")
         showDeleted = d.bool(forKey: "showDeleted")
+        showUpdates = d.bool(forKey: "showUpdates")
         linkPreviews = d.bool(forKey: "linkPreviews")
         linkPreviewsEncrypted = d.bool(forKey: "linkPreviewsEncrypted")
         Haptics.on = haptics
