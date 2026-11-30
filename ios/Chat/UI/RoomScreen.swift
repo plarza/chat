@@ -189,10 +189,11 @@ struct MessageList: View {
     @State private var expandedRuns: Set<String> = []
     @State private var canPin = false
     @Environment(Rooms.self) private var rooms
+    @Environment(Reactions.self) private var reactions
 
     private var config: RowConfig {
         RowConfig(layout: appearance.layout, swipeToReply: prefs.swipeToReply, replyDirection: prefs.replyDirection,
-                  doubleTap: prefs.doubleTapToReact, quickReaction: prefs.quickReaction,
+                  doubleTap: prefs.doubleTapToReact, reactions: reactions.list,
                   linkPreviews: prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted),
                   canPin: canPin)
     }
@@ -270,7 +271,8 @@ struct MessageList: View {
                     .transition(.opacity)
             }
         }
-        .overlay { if !timeline.ready { ProgressView() } }
+        // Until there's something to show: an empty chat right after launch is still loading, not empty.
+        .overlay { if !timeline.ready || (!timeline.atStart && !timeline.items.contains { $0.event != nil }) { ProgressView() } }
         .animation(.easeOut(duration: 0.2), value: timeline.paginating)
         .scrollPosition($position)
         // Tapping the conversation puts the keyboard away.

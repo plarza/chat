@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { flip } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
@@ -180,7 +181,8 @@
 				<ul class="space-y-0.5">
 					{#each section.rooms as room (room.id)}
 						{@const unread = unreadState(room)}
-						{@const active = ui.roomId === room.id}
+						<!-- On a phone the list is all there is: nothing in it is open. -->
+						{@const active = ui.roomId === room.id && !(layout.narrow && ui.mobileView === 'list')}
 						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
 						<li animate:flip style="content-visibility:auto;contain-intrinsic-size:auto 62px">
 							<button
@@ -280,8 +282,10 @@
 		color: var(--color-subtle);
 		flex: none;
 	}
-	.search .clear:hover {
-		background: var(--color-active);
-		color: var(--color-fg);
+	@media (hover: hover) {
+		.search .clear:hover {
+			background: var(--color-active);
+			color: var(--color-fg);
+		}
 	}
 </style>

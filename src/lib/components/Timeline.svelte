@@ -4,7 +4,7 @@
 	import type { Snippet } from 'svelte';
 	import type { TEvent, TItem } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
-	import { day } from '#lib/client/format.ts';
+	import { day, time } from '#lib/client/format.ts';
 	import { rooms, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
@@ -15,6 +15,7 @@
 	import { isMac, shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { openMessageDialog } from './MessageDialogs.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
+	import { reactions } from '#lib/client/reactions.svelte.ts';
 
 	let {
 		view,
@@ -34,7 +35,7 @@
 	let atBottom = $state(true);
 	let typing = $state<string[]>([]);
 
-	type Row = { item: TItem; grouped: boolean; tail?: boolean; gap?: boolean } | { run: TEvent[]; id: string };
+	type Row = { item: TItem; grouped: boolean; tail?: boolean; gap?: boolean; at?: number } | { run: TEvent[]; id: string };
 
 	// Three or more room events in a row (joins, name changes, settings) fold into one line.
 	let expanded = $state<Record<string, boolean>>({});
@@ -72,15 +73,17 @@
 			}
 			out.push({ item, grouped });
 		}
-		// Bubbles carry no times: a quiet time goes above a message after a day divider or a pause.
+		// Bubbles carry no times: a quiet time goes above a message after a pause. After a day
+		// divider, the divider says it: the day and the first message's time on one line.
 		let lastTs = 0;
-		let afterDay = false;
+		let dayRow: (typeof out)[number] | undefined;
 		for (const r of out) {
 			if (!('item' in r)) continue;
-			if (r.item.kind === 'day') afterDay = true;
+			if (r.item.kind === 'day') dayRow = r;
 			if (r.item.kind !== 'event') continue;
-			r.gap = afterDay || r.item.ts - lastTs >= 15 * 60_000;
-			afterDay = false;
+			if (dayRow && 'item' in dayRow) dayRow.at = r.item.ts;
+			r.gap = !dayRow && r.item.ts - lastTs >= 15 * 60_000;
+			dayRow = undefined;
 			lastTs = r.item.ts;
 		}
 		// The last message of a run from one sender: where bubbles put the avatar.
@@ -311,9 +314,11 @@
 	function like(id: string, x: number, y: number) {
 		const item = findEvent(id);
 		if (!item) return;
-		burst(x, y);
+		// A custom emoji's image isn't to hand here: only an emoji leaps out.
+		if (!reactions.first.startsWith('mxc://')) burst(x, y, reactions.first);
 		haptic('light');
-		if (!item.reactions.some((r) => r.key === '❤️' && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key: '❤️' }).catch((e) => console.warn(e));
+		const key = reactions.first;
+		if (!item.reactions.some((r) => r.key === key && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key }).catch((e) => console.warn(e));
 	}
 
 	// Dragging the conversation down puts the keyboard away, as in Messages.
@@ -457,6 +462,8 @@
 								<span class="h-px flex-1 bg-line"></span>
 							</div>
 						{/if}
+					{:else if row.item.kind === 'day' && layout.bubbles}
+						<p class="mt-6 mb-1 text-center text-[11px] text-subtle tabular-nums select-none" role="separator"><span class="font-semibold text-muted">{day(row.item.ts)}</span>{#if row.at}&ensp;{time(row.at)}{/if}</p>
 					{:else if row.item.kind === 'day'}
 						<div class="mx-4 mt-7 mb-2 flex items-center gap-3 select-none" role="separator">
 							<span class="h-px flex-1 bg-line"></span>

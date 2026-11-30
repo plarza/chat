@@ -291,8 +291,10 @@
 	.go .arrow {
 		transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 	}
-	.go:hover:enabled .arrow {
-		transform: translateX(3px);
+	@media (hover: hover) {
+		.go:hover:enabled .arrow {
+			transform: translateX(3px);
+		}
 	}
 	.rise {
 		animation: rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) both;

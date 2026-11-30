@@ -4,7 +4,7 @@ import SwiftUI
 /// Your settings, as the web app's account panel has them: a list of sections, each its own page.
 /// The sheet's grabber closes it; there's no close button to reach for.
 struct SettingsView: View {
-    enum Page: Hashable { case account, notifications, appearance, emoji, security, sessions }
+    enum Page: Hashable { case account, notifications, appearance, emoji, security, sessions, gestures, appIcon }
 
     @Environment(Session.self) private var session
     @Environment(Appearance.self) private var appearance
@@ -31,6 +31,9 @@ struct SettingsView: View {
                            detail: session.verified == false ? "Not verified" : session.recovery == .incomplete ? "Key needed" : nil,
                            detailColor: theme.warning, value: Page.security)
                     NavRow(title: "Sessions", icon: "laptopcomputer.and.iphone", value: Page.sessions)
+                    // This phone's own, as the web app's Keyboard is the computer's.
+                    NavRow(title: "Gestures", icon: "hand.draw", value: Page.gestures)
+                    NavRow(title: "App icon", icon: "app.badge", value: Page.appIcon)
                     ActionRow(title: "Sign out", icon: "rectangle.portrait.and.arrow.right", danger: true) { confirmSignOut = true }
                 }
                 .padding(.top, 20)
@@ -47,6 +50,8 @@ struct SettingsView: View {
                 case .emoji: EmojiSettings()
                 case .security: SecuritySettings()
                 case .sessions: SessionsSettings()
+                case .gestures: GestureSettings()
+                case .appIcon: SettingsPage(title: "App icon") { AppIconPicker().padding(.top, 16) }
                 }
             }
         }
@@ -115,17 +120,21 @@ extension Bundle {
     }
 }
 
-/// How chats look and feel: mode, how messages show, colours and themes, as the web app's
-/// Appearance, then what's this phone's own: gestures, haptics and the app icon.
+/// How chats look, as the web app's Appearance: the preview at the top, staying there while the
+/// choices scroll under it, then mode, layout, colours, themes and what the timeline shows.
 struct AppearanceSettings: View {
     @Environment(Appearance.self) private var appearance
     @Environment(Prefs.self) private var prefs
-    @State private var choosing = false
+    @Environment(\.theme) private var theme
 
     var body: some View {
         @Bindable var appearance = appearance
         @Bindable var prefs = prefs
+        // The theme's own colours, before any choice: what each picker's Default gives.
+        let base = Theme.find(theme.id, dark: theme.dark)
         SettingsPage(title: "Appearance") {
+            AppearancePreview()
+        } content: {
             SettingsGroup {
                 SettingsRow("Mode") {
                     Segmented(options: Appearance.Mode.allCases.map { ($0, $0.rawValue.capitalized) }, selection: $appearance.mode)
@@ -133,28 +142,26 @@ struct AppearanceSettings: View {
                 SettingsRow("Messages") {
                     Segmented(options: [(Appearance.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
                 }
-                ToggleRow(title: "Show deleted messages", isOn: $prefs.showDeleted)
-                ToggleRow(title: "Show chat updates", isOn: $prefs.showUpdates)
             }
-            SettingsGroup {
-                PickerRow(title: "Accent", value: $appearance.accent)
-                if appearance.layout == .bubbles {
-                    PickerRow(title: "Your bubbles", value: $appearance.bubbleMine, bubble: .mine)
-                    PickerRow(title: "Everyone else’s", value: $appearance.bubbleTheirs, bubble: .theirs)
-                }
+            ColorChoice(title: "Accent", value: choice(appearance.accent), fallback: base.accent) { appearance.accent = $0 ?? "theme" }
+            if appearance.layout == .bubbles {
+                ColorChoice(title: "Your bubbles", value: choice(appearance.bubbleMine), fallback: base.mine) { appearance.bubbleMine = $0 ?? "theme" }
+                ColorChoice(title: "Everyone else’s", value: choice(appearance.bubbleTheirs), fallback: base.raised) { appearance.bubbleTheirs = $0 ?? "theme" }
             }
-            .padding(.top, 20)
             SectionLabel("Light")
             ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme)
             SectionLabel("Dark")
             ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme)
-            GestureSettings { choosing = true }
-            SectionLabel("App icon")
-            AppIconPicker()
+            SettingsGroup {
+                ToggleRow(title: "Show deleted messages", isOn: $prefs.showDeleted)
+                ToggleRow(title: "Show chat updates", isOn: $prefs.showUpdates)
+            }
+            .padding(.top, 26)
         }
-        // On the page, not the row: a sheet on a row in a group makes a row of its own.
-        .sheet(isPresented: $choosing) { EmojiPicker { prefs.quickReaction = $0 }.themedSheet() }
+        .animation(.snappy(duration: 0.25), value: appearance.layout)
     }
+
+    private func choice(_ stored: String) -> String? { stored == "theme" ? nil : stored }
 }
 
 /// The Home Screen icon: the app's own, or one of the alternates (Resources/Icons).

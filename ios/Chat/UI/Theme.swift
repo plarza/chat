@@ -48,8 +48,22 @@ enum Palette {
         return zip(slots, hexes).map { Swatch(id: $0.id, name: $0.name, hex: $1) }
     }
 
+    /// What a colour picker offers: the eleven hues and a grey halfway between the theme's two
+    /// neutrals (which only repeat the text and background colours its Default already gives).
+    static func choices(_ theme: Theme) -> [Swatch] {
+        let p = of(theme)
+        return p.filter { $0.id != "ink" && $0.id != "paper" } + [Swatch(id: "grey", name: "Grey", hex: grey(p))]
+    }
+
+    private static func grey(_ p: [Swatch]) -> String {
+        let n = ["ink", "paper"].map { id in UInt32(p.first { $0.id == id }?.hex.dropFirst() ?? "808080", radix: 16) ?? 0x808080 }
+        let mid = { (sh: UInt32) in ((n[0] >> sh & 255) + (n[1] >> sh & 255) + 1) / 2 }
+        return String(format: "#%02x%02x%02x", mid(16), mid(8), mid(0))
+    }
+
     /// A stored choice ('p:red' or '#rrggbb') as a colour in this theme.
     static func resolve(_ value: String, in theme: Theme) -> String? {
+        if value == "p:grey" { return grey(of(theme)) }
         if value.hasPrefix("p:") { return of(theme).first { $0.id == value.dropFirst(2) }?.hex }
         return value.hasPrefix("#") && value.count == 7 ? value : nil
     }

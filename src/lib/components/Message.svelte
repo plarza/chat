@@ -22,6 +22,7 @@
 	import Thumb from './Thumb.svelte';
 	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
+	import { reactions } from '#lib/client/reactions.svelte.ts';
 
 	let {
 		item,
@@ -42,7 +43,6 @@
 	// Pinned messages are for reading back: no reacting from there.
 	const pinnedView = $derived(threadRoot === 'pinned');
 	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice && !pinnedView);
-	const quick = ['👍', '❤️', '😂'];
 
 	// A message you've just sent rises into place; one already there when the room opens doesn't.
 	const sent = untrack(() => item.isOwn && item.isLocal && (!item.send || item.send.state === 'sending'));
@@ -110,7 +110,7 @@
 			canReact
 				? {
 						reactions: {
-							quick: ['❤️', '👍', '😂', '😮', '😢', '🙏'],
+							quick: reactions.list,
 							mine: item.reactions.filter((r) => r.mine).map((r) => r.key),
 							react,
 							more: () => pickEmoji(anchor, react, { roomId })
@@ -165,8 +165,8 @@
 		item.readBy.length ? `Seen by\n${item.readBy.map((r) => `${nameOf(r.userId)}  ${r.ts ? stamp(r.ts) : ''}`).join('\n')}` : ''
 	);
 	// A name is only coloured if its owner chose a colour; otherwise it's plain text.
-	const ext = $derived(people.extended(item.senderId));
-	const color = $derived(ext?.color ? nameColor(item.senderId, ext) : 'var(--color-fg)');
+	const color = $derived(nameColor(people.extended(item.senderId)));
+	const replyColor = $derived(item.replyTo?.state === 'ready' && item.replyTo.senderId ? nameColor(people.extended(item.replyTo.senderId)) : undefined);
 </script>
 
 {#snippet content()}
@@ -272,8 +272,10 @@
 		<div class="floating animate-toolbar z-10 flex items-center gap-px rounded-full p-1 {cls}" role="toolbar">
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
-				{#each quick as q (q)}
-					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" use:tip={`React ${q}`} aria-label={`React ${q}`} onclick={() => react(q)}>{q}</button>
+				{#each reactions.list.slice(0, 3) as q (q)}
+					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" use:tip={`React ${q.startsWith('mxc://') ? '' : q}`} aria-label={`React ${q}`} onclick={() => react(q)}>
+						{#if q.startsWith('mxc://')}<MxcImage mxc={q} size={48} class="size-5 object-contain" />{:else}{q}{/if}
+					</button>
 				{/each}
 				<button class="icon-btn size-8 rounded-full" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
 				<span class="mx-0.5 h-5 w-px bg-line"></span>
@@ -329,7 +331,7 @@
 	>
 		<div class="flex max-w-[min(78%,560px)] min-w-0 flex-col gap-1 sm:max-w-[min(560px,calc(100%-19rem))] {item.isOwn ? 'items-end' : 'ml-10 items-start'}">
 			{#if !item.isOwn && !grouped}
-				<button class="-mb-0.5 ml-3 truncate text-xs font-medium text-subtle hover:text-muted" onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}{#if item.nameAmbiguous}<span class="ml-1 font-normal">{item.senderId}</span>{/if}</button>
+				<button class="-mb-0.5 ml-3 truncate text-xs font-medium text-subtle hover:text-muted" style:color={color} onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}{#if item.nameAmbiguous}<span class="ml-1 font-normal">{item.senderId}</span>{/if}</button>
 			{/if}
 			<!-- The message itself: the avatar, time and actions are placed against it. -->
 			<div class="relative inline-flex max-w-full flex-col gap-1 {item.isOwn ? 'items-end self-end' : 'items-start self-start'}">
@@ -343,7 +345,7 @@
 					<button class="flex w-0 min-w-[max(100%,min(260px,70vw))] items-center gap-1.5 overflow-hidden px-3 text-left text-[13px] text-muted hover:text-fg" onclick={() => jumpTo(item.replyTo!.eventId)}>
 						<span class="icon-[lucide--reply] size-3 shrink-0 text-subtle"></span>
 						{#if item.replyTo.state === 'ready'}
-							<span class="shrink-0 font-medium text-fg/85">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
+							<span class="shrink-0 font-medium text-fg/85" style:color={replyColor}>{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
 							{#if item.replyTo.thumb}<Thumb source={item.replyTo.thumb} size={18} />{/if}
 							<span class="truncate">{item.replyTo.preview}</span>
 						{:else}
@@ -400,7 +402,7 @@
 			>
 				{#if item.replyTo.state === 'ready'}
 					<Avatar name={item.replyTo.senderName ?? item.replyTo.senderId ?? '?'} id={item.replyTo.senderId} size={16} mxc={item.replyTo.senderId ? memberAvatar(item.replyTo.senderId)?.avatarUrl : undefined} />
-					<span class="shrink-0 font-medium text-fg/85">{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
+					<span class="shrink-0 font-medium text-fg/85" style:color={replyColor}>{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
 					{#if item.replyTo.thumb}<Thumb source={item.replyTo.thumb} size={20} />{/if}
 					<span class="truncate">{item.replyTo.preview}</span>
 				{:else}
@@ -416,7 +418,7 @@
 				<Avatar mxc={item.senderAvatar} {name} id={item.senderId} size={40} />
 			</button>
 			<header class="flex h-[22px] items-baseline gap-2">
-				<button class="truncate text-base font-semibold hover:underline" style="color:{color}" onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}</button>
+				<button class="truncate text-base font-semibold hover:underline" style:color={color} onclick={(e) => openProfile(e, item.senderId, roomId)}>{name}</button>
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
 				<time class="select-none shrink-0 text-[12.5px] text-subtle tabular-nums" title={fullTime(item.ts)}>{time(item.ts)}</time>
 				{#if item.shield}
@@ -445,33 +447,6 @@
 	</article>
 {/if}
 <style>
-	.bubble {
-		padding: 7px 12px 8px;
-		border-radius: 18px;
-		background: var(--bubble-theirs, var(--color-raised));
-		color: var(--bubble-theirs-fg, var(--color-fg));
-		max-width: 100%;
-	}
-	.bubble :global(.prose-msg) {
-		font-size: 15.5px;
-		line-height: 1.38;
-	}
-	.bubble.mine {
-		background: var(--bubble-mine, var(--color-mine));
-		color: var(--bubble-mine-fg, var(--color-mine-fg));
-		box-shadow: none;
-	}
-	.bubble.mine :global(.prose-msg a:not(.pill)) {
-		color: inherit;
-		text-decoration: underline;
-	}
-	.bubble.mine :global(.prose-msg .pill) {
-		color: inherit;
-	}
-	.bubble.quiet {
-		background: none;
-		box-shadow: inset 0 0 0 1px var(--color-line-strong);
-	}
 	:global(.flash) {
 		animation: flash 1.2s ease-out;
 	}

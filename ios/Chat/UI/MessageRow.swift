@@ -9,7 +9,9 @@ nonisolated struct RowConfig: Equatable {
     var swipeToReply = true
     var replyDirection: Prefs.ReplyDirection = .left
     var doubleTap = true
-    var quickReaction = "👍"
+    /// Your six reactions (Reactions), in order: the first is what a double tap adds.
+    var reactions = Reactions.defaults
+    var quickReaction: String { reactions[0] }
     var linkPreviews = true
     /// Whether your power level lets you pin and unpin here.
     var canPin = false
@@ -45,6 +47,7 @@ struct MessageRow: View, Equatable {
 
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(NameColors.self) private var nameColors
     @State private var swipe: CGFloat = 0
     @State private var armed = false
     @State private var burst = 0
@@ -159,7 +162,7 @@ struct MessageRow: View, Equatable {
                 if !event.isOwn, !isDM, !grouped {
                     Text(event.displayName)
                         .font(.ui(size: 12.5, weight: .medium))
-                        .foregroundStyle(theme.subtle)
+                        .foregroundStyle(nameColors.color(event.senderId, dark: theme.dark) ?? theme.subtle)
                         .padding(.horizontal, 12)
                         .accessibilityHidden(true)
                 }
@@ -194,6 +197,7 @@ struct MessageRow: View, Equatable {
                 if !grouped {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
+                            .foregroundStyle(nameColors.color(event.senderId, dark: theme.dark) ?? theme.fg)
                         Text(Format.time(event.date)).font(.ui(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(theme.subtle)
                         if pinned { Image(systemName: "pin.fill").font(.ui(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
                     }
@@ -405,7 +409,9 @@ struct MessageRow: View, Equatable {
             HStack(spacing: 8) {
                 Capsule().fill((mine ? theme.mineFg : theme.accent).opacity(0.6)).frame(width: 3)
                 VStack(alignment: .leading, spacing: 1) {
+                    // In your own bubble the name keeps the bubble's text colour, so it always reads.
                     Text(q.senderName ?? "Reply").font(.ui(size: 13, weight: .semibold))
+                        .foregroundStyle(mine ? fg : q.senderId.flatMap { nameColors.color($0, dark: theme.dark) } ?? fg)
                     Text(q.ready ? q.text : "Loading…").font(.ui(size: 13)).lineLimit(2).opacity(0.75)
                 }
                 Spacer(minLength: 0)
@@ -528,7 +534,8 @@ struct MessageRow: View, Equatable {
     /// The quick reaction pops up from the bubble when you add it.
     /// Only while it plays: one waiting on every message is a hidden emoji on every message.
     @ViewBuilder private var burstView: some View {
-        if burst > 0 { Burst(emoji: config.quickReaction).id(burst) }
+        // A custom emoji's image isn't to hand here: only an emoji leaps out.
+        if burst > 0, !config.quickReaction.hasPrefix("mxc://") { Burst(emoji: config.quickReaction).id(burst) }
     }
 
     /// The menu settles back onto the message first; growing it meanwhile made the two collide.
@@ -545,15 +552,17 @@ struct MessageRow: View, Equatable {
     @ViewBuilder private var menu: some View {
         if event.eventId != nil {
             ControlGroup {
-                ForEach((Prefs.reactions.contains(config.quickReaction) ? [] : [config.quickReaction]) + Prefs.reactions, id: \.self) { e in
+                // A menu can't wait for a custom emoji's image: those are in the picker.
+                ForEach(config.reactions.filter { !$0.hasPrefix("mxc://") }, id: \.self) { e in
                     Button { reactFromMenu(e) } label: { Text(e) }
                         .accessibilityLabel(event.reactions.contains { $0.key == e && $0.mine } ? "Remove \(e)" : "React \(e)")
                 }
-                Button(action: onMoreReactions) { Label("More reactions", systemImage: "plus") }
             }
             .controlGroupStyle(.palette)
             // A palette's buttons leave the menu open unless told otherwise: it hid what you'd done.
             .menuActionDismissBehavior(.enabled)
+            // A palette shows six at most: the picker for any other goes just under them.
+            Button("More reactions", systemImage: "face.smiling", action: onMoreReactions)
         }
         if event.canReply { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply) }
         if !inThread, event.eventId != nil { Button("Reply in thread", systemImage: "bubble.left.and.bubble.right", action: onThread) }

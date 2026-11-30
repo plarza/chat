@@ -156,11 +156,11 @@
 				<ul class="mt-1 space-y-px">
 					{#each shown as u (u.userId)}
 						<li>
-							<button class="flex h-11 w-full items-center gap-2.5 rounded-full px-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover" onclick={() => pick(u)}>
-								<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={26} />
+							<button class="flex h-14 w-full items-center gap-3 rounded-full px-2 text-left transition-colors hover:bg-hover focus-visible:bg-hover" onclick={() => pick(u)}>
+								<Avatar mxc={u.avatarUrl} name={u.displayName ?? u.userId} id={u.userId} size={40} />
 								<span class="min-w-0 flex-1 leading-tight">
-									<span class="block truncate text-[13px] font-medium">{u.displayName ?? u.userId}</span>
-									{#if u.displayName}<span class="block truncate text-xs text-subtle">{u.userId}</span>{/if}
+									<span class="block truncate text-[15.5px] font-semibold">{u.displayName ?? u.userId}</span>
+									{#if u.displayName}<span class="mt-0.5 block truncate text-[13.5px] text-subtle">{u.userId}</span>{/if}
 								</span>
 							</button>
 						</li>

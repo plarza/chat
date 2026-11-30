@@ -2,17 +2,40 @@ import MatrixRustSDK
 import SwiftUI
 
 /// A settings page: soft rounded groups on the theme's surface, under an inline title.
-struct SettingsPage<Content: View>: View {
+struct SettingsPage<Content: View, Pinned: View>: View {
     let title: String
+    /// Stays at the top while the page scrolls under it (Appearance's preview).
+    var pinned: Pinned
     @ViewBuilder var content: Content
     @Environment(\.theme) private var theme
 
+    init(title: String, @ViewBuilder pinned: () -> Pinned, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.pinned = pinned()
+        self.content = content()
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) { content }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .padding(.bottom, 40)
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: Pinned.self == EmptyView.self ? [] : [.sectionHeaders]) {
+                Section {
+                    VStack(alignment: .leading, spacing: 0) { content }
+                        .padding(.horizontal, 16)
+                } header: {
+                    if Pinned.self != EmptyView.self {
+                        pinned
+                            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
+                            .background(theme.main)
+                            // Choices pass under it softly rather than being cut off at its edge.
+                            .overlay(alignment: .bottom) {
+                                LinearGradient(colors: [theme.main, theme.main.opacity(0)], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 14).offset(y: 14).allowsHitTesting(false)
+                            }
+                    }
+                }
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(theme.main)
@@ -21,6 +44,12 @@ struct SettingsPage<Content: View>: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
         .toolbarBackground(theme.main, for: .navigationBar)
+    }
+}
+
+extension SettingsPage where Pinned == EmptyView {
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.init(title: title, pinned: { EmptyView() }, content: content)
     }
 }
 

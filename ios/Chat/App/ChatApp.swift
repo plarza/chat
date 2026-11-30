@@ -18,6 +18,8 @@ struct ChatApp: App {
                 .environment(model.prefs)
                 .environment(model.verification)
                 .environment(model.presences)
+                .environment(model.nameColors)
+                .environment(model.reactions)
                 .task { await model.boot() }
                 .onOpenURL { _ in }
         }
@@ -40,6 +42,8 @@ final class AppModel {
     let rooms: Rooms
     let verification: Verification
     let presences: Presences
+    let nameColors: NameColors
+    let reactions: Reactions
 
     /// nil: every chat; otherwise a space's ID.
     var place: String? { didSet { UserDefaults.standard.set(place, forKey: "place") } }
@@ -57,6 +61,8 @@ final class AppModel {
         rooms = Rooms(session: session)
         verification = Verification(session: session)
         presences = Presences(session: session)
+        nameColors = NameColors(session: session)
+        reactions = Reactions(session: session)
         place = UserDefaults.standard.string(forKey: "place")
         session.whenStopped { [weak self] in
             self?.timelines.values.forEach { $0.close() }

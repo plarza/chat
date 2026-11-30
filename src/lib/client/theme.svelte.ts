@@ -51,6 +51,12 @@ const PALETTES: Record<string, Swatch[]> = {
 	'dark:gruvbox': pal(['#ea6962', '#e78a4e', '#d8a657', '#a9b665', '#89b482', '#6fa89a', '#7daea3', '#8a95c9', '#d3869b', '#e0849a', '#b8956a', '#5a524c', '#d4be98']),
 	'dark:nord': pal(['#bf616a', '#d08770', '#ebcb8b', '#a3be8c', '#8fbcbb', '#88c0d0', '#81a1c1', '#5e81ac', '#b48ead', '#c9869b', '#a58a6f', '#4c566a', '#e5e9f0'])
 };
+/** Halfway between a palette's dark and light neutrals. */
+function grey(p: Swatch[]) {
+	const [a, b] = ['ink', 'paper'].map((id) => parseInt(p.find((c) => c.id === id)!.hex.slice(1), 16));
+	const mid = (sh: number) => Math.round((((a >> sh) & 255) + ((b >> sh) & 255)) / 2);
+	return '#' + [16, 8, 0].map((sh) => mid(sh).toString(16).padStart(2, '0')).join('');
+}
 /** Until you pick one, the accent is the theme's own (the default theme's is blurple). */
 const DEFAULT_ACCENT = 'theme';
 
@@ -126,9 +132,18 @@ class Theme {
 	get palette(): Swatch[] {
 		return this.isDark ? (PALETTES[`dark:${this.dark}`] ?? DEFAULT_DARK) : (PALETTES[`light:${this.light}`] ?? PALETTES['light:default']);
 	}
+	/**
+	 * The colours a picker offers: the eleven hues and a grey halfway between the theme's two
+	 * neutrals (which only repeat the text and background colours a Default swatch already gives).
+	 */
+	get choices(): Swatch[] {
+		const p = this.palette;
+		return [...p.filter((c) => c.id !== 'ink' && c.id !== 'paper'), { id: 'grey', name: 'Grey', hex: grey(p) }];
+	}
 	/** A stored colour ('p:red' or '#rrggbb') as a colour here. */
 	resolve(v: string | undefined): string | undefined {
 		if (!v) return undefined;
+		if (v === 'p:grey') return grey(this.palette);
 		if (v.startsWith('p:')) return this.palette.find((p) => p.id === v.slice(2))?.hex;
 		return /^#[0-9a-f]{6}$/i.test(v) ? v : undefined;
 	}

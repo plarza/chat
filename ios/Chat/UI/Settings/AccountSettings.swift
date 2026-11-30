@@ -12,6 +12,7 @@ enum ProfileField {
 /// colour your name shows in, and where you're signed in.
 struct AccountSettings: View {
     @Environment(Session.self) private var session
+    @Environment(NameColors.self) private var nameColors
     @Environment(\.theme) private var theme
     @Environment(\.openURL) private var openURL
 
@@ -39,15 +40,22 @@ struct AccountSettings: View {
 
             // Your name, edited where it shows, in the colour it shows in.
             HStack(spacing: 10) {
-                TextField("Your name", text: $name)
+                // As wide as the name, so the pencil sits just after it: a hidden copy sizes the field.
+                Text(name.isEmpty ? "Your name" : name)
                     .font(.ui(size: 28, weight: .bold)).tracking(-0.8)
-                    .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
-                    .fixedSize()
-                    .focused($nameFocused)
-                    .submitLabel(.done)
-                    .onSubmit(saveName)
-                    .textContentType(.nickname)
-                    .autocorrectionDisabled()
+                    .lineLimit(1)
+                    .hidden()
+                    .padding(.trailing, 2)
+                    .overlay(alignment: .leading) {
+                        TextField("Your name", text: $name)
+                            .font(.ui(size: 28, weight: .bold)).tracking(-0.8)
+                            .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
+                            .focused($nameFocused)
+                            .submitLabel(.done)
+                            .onSubmit(saveName)
+                            .textContentType(.nickname)
+                            .autocorrectionDisabled()
+                    }
                 if nameChanged {
                     Button(action: saveName) {
                         ZStack { Text("Save").opacity(busy == "name" ? 0 : 1); if busy == "name" { ProgressView().tint(theme.main) } }
@@ -78,8 +86,8 @@ struct AccountSettings: View {
             }
             .buttonStyle(PressScale())
 
-            SectionLabel("Name colour")
-            NameColorRow(value: nameColor?.dark, busy: busy == "color") { setColor($0) }
+            ColorChoice(title: "Name colour", value: chosenColor, fallback: theme.fg) { setColor($0.flatMap { Palette.resolve($0, in: theme) }) }
+                .opacity(busy == "color" ? 0.6 : 1)
 
             SectionLabel("Signed in")
             SettingsGroup {
@@ -236,9 +244,17 @@ struct AccountSettings: View {
         } catch { Toasts.shared.error(error) }
     }
 
+    /// Your name colour as the picker's choice: the palette colour it was made from, if any.
+    private var chosenColor: String? {
+        guard let c = nameColor else { return nil }
+        if let p = Palette.choices(theme).first(where: { Self.legible($0.hex).dark == c.dark }) { return "p:\(p.id)" }
+        return c.light
+    }
+
     private func setColor(_ hex: String?) {
         let pair = hex.map(Self.legible)
         nameColor = pair
+        if let me = session.userId { nameColors.set(me, pair.map { NameColors.Pair(dark: $0.dark, light: $0.light) }) }
         Haptics.selection()
         busy = "color"
         Task {
@@ -267,46 +283,6 @@ struct AccountSettings: View {
         }
         let luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255
         return (luma < 0.55 ? mix(0.45 - luma * 0.4, 255) : hex, luma > 0.45 ? mix((luma - 0.35) * 0.9, 0) : hex)
-    }
-}
-
-/// The theme's colours for your name, with the default and a custom colour.
-private struct NameColorRow: View {
-    let value: String?
-    let busy: Bool
-    let pick: (String?) -> Void
-    @Environment(\.theme) private var theme
-    @State private var custom: Color = .blue
-
-    var body: some View {
-        let swatches = Palette.of(theme).filter { $0.id != "ink" && $0.id != "paper" }
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
-            Button { pick(nil) } label: {
-                Image(systemName: "nosign").font(.system(size: 16)).foregroundStyle(theme.subtle)
-                    .frame(width: 34, height: 34).background(theme.active, in: .circle)
-                    .padding(3).overlay(Circle().stroke(value == nil ? theme.fg : .clear, lineWidth: 2))
-                    .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Default")
-            .accessibilityAddTraits(value == nil ? .isSelected : [])
-            ForEach(swatches) { s in
-                let on = value.map { AccountSettings.legible(s.hex).dark == $0 } ?? false
-                Button { pick(s.hex) } label: {
-                    Circle().fill(s.color).frame(width: 34, height: 34)
-                        .padding(3).overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 2))
-                        .frame(minWidth: 44, minHeight: 44).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(s.name)
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-            ColorPicker("Custom", selection: Binding(get: { custom }, set: { custom = $0; pick($0.hexString) }), supportsOpacity: false)
-                .labelsHidden().frame(width: 40, height: 40)
-        }
-        .padding(14)
-        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
-        .opacity(busy ? 0.6 : 1)
     }
 }
 

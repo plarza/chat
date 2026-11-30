@@ -266,9 +266,11 @@
 			background-color 100ms,
 			color 100ms;
 	}
-	.section:hover {
-		color: var(--color-fg);
-		background: var(--color-hover);
+	@media (hover: hover) {
+		.section:hover {
+			color: var(--color-fg);
+			background: var(--color-hover);
+		}
 	}
 	.section.on {
 		color: var(--color-fg);
@@ -307,10 +309,12 @@
 			background-color 80ms,
 			transform 120ms;
 	}
-	.cell:hover,
-	.cell:focus-visible {
-		background: var(--color-sunken);
-		outline: none;
+	@media (hover: hover) {
+		.cell:hover,
+		.cell:focus-visible {
+			background: var(--color-sunken);
+			outline: none;
+		}
 	}
 	.cell:active {
 		transform: scale(0.9);

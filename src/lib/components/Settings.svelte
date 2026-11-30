@@ -19,8 +19,10 @@
 	import { toast } from './Toast.svelte';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { verifyDevice } from './Verification.svelte';
-	import { DARK_THEMES, LIGHT_THEMES, onColor, theme, type Mode } from '#lib/client/theme.svelte.ts';
+	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 	import ColorPicker from './ColorPicker.svelte';
+	import AppearancePreview from './AppearancePreview.svelte';
+	import ReactionsEditor from './ReactionsEditor.svelte';
 	import KeyboardSettings from './KeyboardSettings.svelte';
 
 	let { tab, onback }: { tab: AccountSettingsTab; onback?: () => void } = $props();
@@ -85,6 +87,13 @@
 		const luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 		return { on_dark: luma < 0.55 ? mix(0.45 - luma * 0.4, 255) : hex, on_light: luma > 0.45 ? mix((luma - 0.35) * 0.9, 0) : hex };
 	}
+	/** Your name colour as the picker's choice: the palette colour it was made from, if any. */
+	const chosenColor = $derived.by(() => {
+		const c = ext?.color;
+		if (!c) return undefined;
+		const p = theme.choices.find((p) => legible(p.hex).on_dark === c.onDark);
+		return p ? `p:${p.id}` : c.onLight;
+	});
 	function setColor(hex: string | undefined) {
 		run('color', () => people.setExtended(me.userId!, COLOR_KEY, hex ? legible(hex) : undefined));
 	}
@@ -212,7 +221,7 @@
 								size={1}
 								aria-label="Display name"
 								placeholder="Your name"
-								style="color:{ext?.color ? nameColor(me.userId ?? '', ext) : 'var(--color-fg)'}"
+								style:color={nameColor(ext)}
 								bind:value={name}
 								onfocus={() => (editingName = true)}
 								onblur={() => (editingName = false)}
@@ -232,12 +241,8 @@
 					</button>
 
 					<p class="label">Name colour</p>
-					<div class="settings-group p-4 [&_.picker]:!justify-between">
-						<ColorPicker
-							label="Name colour"
-							value={ext?.color ? (theme.palette.find((p) => legible(p.hex).on_dark === ext?.color?.onDark) ? `p:${theme.palette.find((p) => legible(p.hex).on_dark === ext?.color?.onDark)!.id}` : ext.color.onLight) : undefined}
-							onpick={(v) => setColor(theme.resolve(v))}
-						/>
+					<div class="settings-group p-4">
+						<ColorPicker label="Name colour" value={chosenColor} fallback="var(--color-fg)" onpick={(v) => setColor(theme.resolve(v))} />
 					</div>
 
 					<p class="label">Signed in</p>
@@ -252,6 +257,8 @@
 						{/if}
 					</div>
 				{:else if tab === 'emoji'}
+					<ReactionsEditor />
+					<p class="label">Your emoji</p>
 					{#if emotes.user}
 						<PackEditor content={emotes.user.content} editable onsave={(c) => emotes.saveUser(c)} />
 					{:else if emojiFailed}
@@ -374,26 +381,25 @@
 
 					<p class="label mt-6 mb-2 px-1">Identity</p>
 					<div class="settings-group">
+						{#if !reset}
+							<button
+								class="setting w-full text-left text-danger"
+								disabled={!!busy}
+								onclick={async () =>
+									(await confirmAction({
+										title: 'Reset your identity?',
+										body: 'Your account gets new encryption keys. Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore. Do this only if you’ve lost every device and your recovery key.',
+										action: 'Reset identity'
+									})) &&
+									run('reset', async () => {
+										reset = await sdk.resetIdentity();
+										if (!reset) toast('Identity reset');
+									})}>Reset identity</button
+							>
+						{:else}
 						<div class="setting">
-							<span class="min-w-0 flex-1">
-								<span class="block">Reset identity</span>
-							</span>
-							{#if !reset}
-								<button
-									class="btn-danger"
-									disabled={!!busy}
-									onclick={async () =>
-										(await confirmAction({
-											title: 'Reset your identity?',
-											body: 'Your account gets new encryption keys. Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore. Do this only if you’ve lost every device and your recovery key.',
-											action: 'Reset identity'
-										})) &&
-										run('reset', async () => {
-											reset = await sdk.resetIdentity();
-											if (!reset) toast('Identity reset');
-										})}>Reset</button
-								>
-							{:else if reset.kind === 'oauth'}
+							<span class="min-w-0 flex-1">Reset identity</span>
+							{#if reset.kind === 'oauth'}
 								<span class="flex gap-1.5">
 									<button class="btn-ghost" onclick={() => (sdk.cancelIdentityReset(), (reset = undefined))}>Cancel</button>
 									<a class="btn-soft" href={reset.approvalUrl} target="_blank" rel="noopener">Approve<span class="icon-[lucide--arrow-up-right] size-3.5 text-subtle"></span></a>
@@ -426,8 +432,11 @@
 								</form>
 							{/if}
 						</div>
+						{/if}
 					</div>
 				{:else}
+					<!-- What every choice below looks like, in place while you scroll through them. -->
+					<div class="preview-dock"><AppearancePreview /></div>
 
 					<div class="settings-group">
 						<div class="setting">
@@ -455,42 +464,19 @@
 								{/each}
 							</span>
 						</div>
-						{@render toggle('Show deleted messages', prefs.showDeleted, (on) => prefs.set('showDeleted', on))}
-						{@render toggle('Show chat updates', prefs.showUpdates, (on) => prefs.set('showUpdates', on))}
 					</div>
 
-					<div class="settings-group mt-5">
-						<div class="setting">
-							<span class="min-w-0">
-								<span class="block">Accent</span>
-							</span>
-							<ColorPicker label="Accent" value={theme.accent === 'theme' ? undefined : theme.accent} onpick={(v) => theme.setAccent(v ?? 'theme')} />
+					{#snippet picker(title: string, value: string, fallback: string, pick: (v: string) => void)}
+						<p class="label">{title}</p>
+						<div class="settings-group p-4">
+							<ColorPicker label={title} value={value === 'theme' ? undefined : value} {fallback} onpick={(v) => pick(v ?? 'theme')} />
 						</div>
-						{#if layout.bubbles}
-							<div class="setting">
-								<span class="min-w-0">
-									<span class="block">Your bubbles</span>
-								</span>
-								<ColorPicker
-									label="Your bubbles"
-									look={(c) => ({ bg: c, fg: onColor(c, 3) })}
-									value={prefs.bubbleMine === 'theme' ? undefined : prefs.bubbleMine}
-									onpick={(v) => prefs.set('bubbleMine', v ?? 'theme')}
-								/>
-							</div>
-							<div class="setting">
-								<span class="min-w-0">
-									<span class="block">Everyone else’s</span>
-								</span>
-								<ColorPicker
-									label="Everyone else’s bubbles"
-									look={(c) => ({ bg: `color-mix(in oklab, ${c} 18%, var(--color-main))`, fg: 'var(--color-fg)' })}
-									value={prefs.bubbleTheirs === 'theme' ? undefined : prefs.bubbleTheirs}
-									onpick={(v) => prefs.set('bubbleTheirs', v ?? 'theme')}
-								/>
-							</div>
-						{/if}
-					</div>
+					{/snippet}
+					{@render picker('Accent', theme.accent, 'light-dark(var(--l-accent), var(--d-accent))', (v) => theme.setAccent(v))}
+					{#if layout.bubbles}
+						{@render picker('Your bubbles', prefs.bubbleMine, 'var(--color-mine)', (v) => prefs.set('bubbleMine', v))}
+						{@render picker('Everyone else’s', prefs.bubbleTheirs, 'var(--color-raised)', (v) => prefs.set('bubbleTheirs', v))}
+					{/if}
 
 					<!-- Each theme as itself: its background, a message to you and one from you. Names are in
 					     the tooltip; the colours say which is which. -->
@@ -521,6 +507,11 @@
 						{#each DARK_THEMES as t (t.id)}
 							{@render themeCard(t, theme.dark === t.id, () => theme.setDark(t.id))}
 						{/each}
+					</div>
+
+					<div class="settings-group mt-6">
+						{@render toggle('Show deleted messages', prefs.showDeleted, (on) => prefs.set('showDeleted', on))}
+						{@render toggle('Show chat updates', prefs.showUpdates, (on) => prefs.set('showUpdates', on))}
 					</div>
 				{/if}
 </section>
@@ -557,9 +548,11 @@
 	.soft-pill {
 		padding: 0 16px 0 14px;
 	}
-	.round:hover,
-	.soft-pill:hover {
-		background: var(--color-active);
+	@media (hover: hover) {
+		.round:hover,
+		.soft-pill:hover {
+			background: var(--color-active);
+		}
 	}
 	.round:active,
 	.soft-pill:active {
@@ -586,8 +579,10 @@
 	.on-banner.wide {
 		padding: 0 14px 0 12px;
 	}
-	.on-banner:hover {
-		background: rgb(0 0 0 / 0.45);
+	@media (hover: hover) {
+		.on-banner:hover {
+			background: rgb(0 0 0 / 0.45);
+		}
 	}
 	.on-banner:active,
 	.me:active {
@@ -676,14 +671,39 @@
 		color: var(--color-subtle);
 		transition: color 100ms;
 	}
-	.handle:hover {
-		color: var(--color-fg);
+	@media (hover: hover) {
+		.handle:hover {
+			color: var(--color-fg);
+		}
 	}
 	.footnote {
 		padding: 8px 16px 0;
 		font-size: 13px;
 		line-height: 1.35;
 		color: var(--color-subtle);
+	}
+	/* The preview stays at the top while the choices scroll under it. */
+	.preview-dock {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		margin: 0 -16px 4px;
+		padding: 4px 16px 16px;
+		background: var(--pane-bg, var(--color-sidebar));
+	}
+	/* Choices pass under it softly rather than being cut off at its edge. */
+	.preview-dock::after {
+		content: '';
+		position: absolute;
+		top: 100%;
+		right: 0;
+		left: 0;
+		height: 14px;
+		background: linear-gradient(var(--pane-bg, var(--color-sidebar)), transparent);
+		pointer-events: none;
+	}
+	:global(dialog) .preview-dock {
+		--pane-bg: var(--color-float);
 	}
 	.theme-tile {
 		display: flex;
@@ -696,8 +716,10 @@
 		box-shadow: inset 0 0 0 1px var(--color-line);
 		transition: box-shadow 120ms;
 	}
-	.theme-tile:hover {
-		box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-line-strong);
+	@media (hover: hover) {
+		.theme-tile:hover {
+			box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-line-strong);
+		}
 	}
 	.theme-tile.selected {
 		box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-fg);

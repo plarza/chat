@@ -438,6 +438,7 @@
 					<h2 class="text-lg font-semibold tracking-tight">Emoji</h2>
 					{@render emojiBody()}
 				{:else if tab === 'banned'}
+					{#if banned.length || !embedded}
 					<h2 class="text-lg font-semibold tracking-tight">Banned</h2>
 					<div class="settings-group mt-6">
 						{#each banned as b (b.state_key)}
@@ -452,6 +453,7 @@
 							<p class="px-4 py-8 text-center text-sm text-subtle">Nobody is banned</p>
 						{/each}
 					</div>
+					{/if}
 				{:else}
 					<h2 class="text-lg font-semibold tracking-tight">Advanced</h2>
 					<div class="settings-group mt-6">
@@ -462,16 +464,9 @@
 								<button class="icon-btn size-7 shrink-0" aria-label="Copy" onclick={() => copy(roomId)}><span class="icon-[lucide--copy] size-3.5"></span></button>
 							</span>
 						</div>
-						<div class="setting">
-							<span>Version</span>
-							<span class="text-muted">{get('m.room.create').room_version ?? '1'}</span>
-						</div>
 					</div>
 					<div class="settings-group mt-6">
-						<div class="setting">
-							<span>Leave {isSpace ? 'space' : 'room'}</span>
-							<button class="btn-danger" onclick={() => leaveRoom(roomId, close)}>Leave</button>
-						</div>
+						<button class="setting w-full text-left text-danger" onclick={() => leaveRoom(roomId, close)}>Leave {isSpace ? 'space' : 'room'}</button>
 					</div>
 				{/if}
 {/snippet}

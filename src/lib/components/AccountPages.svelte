@@ -66,8 +66,10 @@
 		background: var(--color-sunken);
 		transition: background-color 100ms, transform 120ms var(--ease-snap);
 	}
-	.profile:hover {
-		background: var(--color-active);
+	@media (hover: hover) {
+		.profile:hover {
+			background: var(--color-active);
+		}
 	}
 	.profile:active {
 		transform: scale(0.985);
@@ -89,7 +91,9 @@
 		background: var(--color-sunken);
 		transition: background-color 100ms;
 	}
-	.profile:hover .pic.over {
-		background: var(--color-active);
+	@media (hover: hover) {
+		.profile:hover .pic.over {
+			background: var(--color-active);
+		}
 	}
 </style>

@@ -43,6 +43,7 @@
 <script lang="ts">
 	import { haptic, touch } from '#lib/client/native.ts';
 	import { vanish } from '#lib/client/motion.ts';
+	import MxcImage from './MxcImage.svelte';
 
 	let el = $state<HTMLDivElement>();
 	let pos = $state({ x: 0, y: 0 });
@@ -120,6 +121,11 @@
 
 <svelte:window onblur={() => !touch && close()} onresize={() => !touch && close()} onkeydown={(e) => touch && menu.open && e.key === 'Escape' && close()} />
 
+<!-- A reaction: an emoji, or a custom one's image. -->
+{#snippet glyph(key: string, size: string)}
+	{#if key.startsWith('mxc://')}<MxcImage mxc={key} size={64} class="{size} object-contain" />{:else}{key}{/if}
+{/snippet}
+
 {#if menu.open && touch}
 	{@const o = menu.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
@@ -141,7 +147,7 @@
 					<button
 						class="grid size-11 place-items-center rounded-full text-[26px] leading-none transition-transform active:scale-125 {r.mine.includes(q) ? 'bg-accent-soft' : ''}"
 						aria-label={`React ${q}`}
-						onclick={() => (haptic('light'), run({ label: q, action: () => r.react(q) }))}>{q}</button
+						onclick={() => (haptic('light'), run({ label: q, action: () => r.react(q) }))}>{@render glyph(q, 'size-8')}</button
 					>
 				{/each}
 				<button class="grid size-11 place-items-center rounded-full bg-hover text-muted" aria-label="More reactions" onclick={() => run({ label: 'more', action: r.more })}>
@@ -178,6 +184,20 @@
 		tabindex="-1"
 		{onkeydown}
 	>
+		{#if menu.open.reactions}
+			{@const r = menu.open.reactions}
+			<div class="flex items-center justify-between px-0.5 pt-0.5 pb-1">
+				{#each r.quick as q (q)}
+					<button class="grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,transform] duration-75 hover:bg-hover active:scale-110 {r.mine.includes(q) ? 'bg-accent-soft hover:bg-accent-soft' : ''}" aria-label={`React ${q}`} onclick={() => run({ label: q, action: () => r.react(q) })}>
+						{@render glyph(q, 'size-[22px]')}
+					</button>
+				{/each}
+				<button class="grid size-9 place-items-center rounded-full text-muted transition-colors duration-75 hover:bg-hover hover:text-fg" aria-label="More reactions" onclick={() => run({ label: 'more', action: r.more })}>
+					<span class="icon-[lucide--smile-plus] size-[19px]"></span>
+				</button>
+			</div>
+			<div class="mx-2.5 mb-1 h-px bg-line"></div>
+		{/if}
 		{#each menu.open.items as item, i (i)}
 			{#if item.separator}<div class="mx-2.5 my-1 h-px bg-line"></div>{/if}
 			<button

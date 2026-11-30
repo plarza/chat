@@ -180,6 +180,10 @@ if (typeof window !== 'undefined')
 
 export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) {
 	const subs = new Set<string>();
+	const accountData = new Map<string, unknown>();
+	// Some people chose a name colour (MSC4522); most didn't.
+	const tint = (on_light: string, on_dark: string) => ({ 'eu.she-a.color': { on_light, on_dark } });
+	const profiles: Record<string, Record<string, unknown>> = { [P.val.id]: tint('#b4237a', '#f27ab9'), [P.nadia.id]: tint('#1f7a54', '#5fd49b') };
 	const emit = (topic: string, data: unknown) => {
 		// Cloned, as postMessage would: the UI must never share the demo's own arrays.
 		if (subs.has(topic)) queueMicrotask(() => deliver({ data: { t: 'ev', topic, data: structuredClone(data) } } as MessageEvent<FromWorker>));
@@ -240,7 +244,15 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 					return { presence: ONLINE.has(id) ? 'online' : 'offline', currently_active: true };
 				}
 				if (path.endsWith('/account_data/m.fully_read')) return {};
-				if (path.includes('/profile/')) return {};
+				if (path.includes('/profile/')) {
+					// Extended profile fields, kept for the session: some people chose a name colour.
+					const [id, key] = path.split('/profile/')[1].split('/').map(decodeURIComponent);
+					const fields = (profiles[id] ??= {});
+					if (!key) return fields;
+					if (arg.method === 'PUT') fields[key] = (arg.body as Record<string, unknown>)[key];
+					else if (arg.method === 'DELETE') delete fields[key];
+					return {};
+				}
 				if (path.endsWith('/state')) {
 					const id = decodeURIComponent(path.split('/rooms/')[1].split('/')[0]);
 					const r = byId.get(id)?.summary ?? spaceSummaries.find((s) => s.id === id);
@@ -324,6 +336,9 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'paginateForward':
 				return true;
 			case 'getAccountData':
+				return structuredClone(accountData.get(arg));
+			case 'setAccountData':
+				accountData.set(arg.type, structuredClone(arg.content));
 				return undefined;
 			case 'recentEmojis':
 				return ['👍', '❤️', '😂', '🙌', '🎉'];

@@ -1,18 +1,14 @@
 import SwiftUI
 
-/// How you work with messages on a phone: swiping to reply, double-tapping to react, swiping back.
-/// A part of the Appearance page.
+/// How you work with messages on a phone: swiping to reply, double-tapping to react, swiping
+/// back, and the taps you feel. The preview acts the gestures out as they're set.
 struct GestureSettings: View {
-    /// Opens the picker for another quick reaction.
-    let choose: () -> Void
     @Environment(Prefs.self) private var prefs
-    @Environment(\.theme) private var theme
 
     var body: some View {
         @Bindable var prefs = prefs
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel("Gestures")
-            GesturePreview().padding(.bottom, 12)
+        SettingsPage(title: "Gestures") {
+            GesturePreview().padding(.top, 16).padding(.bottom, 20)
             SettingsGroup {
                 ToggleRow(title: "Swipe to reply", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
@@ -21,61 +17,19 @@ struct GestureSettings: View {
                     }
                 }
                 ToggleRow(title: "Double-tap to react", isOn: $prefs.doubleTapToReact)
-                if prefs.doubleTapToReact { reactionPicker }
                 ToggleRow(title: "Swipe anywhere to go back",
                           isOn: Binding(get: { prefs.backFromAnywhere }, set: { prefs.swipeBackAnywhere = $0 }),
                           disabled: prefs.swipeToReply && prefs.replyDirection == .right)
             }
             .animation(.snappy(duration: 0.25), value: prefs.swipeToReply)
-            .animation(.snappy(duration: 0.25), value: prefs.doubleTapToReact)
-            SectionFooter(prefs.swipeToReply && prefs.replyDirection == .right
-                          ? "Swiping right replies, so you go back by swiping from the screen’s left edge."
-                          : "Swipe right anywhere in a chat to go back to your chats.")
-
-            SectionLabel("Feedback")
+            if prefs.swipeToReply && prefs.replyDirection == .right {
+                SectionFooter("Swiping right replies, so go back from the screen’s left edge.")
+            }
             SettingsGroup {
                 ToggleRow(title: "Haptics", isOn: $prefs.haptics)
             }
+            .padding(.top, 20)
         }
-    }
-
-    private var reactionPicker: some View {
-        let custom = Prefs.reactions.contains(prefs.quickReaction) ? nil : prefs.quickReaction
-        return VStack(alignment: .leading, spacing: 10) {
-            // Icon and title line up with the rows around it; the choices use the card's whole width.
-            HStack(spacing: 12) {
-                Image(systemName: "face.smiling").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.muted)
-                    .accessibilityHidden(true)
-                Text("Quick reaction").font(.ui(size: 16))
-            }
-            HStack(spacing: 0) {
-                ForEach(Prefs.reactions + (custom.map { [$0] } ?? []), id: \.self) { e in
-                    let on = prefs.quickReaction == e
-                    Button { prefs.quickReaction = e; Haptics.selection() } label: {
-                        Text(e).font(.system(size: 26))
-                            .frame(width: 46, height: 46)
-                            .background(on ? theme.active : .clear, in: .circle)
-                            .overlay(Circle().stroke(on ? theme.fg : .clear, lineWidth: 2))
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(e)
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                    .frame(maxWidth: .infinity)
-                }
-                Button(action: choose, label: {
-                    Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44).background(theme.active, in: .circle)
-                        .contentShape(.circle)
-                })
-                .buttonStyle(.plain)
-                .accessibilityLabel("Choose another emoji")
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .rowTextInset(icon: true)
     }
 }
 
@@ -83,12 +37,13 @@ struct GestureSettings: View {
 /// reaction on a double tap.
 private struct GesturePreview: View {
     @Environment(Prefs.self) private var prefs
+    @Environment(Reactions.self) private var reactions
     @Environment(\.theme) private var theme
 
     private enum Step: CaseIterable { case rest, swipe, release, tap, react, hold }
 
     var body: some View {
-        PhaseAnimator(Step.allCases, trigger: "\(prefs.swipeToReply)\(prefs.replyDirection)\(prefs.doubleTapToReact)\(prefs.quickReaction)") { step in
+        PhaseAnimator(Step.allCases, trigger: "\(prefs.swipeToReply)\(prefs.replyDirection)\(prefs.doubleTapToReact)\(reactions.first)") { step in
             VStack(alignment: .leading, spacing: 10) {
                 theirs("Did you see the new proof?", swipe: step)
                 mine("Reading it now", react: step)
@@ -137,7 +92,7 @@ private struct GesturePreview: View {
                 .foregroundStyle(theme.mineFg)
                 .scaleEffect(pressed ? 0.94 : 1)
                 .overlay(alignment: .bottomLeading) {
-                    Text(prefs.quickReaction).font(.ui(size: 13))
+                    Text(reactions.first).font(.ui(size: 13))
                         .padding(.horizontal, 6).frame(minHeight: 22)
                         .background(theme.main, in: .capsule)
                         .overlay(Capsule().stroke(theme.line, lineWidth: 1))

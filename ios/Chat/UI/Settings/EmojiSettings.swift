@@ -37,10 +37,12 @@ struct EmojiSettings: View {
 
     var body: some View {
         SettingsPage(title: "Emoji") {
+            ReactionsEditor()
+            SectionLabel("Your emoji")
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
             } else if emotes.isEmpty {
-                EmptyState(icon: "face.smiling", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images. Use them in any chat as :their-name:.") {
+                EmptyState(icon: "face.smiling", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images, then type :name: in any chat.") {
                     Button { picking = true } label: { Label("Add images", systemImage: "photo.badge.plus") }
                         .buttonStyle(PillButton(prominent: true)).disabled(busy)
                 }

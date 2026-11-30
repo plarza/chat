@@ -32,8 +32,10 @@
 		color: var(--color-fg);
 		transition: background-color 100ms, transform 120ms var(--ease-snap);
 	}
-	.round:hover {
-		background: var(--color-active);
+	@media (hover: hover) {
+		.round:hover {
+			background: var(--color-active);
+		}
 	}
 	.round:active {
 		transform: scale(0.92);

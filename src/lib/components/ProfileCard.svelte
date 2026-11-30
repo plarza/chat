@@ -153,7 +153,7 @@
 			<Avatar mxc={avatar} {name} id={o.userId} size={76} presenceOf={o.userId} ring="ring-float" />
 		</button>
 		<div class="px-4 pt-2">
-			<p class="truncate text-[22px] leading-tight font-bold tracking-[-0.025em]" style="color:{ext?.color ? nameColor(o.userId, ext) : 'var(--color-fg)'}">{name}</p>
+			<p class="truncate text-[22px] leading-tight font-bold tracking-[-0.025em]" style:color={nameColor(ext)}>{name}</p>
 			<p class="mt-0.5 flex items-center gap-1.5 truncate text-[14px] text-subtle">
 				{#if presence === 'online' || presence === 'unavailable'}<span class="size-2 shrink-0 rounded-full {presence === 'online' ? 'bg-success' : 'bg-warning'}"></span><span class="font-medium text-muted">{presence === 'online' ? 'Online' : 'Away'}</span><span>·</span>{/if}<span class="truncate">{o.userId}</span>
 			</p>

@@ -11,7 +11,6 @@ final class Prefs {
     var swipeToReply: Bool { didSet { save("swipeToReply", swipeToReply) } }
     var replyDirection: ReplyDirection { didSet { save("replyDirection", replyDirection.rawValue) } }
     var doubleTapToReact: Bool { didSet { save("doubleTapToReact", doubleTapToReact) } }
-    var quickReaction: String { didSet { save("quickReaction", quickReaction) } }
     /// Swipe right from anywhere in a chat to go back, not just from the screen's edge.
     var swipeBackAnywhere: Bool { didSet { save("swipeBackAnywhere", swipeBackAnywhere) } }
     var haptics: Bool { didSet { save("haptics", haptics) } }
@@ -24,9 +23,6 @@ final class Prefs {
     /// Off by default: the server would see links from encrypted conversations.
     var linkPreviewsEncrypted: Bool { didSet { save("linkPreviewsEncrypted", linkPreviewsEncrypted) } }
 
-    /// The reactions offered first, here and in a message's menu; any other comes from the picker.
-    static let reactions = ["❤️", "👍", "🔥", "💯", "😂"]
-
     @ObservationIgnored private let defaults = UserDefaults.standard
 
     init() {
@@ -35,7 +31,6 @@ final class Prefs {
         swipeToReply = d.bool(forKey: "swipeToReply")
         replyDirection = ReplyDirection(rawValue: d.string(forKey: "replyDirection") ?? "") ?? .left
         doubleTapToReact = d.bool(forKey: "doubleTapToReact")
-        quickReaction = d.string(forKey: "quickReaction") ?? "❤️"
         swipeBackAnywhere = d.bool(forKey: "swipeBackAnywhere")
         haptics = d.bool(forKey: "haptics")
         showDeleted = d.bool(forKey: "showDeleted")

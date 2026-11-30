@@ -7,7 +7,7 @@
 	import Toggle from './Toggle.svelte';
 	import Select from './Select.svelte';
 	import { toast } from './Toast.svelte';
-	import { native } from '#lib/client/native.ts';
+	import { native, touch } from '#lib/client/native.ts';
 	import { nativePermission, requestNativeNotifications } from '#lib/client/notifications.ts';
 
 	let s = $state<NotificationSettingsState>();
@@ -119,7 +119,7 @@
 <p class="label mt-6 mb-2 px-1">This device</p>
 <div class="settings-group">
 	{@render toggle(
-		native ? 'Notifications' : 'Desktop notifications',
+		native || touch ? 'Notifications' : 'Desktop notifications',
 		prefs.notifications && permission === 'granted',
 		setDesktop,
 		permission === 'denied' ? (native ? 'Turned off in iOS Settings' : 'Blocked in your browser’s site settings') : permission === 'unsupported' ? 'Not supported in this browser' : undefined

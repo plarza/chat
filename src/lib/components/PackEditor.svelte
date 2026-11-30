@@ -5,6 +5,7 @@
 	import { held } from '#lib/client/keys.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { tick } from 'svelte';
+	import { touch } from '#lib/client/native.ts';
 	import Empty from './Empty.svelte';
 	import { openMenu } from './Menu.svelte';
 	import MxcImage from './MxcImage.svelte';
@@ -232,7 +233,7 @@
 				<p class="none">Nothing called “{query.trim()}”</p>
 			{/if}
 		{:else}
-			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet" hint="Drop PNG, GIF or WebP images here, then type :name: in any chat.">
+			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet" hint="{touch ? 'Add' : 'Drop'} PNG, GIF or WebP images{touch ? '' : ' here'}, then type :name: in any chat.">
 				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => fileInput?.click()}><span class="icon-[lucide--image-plus] size-4"></span>Add images</button>
 			</Empty>
 		{/if}
@@ -295,9 +296,11 @@
 		border-radius: 999px;
 		color: var(--color-subtle);
 	}
-	.clear:hover {
-		background: var(--color-hover);
-		color: var(--color-fg);
+	@media (hover: hover) {
+		.clear:hover {
+			background: var(--color-hover);
+			color: var(--color-fg);
+		}
 	}
 	.count {
 		flex: 1;
@@ -318,8 +321,10 @@
 		font-size: 13.5px;
 		font-weight: 500;
 	}
-	.add:hover {
-		filter: brightness(1.12);
+	@media (hover: hover) {
+		.add:hover {
+			filter: brightness(1.12);
+		}
 	}
 	.rows {
 		display: flex;
@@ -335,9 +340,11 @@
 		border-radius: 16px;
 		transition: background-color 100ms;
 	}
-	.row:hover,
-	.row:focus-within {
-		background: var(--color-hover);
+	@media (hover: hover) {
+		.row:hover,
+		.row:focus-within {
+			background: var(--color-hover);
+		}
 	}
 	.pic {
 		display: grid;
@@ -360,8 +367,10 @@
 			background-color 100ms,
 			box-shadow 100ms;
 	}
-	.name:hover {
-		background: var(--color-main);
+	@media (hover: hover) {
+		.name:hover {
+			background: var(--color-main);
+		}
 	}
 	.name:focus-within {
 		background: var(--color-main);
@@ -397,9 +406,11 @@
 		font-weight: 500;
 		color: var(--color-muted);
 	}
-	.kind:hover {
-		background: var(--color-active);
-		color: var(--color-fg);
+	@media (hover: hover) {
+		.kind:hover {
+			background: var(--color-active);
+			color: var(--color-fg);
+		}
 	}
 	.delete {
 		display: grid;
@@ -410,10 +421,12 @@
 		border-radius: 999px;
 		color: var(--color-subtle);
 	}
-	.delete:hover,
-	.delete.now {
-		background: color-mix(in oklch, var(--color-danger) 12%, transparent);
-		color: var(--color-danger);
+	@media (hover: hover) {
+		.delete:hover,
+		.delete.now {
+			background: color-mix(in oklch, var(--color-danger) 12%, transparent);
+			color: var(--color-danger);
+		}
 	}
 	/* With a mouse, delete waits for the row to be pointed at or focused; on touch it's always there. */
 	@media (hover: hover) and (pointer: fine) {

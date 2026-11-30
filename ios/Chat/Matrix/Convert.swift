@@ -46,6 +46,7 @@ nonisolated enum TContent: Equatable, Sendable {
 
 nonisolated struct TQuote: Equatable, Sendable {
     var eventId: String
+    var senderId: String?
     var senderName: String?
     var text: String
     var ready: Bool
@@ -241,7 +242,7 @@ nonisolated enum Convert {
     private static func quote(_ id: String, _ d: EmbeddedEventDetails) -> TQuote {
         if case .ready(let content, let sender, let profile, _, _) = d {
             let name = name(profile) ?? sender
-            return TQuote(eventId: id, senderName: name, text: preview(self.content(content, sender: name)), ready: true)
+            return TQuote(eventId: id, senderId: sender, senderName: name, text: preview(self.content(content, sender: name)), ready: true)
         }
         return TQuote(eventId: id, senderName: nil, text: "", ready: false)
     }

@@ -521,6 +521,7 @@ export function start() {
 			orderLoaded = true;
 			void import('./emotes.svelte.ts').then(({ emotes }) => emotes.load()).catch(() => {});
 			void import('./people.svelte.ts').then(({ people }) => people.loadIgnored()).catch(() => {});
+			void import('./reactions.svelte.ts').then(({ reactions }) => reactions.load()).catch(() => {});
 			sdk.getAccountData(SPACE_ORDER)
 				.then((d) => {
 					const order = (d as { order?: unknown } | undefined)?.order;
