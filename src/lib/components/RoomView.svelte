@@ -136,7 +136,7 @@
 	let roomy = $state(typeof innerWidth === 'number' ? innerWidth >= 1100 : true);
 	// A conversation between two people has no member list worth showing.
 	const solo = $derived(!!room?.isDm && room.memberCount <= 2);
-	// The tools pill's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
+	// The tools group's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
 	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1) + (ui.threadRoot ? 1 : 0));
 	const pane = $derived(
 		roomSettings.roomId ? 'wide' : ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
@@ -184,7 +184,7 @@
 			</button>
 			<span class="flex-1 md:hidden"></span>
 			{#if room?.membership === 'joined'}
-				<!-- On a wide screen, two pills spanning the sidebar under them: calling, then the room's tools. -->
+				<!-- On a wide screen, two groups spanning the sidebar under them: calling, then the room’s tools. -->
 				<div class="tools max-md:contents" style="--cells: 2">
 					<button class="icon-btn {room.call.active && !inCall ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: inCall && ui.callVoice ? 'In a voice call' : room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active && !inCall ? 'Join call' : 'Voice call'} aria-pressed={inCall && ui.callVoice} onclick={() => ui.call(roomId, true)}>
 						<span class="icon-[lucide--phone] size-5"></span>

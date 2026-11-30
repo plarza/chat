@@ -869,7 +869,7 @@ label.rounded-full:has(> input:focus-visible) {
 	A pane (thread, search, pinned messages, members) on a wider screen: a material sheet floating
 	over the right of the room, under the header. The room pads its timeline and composer by its width.
 */
-/* The room's header: a bar on a phone, a floating pill of actions on a wider screen. */
+/* The room's header: a bar on a phone, floating round buttons on a wider screen. */
 .room-shell {
 	--head-h: calc(56px + env(safe-area-inset-top));
 	/* The conversation's column: the whole width on a phone, a centred reading width beyond. */
@@ -894,8 +894,8 @@ label.rounded-full:has(> input:focus-visible) {
 	}
 	/*
 		The room's buttons, on a wide screen: across the sidebar's width (12px in from each edge),
-		your avatar at the end. Everything 40px tall like the sidebar's controls; two pills (calling,
-		then tools) whose buttons are equal cells, so both pills share one rhythm.
+		your avatar at the end. Everything 40px tall like the sidebar's controls; two groups (calling,
+		then tools) of bare round buttons, each centred in an equal cell, so both share one rhythm.
 	*/
 	.room-pill {
 		top: 10px !important;
@@ -908,19 +908,13 @@ label.rounded-full:has(> input:focus-visible) {
 		display: flex;
 		flex: var(--cells) 1 0;
 		align-items: center;
+		justify-content: space-around;
 		height: 40px;
-		padding: 4px;
-		gap: 2px;
-		border-radius: 999px;
-		background: var(--color-material);
-		backdrop-filter: blur(28px) saturate(1.8);
-		box-shadow: var(--shadow-float);
 	}
 	.room-pill .tools .icon-btn {
-		flex: 1 1 0;
-		width: auto;
-		height: 32px;
-		min-width: 0;
+		flex: none;
+		width: 36px;
+		height: 36px;
 		color: var(--color-muted);
 	}
 	@media (hover: hover) {

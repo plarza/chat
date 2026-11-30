@@ -383,7 +383,7 @@
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative rounded-[18px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {sent ? 'animate-send' : arrived ? 'animate-arrive' : ''} {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
+		class="group relative rounded-[10px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {sent ? 'animate-send' : arrived ? 'animate-arrive' : ''} {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}
