@@ -59,25 +59,29 @@
 
 	/** Everything you can do to this message. `instant`: Delete doesn't ask first (Shift held). */
 	function actions(instant = false): MenuItem[] {
-		const items: MenuItem[] = [];
-		if (item.canReply) items.push({ label: 'Reply', icon: 'icon-[lucide--reply]', action: () => composer.reply(item) });
-		if (!threadRoot && item.eventId && !isNotice) items.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', action: () => ui.openThread(item.eventId) });
-		if (item.isOwn && item.editable && c.type === 'text') items.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
-		if (c.type === 'text') items.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(c.body) });
-		if (item.eventId) items.push({ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
+		// In groups: answering it, doing something with it, copying it.
+		const answer: MenuItem[] = [];
+		const act: MenuItem[] = [];
+		const copy: MenuItem[] = [];
+		if (item.canReply) answer.push({ label: 'Reply', icon: 'icon-[lucide--reply]', action: () => composer.reply(item) });
+		if (!threadRoot && item.eventId && !isNotice) answer.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', action: () => ui.openThread(item.eventId) });
+		if (item.isOwn && item.editable && c.type === 'text') act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
 		if (item.eventId && !isNotice && c.type !== 'redacted') {
 			const pinned = rooms.get(roomId)?.pinned.includes(item.eventId) ?? false;
 			const eventId = item.eventId;
-			items.push({
+			act.push({
 				label: pinned ? 'Unpin' : 'Pin',
 				icon: pinned ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]',
 				action: () => sdk.pin({ roomId, eventId, pinned: !pinned }).catch((e) => toast(e.message, 'danger'))
 			});
 		}
-		if (c.type === 'media') items.push({ label: 'Download', icon: 'icon-[lucide--download]', action: () => download(c.media.source, c.filename, c.media.mimetype) });
 		const target = item.eventId ? { roomId, threadRoot, eventId: item.eventId } : undefined;
-		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) items.push({ label: 'Forward', icon: 'icon-[lucide--forward]', action: () => openMessageDialog('forward', target) });
-		if (target) items.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', action: () => openMessageDialog('source', target) });
+		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) act.push({ label: 'Forward', icon: 'icon-[lucide--forward]', action: () => openMessageDialog('forward', target) });
+		if (c.type === 'media') act.push({ label: 'Download', icon: 'icon-[lucide--download]', action: () => download(c.media.source, c.filename, c.media.mimetype) });
+		if (c.type === 'text') copy.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(c.body) });
+		if (item.eventId) copy.push({ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
+		if (target) copy.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', action: () => openMessageDialog('source', target) });
+		const items: MenuItem[] = [answer, act, copy].filter((g) => g.length).flatMap((g, i) => g.map((it, j) => (i > 0 && j === 0 ? { ...it, separator: true } : it)));
 		if (target && !item.isOwn && c.type !== 'redacted') items.push({ label: 'Report', icon: 'icon-[lucide--flag]', danger: true, separator: true, action: () => openMessageDialog('report', target) });
 		if (item.send?.state === 'failed') items.push({ label: 'Retry sending', icon: 'icon-[lucide--rotate-cw]', action: () => sdk.retrySend({ roomId, threadRoot, itemId: item.id }) });
 		if (c.type !== 'redacted' && (item.isOwn || canRedactOther)) {

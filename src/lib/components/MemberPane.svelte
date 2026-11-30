@@ -124,14 +124,14 @@
 	{/if}
 
 	<div class="scroll flex-1 px-[12px] pb-4">
-		{#if query && !groups.length}<Empty icon="icon-[lucide--user-search]" title="No one called “{query.trim()}”" hint="Search by display name or user ID." />{/if}
+		{#if query && !groups.length}<Empty icon="icon-[lucide--user-search]" title="No one called “{query.trim()}”" />{/if}
 		{#if loading}
 			{#each { length: 10 } as _, i (i)}
 				<div class="flex h-[52px] items-center gap-3 pl-[9px]"><span class="size-9 shrink-0 animate-pulse rounded-full bg-hover"></span><span class="h-3 animate-pulse rounded-full bg-hover" style="width:{40 + ((i * 29) % 40)}%"></span></div>
 			{/each}
 		{/if}
 		{#each groups as g (g.name)}
-			<h3 class="label mt-4 mb-1 flex h-6 items-center px-[12px] first-of-type:mt-2">{g.name}</h3>
+			<h3 class="label mt-4 mb-1 flex h-6 items-center gap-1.5 px-[12px] first-of-type:mt-2">{g.name}<span class="font-normal text-subtle tabular-nums">{g.list.length}</span></h3>
 			<ul class="space-y-0.5">
 				{#each g.list as m (m.userId)}
 					<li style="content-visibility:auto;contain-intrinsic-size:auto 52px">
@@ -160,7 +160,7 @@
 						autofocus
 					/>
 					{#if !found.length && searched && searched === inviting.trim()}
-						<p class="animate-fade px-4 pt-2.5 text-[13px] leading-snug text-subtle">No one new by that name. Try their full address, like @name:server.</p>
+						<p class="animate-fade px-4 pt-2.5 text-[13px] leading-snug text-subtle">No one by that name. Try their full address: @name:server</p>
 					{/if}
 					{#each found as u (u.userId)}
 						<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>

@@ -404,7 +404,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={scroller}
-		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none]"
+		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent,#000_28px)]"
 		tabindex="-1"
 		data-timeline
 		aria-label="Messages"
@@ -452,9 +452,9 @@
 							</div>
 						{/if}
 					{:else if row.item.kind === 'day'}
-						<div class="mx-4 mt-6 mb-1 flex items-center gap-3 select-none" role="separator">
+						<div class="mx-4 mt-7 mb-2 flex items-center gap-3 select-none" role="separator">
 							<span class="h-px flex-1 bg-line"></span>
-							<span class="text-xs font-medium text-subtle">{day(row.item.ts)}</span>
+							<span class="text-[12.5px] font-semibold text-muted">{day(row.item.ts)}</span>
 							<span class="h-px flex-1 bg-line"></span>
 						</div>
 					{:else if row.item.kind === 'readMarker'}

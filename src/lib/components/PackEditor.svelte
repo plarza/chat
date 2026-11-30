@@ -232,7 +232,7 @@
 				<p class="none">Nothing called “{query.trim()}”</p>
 			{/if}
 		{:else}
-			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet" hint="Add PNG, GIF or WebP images, or drop them here. Use them in any chat as :their-name:.">
+			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet" hint="Drop PNG, GIF or WebP images here, then type :name: in any chat.">
 				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => fileInput?.click()}><span class="icon-[lucide--image-plus] size-4"></span>Add images</button>
 			</Empty>
 		{/if}

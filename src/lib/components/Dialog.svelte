@@ -39,18 +39,18 @@
 	<!-- svelte-ignore a11y_autofocus -->
 	<div class="flex max-h-[inherit] flex-col outline-none" tabindex="-1" autofocus data-dialog-focus>
 		{#if title}
-			<header class="flex h-14 shrink-0 items-center gap-3 pr-3 pl-5">
-				<h2 class="flex-1 text-[15px] font-semibold tracking-tight">{title}</h2>
+			<header class="flex shrink-0 items-center gap-3 pt-4 pr-4 pb-3 pl-6">
+				<h2 class="min-w-0 flex-1 truncate text-[22px] leading-tight font-bold tracking-[-0.025em]">{title}</h2>
 				{#if dismissable}
-					<button class="icon-btn" aria-label="Close" onclick={onclose}><span class="icon-[lucide--x] size-[18px]"></span></button>
+					<button class="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-fg transition-[background-color,transform] duration-100 hover:bg-active active:scale-92" aria-label="Close" onclick={onclose}><span class="icon-[lucide--x] size-[18px]"></span></button>
 				{/if}
 			</header>
 		{/if}
-		<div class="scroll min-h-0 flex-1 px-5 pb-5 {title ? '' : 'pt-5'}">
+		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? '' : 'pt-6'}">
 			{@render children()}
 		</div>
 		{#if footer}
-			<footer class="flex justify-end gap-2 px-5 pt-1 pb-5">
+			<footer class="flex justify-end gap-2 px-6 pt-1 pb-6">
 				{@render footer()}
 			</footer>
 		{/if}

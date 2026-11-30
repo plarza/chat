@@ -177,7 +177,7 @@
 				{#if !rooms.loaded}
 					<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>
 				{:else}
-					<Empty icon="icon-[lucide--message-circle]" title="Pick a chat" hint={`Or press ${isMac ? '⌘K' : 'Ctrl K'} to find one.`} />
+					<Empty large title="Pick a chat" hint={`Or press ${isMac ? '⌘K' : 'Ctrl K'} to find one.`} />
 				{/if}
 			</div>
 		{/if}

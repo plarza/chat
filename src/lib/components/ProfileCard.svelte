@@ -17,6 +17,7 @@
 
 <script lang="ts">
 	import { vanish } from '#lib/client/motion.ts';
+	import { narrow } from '#lib/client/native.ts';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
@@ -34,6 +35,8 @@
 		label: string;
 		icon: string;
 		danger?: boolean;
+		/** One of the card's big buttons, rather than a row under them. */
+		primary?: boolean;
 		run: () => unknown;
 	}
 
@@ -49,6 +52,7 @@
 	const name = $derived(member?.displayName ?? profile?.displayName ?? (o ? shortName(o.userId) : ''));
 	const avatar = $derived(member?.avatarUrl ?? profile?.avatarUrl);
 	const ext = $derived(o ? people.extended(o.userId) : undefined);
+	const presence = $derived(o ? people.presence(o.userId) : undefined);
 
 	$effect(() => {
 		const open = o;
@@ -89,6 +93,8 @@
 	});
 
 	const close = () => (profileCard.open = undefined);
+	// On a phone it's a sheet from the bottom, over a dimmed screen: a card beside a finger covers the chat.
+	const sheet = $derived(!!o && narrow());
 
 	async function dm(userId: string) {
 		const existing = await sdk.dmRoom(userId);
@@ -100,9 +106,9 @@
 		if (!o) return [];
 		const { userId, roomId } = o;
 		const list: Action[] = [];
-		if (me) list.push({ label: 'Edit profile', icon: 'icon-[lucide--pencil]', run: () => ui.openSettings('account') });
-		else list.push({ label: 'Message', icon: 'icon-[lucide--message-circle]', run: () => dm(userId) });
-		if (roomId && !me) list.push({ label: 'Mention', icon: 'icon-[lucide--at-sign]', run: () => composerFor(roomId).mention(userId, name) });
+		if (me) list.push({ label: 'Edit profile', icon: 'icon-[lucide--pencil]', primary: true, run: () => ui.openSettings('account') });
+		else list.push({ label: 'Message', icon: 'icon-[lucide--message-circle]', primary: true, run: () => dm(userId) });
+		if (roomId && !me) list.push({ label: 'Mention', icon: 'icon-[lucide--at-sign]', primary: true, run: () => composerFor(roomId).mention(userId, name) });
 		if (!me) list.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', run: () => verifyUser(userId) });
 		list.push({ label: 'Copy user ID', icon: 'icon-[lucide--copy]', run: () => navigator.clipboard.writeText(userId).then(() => toast('Copied')) });
 		if (!me && people.ignored.includes(userId)) list.push({ label: 'Unignore', icon: 'icon-[lucide--eye]', run: () => unignoreUser(userId, roomId) });
@@ -138,31 +144,122 @@
 
 {#if o}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="fixed inset-0 z-40" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
-	<div bind:this={el} out:vanish class="floating animate-pop fixed z-40 w-72 overflow-hidden rounded-[20px] outline-none" style="left:{pos.x}px;top:{pos.y}px" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
-		{#if ext?.banner}<MxcImage mxc={ext.banner} size={600} class="block h-20 w-full object-cover" />{/if}
-		<div class="flex items-center gap-3 p-3.5 pb-2.5">
-			<button class="flex shrink-0 rounded-full transition-opacity enabled:hover:opacity-85 disabled:cursor-default {ext?.banner ? '-mt-8 ring-4 ring-float' : ''}" aria-label="View avatar" disabled={!avatar} onclick={viewAvatar}>
-				<Avatar mxc={avatar} {name} id={o.userId} size={ext?.banner ? 56 : 40} presenceOf={o.userId} ring="ring-float" />
-			</button>
-			<div class="min-w-0 {ext?.banner ? 'self-end' : ''}">
-				<p class="truncate text-[15px] font-semibold" style="color:{ext?.color ? nameColor(o.userId, ext) : 'var(--color-fg)'}">{name}</p>
-				<p class="truncate text-[13px] text-muted">{o.userId}</p>
-			</div>
+	<div class="fixed inset-0 z-40 {sheet ? 'animate-backdrop bg-black/40' : ''}" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
+	<div bind:this={el} out:vanish class="card fixed z-40 overflow-hidden outline-none {sheet ? 'sheet animate-sheet inset-x-0 bottom-0 bg-float' : 'floating animate-pop w-[300px] rounded-[26px]'}" style="{sheet ? '' : `left:${pos.x}px;top:${pos.y}px`}" role="dialog" aria-label={name} tabindex="-1" {onkeydown}>
+		{#if sheet}<span class="grabber" aria-hidden="true"></span>{/if}
+		<!-- Their banner, only if they've set one. -->
+		{#if ext?.banner}<div class="banner"><MxcImage mxc={ext.banner} size={600} class="size-full object-cover" /></div>{/if}
+		<button class="pic {ext?.banner ? 'over' : ''}" aria-label="View picture" disabled={!avatar} onclick={viewAvatar}>
+			<Avatar mxc={avatar} {name} id={o.userId} size={76} presenceOf={o.userId} ring="ring-float" />
+		</button>
+		<div class="px-4 pt-2">
+			<p class="truncate text-[22px] leading-tight font-bold tracking-[-0.025em]" style="color:{ext?.color ? nameColor(o.userId, ext) : 'var(--color-fg)'}">{name}</p>
+			<p class="mt-0.5 flex items-center gap-1.5 truncate text-[14px] text-subtle">
+				{#if presence === 'online' || presence === 'unavailable'}<span class="size-2 shrink-0 rounded-full {presence === 'online' ? 'bg-success' : 'bg-warning'}"></span><span class="font-medium text-muted">{presence === 'online' ? 'Online' : 'Away'}</span><span>·</span>{/if}<span class="truncate">{o.userId}</span>
+			</p>
 		</div>
-		<div class="mx-3.5 h-px bg-line"></div>
-		<div class="p-1.5">
+		<div class="flex gap-2 px-4 pt-4 pb-1.5">
 			{#each actions as a, i (a.label)}
-				{#if a.danger && !actions[i - 1]?.danger}<div class="mx-2 my-1 h-px bg-line"></div>{/if}
-				<button
-					class="flex h-9 w-full items-center gap-2.5 rounded-[14px] px-2.5 text-left text-[14px] transition-colors duration-75 {a.danger ? 'text-danger' : 'text-fg'} {focused === i ? (a.danger ? 'bg-danger/10' : 'bg-hover') : ''}"
-					onclick={() => run(a)}
-					onpointerenter={() => (focused = i)}
-					onpointerleave={() => (focused = -1)}
-				>
-					<span class="{a.icon} size-4 shrink-0 {a.danger ? '' : 'text-muted'}"></span>{a.label}
-				</button>
+				{#if a.primary}
+					<button
+						class="big {i === 0 ? 'first' : ''} {focused === i ? 'on' : ''}"
+						onclick={() => run(a)}
+						onpointerenter={() => (focused = i)}
+						onpointerleave={() => (focused = -1)}><span class="{a.icon} size-[17px]"></span>{a.label}</button
+					>
+				{/if}
+			{/each}
+		</div>
+		<div class="px-1 pt-1 pb-1.5 {sheet ? 'pb-[max(16px,calc(env(safe-area-inset-bottom)+8px))]' : ''}">
+			{#each actions as a, i (a.label)}
+				{#if !a.primary}
+					{#if a.danger && !actions[i - 1]?.danger}<div class="mx-2.5 my-1 h-px bg-line"></div>{/if}
+					<button
+						class="flex w-full items-center gap-3 rounded-[16px] px-3 text-left {sheet ? 'h-12 text-[16px]' : 'h-10 text-[14.5px]'} transition-colors duration-75 {a.danger ? 'text-danger' : 'text-fg'} {focused === i ? (a.danger ? 'bg-danger/10' : 'bg-hover') : ''}"
+						onclick={() => run(a)}
+						onpointerenter={() => (focused = i)}
+						onpointerleave={() => (focused = -1)}
+					>
+						<span class="{a.icon} size-[17px] shrink-0 {a.danger ? '' : 'text-muted'}"></span>{a.label}
+					</button>
+				{/if}
 			{/each}
 		</div>
 	</div>
 {/if}
+
+<style>
+	.sheet {
+		border-radius: 28px 28px 0 0;
+		box-shadow: 0 -8px 32px oklch(0 0 0 / 0.18);
+	}
+	/* In a sheet the banner runs to its edges, under the grabber. */
+	.sheet .banner {
+		height: 112px;
+	}
+	.grabber {
+		position: absolute;
+		top: 6px;
+		left: 50%;
+		z-index: 1;
+		width: 36px;
+		height: 5px;
+		margin-left: -18px;
+		border-radius: 999px;
+		background: color-mix(in oklab, var(--color-fg) 22%, transparent);
+	}
+	.sheet .pic {
+		margin-top: 24px;
+	}
+	/* Over the banner's edge, cut out by a ring of the card's own colour. */
+	.pic.over,
+	.sheet .pic.over {
+		margin-top: -44px;
+	}
+	.banner {
+		height: 92px;
+		background: var(--color-sunken);
+	}
+	.pic {
+		display: flex;
+		width: fit-content;
+		margin: 12px 0 0 12px;
+		padding: 4px;
+		border-radius: 999px;
+		background: var(--color-float);
+		transition: transform 120ms var(--ease-snap);
+	}
+	.pic:enabled:active {
+		transform: scale(0.95);
+	}
+	.pic:disabled {
+		cursor: default;
+	}
+	.big {
+		display: flex;
+		height: 42px;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		gap: 7px;
+		border-radius: 999px;
+		background: var(--color-sunken);
+		font-size: 14.5px;
+		font-weight: 600;
+		transition: background-color 100ms, transform 120ms var(--ease-snap);
+	}
+	.big.on {
+		background: var(--color-active);
+	}
+	/* The first is what you came for: filled. */
+	.big.first {
+		background: var(--color-fg);
+		color: var(--color-main);
+	}
+	.big.first.on {
+		background: color-mix(in oklab, var(--color-fg) 86%, var(--color-main));
+	}
+	.big:active {
+		transform: scale(0.96);
+	}
+</style>

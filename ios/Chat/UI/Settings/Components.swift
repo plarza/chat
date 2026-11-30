@@ -16,8 +16,10 @@ struct SettingsPage<Content: View>: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(theme.main)
+        // Named for VoiceOver and the back menu, but not shown: each page opens on what it's about.
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
         .toolbarBackground(theme.main, for: .navigationBar)
     }
 }
@@ -96,10 +98,12 @@ struct SettingsRow<Trailing: View>: View {
             if let icon {
                 Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(iconTint ?? theme.muted)
             }
+            // The name keeps its line; a long value beside it truncates instead.
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.ui(size: 16)).lineLimit(2).minimumScaleFactor(0.85)
+                Text(title).font(.ui(size: 16)).lineLimit(1).minimumScaleFactor(0.85)
                 if let subtitle { Text(subtitle).font(.ui(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
             }
+            .layoutPriority(1)
             Spacer(minLength: 8)
             trailing.font(.ui(size: 15))
         }
@@ -152,7 +156,7 @@ struct ToggleRow: View {
     var body: some View {
         Button { isOn.toggle(); Haptics.selection() } label: {
             SettingsRow(title, subtitle: subtitle, icon: icon) {
-                Toggle("", isOn: $isOn).labelsHidden().allowsHitTesting(false).tint(theme.success)
+                Toggle("", isOn: $isOn).labelsHidden().allowsHitTesting(false).tint(theme.accent)
             }
         }
         .buttonStyle(PressRowStyle())

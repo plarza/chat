@@ -6,6 +6,8 @@
 	import { theme } from '#lib/client/theme.svelte.ts';
 	import { touch } from '#lib/client/native.ts';
 	import Avatar from './Avatar.svelte';
+	import MxcImage from './MxcImage.svelte';
+	import { people } from '#lib/client/people.svelte.ts';
 	import Settings from './Settings.svelte';
 	import SettingsHeader from './SettingsHeader.svelte';
 	import SettingsList from './SettingsList.svelte';
@@ -15,6 +17,7 @@
 	const TITLES: Record<AccountSettingsTab, string> = { home: 'Settings', account: 'Account', notifications: 'Notifications', appearance: 'Appearance', emoji: 'Emoji', security: 'Security', sessions: 'Sessions', keyboard: 'Keyboard' };
 	const me = $derived(session.value);
 	const c = $derived(crypto.value);
+	const ext = $derived(me.userId ? people.extended(me.userId) : undefined);
 	const security = $derived(c.verification === 'unverified' ? 'Not verified' : c.recovery === 'incomplete' ? 'Key needed' : undefined);
 	const items = $derived([
 		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]', run: () => go('notifications') },
@@ -28,22 +31,27 @@
 	]);
 </script>
 
-<SettingsHeader title={TITLES[tab]} onback={tab === 'home' ? onback : () => go('home')} onclose={onclose} />
+<!-- Account opens straight onto its banner, with its back button on it. -->
+{#if tab === 'account'}<div class="h-3 shrink-0"></div>{:else}<SettingsHeader title={TITLES[tab]} onback={tab === 'home' ? onback : () => go('home')} onclose={onclose} />{/if}
 <div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
 	{#key tab}
 		<div class="section">
 			{#if tab === 'home'}
+				<!-- You, as others see you: your banner if you've set one, picture and name. Opens Account. -->
 				<button class="profile" onclick={() => go('account')}>
-					<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={60} />
-					<span class="min-w-0 flex-1 text-left">
-						<span class="block truncate text-[19px] font-semibold tracking-[-0.015em]">{me.displayName ?? me.userId}</span>
-						<span class="block truncate text-[14px] text-subtle">{me.userId}</span>
+					{#if ext?.banner}<span class="strip"><MxcImage mxc={ext.banner} size={600} class="size-full object-cover" /></span>{/if}
+					<span class="flex items-center gap-3.5 p-4 {ext?.banner ? 'pt-0' : ''}">
+						<span class="pic {ext?.banner ? 'over' : ''}"><Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={60} /></span>
+						<span class="min-w-0 flex-1 text-left {ext?.banner ? 'self-end' : ''}">
+							<span class="block truncate text-[21px] leading-tight font-bold tracking-[-0.025em]">{me.displayName ?? me.userId}</span>
+							<span class="mt-0.5 block truncate text-[14.5px] text-subtle">{me.userId}</span>
+						</span>
+						<span class="icon-[lucide--chevron-right] size-5 shrink-0 text-subtle {ext?.banner ? 'self-end mb-1' : ''}"></span>
 					</span>
-					<span class="icon-[lucide--chevron-right] size-4 shrink-0 text-subtle"></span>
 				</button>
 				<div class="mt-5"><SettingsList {items} /></div>
 			{:else}
-				<Settings {tab} />
+				<Settings {tab} onback={() => go('home')} />
 			{/if}
 		</div>
 	{/key}
@@ -51,16 +59,37 @@
 
 <style>
 	.profile {
-		display: flex;
+		display: block;
 		width: 100%;
-		align-items: center;
-		gap: 14px;
-		padding: 16px;
-		border-radius: 22px;
+		overflow: hidden;
+		border-radius: 26px;
+		background: var(--color-sunken);
+		transition: background-color 100ms, transform 120ms var(--ease-snap);
+	}
+	.profile:hover {
+		background: var(--color-active);
+	}
+	.profile:active {
+		transform: scale(0.985);
+	}
+	.strip {
+		display: block;
+		height: 72px;
+	}
+	.pic {
+		display: block;
+		flex-shrink: 0;
+		border-radius: 999px;
+	}
+	/* Over the banner's edge, cut out by a ring of the card's own colour. */
+	.pic.over {
+		margin-top: -28px;
+		padding: 4px;
+		margin-left: -4px;
 		background: var(--color-sunken);
 		transition: background-color 100ms;
 	}
-	.profile:hover {
+	.profile:hover .pic.over {
 		background: var(--color-active);
 	}
 </style>

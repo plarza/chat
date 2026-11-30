@@ -87,14 +87,13 @@
 		{@render mode('DMs', s.dms, (v) => set('dms', v))}
 	</div>
 
-	<p class="note">A chat’s own setting, from its details or its menu in the list, comes first.</p>
 
 	<p class="label mt-8 mb-2 px-1">Notify me about</p>
 	<div class="settings-group">
-		{@render toggle('Mentions of me', s.userMention, (on) => set('userMention', on), undefined, 'icon-[lucide--at-sign]')}
-		{@render toggle('@room', s.roomMention, (on) => set('roomMention', on), undefined, 'icon-[lucide--megaphone]')}
-		{@render toggle('Invites', s.invites, (on) => set('invites', on), undefined, 'icon-[lucide--mail]')}
-		{@render toggle('Calls', s.calls, (on) => set('calls', on), undefined, 'icon-[lucide--phone]')}
+		{@render toggle('Mentions of me', s.userMention, (on) => set('userMention', on))}
+		{@render toggle('@room', s.roomMention, (on) => set('roomMention', on))}
+		{@render toggle('Invites', s.invites, (on) => set('invites', on))}
+		{@render toggle('Calls', s.calls, (on) => set('calls', on))}
 	</div>
 
 	<p class="label mt-8 mb-2 px-1">Keywords</p>
@@ -115,7 +114,6 @@
 			</div>
 		{/if}
 	</div>
-	<p class="note">These rules follow your account to every device you sign in on.</p>
 {/if}
 
 <p class="label mt-6 mb-2 px-1">This device</p>
@@ -141,10 +139,4 @@
 </div>
 
 <style>
-	.note {
-		padding: 8px 16px 0;
-		font-size: 13px;
-		line-height: 1.35;
-		color: var(--color-subtle);
-	}
 </style>

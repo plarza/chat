@@ -29,7 +29,8 @@
 		roles: { label: 'Roles', icon: 'icon-[lucide--shield-check]' },
 		'room-emoji': { label: 'Emoji', icon: 'icon-[lucide--smile]' }
 	};
-	const chatItems = $derived(Object.entries(CHAT).map(([id, t]) => ({ id, ...t, run: () => (ui.settingsTab = id as ChatSettingsTab) })));
+	// Name, topic and picture open from the card at the top, which shows them.
+	const chatItems = $derived(Object.entries(CHAT).filter(([id]) => id !== 'room').map(([id, t]) => ({ id, ...t, run: () => (ui.settingsTab = id as ChatSettingsTab) })));
 
 	const MODES = [
 		{ id: 'default', label: 'Default', hint: undefined },
@@ -57,11 +58,16 @@
 			{#key tab}
 				<div class="section">
 					{#if tab === 'chat'}
-						<div class="flex flex-col items-center gap-2.5 pt-2 pb-6 text-center">
-							<Avatar mxc={room?.avatarUrl} name={room?.name ?? ''} id={room?.isDm ? (room.heroes[0]?.userId ?? roomId) : roomId} size={88} />
-							<p class="text-[22px] leading-tight font-bold tracking-[-0.02em]">{room?.name}</p>
-							{#if room?.topic}<p class="line-clamp-4 text-[15px] text-muted">{room.topic}</p>{/if}
-						</div>
+						<!-- The chat as a card, like you at the top of your settings: its picture, name and topic,
+						     which it opens to change. -->
+						<button class="mb-5 flex w-full items-center gap-3.5 rounded-[26px] bg-sunken p-4 text-left transition-[background-color,transform] duration-100 hover:bg-active active:scale-[0.985]" onclick={() => (ui.settingsTab = 'room')}>
+							<Avatar mxc={room?.avatarUrl} name={room?.name ?? ''} id={room?.isDm ? (room.heroes[0]?.userId ?? roomId) : roomId} size={60} />
+							<div class="min-w-0 flex-1">
+								<p class="truncate text-[21px] leading-tight font-bold tracking-[-0.025em]">{room?.name}</p>
+								{#if room?.topic}<p class="mt-0.5 line-clamp-2 text-[14.5px] leading-snug text-subtle">{room.topic}</p>{/if}
+							</div>
+							<span class="icon-[lucide--chevron-right] size-5 shrink-0 text-subtle"></span>
+						</button>
 						<SettingsList items={chatItems} />
 					{:else if tab === 'room'}
 						<RoomSettings embedded {roomId} show={['general', 'advanced']} />
@@ -90,3 +96,4 @@
 		</div>
 	{/if}
 </aside>
+

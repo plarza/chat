@@ -45,27 +45,43 @@ struct RoomInfoView: View {
         let room = rooms.summary(roomId)
         NavigationStack {
             SettingsPage(title: "") {
-                VStack(spacing: 10) {
-                    Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 88, presenceOf: room?.isDM == true ? room?.dmUserId : nil)
-                    Text(room?.name ?? "").font(.ui(size: 22, weight: .bold)).tracking(-0.4).multilineTextAlignment(.center)
-                    if let topic = room?.topic, !topic.isEmpty {
-                        Text(topic).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
-                    }
-                    // The chat's address, or in a DM who it's with: tap to copy.
-                    if let (address, icon) = room?.isDM == true ? room?.dmUserId.map({ ($0, "person") })
-                        : room.flatMap({ rooms.room($0.id)?.canonicalAlias() }).map({ ($0, "number") }) {
-                        Button { UIPasteboard.general.string = address; Haptics.tap(); toast("Copied") } label: {
-                            Label(address, systemImage: icon).font(.ui(size: 13, weight: .medium)).foregroundStyle(theme.subtle)
-                                .lineLimit(1).truncationMode(.middle)
-                                .padding(.horizontal, 10).frame(minHeight: 30).background(theme.sunken, in: .capsule)
-                                .frame(minHeight: 44).contentShape(.rect)
+                // The chat as a card, like you at the top of your settings: its picture, name and
+                // topic, which it opens to change when you can.
+                let canEdit = can.name || can.topic || can.avatar
+                let card = HStack(spacing: 14) {
+                    Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 60, presenceOf: room?.isDM == true ? room?.dmUserId : nil)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(room?.name ?? "").font(.ui(size: 21, weight: .bold)).tracking(-0.5).lineLimit(1)
+                        if let topic = room?.topic, !topic.isEmpty {
+                            Text(topic).font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(2)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Copies it")
                     }
+                    Spacer(minLength: 8)
+                    if canEdit { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle) }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 30).padding(.bottom, 12)
+                .padding(16)
+                .background(theme.sunken, in: .rect(cornerRadius: 26, style: .continuous))
+                .foregroundStyle(theme.fg)
+                .contentShape(.rect)
+                if canEdit {
+                    NavigationLink(value: Page.edit) { card }.buttonStyle(PressScale()).padding(.top, 8)
+                } else {
+                    card.padding(.top, 8)
+                }
+                // The chat's address, or in a DM who it's with: tap to copy.
+                if let (address, icon) = room?.isDM == true ? room?.dmUserId.map({ ($0, "person") })
+                    : room.flatMap({ rooms.room($0.id)?.canonicalAlias() }).map({ ($0, "number") }) {
+                    Button { UIPasteboard.general.string = address; Haptics.tap(); toast("Copied") } label: {
+                        HStack(spacing: 6) {
+                            Text(address).lineLimit(1).truncationMode(.middle)
+                            Image(systemName: "doc.on.doc").font(.system(size: 12))
+                        }
+                        .font(.ui(size: 14)).foregroundStyle(theme.subtle)
+                        .padding(.horizontal, 16).frame(minHeight: 40).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Copies it")
+                }
 
                 SectionLabel("Notifications")
                 SettingsGroup {
@@ -75,13 +91,10 @@ struct RoomInfoView: View {
                     mode("Mute", .mute, room)
                 }
 
-                if can.any {
+                if can.joinRules || can.history || can.encryption {
                     SectionLabel("Settings")
                     SettingsGroup {
-                        if can.name || can.topic || can.avatar { NavRow(title: "Name, topic and picture", icon: "pencil", value: Page.edit) }
-                        if can.joinRules || can.history || can.encryption {
-                            NavRow(title: "Access", icon: "lock", value: Page.access)
-                        }
+                        NavRow(title: "Access", icon: "lock", value: Page.access)
                     }
                 }
 

@@ -56,23 +56,22 @@ struct SecuritySettings: View {
                 }
             }
             if let shownKey { keyCard(shownKey).padding(.top, 12).transition(.opacity.combined(with: .scale(scale: 0.96))) }
-            SectionFooter("Your recovery key unlocks your messages on a new device when you have no other one with you. Keep it somewhere safe.")
+            SectionFooter("Unlocks your old messages on a new device. Keep it safe.")
 
             SectionLabel("Privacy")
             SettingsGroup {
-                ToggleRow(title: "Send read receipts", icon: "checkmark.message",
+                ToggleRow(title: "Send read receipts",
                           isOn: Binding(get: { session.sendReceipts }, set: { session.setPrivacy(receipts: $0) }))
-                ToggleRow(title: "Show when you’re typing", icon: "ellipsis.bubble",
+                ToggleRow(title: "Show when you’re typing",
                           isOn: Binding(get: { session.sendTyping }, set: { session.setPrivacy(typing: $0) }))
-                ToggleRow(title: "Show when you’re online", icon: "circle.dotted.circle",
+                ToggleRow(title: "Show when you’re online",
                           isOn: Binding(get: { session.sharePresence }, set: { session.setPrivacy(presence: $0) }))
-                ToggleRow(title: "Link previews", icon: "link", isOn: $prefs.linkPreviews)
+                ToggleRow(title: "Link previews", isOn: $prefs.linkPreviews)
                 if prefs.linkPreviews {
-                    ToggleRow(title: "In encrypted chats", icon: "lock.open", isOn: $prefs.linkPreviewsEncrypted)
+                    ToggleRow(title: "In encrypted chats", isOn: $prefs.linkPreviewsEncrypted)
                 }
             }
             .animation(.snappy(duration: 0.25), value: prefs.linkPreviews)
-            SectionFooter("Your server fetches the links it previews, so in encrypted chats it would see them.")
 
             if !ignored.isEmpty {
                 SectionLabel("Ignored")
@@ -93,7 +92,7 @@ struct SecuritySettings: View {
             SettingsGroup {
                 ActionRow(title: "Reset identity", icon: "exclamationmark.arrow.triangle.2.circlepath", danger: true, busy: busy == "reset") { confirmReset = true }
             }
-            SectionFooter("Only if you’ve lost every device and your recovery key: your other sessions will need verifying again, and messages that aren’t backed up can’t be read anymore.")
+            SectionFooter("Only if you’ve lost every device and your recovery key.")
         }
         .animation(.snappy(duration: 0.25), value: shownKey)
         .task { ignored = (try? await session.client?.ignoredUsers()) ?? [] }

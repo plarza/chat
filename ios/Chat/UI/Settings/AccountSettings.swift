@@ -37,39 +37,73 @@ struct AccountSettings: View {
         SettingsPage(title: "Account") {
             header
 
-            SectionLabel("Display name")
-            HStack(spacing: 8) {
-                FieldBox(placeholder: "Your name", text: $name)
+            // Your name, edited where it shows, in the colour it shows in.
+            HStack(spacing: 10) {
+                TextField("Your name", text: $name)
+                    .font(.ui(size: 28, weight: .bold)).tracking(-0.8)
+                    .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
+                    .fixedSize()
                     .focused($nameFocused)
                     .submitLabel(.done)
                     .onSubmit(saveName)
+                    .textContentType(.nickname)
+                    .autocorrectionDisabled()
                 if nameChanged {
                     Button(action: saveName) {
-                        ZStack { Text("Save").opacity(busy == "name" ? 0 : 1); if busy == "name" { ProgressView().tint(theme.accentFg) } }
+                        ZStack { Text("Save").opacity(busy == "name" ? 0 : 1); if busy == "name" { ProgressView().tint(theme.main) } }
                     }
                     .buttonStyle(PillButton(prominent: true))
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
+                } else if !nameFocused {
+                    Image(systemName: "pencil").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+                        .onTapGesture { nameFocused = true }
                 }
+                Spacer(minLength: 0)
             }
+            .padding(.leading, 16).padding(.top, 8)
             .animation(.snappy(duration: 0.2), value: nameChanged)
+
+            Button {
+                UIPasteboard.general.string = session.userId
+                Haptics.tap()
+                toast("Copied")
+            } label: {
+                HStack(spacing: 6) {
+                    Text(session.userId ?? "").lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "doc.on.doc").font(.system(size: 12))
+                }
+                .font(.ui(size: 15)).foregroundStyle(theme.subtle)
+                .padding(.horizontal, 16).frame(minHeight: 30)
+                .contentShape(.rect)
+            }
+            .buttonStyle(PressScale())
 
             SectionLabel("Name colour")
             NameColorRow(value: nameColor?.dark, busy: busy == "color") { setColor($0) }
-            SectionFooter("How your name shows next to your messages, for people using apps that support it.")
 
-            SectionLabel("Session")
+            SectionLabel("Signed in")
             SettingsGroup {
-                copyRow("User ID", session.userId ?? "")
-                SettingsRow("Homeserver") {
+                SettingsRow("Server") {
                     Text(session.client?.homeserver().replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingSuffix("/") ?? "")
                         .foregroundStyle(theme.subtle).lineLimit(1)
                 }
-                copyRow("Device", (try? session.client?.deviceId()) ?? "", mono: true)
+                copyRow("Device", (try? session.client?.deviceId()) ?? "")
                 if let accountURL, let url = URL(string: accountURL) {
                     Button { openURL(url) } label: {
                         SettingsRow("Manage account") { Image(systemName: "arrow.up.forward").foregroundStyle(theme.subtle) }
                     }
                     .buttonStyle(PressRowStyle())
+                }
+            }
+        }
+        // No banner: adding one sits at the top, where it would go. Nothing stands in for it.
+        .toolbar {
+            if banner == nil && busy != "banner" {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { pickBanner = true } label: {
+                        Label("Add banner", systemImage: "photo.badge.plus").labelStyle(.titleAndIcon)
+                            .font(.ui(size: 14, weight: .semibold))
+                    }
                 }
             }
         }
@@ -89,63 +123,46 @@ struct AccountSettings: View {
         }
     }
 
-    /// A banner when you have one, with your picture overlapping its foot; otherwise just your
-    /// picture and name, with a small button to add one.
+    /// Your banner when you've set one, with your picture over its foot; otherwise just your picture.
     private var header: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             if banner != nil || busy == "banner" {
                 Button { bannerMenu = true } label: {
                     ZStack {
-                        if let banner { RemoteImage(mxc: banner, size: 400) { theme.raised } } else { theme.raised }
+                        if let banner { RemoteImage(mxc: banner, size: 600) { theme.sunken } } else { theme.sunken }
                         if busy == "banner" { Color.black.opacity(0.3); ProgressView().tint(.white) }
                     }
-                    .frame(height: 120)
-                    .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                    .frame(height: 156)
+                    .clipShape(.rect(cornerRadius: 28, style: .continuous))
                     .contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
                 .accessibilityLabel("Change banner")
             }
 
-            VStack(spacing: 10) {
-                Button { avatarMenu = true } label: {
-                    ZStack {
-                        Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 92)
-                        if busy == "avatar" { Circle().fill(.black.opacity(0.35)); ProgressView().tint(.white) }
-                    }
-                    .frame(width: 92, height: 92)
-                    .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "camera.fill").font(.system(size: 12, weight: .semibold))
-                            .frame(width: 30, height: 30).background(theme.fg, in: .circle).foregroundStyle(theme.main)
-                            .overlay(Circle().stroke(theme.main, lineWidth: 3))
-                    }
-                    .padding(4)
-                    .background(theme.main, in: .circle)
+            Button { avatarMenu = true } label: {
+                ZStack {
+                    Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 96)
+                    if busy == "avatar" { Circle().fill(.black.opacity(0.35)); ProgressView().tint(.white) }
                 }
-                .buttonStyle(PressScale())
-                .accessibilityLabel("Change profile picture")
-                VStack(spacing: 2) {
-                    Text(session.displayName ?? "").font(.ui(size: 21, weight: .semibold)).tracking(-0.3).lineLimit(1)
-                        .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
-                    Text(session.userId ?? "").font(.ui(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
+                .frame(width: 96, height: 96)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "camera.fill").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 34, height: 34).background(theme.fg, in: .circle).foregroundStyle(theme.main)
+                        .overlay(Circle().stroke(theme.main, lineWidth: 4))
+                        .offset(x: 2, y: 2)
                 }
-                if banner == nil && busy != "banner" {
-                    Button { pickBanner = true } label: {
-                        Label("Add a banner", systemImage: "photo").font(.ui(size: 13.5, weight: .medium))
-                            .padding(.horizontal, 14).frame(minHeight: 34)
-                            .background(theme.sunken, in: .capsule)
-                            .foregroundStyle(theme.muted)
-                    }
-                    .buttonStyle(PressScale())
-                    .padding(.top, 4)
-                }
+                .padding(6)
+                .background(theme.main, in: .circle)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, banner != nil || busy == "banner" ? -48 : 8)
+            .buttonStyle(PressScale())
+            .accessibilityLabel("Change profile picture")
+            .padding(.leading, 10)
+            .padding(.top, banner != nil || busy == "banner" ? -56 : 4)
         }
     }
 
-    private func copyRow(_ title: String, _ value: String, mono: Bool = false) -> some View {
+    private func copyRow(_ title: String, _ value: String) -> some View {
         Button {
             UIPasteboard.general.string = value
             Haptics.tap()
@@ -153,7 +170,7 @@ struct AccountSettings: View {
         } label: {
             SettingsRow(title) {
                 HStack(spacing: 8) {
-                    Text(value).font(.ui(size: 14, design: mono ? .monospaced : .default)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
+                    Text(value).font(.ui(size: 15)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
                     Image(systemName: "doc.on.doc").font(.system(size: 13)).foregroundStyle(theme.subtle)
                 }
             }

@@ -171,7 +171,7 @@
 	<div class="fixed inset-0 z-50" onpointerdown={close} oncontextmenu={(e) => (e.preventDefault(), close())}></div>
 	<div
 		bind:this={el}
-		class="floating animate-menu fixed z-50 min-w-56 rounded-[20px] p-1.5 outline-none"
+		class="floating animate-menu fixed z-50 min-w-60 rounded-[22px] p-1.5 outline-none"
 		style="left:{pos.x}px;top:{pos.y}px;transform-origin:{origin}"
 		out:vanish
 		role="menu"
@@ -179,10 +179,10 @@
 		{onkeydown}
 	>
 		{#each menu.open.items as item, i (i)}
-			{#if item.separator}<div class="mx-2 my-1 h-px bg-line"></div>{/if}
+			{#if item.separator}<div class="mx-2.5 my-1 h-px bg-line"></div>{/if}
 			<button
 				role="menuitem"
-				class="flex h-9 w-full items-center gap-2.5 rounded-[14px] px-2.5 text-left text-[14px] transition-colors duration-75 disabled:opacity-40 {item.danger ? 'text-danger' : 'text-fg'} {focused === i
+				class="flex h-10 w-full items-center gap-3 rounded-[16px] px-3 text-left text-[14.5px] transition-colors duration-75 disabled:opacity-40 {item.danger ? 'text-danger' : 'text-fg'} {focused === i
 					? item.danger
 						? 'bg-danger/10'
 						: 'bg-hover'
@@ -192,7 +192,7 @@
 				onpointerenter={() => (focused = i)}
 				onpointerleave={() => (focused = -1)}
 			>
-				{#if item.icon}<span class="{item.icon} size-4 shrink-0 {item.danger ? '' : 'text-muted'}"></span>{/if}
+				{#if item.icon}<span class="{item.icon} size-[17px] shrink-0 {item.danger ? '' : 'text-muted'}"></span>{/if}
 				<span class="flex-1 truncate">{item.label}</span>
 				{#if item.checked}<span class="icon-[lucide--check] size-4 text-fg"></span>{/if}
 			</button>

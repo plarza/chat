@@ -23,7 +23,7 @@
 	import ColorPicker from './ColorPicker.svelte';
 	import KeyboardSettings from './KeyboardSettings.svelte';
 
-	let { tab }: { tab: AccountSettingsTab } = $props();
+	let { tab, onback }: { tab: AccountSettingsTab; onback?: () => void } = $props();
 
 	const me = $derived(session.value);
 	const c = $derived(crypto.value);
@@ -124,7 +124,7 @@
 </script>
 
 {#snippet status(text: string, tone: Tone)}
-	<span class="text-sm {tone === 'good' ? 'text-success' : tone === 'warn' ? 'text-warning' : 'text-muted'}">{text}</span>
+	<span class="text-[15px] font-medium {tone === 'good' ? 'text-success' : tone === 'warn' ? 'text-warning' : 'text-subtle'}">{text}</span>
 {/snippet}
 
 {#snippet toggle(label: string, on: boolean, set: (on: boolean) => void, icon?: string)}
@@ -145,29 +145,28 @@
 
 <section class="settings-embedded">
 				{#if tab === 'account'}
-
-					<!-- The profile as others see it: the banner when there is one, then picture and name. -->
-					<div class="flex flex-col items-center text-center">
-						{#if ext?.banner || busy === 'banner'}
-							<button class="group relative -mb-12 block h-[120px] w-full overflow-hidden rounded-[22px] bg-sunken" aria-label="Change banner" onclick={() => bannerInput?.click()}>
+					<!-- Your profile as others see it, edited in place: the banner, your picture over its
+					     edge, then your name (type to change it) and your ID (tap to copy). -->
+					{#if ext?.banner || busy === 'banner'}
+						<div class="hero">
+							<button class="banner" aria-label="Change banner" onclick={() => bannerInput?.click()}>
 								{#if ext?.banner}<MxcImage mxc={ext.banner} size={800} class="size-full object-cover" />{/if}
 								{#if busy === 'banner'}<span class="absolute inset-0 grid place-items-center bg-black/30 text-white"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></span>{/if}
 							</button>
-						{/if}
-						<button class="me relative rounded-full p-1" aria-label="Change profile picture" onclick={() => avatarInput?.click()}>
-							<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={92} />
-							<span class="absolute right-1 bottom-1 grid size-[30px] place-items-center rounded-full bg-fg text-main">
-								<span class="{busy === 'avatar' ? 'icon-[lucide--loader-circle] animate-spin' : 'icon-[lucide--camera]'} size-3.5"></span>
-							</span>
-						</button>
-						<p class="mt-2.5 max-w-full truncate text-[21px] font-semibold tracking-[-0.015em]" style="color:{ext?.color ? nameColor(me.userId ?? '', ext) : 'var(--color-fg)'}">{me.displayName ?? me.userId}</p>
-						<p class="max-w-full truncate text-[14px] text-subtle">{me.userId}</p>
-						{#if ext?.banner}
-							<button class="pill" onclick={removeBanner}>Remove banner</button>
-						{:else if busy !== 'banner'}
-							<button class="pill" onclick={() => bannerInput?.click()}><span class="icon-[lucide--image] size-4"></span>Add a banner</button>
-						{/if}
-					</div>
+							{#if onback}<button class="on-banner left-3" aria-label="Back" onclick={onback}><span class="icon-[lucide--chevron-left] size-5"></span></button>{/if}
+							{#if ext?.banner}<button class="on-banner right-3" aria-label="Remove banner" onclick={removeBanner}><span class="icon-[lucide--trash-2] size-4"></span></button>{/if}
+						</div>
+					{:else}
+						<!-- No banner: nothing stands in for one. Adding one sits where it would go. -->
+						<div class="flex items-center justify-between">
+							{#if onback}<button class="round" aria-label="Back" onclick={onback}><span class="icon-[lucide--chevron-left] size-5"></span></button>{:else}<span></span>{/if}
+							<button class="soft-pill" onclick={() => bannerInput?.click()}><span class="icon-[lucide--image-plus] size-4"></span>Add banner</button>
+						</div>
+					{/if}
+					<button class="me {ext?.banner || busy === 'banner' ? 'over' : ''}" aria-label="Change profile picture" onclick={() => avatarInput?.click()}>
+						<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={96} />
+						<span class="cam"><span class="{busy === 'avatar' ? 'icon-[lucide--loader-circle] animate-spin' : 'icon-[lucide--camera]'} size-4"></span></span>
+					</button>
 					<input
 						bind:this={avatarInput}
 						type="file"
@@ -175,7 +174,7 @@
 						hidden
 						onchange={(e) => {
 							const file = e.currentTarget.files?.[0];
-							if (file) run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }), 'Avatar updated');
+							if (file) run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }), 'Picture updated');
 							e.currentTarget.value = '';
 						}}
 					/>
@@ -195,22 +194,42 @@
 						}}
 					/>
 
-					<p class="label">Display name</p>
 					<form
-						class="flex items-center gap-2"
+						class="who"
 						onsubmit={(e) => {
 							e.preventDefault();
 							run('name', async () => {
 								await sdk.setDisplayName(name.trim());
 								editingName = false;
+								(document.activeElement as HTMLElement | null)?.blur();
 							}, 'Saved');
 						}}
 					>
-						<input class="field box" aria-label="Display name" placeholder="Your name" bind:value={name} onfocus={() => (editingName = true)} />
-						{#if name.trim() && name !== me.displayName}
+						<!-- As wide as the name, so the pencil sits just after it. -->
+						<span class="fit" data-value={name || 'Your name'}>
+							<input
+								class="name"
+								size={1}
+								aria-label="Display name"
+								placeholder="Your name"
+								style="color:{ext?.color ? nameColor(me.userId ?? '', ext) : 'var(--color-fg)'}"
+								bind:value={name}
+								onfocus={() => (editingName = true)}
+								onblur={() => (editingName = false)}
+								enterkeyhint="done"
+								autocomplete="nickname"
+								spellcheck="false"
+							/>
+						</span>
+						{#if name.trim() && name !== (me.displayName ?? '')}
 							<button class="btn-primary animate-fade shrink-0" disabled={busy === 'name'}>Save</button>
+						{:else}
+							<span class="icon-[lucide--pencil] pointer-events-none size-4 shrink-0 text-subtle"></span>
 						{/if}
 					</form>
+					<button class="handle" onclick={() => copy(me.userId ?? '')}>
+						<span class="truncate">{me.userId}</span><span class="icon-[lucide--copy] size-3.5 shrink-0"></span>
+					</button>
 
 					<p class="label">Name colour</p>
 					<div class="settings-group p-4 [&_.picker]:!justify-between">
@@ -220,16 +239,14 @@
 							onpick={(v) => setColor(theme.resolve(v))}
 						/>
 					</div>
-					<p class="footnote">How your name shows next to your messages, for people using apps that support it.</p>
 
-					<p class="label">Session</p>
+					<p class="label">Signed in</p>
 					<div class="settings-group">
-						<div class="setting"><span>User ID</span>{@render copyable(me.userId ?? '', false)}</div>
 						<div class="setting">
-							<span>Homeserver</span>
+							<span class="shrink-0">Server</span>
 							<span class="truncate text-subtle">{me.homeserver?.replace(/^https?:\/\/|\/$/g, '')}</span>
 						</div>
-						<div class="setting"><span>Device</span>{@render copyable(me.deviceId ?? '', true)}</div>
+						<div class="setting"><span class="shrink-0">Device</span>{@render copyable(me.deviceId ?? '', false)}</div>
 						{#if accountUrl}
 							<a class="setting" href={accountUrl} target="_blank" rel="noopener"><span>Manage account</span><span class="icon-[lucide--arrow-up-right] size-4 text-subtle"></span></a>
 						{/if}
@@ -330,20 +347,19 @@
 						{/if}
 					</div>
 
-					<p class="footnote">Your recovery key unlocks your messages on a new device when you have no other one with you. Keep it somewhere safe.</p>
+					<p class="footnote">Unlocks your old messages on a new device. Keep it safe.</p>
 
 					<p class="label mt-6 mb-2 px-1">Privacy</p>
 					<div class="settings-group">
-						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }), 'icon-[lucide--check-check]')}
-						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }), 'icon-[lucide--message-circle-more]')}
-						{@render toggle('Show when you’re online', privacy.presence !== false, (on) => setPrivacy({ presence: on }), 'icon-[lucide--circle-dot]')}
-						{@render toggle('Link previews', prefs.linkPreviews, (on) => prefs.set('linkPreviews', on), 'icon-[lucide--link]')}
+						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
+						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
+						{@render toggle('Show when you’re online', privacy.presence !== false, (on) => setPrivacy({ presence: on }))}
+						{@render toggle('Link previews', prefs.linkPreviews, (on) => prefs.set('linkPreviews', on))}
 						{#if prefs.linkPreviews}
-							{@render toggle('In encrypted chats', prefs.linkPreviewsEncrypted, (on) => prefs.set('linkPreviewsEncrypted', on), 'icon-[lucide--lock-open]')}
+							{@render toggle('In encrypted chats', prefs.linkPreviewsEncrypted, (on) => prefs.set('linkPreviewsEncrypted', on))}
 						{/if}
 					</div>
 
-					<p class="footnote">Your server fetches the links it previews, so in encrypted chats it would see them.</p>
 					{#if people.ignored.length}
 						<p class="label">Ignored</p>
 						<div class="settings-group">
@@ -509,33 +525,158 @@
 </section>
 
 <style>
+	/* Your banner, when you've set one. */
+	.hero {
+		position: relative;
+	}
+	.banner {
+		position: relative;
+		display: block;
+		width: 100%;
+		height: 156px;
+		overflow: hidden;
+		border-radius: 28px;
+		background: var(--color-sunken);
+	}
+	.round,
+	.soft-pill {
+		display: inline-flex;
+		height: 40px;
+		min-width: 40px;
+		align-items: center;
+		justify-content: center;
+		gap: 7px;
+		border-radius: 999px;
+		background: var(--color-sunken);
+		color: var(--color-fg);
+		font-size: 14px;
+		font-weight: 600;
+		transition: background-color 100ms, transform 120ms var(--ease-snap);
+	}
+	.soft-pill {
+		padding: 0 16px 0 14px;
+	}
+	.round:hover,
+	.soft-pill:hover {
+		background: var(--color-active);
+	}
+	.round:active,
+	.soft-pill:active {
+		transform: scale(0.95);
+	}
+	.on-banner {
+		position: absolute;
+		top: 12px;
+		display: inline-flex;
+		height: 36px;
+		min-width: 36px;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		border-radius: 999px;
+		background: rgb(0 0 0 / 0.3);
+		color: white;
+		font-size: 13.5px;
+		font-weight: 600;
+		backdrop-filter: blur(14px) saturate(1.4);
+		-webkit-backdrop-filter: blur(14px) saturate(1.4);
+		transition: background-color 120ms, transform 120ms var(--ease-snap);
+	}
+	.on-banner.wide {
+		padding: 0 14px 0 12px;
+	}
+	.on-banner:hover {
+		background: rgb(0 0 0 / 0.45);
+	}
+	.on-banner:active,
+	.me:active {
+		transform: scale(0.95);
+	}
 	.me {
+		position: relative;
+		display: block;
+		margin: 12px 0 0 10px;
+		padding: 6px;
+		border-radius: 999px;
 		background: var(--color-sidebar);
+		transition: transform 120ms var(--ease-snap);
+	}
+	/* Over the banner's bottom edge, cut out of it by a ring of the pane's own colour. */
+	.me.over {
+		margin-top: -56px;
 	}
 	:global(dialog) .me {
 		background: var(--color-float);
 	}
-	.pill {
-		display: inline-flex;
+	.cam {
+		position: absolute;
+		right: 4px;
+		bottom: 4px;
+		display: grid;
+		width: 34px;
 		height: 34px;
+		place-items: center;
+		border-radius: 999px;
+		background: var(--color-fg);
+		color: var(--color-main);
+		box-shadow: 0 0 0 4px var(--color-sidebar);
+	}
+	.who {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin-top: 8px;
+		padding: 0 6px 0 16px;
+		/* On the field's parent too: touch screens floor a field's text at 1em, against zooming in. */
+		font-size: 28px;
+	}
+	/* A field as wide as its text: an invisible copy of the text sizes the cell the field fills. */
+	.fit {
+		display: inline-grid;
+		min-width: 0;
+		max-width: 100%;
+	}
+	.fit::after {
+		content: attr(data-value) ' ';
+		grid-area: 1 / 1;
+		visibility: hidden;
+		overflow: hidden;
+		white-space: pre;
+		font-weight: 700;
+		letter-spacing: -0.03em;
+		height: 0;
+	}
+	.who .name.name {
+		grid-area: 1 / 1;
+		width: 100%;
+		min-width: 0;
+		height: 40px;
+		padding: 0;
+		border: 0;
+		border-radius: 0;
+		background: transparent;
+		box-shadow: none;
+		font-size: 1em;
+		font-weight: 700;
+		letter-spacing: -0.03em;
+		outline: none;
+	}
+	.who .name::placeholder {
+		color: var(--color-subtle);
+	}
+	.handle {
+		display: flex;
+		max-width: 100%;
 		align-items: center;
 		gap: 6px;
-		margin-top: 14px;
-		padding: 0 14px;
-		border-radius: 999px;
-		background: var(--color-sunken);
-		font-size: 13.5px;
-		font-weight: 500;
-		color: var(--color-muted);
+		margin-top: 2px;
+		padding: 0 16px;
+		font-size: 15px;
+		color: var(--color-subtle);
+		transition: color 100ms;
 	}
-	.pill:hover {
-		background: var(--color-active);
+	.handle:hover {
 		color: var(--color-fg);
-	}
-	.box.field.field {
-		height: 52px;
-		border-radius: 22px;
-		font-size: 16px;
 	}
 	.footnote {
 		padding: 8px 16px 0;

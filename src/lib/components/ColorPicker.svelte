@@ -25,7 +25,7 @@
 <span class="picker" role="radiogroup" aria-label={label}>
 	{#each theme.palette as c (c.id)}
 		{@const on = value === `p:${c.id}`}
-		<button class="swatch {on ? 'on' : ''}" style={style(c.hex)} role="radio" aria-checked={on} aria-label={c.name} use:tip={c.name} onclick={() => onpick(on ? undefined : `p:${c.id}`)}>{#if look}<span class="aa">Aa</span>{/if}</button>
+		<button class="swatch {on ? 'on' : ''}" style={style(c.hex)} role="radio" aria-checked={on} aria-label={c.name} use:tip={c.name} onclick={() => onpick(on ? undefined : `p:${c.id}`)}>{#if look}<span class="aa">Aa</span>{:else if on}<span class="tick icon-[lucide--check] size-3.5"></span>{/if}</button>
 	{/each}
 	<label class="swatch custom {custom ? 'on' : ''}" style={custom ? style(custom) : ''} use:tip={'Custom colour'}>
 		{#if !custom}<span class="icon-[lucide--plus] size-3.5"></span>{:else if look}<span class="aa">Aa</span>{/if}
@@ -76,6 +76,11 @@
 	}
 	.custom:not(.on):hover {
 		color: var(--color-fg);
+	}
+	/* The chosen colour carries a tick as well as its ring. */
+	.tick {
+		color: white;
+		filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.5));
 	}
 	.aa {
 		font-size: 10px;

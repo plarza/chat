@@ -14,6 +14,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: [Page] = []
     @State private var confirmSignOut = false
+    @State private var banner: String?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -62,20 +63,37 @@ struct SettingsView: View {
         }
     }
 
+    /// You, as others see you: your banner if you've set one, picture and name. Opens Account.
     private var profile: some View {
-        HStack(spacing: 14) {
-            Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 60)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(session.displayName ?? session.userId ?? "").font(.ui(size: 19, weight: .semibold)).tracking(-0.3).lineLimit(1)
-                Text(session.userId ?? "").font(.ui(size: 14)).foregroundStyle(theme.subtle).lineLimit(1)
+        VStack(alignment: .leading, spacing: 0) {
+            if let banner {
+                RemoteImage(mxc: banner, size: 600) { theme.raised }.frame(height: 72).frame(maxWidth: .infinity).clipped()
             }
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+            HStack(spacing: 14) {
+                Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 60)
+                    .padding(banner == nil ? 0 : 4)
+                    .background(banner == nil ? .clear : theme.sunken, in: .circle)
+                    .padding(.top, banner == nil ? 0 : -32)
+                    .padding(.leading, banner == nil ? 0 : -4)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(session.displayName ?? session.userId ?? "").font(.ui(size: 21, weight: .bold)).tracking(-0.5).lineLimit(1)
+                    Text(session.userId ?? "").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+            }
+            .padding(16)
+            .padding(.top, banner == nil ? 0 : -16)
         }
-        .padding(16)
-        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+        .background(theme.sunken)
+        .clipShape(.rect(cornerRadius: 26, style: .continuous))
         .contentShape(.rect)
         .foregroundStyle(theme.fg)
+        .task(id: session.userId) {
+            guard let client = session.client, let me = session.userId else { return }
+            let profile = try? await API.call(client, "GET", "/_matrix/client/v3/profile/\(API.path(me))") as? [String: Any]
+            banner = profile?[ProfileField.banner] as? String
+        }
     }
 }
 

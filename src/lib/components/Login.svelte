@@ -168,14 +168,14 @@
 			</div>
 		{:else}
 			<div class="rise mark size-14" style="--i: 0" aria-hidden="true">{@html mark}</div>
-			<h1 class="rise mt-7 text-[27px] leading-tight font-semibold tracking-[-0.025em]" style="--i: 1">{details && !details.supportsOAuth ? 'Sign in' : 'Sign in to Chat'}</h1>
+			<h1 class="rise mt-8 text-[36px] leading-[1.05] font-bold tracking-[-0.035em]" style="--i: 1">{details && !details.supportsOAuth ? 'Sign in' : 'Sign in to Chat'}</h1>
 			{#if details && !details.supportsOAuth}
 				<button class="rise mt-1.5 flex items-center gap-1.5 rounded-full text-[15px] text-muted transition-colors hover:text-fg" style="--i: 2" onclick={() => ((details = undefined), (error = undefined))}>
 					{details.homeserver.replace(/^https?:\/\/|\/$/g, '')}
 					<span class="icon-[lucide--pencil] size-3.5"></span>
 				</button>
 			{:else}
-				<p class="rise mt-1.5 text-[15px] text-muted" style="--i: 2">With your Matrix account, from any homeserver.</p>
+				<p class="rise mt-2.5 text-[16px] text-muted" style="--i: 2">With your Matrix account, from any homeserver.</p>
 			{/if}
 
 			{#if !details || details.supportsOAuth}

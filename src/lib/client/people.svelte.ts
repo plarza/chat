@@ -153,6 +153,15 @@ class People {
 export const people = new People();
 
 /** A name colour readable on the current theme: the person's own, or one from their ID. */
+/** The fill behind someone's initial when they have no picture: their name colour, or their own hue. */
+export function avatarTint(userId: string, ext: Extended | undefined): string {
+	if (ext?.color) return ext.color.onLight;
+	// Hues that hold up as a big fill: no olives or mustards.
+	const HUES = [255, 280, 305, 335, 15, 40, 165, 195, 225];
+	const hash = [...userId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0);
+	return `oklch(0.6 0.16 ${HUES[hash % HUES.length]})`;
+}
+
 export function nameColor(userId: string, ext: Extended | undefined): string {
 	if (ext?.color) return `light-dark(${ext.color.onLight}, ${ext.color.onDark})`;
 	const hue = [...userId].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 0) % 360;

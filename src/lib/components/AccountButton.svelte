@@ -2,21 +2,24 @@
 	// You, as a circle: opens settings. In the top-right corner on a wide screen, at the end of
 	// the space strip on a phone. Its dot is the connection: green syncing, red trouble.
 	import Avatar from './Avatar.svelte';
-	import { session, ui } from '#lib/client/state.svelte.ts';
+	import { isChatTab, session, ui } from '#lib/client/state.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { narrow } from '#lib/client/native.ts';
 
 	let { size = 44, class: cls = '' }: { size?: number; class?: string } = $props();
 
 	const me = $derived(session.value);
+	// Your settings are open: ringed, as the gear is filled when a chat's are.
+	const open = $derived(ui.pane === 'settings' && !isChatTab(ui.settingsTab));
 	const status = $derived(me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle');
 	const label = $derived(me.sync === 'offline' ? 'Settings · offline' : me.sync === 'error' ? 'Settings · connection problem' : 'Settings');
 </script>
 
 <button
-	class="flex shrink-0 rounded-full transition-transform active:scale-95 {cls}"
+	class="flex shrink-0 rounded-full transition-[transform,box-shadow] active:scale-95 {open ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : ''} {cls}"
 	style="width:{size}px;height:{size}px"
 	aria-label={label}
+	aria-pressed={open}
 	use:tip={{ text: label, side: 'bottom' }}
 	onclick={() => ui.openSettings('home', true)}
 >

@@ -40,10 +40,12 @@
 			const pinned = all.filter((r) => r.isFavourite);
 			const low = all.filter((r) => r.isLowPriority && !r.isFavourite);
 			const rest = all.filter((r) => !r.isFavourite && !r.isLowPriority);
+			const invites = rooms.invites.filter(match);
 			return [
-				{ id: 'invites', name: 'Invites', rooms: rooms.invites.filter(match) },
+				{ id: 'invites', name: 'Invites', rooms: invites },
 				{ id: 'pinned', name: 'Pinned', rooms: pinned },
-				{ id: 'recent', name: pinned.length ? 'Recent' : '', rooms: rest },
+				// Named when something sits above it, so it doesn't read as part of that.
+				{ id: 'recent', name: pinned.length ? 'Recent' : invites.length ? 'Chats' : '', rooms: rest },
 				{ id: 'low', name: 'Low priority', rooms: low }
 			].filter((s) => s.rooms.length);
 		}
@@ -111,7 +113,7 @@
 		<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-accent"></span>
 	{/if}
 	{#if room.membership === 'invited'}
-		<span class="pill h-[22px] bg-fg px-2.5 text-[12px] text-main">Join</span>
+		<span class="pill h-7 bg-fg px-3.5 text-[13px] font-semibold text-main">Join</span>
 	{:else if unread === 'mention'}
 		<span class="badge">{room.isDm ? room.unread.notifications : room.unread.mentions ? `@${room.unread.mentions}` : '!'}</span>
 	{:else if unread === 'unread'}
@@ -200,14 +202,14 @@
 									/>
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">
-										<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-semibold text-fg' : 'font-medium text-fg'}">{room.name}</span>
-										{#if room.latest}<span class="shrink-0 text-[12px] font-medium tabular-nums {unread ? 'text-accent' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
+										<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-bold text-fg' : 'font-medium text-fg'}">{room.name}</span>
+										{#if room.latest}<span class="shrink-0 text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
 									</span>
 									<span class="mt-[3px] flex items-center gap-2">
 										{#if draft}
 											<span class="min-w-0 flex-1 truncate text-[13.5px] leading-[18px] text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
 										{:else}
-											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'text-fg/75' : 'text-subtle'}">
+											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'font-medium text-fg/85' : 'text-subtle'}">
 												{#if room.latest?.thumb}<Thumb source={room.latest.thumb} size={18} />{/if}
 												<span class="truncate">{preview(room)}</span>
 											</span>

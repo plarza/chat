@@ -26,14 +26,13 @@ struct NotificationSettingsPage: View {
                 SettingsRow("Groups") { Segmented(options: Self.modes, selection: bind($groups) { set(.groups($0)) }) }
                 SettingsRow("DMs") { Segmented(options: Self.modes, selection: bind($dms) { set(.dms($0)) }) }
             }
-            SectionFooter("A chat’s own setting, from its details or a long press in the list, comes first.")
 
             SectionLabel("Notify me about")
             SettingsGroup {
-                ToggleRow(title: "Mentions of me", icon: "at", isOn: bind($userMention) { set(.userMention($0)) })
-                ToggleRow(title: "@room", icon: "megaphone", isOn: bind($roomMention) { set(.roomMention($0)) })
-                ToggleRow(title: "Invites", icon: "envelope", isOn: bind($invites) { set(.invites($0)) })
-                ToggleRow(title: "Calls", icon: "phone", isOn: bind($calls) { set(.calls($0)) })
+                ToggleRow(title: "Mentions of me", isOn: bind($userMention) { set(.userMention($0)) })
+                ToggleRow(title: "@room", isOn: bind($roomMention) { set(.roomMention($0)) })
+                ToggleRow(title: "Invites", isOn: bind($invites) { set(.invites($0)) })
+                ToggleRow(title: "Calls", isOn: bind($calls) { set(.calls($0)) })
             }
 
             SectionLabel("Keywords")
@@ -69,7 +68,6 @@ struct NotificationSettingsPage: View {
                 .frame(minHeight: 52)
                 .rowTextInset(icon: true)
             }
-            SectionFooter("These rules follow your account to every device you sign in on.")
         }
         .opacity(loaded ? 1 : 0.5)
         .animation(.easeOut(duration: 0.25), value: loaded)

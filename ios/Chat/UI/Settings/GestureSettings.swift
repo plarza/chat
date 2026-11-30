@@ -14,15 +14,15 @@ struct GestureSettings: View {
             SectionLabel("Gestures")
             GesturePreview().padding(.bottom, 12)
             SettingsGroup {
-                ToggleRow(title: "Swipe to reply", icon: "arrowshape.turn.up.left", isOn: $prefs.swipeToReply)
+                ToggleRow(title: "Swipe to reply", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
                     SettingsRow("Swipe direction", icon: "arrow.left.and.right") {
                         Segmented(options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)
                     }
                 }
-                ToggleRow(title: "Double-tap to react", icon: "hand.tap", isOn: $prefs.doubleTapToReact)
+                ToggleRow(title: "Double-tap to react", isOn: $prefs.doubleTapToReact)
                 if prefs.doubleTapToReact { reactionPicker }
-                ToggleRow(title: "Swipe anywhere to go back", icon: "chevron.backward",
+                ToggleRow(title: "Swipe anywhere to go back",
                           isOn: Binding(get: { prefs.backFromAnywhere }, set: { prefs.swipeBackAnywhere = $0 }),
                           disabled: prefs.swipeToReply && prefs.replyDirection == .right)
             }
@@ -34,7 +34,7 @@ struct GestureSettings: View {
 
             SectionLabel("Feedback")
             SettingsGroup {
-                ToggleRow(title: "Haptics", subtitle: "A tap you can feel when you send, reply or react", icon: "iphone.radiowaves.left.and.right", isOn: $prefs.haptics)
+                ToggleRow(title: "Haptics", isOn: $prefs.haptics)
             }
         }
     }

@@ -69,7 +69,7 @@
 	{/if}
 {/snippet}
 
-<div class="flex shrink-0 items-center gap-2 pt-[calc(env(safe-area-inset-top)+10px)] pr-[12px]">
+<div class="flex shrink-0 items-center gap-2 pt-[calc(env(safe-area-inset-top)+4px)] pr-[12px]">
 	<nav bind:this={strip} class="strip flex min-w-0 flex-1 items-center overflow-x-auto" class:more-left={more.left} class:more-right={more.right} aria-label="Spaces" onscroll={measure}>
 		{#each rooms.topSpaces as space (space.id)}
 			{@const active = ui.place === space.id}
@@ -96,7 +96,7 @@
 					onclick={() => ui.go(active ? 'chats' : space.id)}
 					oncontextmenu={(e) => (e.preventDefault(), onspacemenu?.(e, space.id))}
 				>
-					<span class="block overflow-hidden rounded-full"><Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={40} class="rounded-none!" /></span>
+					<Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={40} shape="squircle" />
 					{@render marks(badge.mentions, badge.unread)}
 				</button>
 				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[5px]"></span>{/if}
@@ -109,7 +109,7 @@
 
 
 <style>
-	/* Every tile is the same 40px circle; the strip leaves room around them for the ring and marks. */
+	/* Every tile is the same 40px rounded square; the strip leaves room around them for the ring and marks. */
 	.strip {
 		gap: 8px;
 		padding: 6px 8px 6px 12px;
@@ -133,7 +133,8 @@
 		display: block;
 		width: 40px;
 		height: 40px;
-		border-radius: 999px;
+		/* Spaces are rounded squares, as everywhere else in the app: people and chats are circles. */
+		border-radius: 12px;
 		line-height: 0;
 		transition:
 			color 120ms,
@@ -146,8 +147,8 @@
 	/* The open space: a ring set off from the tile. */
 	.tile.current {
 		box-shadow:
-			0 0 0 2px var(--color-sidebar),
-			0 0 0 3.5px var(--color-fg);
+			0 0 0 2.5px var(--color-sidebar),
+			0 0 0 4.5px var(--color-fg);
 	}
 	/* A count sits on the corner, inside the gap to the next tile; a dot is unread without a count. */
 	.count {
@@ -175,7 +176,7 @@
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
-		background: var(--color-fg);
+		background: var(--color-subtle);
 		box-shadow: 0 0 0 2px var(--color-sidebar);
 	}
 	.drop-mark {

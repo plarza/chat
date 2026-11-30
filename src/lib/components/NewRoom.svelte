@@ -115,22 +115,22 @@
 	<div class="space-y-4">
 		{#if kind !== 'dm'}
 			<label class="block">
-				<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Name</span>
+				<span class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">Name</span>
 				<!-- svelte-ignore a11y_autofocus -->
-				<input class="field" bind:value={name} placeholder={kind === 'space' ? 'Design Club' : 'general'} autofocus />
+				<input class="field" bind:value={name} placeholder={kind === 'space' ? 'Design Club' : 'reading-group'} autofocus />
 			</label>
 			<label class="block">
-				<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Topic</span>
-				<input class="field" bind:value={topic} />
+				<span class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">Topic</span>
+				<input class="field" bind:value={topic} placeholder="What it’s for" />
 			</label>
 			<label class="flex cursor-pointer items-center justify-between gap-3">
-				<span class="px-1 text-[13px] font-medium text-muted">Public <span class="font-normal text-subtle">· anyone can find and join it</span></span>
+				<span class="px-4 text-[13px] font-semibold text-muted">Public <span class="font-normal text-subtle">· anyone can find and join it</span></span>
 				<Toggle checked={isPublic} onchange={(on) => (isPublic = on)} label="Public" />
 			</label>
 		{/if}
 
 		<div>
-			<span class="mb-1.5 block px-1 text-[13px] font-medium text-muted">{kind === 'dm' ? 'To' : 'Invite'}</span>
+			<span class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">{kind === 'dm' ? 'To' : 'Invite'}</span>
 			<div class="flex min-h-10 flex-wrap items-center gap-1 rounded-[20px] bg-sunken px-2 py-2 transition-shadow focus-within:ring-2 focus-within:ring-accent">
 				{#each picked as p (p.userId)}
 					<span class="flex h-6 items-center gap-1.5 rounded-full bg-main pr-1 pl-0.5 text-[13px] shadow-[0_0_0_1px_var(--color-line)]">
@@ -178,7 +178,7 @@
 
 		{#if kind === 'room'}
 			<div class="border-t border-line pt-4">
-				<label for="join-alias" class="mb-1.5 block px-1 text-[13px] font-medium text-muted">Or join one by its address</label>
+				<label for="join-alias" class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">Or join one by its address</label>
 				<form class="flex gap-2" onsubmit={(e) => (e.preventDefault(), join())}>
 					<input id="join-alias" class="field" bind:value={alias} placeholder="#room:server" spellcheck="false" autocapitalize="off" />
 					<button class="btn-soft h-10 px-4" disabled={busy || !alias.trim()}>Join</button>

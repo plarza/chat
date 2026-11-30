@@ -2,7 +2,7 @@
 	import { avatarNow, avatarUrl } from '#lib/client/media.ts';
 	import { whenNear } from '#lib/client/near.ts';
 	import { untrack } from 'svelte';
-	import { people } from '#lib/client/people.svelte.ts';
+	import { avatarTint, people } from '#lib/client/people.svelte.ts';
 
 	let {
 		mxc,
@@ -67,7 +67,7 @@
 	class="relative inline-flex shrink-0 items-center justify-center overflow-hidden bg-raised font-semibold text-muted select-none {shape === 'circle'
 		? 'rounded-full'
 		: 'rounded-[30%]'} {cls}"
-	style="width:{size}px;height:{size}px;font-size:{Math.round(size * 0.4)}px;box-shadow:inset 0 0 0 1px var(--color-line)"
+	style="width:{size}px;height:{size}px;font-size:{Math.round(size * 0.42)}px;{src && !failed ? 'box-shadow:inset 0 0 0 1px var(--color-line)' : `background:${avatarTint(id ?? name, undefined)};color:white;font-weight:700`}"
 	aria-hidden="true"
 >
 	{#if src && !failed}
