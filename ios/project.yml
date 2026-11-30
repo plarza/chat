@@ -60,14 +60,11 @@ targets:
         NSPhotoLibraryAddUsageDescription: Chat saves photos and videos you choose to your library.
     entitlements:
       path: Chat/Chat.entitlements
-      # Push, and what the notification extension shares: the session (the Keychain group, the
-      # app's own: what it saved before stays readable) and, once group.network.aza.chat is
-      # registered on the developer site (Apple's API can't), the store: add
-      # com.apple.security.application-groups: [group.network.aza.chat] here and below. Until
-      # then the store stays in the app's container (Store.paths) and notifications say
-      # "New message".
+      # Push, and what the notification extension shares: the store (the app group) and the
+      # session (the Keychain group, the app's own: what it saved before stays readable).
       properties:
         aps-environment: development
+        com.apple.security.application-groups: [group.network.aza.chat]
         keychain-access-groups: [$(AppIdentifierPrefix)network.aza.chat]
     settings:
       base:
@@ -99,6 +96,7 @@ targets:
     entitlements:
       path: Notifications/Notifications.entitlements
       properties:
+        com.apple.security.application-groups: [group.network.aza.chat]
         keychain-access-groups: [$(AppIdentifierPrefix)network.aza.chat]
     settings:
       base:
