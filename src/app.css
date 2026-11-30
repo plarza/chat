@@ -1037,9 +1037,32 @@ dialog .settings-group .btn-soft {
 }
 .settings-pane .setting {
 	min-height: 52px;
-	padding: 10px 16px;
-	font-size: 14.5px;
+	padding: 8px 16px;
+	font-size: 16px;
 	column-gap: 12px;
+}
+/* A row with an icon: as on iPhone, the hairline above it starts at its text. */
+.settings-pane .row-icon {
+	display: grid;
+	width: 26px;
+	flex-shrink: 0;
+	place-items: center;
+	color: var(--color-muted);
+}
+.settings-pane .settings-group > .iconed {
+	position: relative;
+}
+.settings-pane .settings-group > .iconed + .iconed {
+	border-top-color: transparent;
+}
+.settings-pane .settings-group > .iconed + .iconed::before {
+	content: '';
+	position: absolute;
+	top: -1px;
+	right: 0;
+	left: 54px;
+	height: 1px;
+	background: var(--color-line);
 }
 .settings-pane .setting:is(button, label.cursor-pointer):hover {
 	background: var(--color-hover);
@@ -1098,8 +1121,10 @@ dialog .field:focus {
 }
 /* One rhythm between a panel's sections: 24px above each heading, 8px below. */
 .settings-pane p.label {
-	margin-top: 24px !important;
-	margin-bottom: 8px !important;
+	margin-top: 26px !important;
+	margin-bottom: 10px !important;
+	font-size: 13px;
+	font-weight: 600;
 }
 /* Only the panel's very first heading sits flush under the pills. */
 .settings-pane .section > .settings-embedded:first-child > h2:first-child + p.label,
@@ -1373,17 +1398,13 @@ input:active:not(:disabled) + .switch::after {
 	animation: arrive-in 280ms var(--ease-snap);
 }
 
-/* Typing: three round dots in a small bubble, lighting up one after another. Opacity and scale
+/* Typing: three round dots, lighting up one after another. Opacity and scale
    only: a dot a few pixels wide nudged up and down smears between pixels instead of moving. */
 .typing-dots {
 	display: inline-flex;
-	height: 18px;
 	flex-shrink: 0;
 	align-items: center;
 	gap: 3px;
-	padding: 0 6px;
-	border-radius: 999px;
-	background: var(--color-sunken);
 }
 .typing-dot {
 	width: 5px;
@@ -1512,4 +1533,29 @@ input:active:not(:disabled) + .switch::after {
 		background: var(--color-fg);
 		box-shadow: none;
 	}
+}
+
+/* A few-way choice in settings, as on iPhone: a quiet track, the chosen one filled and sliding. */
+.settings-pane .settings-group .setting span.bg-raised {
+	padding: 2px;
+	border-radius: 999px;
+	background: var(--color-active);
+}
+.settings-pane .settings-group .setting span.bg-raised > button {
+	height: 32px;
+	padding: 0 11px;
+	font-size: 14px;
+}
+.settings-pane .settings-group .setting span.bg-raised > button[aria-pressed='true'] {
+	color: var(--color-main);
+}
+.settings-pane .settings-group .setting span.bg-raised[data-seg] > .seg-thumb {
+	top: 2px;
+	bottom: 2px;
+	background: var(--color-fg);
+}
+
+/* The line that says who's typing: a strip of its own between the last message and the composer. */
+:root {
+	--typing-h: 28px;
 }

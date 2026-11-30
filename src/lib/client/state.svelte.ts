@@ -185,10 +185,10 @@ function save(key: string, value: unknown) {
 }
 
 /** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
-export type ChatSettingsTab = 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
-export type AccountSettingsTab = 'account' | 'notifications' | 'security' | 'appearance' | 'keyboard';
+export type ChatSettingsTab = 'chat' | 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
+export type AccountSettingsTab = 'home' | 'account' | 'notifications' | 'appearance' | 'emoji' | 'security' | 'sessions' | 'keyboard';
 export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
-const CHAT_TABS: readonly ChatSettingsTab[] = ['room', 'access', 'roles', 'room-emoji', 'room-notifications'];
+const CHAT_TABS: readonly ChatSettingsTab[] = ['chat', 'room', 'access', 'roles', 'room-emoji', 'room-notifications'];
 export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
 
 class Ui {
@@ -214,7 +214,6 @@ class Ui {
 	settingsTab = $state<SettingsTab | undefined>(undefined);
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
-	settings = $state<false | 'account' | 'security' | 'sessions' | 'notifications' | 'appearance' | 'keyboard'>(false);
 
 	constructor() {
 		// Narrow screens show members over the conversation: start with them closed.
@@ -305,7 +304,7 @@ class Ui {
 	}
 
 	/** Settings, in the right sidebar on a section; its button again (chat or account) closes it. */
-	openSettings(tab: SettingsTab = 'room', toggle = false) {
+	openSettings(tab: SettingsTab = 'chat', toggle = false) {
 		const showing = this.pane === 'settings' && isChatTab(this.settingsTab) === isChatTab(tab);
 		this.closePanes();
 		if (!(toggle && showing)) this.settingsTab = tab;
@@ -314,7 +313,7 @@ class Ui {
 
 	/** Its button: shows that pane in place of any other, or closes it if it's the one showing. */
 	togglePane(p: 'search' | 'pins' | 'members' | 'settings') {
-		if (p === 'settings') return this.openSettings('room', true);
+		if (p === 'settings') return this.openSettings('chat', true);
 		const showing = this.pane === p;
 		this.closePanes();
 		if (!showing) this[p === 'members' ? 'members' : p] = true;

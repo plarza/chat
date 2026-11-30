@@ -1,11 +1,12 @@
 <script lang="ts" module>
 	import { rooms as roomStore, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
-	export type RoomSettingsTab = 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
-	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'general' });
-	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'room-emoji' };
-	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'general') {
-		// The open room's settings live in the right sidebar; a space's, or another room's, in a dialog.
+	export type RoomSettingsTab = 'home' | 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
+	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'home' });
+	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { home: 'chat', general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'room-emoji' };
+	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'home') {
+		// The open room's settings live in the right sidebar; a space's, or another room's, take its place there.
 		if (roomId === ui.roomId && PANE[tab] && !roomStore.get(roomId)?.isSpace) return ui.openSettings(PANE[tab]);
+		ui.settingsTab = undefined;
 		roomSettings.roomId = roomId;
 		roomSettings.tab = tab;
 	}
@@ -17,12 +18,16 @@
 	import { api, roomState, serverOf, setState, type StateEvent } from '#lib/client/api.ts';
 	import { personMatches, rooms, session, shortName } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import Dialog from './Dialog.svelte';
+	import { paneOut } from '#lib/client/motion.ts';
+	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
+	import { narrow } from '#lib/client/native.ts';
 	import Switcher from './Switcher.svelte';
 	import Toggle from './Toggle.svelte';
 	import { toast } from './Toast.svelte';
 	import PackEditor from './PackEditor.svelte';
 	import Select from './Select.svelte';
+	import SettingsHeader from './SettingsHeader.svelte';
+	import SettingsList from './SettingsList.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { emotes, ROOM_PACK } from '#lib/client/emotes.svelte.ts';
@@ -31,6 +36,8 @@
 	const roomId = $derived(fixed ?? roomSettings.roomId!);
 	const room = $derived(rooms.get(roomId));
 	const close = () => (roomSettings.roomId = undefined);
+	const at = $derived(roomSettings.tab);
+	let paneEl = $state<HTMLElement>();
 	const enc = encodeURIComponent;
 
 	let events = $state.raw<StateEvent[]>([]);
@@ -477,26 +484,24 @@
 		{#each show as t (t)}<section class="settings-embedded">{@render body(t)}</section>{/each}
 	{/if}
 {:else}
-<Dialog onclose={close} width={820}>
-	<div class="-m-5 flex h-[min(660px,calc(100dvh-32px))] max-md:h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-8px-var(--keyboard,0px))] max-sm:flex-col">
-		<nav class="flex shrink-0 gap-0.5 overflow-x-auto border-line bg-sidebar p-2.5 max-sm:border-b sm:w-[200px] sm:flex-col sm:border-r max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&>*]:shrink-0">
-			<p class="label truncate px-2 pt-2 pb-2 max-sm:hidden">{room?.name ?? 'Room'}</p>
-			{#each tabs as t (t.id)}
-				<button class="row h-8 shrink-0" aria-current={roomSettings.tab === t.id ? 'page' : undefined} onclick={() => (roomSettings.tab = t.id)}>
-					<span class="{t.icon} size-4"></span>{t.label}
-				</button>
-			{/each}
-		</nav>
-
-		<div class="relative min-w-0 flex-1 overflow-y-auto">
-			<button class="icon-btn absolute top-3 right-3" aria-label="Close" onclick={close}><span class="icon-[lucide--x] size-[18px]"></span></button>
-
-			<div class="mx-auto max-w-[540px] px-7 pt-7 pb-10">
-				{@render body(roomSettings.tab)}
-			</div>
+<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: close }} out:paneOut class="pane room-settings animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
+		<SettingsHeader title={at === 'home' ? (isSpace || room?.isSpace ? 'Space settings' : 'Chat settings') : (tabs.find((t) => t.id === at)?.label ?? '')} onback={at === 'home' ? (narrow() ? () => slideAway(paneEl, close) : undefined) : () => (roomSettings.tab = 'home')} onclose={narrow() ? undefined : close} />
+		<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
+			{#key at}
+				<div class="section">
+					{#if at === 'home'}
+						<div class="flex flex-col items-center gap-2.5 pt-2 pb-6 text-center">
+							<Avatar mxc={room?.avatarUrl} name={room?.name ?? '?'} id={roomId} size={88} shape={room?.isSpace ? 'squircle' : 'circle'} />
+							<p class="text-[22px] leading-tight font-bold tracking-[-0.02em]">{room?.name}</p>
+						</div>
+						<SettingsList items={tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon, run: () => (roomSettings.tab = t.id) }))} />
+					{:else}
+						<section class="settings-embedded">{@render body(at)}</section>
+					{/if}
+				</div>
+			{/key}
 		</div>
-	</div>
-</Dialog>
+</aside>
 {/if}
 
 {#if adding}

@@ -16,7 +16,7 @@
 	import { declineInvite, unignoreUser } from '#lib/client/actions.ts';
 	import { people } from '#lib/client/people.svelte.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
-	import { openRoomSettings } from './RoomSettings.svelte';
+	import { openRoomSettings, roomSettings } from './RoomSettings.svelte';
 	import { isChatTab } from '#lib/client/state.svelte.ts';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { touch } from '#lib/client/native.ts';
@@ -137,7 +137,7 @@
 	// The tools pill's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
 	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1) + (ui.threadRoot ? 1 : 0));
 	const pane = $derived(
-		ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
+		roomSettings.roomId ? 'wide' : ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
 	);
 	// Below 1100px a pane overlays the room rather than squeezing it.
 	const paneW = $derived(!roomy || !pane ? 0 : 344);

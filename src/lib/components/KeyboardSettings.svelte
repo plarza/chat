@@ -40,8 +40,6 @@
 	{/if}
 {/snippet}
 
-<h2 class="text-lg font-semibold tracking-tight">Keyboard</h2>
-
 {#each groups as g (g)}
 	{@const custom = ids.filter((id) => SHORTCUTS[id].group === g)}
 	{@const fixed = FIXED.filter((f) => f.group === g)}

@@ -1,21 +1,24 @@
 import PhotosUI
 import SwiftUI
 
-/// Your custom emoji and stickers, and the room packs you use everywhere, as the web app's Emoji
-/// section (account data `im.ponies.user_emotes` and `im.ponies.emote_rooms`). A section of the
-/// Account page, as on the web.
-struct EmojiSection: View {
-    struct Emote: Identifiable, Equatable { let shortcode: String; let url: String; var id: String { shortcode } }
+/// Your custom emoji and stickers, as the web app's editor: one row each, renamed in place, with
+/// what it's offered as and delete beside it. Then the rooms' packs you use everywhere.
+struct EmojiSettings: View {
+    struct Emote: Identifiable, Equatable { let shortcode: String; let url: String; var kind: Kind; var id: String { shortcode } }
     struct RoomPack: Identifiable, Equatable { let roomId: String; let stateKey: String; var name: String; var count: Int; var id: String { "\(roomId)|\(stateKey)" } }
+    enum Kind: String, CaseIterable {
+        case emoji = "Emoji", sticker = "Sticker", both = "Both"
+        var usage: [String] { switch self { case .emoji: ["emoticon"]; case .sticker: ["sticker"]; case .both: ["emoticon", "sticker"] } }
+        init(_ usage: [String]) { self = usage.count == 1 ? (usage[0] == "sticker" ? .sticker : .emoji) : .both }
+    }
 
-    static let userPack = "im.ponies.user_emotes"
-    static let emoteRooms = "im.ponies.emote_rooms"
+    static let userPack = Emotes.userPack
+    static let emoteRooms = Emotes.emoteRooms
 
     @Environment(Session.self) private var session
     @Environment(Rooms.self) private var rooms
     @Environment(\.theme) private var theme
 
-    @State private var pack: [String: Any] = [:]
     @State private var emotes: [Emote] = []
     @State private var roomPacks: [RoomPack] = []
     @State private var loaded = false
@@ -25,54 +28,36 @@ struct EmojiSection: View {
     @State private var shortcode = ""
     @State private var busy = false
     @State private var deleting: Emote?
+    @State private var query = ""
+
+    private var shown: [Emote] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased().replacingOccurrences(of: ":", with: "")
+        return q.isEmpty ? emotes : emotes.filter { $0.shortcode.lowercased().contains(q) }
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel("Emoji")
-            if loaded && emotes.isEmpty {
-                // Nothing yet: one row that says what this is and adds the first.
-                SettingsGroup {
-                    Button { picking = true } label: {
-                        SettingsRow("Add an emoji or sticker", icon: "plus.circle") { if busy { ProgressView() } }
-                    }
-                    .buttonStyle(PressRowStyle())
-                    .disabled(busy)
+        SettingsPage(title: "Emoji") {
+            if !loaded {
+                ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+            } else if emotes.isEmpty {
+                EmptyState(icon: "face.smiling", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images. Use them in any chat as :their-name:.") {
+                    Button { picking = true } label: { Label("Add images", systemImage: "photo.badge.plus") }
+                        .buttonStyle(PillButton(prominent: true)).disabled(busy)
                 }
-                SectionFooter("PNG, GIF or WebP. Use it in any chat as :its-name:.")
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 14) {
-                    Button { picking = true } label: {
-                        VStack(spacing: 6) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.lineStrong, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                                if busy { ProgressView() } else { Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(theme.muted) }
-                            }
-                            .frame(width: 60, height: 60)
-                            Text("Add").font(.ui(size: 12)).foregroundStyle(theme.subtle)
-                        }
-                    }
-                    .buttonStyle(PressScale())
-                    .disabled(busy)
-                    .accessibilityLabel("Add an emoji or sticker")
-                    ForEach(emotes) { e in
-                        VStack(spacing: 6) {
-                            RemoteImage(mxc: e.url, size: 60, fit: true) { theme.raised }
-                                .frame(width: 60, height: 60)
-                            Text(e.shortcode).font(.ui(size: 12)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
-                        }
-                        .contextMenu {
-                            Group {
-                            Button("Copy :\(e.shortcode):", systemImage: "doc.on.doc") { UIPasteboard.general.string = ":\(e.shortcode):"; Haptics.tap(); toast("Copied") }
-                            Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
-                            }
-                            .tint(theme.fg)
-                        }
-                        .accessibilityLabel(":\(e.shortcode):")
-                    }
-                }
-                .padding(14)
+                .frame(maxWidth: .infinity)
                 .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
-                SectionFooter("Long-press one to copy or delete it.")
+            } else {
+                VStack(spacing: 2) {
+                    bar
+                    ForEach(shown) { e in
+                        EmojiRow(emote: e, rename: { rename(e, to: $0) }, setKind: { setKind(e, $0) }, delete: { deleting = e })
+                    }
+                    if shown.isEmpty {
+                        Text("Nothing called “\(query.trimmingCharacters(in: .whitespaces))”").font(.ui(size: 14)).foregroundStyle(theme.subtle).frame(minHeight: 52)
+                    }
+                }
+                .padding(8)
+                .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
             }
 
             if !roomPacks.isEmpty {
@@ -107,14 +92,90 @@ struct EmojiSection: View {
         }
     }
 
-    private var cleanCode: String {
-        shortcode.lowercased().replacingOccurrences(of: ":", with: "").replacingOccurrences(of: " ", with: "_")
-            .filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+    private var bar: some View {
+        HStack(spacing: 8) {
+            if emotes.count > 6 {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(theme.subtle)
+                    TextField("Search \(emotes.count) images", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
+                }
+                .font(.ui(size: 15))
+                .padding(.horizontal, 12).frame(minHeight: 40)
+                .background(theme.main, in: .capsule)
+            } else {
+                Text("\(emotes.count) \(emotes.count == 1 ? "image" : "images")").font(.ui(size: 13)).foregroundStyle(theme.subtle).padding(.leading, 10)
+                Spacer()
+            }
+            Button { picking = true } label: {
+                HStack(spacing: 6) {
+                    if busy { ProgressView().tint(theme.main).controlSize(.small) } else { Image(systemName: "photo.badge.plus") }
+                    Text("Add")
+                }
+                .font(.ui(size: 14, weight: .medium)).foregroundStyle(theme.main)
+                .padding(.horizontal, 14).frame(minHeight: 40).background(theme.fg, in: .capsule)
+            }
+            .buttonStyle(PressScale()).disabled(busy)
+        }
+        .padding(.bottom, 6)
     }
 
-    private func accountData(_ type: String) async -> [String: Any] {
-        guard let json = try? await session.client?.accountData(eventType: type) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) ?? [:]
+    static func clean(_ s: String) -> String {
+        s.lowercased().replacingOccurrences(of: " ", with: "_").filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+    }
+
+    /// Change the pack as it is on the server now, keeping whatever else is in it.
+    private func edit(_ change: (inout [String: Any]) -> Void) async {
+        do {
+            var fresh = try await accountData(Self.userPack)
+            var images = fresh["images"] as? [String: Any] ?? [:]
+            change(&images)
+            fresh["images"] = images
+            try await setAccountData(Self.userPack, fresh)
+        } catch { Toasts.shared.error(error) }
+        await load()
+    }
+
+    /// Whether the name can be used; if so it's saved.
+    private func rename(_ e: Emote, to name: String) -> Bool {
+        let code = Self.clean(name)
+        guard !code.isEmpty, code != e.shortcode else { return true }
+        guard !emotes.contains(where: { $0.shortcode == code }) else { toast(":\(code): is taken", danger: true); return false }
+        Task {
+            await edit { images in
+                // Never over one added elsewhere since this list loaded.
+                guard images[code] == nil, var image = images[e.shortcode] as? [String: Any] else { return }
+                if image["body"] as? String == e.shortcode { image["body"] = code }
+                images[e.shortcode] = nil
+                images[code] = image
+            }
+        }
+        return true
+    }
+
+    private func setKind(_ e: Emote, _ kind: Kind) {
+        Haptics.selection()
+        Task {
+            await edit { images in
+                guard var image = images[e.shortcode] as? [String: Any] else { return }
+                image["usage"] = kind.usage
+                images[e.shortcode] = image
+            }
+        }
+    }
+
+    private var cleanCode: String { Self.clean(shortcode) }
+
+    /// What's on the server now: the SDK's own copy only catches up on the next sync, and an edit
+    /// made from it would undo the one before. Throws when it can't be read: that mustn't pass for
+    /// empty, or the next save would replace everything with just the change.
+    private func accountData(_ type: String) async throws -> [String: Any] {
+        guard let client = session.client, let me = session.userId else { throw URLError(.notConnectedToInternet) }
+        do {
+            guard let data = try await API.call(client, "GET", "/_matrix/client/v3/user/\(API.path(me))/account_data/\(API.path(type))") as? [String: Any] else { throw URLError(.cannotParseResponse) }
+            return data
+        } catch let e as API.Failure where e.status == 404 && e.code == "M_NOT_FOUND" {
+            return [:]
+        }
     }
 
     private func setAccountData(_ type: String, _ value: [String: Any]) async throws {
@@ -123,13 +184,15 @@ struct EmojiSection: View {
     }
 
     private func load() async {
-        pack = await accountData(Self.userPack)
+        guard let pack = try? await accountData(Self.userPack) else { if !loaded { toast("Couldn’t load your emoji", danger: true) }; return }
+        let usual = (pack["pack"] as? [String: Any])?["usage"] as? [String] ?? []
         emotes = ((pack["images"] as? [String: Any]) ?? [:]).compactMap { k, v in
-            (v as? [String: Any])?["url"].flatMap { $0 as? String }.map { Emote(shortcode: k, url: $0) }
+            guard let image = v as? [String: Any], let url = image["url"] as? String else { return nil }
+            return Emote(shortcode: k, url: url, kind: Kind(image["usage"] as? [String] ?? usual))
         }
         .sorted { $0.shortcode < $1.shortcode }
         loaded = true
-        let roomsData = await accountData(Self.emoteRooms)
+        guard let roomsData = try? await accountData(Self.emoteRooms) else { return }
         var out: [RoomPack] = []
         for (roomId, keys) in (roomsData["rooms"] as? [String: Any]) ?? [:] {
             for stateKey in ((keys as? [String: Any]) ?? [:]).keys {
@@ -163,7 +226,7 @@ struct EmojiSection: View {
         defer { busy = false }
         do {
             let mxc = try await client.uploadMedia(mimeType: u.mime, data: u.data, progressWatcher: nil)
-            var fresh = await accountData(Self.userPack)
+            var fresh = try await accountData(Self.userPack)
             var images = fresh["images"] as? [String: Any] ?? [:]
             images[code] = ["url": mxc, "info": ["mimetype": u.mime, "w": Int(u.size.width), "h": Int(u.size.height), "size": u.data.count]]
             fresh["images"] = images
@@ -175,22 +238,20 @@ struct EmojiSection: View {
 
     private func remove(_ e: Emote) async {
         withAnimation(.snappy) { emotes.removeAll { $0 == e } }
-        var fresh = await accountData(Self.userPack)
-        var images = fresh["images"] as? [String: Any] ?? [:]
-        images[e.shortcode] = nil
-        fresh["images"] = images
-        do { try await setAccountData(Self.userPack, fresh) } catch { Toasts.shared.error(error); await load() }
+        await edit { $0[e.shortcode] = nil }
     }
 
     private func removeRoomPack(_ p: RoomPack) async {
         withAnimation(.snappy) { roomPacks.removeAll { $0 == p } }
-        var fresh = await accountData(Self.emoteRooms)
-        var all = fresh["rooms"] as? [String: Any] ?? [:]
-        var keys = all[p.roomId] as? [String: Any] ?? [:]
-        keys[p.stateKey] = nil
-        all[p.roomId] = keys.isEmpty ? nil : keys
-        fresh["rooms"] = all
-        do { try await setAccountData(Self.emoteRooms, fresh) } catch { Toasts.shared.error(error); await load() }
+        do {
+            var fresh = try await accountData(Self.emoteRooms)
+            var all = fresh["rooms"] as? [String: Any] ?? [:]
+            var keys = all[p.roomId] as? [String: Any] ?? [:]
+            keys[p.stateKey] = nil
+            all[p.roomId] = keys.isEmpty ? nil : keys
+            fresh["rooms"] = all
+            try await setAccountData(Self.emoteRooms, fresh)
+        } catch { Toasts.shared.error(error); await load() }
     }
 }
 
@@ -203,6 +264,65 @@ extension ImageData {
         format.scale = 1
         let out = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
         return (out, size)
+    }
+}
+
+/// One emoji: its picture, its name as a field, what it's offered as, and delete.
+private struct EmojiRow: View {
+    let emote: EmojiSettings.Emote
+    /// False when the name's taken: the old one comes back.
+    let rename: (String) -> Bool
+    let setKind: (EmojiSettings.Kind) -> Void
+    let delete: () -> Void
+    @Environment(\.theme) private var theme
+    @State private var name = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            RemoteImage(mxc: emote.url, size: 64, fit: true) { theme.active.clipShape(.rect(cornerRadius: 8)) }
+                .frame(width: 32, height: 32).frame(width: 40, height: 44)
+            HStack(spacing: 0) {
+                Text(":").foregroundStyle(theme.subtle)
+                TextField("", text: $name)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
+                    .focused($editing)
+                    .fixedSize()
+                    .accessibilityLabel("Name of :\(emote.shortcode):")
+                Text(":").foregroundStyle(theme.subtle)
+            }
+            .font(.ui(size: 15))
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .clipped()
+            .background(editing ? theme.main : .clear, in: .rect(cornerRadius: 10, style: .continuous))
+            .contentShape(.rect)
+            .onTapGesture { editing = true }
+            Menu {
+                Picker("Use as", selection: Binding(get: { emote.kind }, set: setKind)) {
+                    ForEach(EmojiSettings.Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(emote.kind.rawValue)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).opacity(0.6)
+                }
+                .font(.ui(size: 13, weight: .medium)).foregroundStyle(theme.muted)
+                .padding(.horizontal, 6).frame(minHeight: 44).contentShape(.rect)
+            }
+            .accessibilityLabel("Use :\(emote.shortcode): as \(emote.kind.rawValue)")
+            Button(action: delete) {
+                Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 40, height: 44).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Delete :\(emote.shortcode):")
+        }
+        .frame(minHeight: 48)
+        .onAppear { name = emote.shortcode }
+        .onChange(of: name) { _, n in let c = EmojiSettings.clean(n); if c != n { name = c } }
+        .onChange(of: editing) { _, on in
+            if !on, name.isEmpty || !rename(name) { name = emote.shortcode }
+        }
     }
 }
 

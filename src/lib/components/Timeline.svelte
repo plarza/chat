@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { vanish } from '#lib/client/motion.ts';
 	import type { Snippet } from 'svelte';
 	import type { TEvent, TItem } from '#lib/protocol.ts';
@@ -40,7 +41,7 @@
 	const rows = $derived.by(() => {
 		// The SDK's own divider is dropped; ours goes after your fully-read event, if anyone else
 		// has written since.
-		const items = view.items.filter((i) => i.kind !== 'readMarker');
+		const items = visible(view.items.filter((i) => i.kind !== 'readMarker'));
 		const readAt = view.fullyRead ? items.findIndex((i) => i.kind === 'event' && i.eventId === view.fullyRead) : -1;
 		const newSince = readAt >= 0 && items.slice(readAt + 1).some((i) => i.kind === 'event' && !i.isOwn && isMessage(i));
 		const out: Row[] = [];
@@ -92,6 +93,16 @@
 		}
 		return out;
 	});
+
+	/**
+	 * Without the deleted messages, where they're hidden: except one that starts a thread, which is
+	 * the way into it. A day with nothing left in it loses its divider.
+	 */
+	function visible(items: TItem[]): TItem[] {
+		if (prefs.showDeleted) return items;
+		const kept = items.filter((i) => i.kind !== 'event' || i.content.type !== 'redacted' || !!i.thread || (!!threadRoot && i.eventId === threadRoot));
+		return kept.filter((i, n) => i.kind !== 'day' || (kept[n + 1] !== undefined && kept[n + 1].kind !== 'day'));
+	}
 
 	const noticeText = (e: TEvent) => (e.content.type === 'notice' ? e.content.text : '');
 	function summary(run: TEvent[]) {
@@ -457,7 +468,7 @@
 				{/each}
 			</div>
 			<!-- Room under the last message for the typing line, kept even when nobody types so nothing jumps. -->
-			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + 24px)"></div>
+			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + var(--typing-h))"></div>
 		</div>
 	</div>
 
@@ -472,7 +483,7 @@
 	{/if}
 
 	{#if typingText && atBottom && !around}
-		<p out:vanish={{ scale: 1, duration: 120 }} class="animate-fade absolute flex items-center gap-1.5 text-[13px] text-muted" style="bottom: calc(var(--comp-h, 0px) + 3px); left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
+		<p out:vanish={{ scale: 1, duration: 120 }} class="typing-line animate-fade absolute flex items-center gap-2 text-[13px] text-muted" style="bottom: var(--comp-h, 0px); height: var(--typing-h); padding-top: {layout.bubbles ? 6 : 3}px; left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
 			<span class="typing-dots text-muted" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
 			{typingText}
 		</p>

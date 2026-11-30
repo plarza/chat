@@ -18,6 +18,8 @@ nonisolated enum API {
         guard let url = URL(string: client.homeserver().trimmingSuffix("/") + path) else { throw Failure(status: 0, code: nil, message: "Bad URL", uia: nil) }
         var req = URLRequest(url: url)
         req.httpMethod = method
+        // What the server has now, never a remembered answer.
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

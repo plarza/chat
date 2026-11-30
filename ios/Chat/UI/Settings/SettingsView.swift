@@ -4,7 +4,7 @@ import SwiftUI
 /// Your settings, as the web app's account panel has them: a list of sections, each its own page.
 /// The sheet's grabber closes it; there's no close button to reach for.
 struct SettingsView: View {
-    enum Page: Hashable { case account, notifications, chats, appearance, security, sessions }
+    enum Page: Hashable { case account, notifications, appearance, emoji, security, sessions }
 
     @Environment(Session.self) private var session
     @Environment(Appearance.self) private var appearance
@@ -21,22 +21,15 @@ struct SettingsView: View {
                 NavigationLink(value: Page.account) { profile }
                     .buttonStyle(PressScale())
 
+                // Every page in one block, in the web app's order.
                 SettingsGroup {
                     NavRow(title: "Notifications", icon: "bell", value: Page.notifications)
-                    NavRow(title: "Chats", icon: "bubble.left.and.text.bubble.right", value: Page.chats)
                     NavRow(title: "Appearance", icon: "paintpalette", detail: appearance.mode.rawValue.capitalized, value: Page.appearance)
-                }
-                .padding(.top, 20)
-
-                SettingsGroup {
+                    NavRow(title: "Emoji", icon: "face.smiling", value: Page.emoji)
                     NavRow(title: "Security", icon: "checkmark.shield",
                            detail: session.verified == false ? "Not verified" : session.recovery == .incomplete ? "Key needed" : nil,
                            detailColor: theme.warning, value: Page.security)
                     NavRow(title: "Sessions", icon: "laptopcomputer.and.iphone", value: Page.sessions)
-                }
-                .padding(.top, 20)
-
-                SettingsGroup {
                     ActionRow(title: "Sign out", icon: "rectangle.portrait.and.arrow.right", danger: true) { confirmSignOut = true }
                 }
                 .padding(.top, 20)
@@ -49,8 +42,8 @@ struct SettingsView: View {
                 switch page {
                 case .account: AccountSettings()
                 case .notifications: NotificationSettingsPage()
-                case .chats: ChatsSettings()
                 case .appearance: AppearanceSettings()
+                case .emoji: EmojiSettings()
                 case .security: SecuritySettings()
                 case .sessions: SessionsSettings()
                 }
@@ -104,12 +97,16 @@ extension Bundle {
     }
 }
 
-/// Mode, accent, how messages show, bubble colours and the themes, as the web app's Appearance.
+/// How chats look and feel: mode, how messages show, colours and themes, as the web app's
+/// Appearance, then what's this phone's own: gestures, haptics and the app icon.
 struct AppearanceSettings: View {
     @Environment(Appearance.self) private var appearance
+    @Environment(Prefs.self) private var prefs
+    @State private var choosing = false
 
     var body: some View {
         @Bindable var appearance = appearance
+        @Bindable var prefs = prefs
         SettingsPage(title: "Appearance") {
             SettingsGroup {
                 SettingsRow("Mode") {
@@ -118,6 +115,7 @@ struct AppearanceSettings: View {
                 SettingsRow("Messages") {
                     Segmented(options: [(Appearance.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
                 }
+                ToggleRow(title: "Show deleted messages", isOn: $prefs.showDeleted)
             }
             SettingsGroup {
                 PickerRow(title: "Accent", value: $appearance.accent)
@@ -127,13 +125,16 @@ struct AppearanceSettings: View {
                 }
             }
             .padding(.top, 20)
+            SectionLabel("Light")
+            ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme)
+            SectionLabel("Dark")
+            ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme)
+            GestureSettings { choosing = true }
             SectionLabel("App icon")
             AppIconPicker()
-            SectionLabel("Light", inset: false)
-            ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme)
-            SectionLabel("Dark", inset: false)
-            ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme)
         }
+        // On the page, not the row: a sheet on a row in a group makes a row of its own.
+        .sheet(isPresented: $choosing) { EmojiPicker { prefs.quickReaction = $0 }.themedSheet() }
     }
 }
 

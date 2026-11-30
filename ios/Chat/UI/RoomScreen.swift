@@ -199,12 +199,15 @@ struct MessageList: View {
 
     var body: some View {
         // A thread's own timeline carries its first message too: it's shown once, above the replies.
-        let rows = Self.rows(root?.eventId.map { id in timeline.items.filter { $0.event?.eventId != id } } ?? timeline.items)
+        let items = root?.eventId.map { id in timeline.items.filter { $0.event?.eventId != id } } ?? timeline.items
+        let rows = Self.rows(prefs.showDeleted ? items : Self.withoutDeleted(items))
         let readUpTo = rows.lastIndex { !($0.item.event?.readBy.isEmpty ?? true) } ?? -1
         let config = config
         ScrollView {
             LazyVStack(spacing: 0) {
                 Color.clear.frame(height: 1)
+                    // With deleted messages hidden a page of history can add nothing to see: ask again.
+                    .id(prefs.showDeleted ? 0 : timeline.items.count)
                     .onAppear { Task { await timeline.paginate() } }
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -305,7 +308,7 @@ struct MessageList: View {
             Text("It’s removed for everyone in the chat. This can’t be undone.")
         }
         .sheet(isPresented: Binding(get: { reacting != nil }, set: { if !$0 { reacting = nil } })) {
-            EmojiPicker { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
+            EmojiPicker(roomId: timeline.roomId) { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
         }
         .overlay(alignment: .bottomTrailing) {
             if !nearBottom {
@@ -381,6 +384,17 @@ struct MessageList: View {
         /// Three or more room changes in a row (joins, renames, settings), folded into one line.
         var run: [TEvent]? = nil
         var id: String { run == nil ? item.id : "run:\(item.id)" }
+    }
+
+    /// Without the deleted messages, except one that starts a thread (it's the way in); a day with
+    /// nothing left in it loses its label.
+    static func withoutDeleted(_ items: [TItem]) -> [TItem] {
+        let kept = items.filter { i in
+            guard let e = i.event, e.content == .redacted else { return true }
+            return e.threadCount > 0
+        }
+        func isDay(_ i: TItem) -> Bool { if case .day = i.kind { true } else { false } }
+        return kept.enumerated().filter { n, i in !isDay(i) || (n + 1 < kept.count && !isDay(kept[n + 1])) }.map(\.element)
     }
 
     /// Messages from one person within five minutes sit together; the last of a run gets the

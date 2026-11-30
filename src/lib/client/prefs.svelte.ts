@@ -33,13 +33,16 @@ class Prefs {
 	/** The notification sound. */
 	sound = $state<Sound>(load('prefs.sound', 'ping'));
 
+	/** "Message deleted" where a deleted message was. */
+	showDeleted = $state(load('prefs.showDeleted', true));
+
 	/** Bubbles or rows; until one is picked, bubbles on a phone and rows on a wider screen. */
 	messageLayout = $state<'auto' | 'bubbles' | 'rows'>(load('prefs.messageLayout', 'auto'));
 	/** Bubble colours: a theme palette place ('p:red'), a colour (#rrggbb), or 'theme'. */
 	bubbleMine = $state<string>(load('prefs.bubbleMine', 'theme'));
 	bubbleTheirs = $state<string>(load('prefs.bubbleTheirs', 'theme'));
 
-	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'notifications' | 'sound' | 'messageLayout' | 'bubbleMine' | 'bubbleTheirs'>(key: K, value: this[K]) {
+	set<K extends 'linkPreviews' | 'linkPreviewsEncrypted' | 'showDeleted' | 'notifications' | 'sound' | 'messageLayout' | 'bubbleMine' | 'bubbleTheirs'>(key: K, value: this[K]) {
 		this[key] = value;
 		save(`prefs.${key}`, value);
 	}

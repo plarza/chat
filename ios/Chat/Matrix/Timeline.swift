@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import MatrixRustSDK
 import UIKit
@@ -137,6 +138,19 @@ final class TimelineModel {
         timeline = nil
     }
 
+    /// The same messages, some with different reactions.
+    private static func onlyReactions(_ a: [TItem], _ b: [TItem]) -> Bool {
+        guard a.count == b.count else { return false }
+        var changed = false
+        for (x, y) in zip(a, b) where x != y {
+            guard x.id == y.id, let e = x.event, var f = y.event, e.reactions != f.reactions else { return false }
+            f.reactions = e.reactions
+            guard e == f else { return false }
+            changed = true
+        }
+        return changed
+    }
+
     private func apply(_ ops: [ItemOp]) {
         var list = items
         for op in ops {
@@ -154,7 +168,14 @@ final class TimelineModel {
             case .reset(let v): list = v
             }
         }
-        items = names.isEmpty && threads.isEmpty ? list : list.map(named)
+        let next = names.isEmpty && threads.isEmpty ? list : list.map(named)
+        // A reaction makes its message taller: the conversation makes room in one movement with the
+        // chip, rather than jumping and then showing it.
+        if ready, Self.onlyReactions(items, next), !UIAccessibility.isReduceMotionEnabled {
+            withAnimation(.spring(duration: 0.34, bounce: 0.2)) { items = next }
+        } else {
+            items = next
+        }
         ready = true
         // Replies only know what they quote once asked.
         for item in list {

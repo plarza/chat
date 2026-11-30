@@ -7,7 +7,7 @@
 	import Lightbox from './Lightbox.svelte';
 	import RoomList from './RoomList.svelte';
 	import RoomView from './RoomView.svelte';
-	import Settings from './Settings.svelte';
+	import SettingsPane from './SettingsPane.svelte';
 	import Switcher, { switcher } from './Switcher.svelte';
 	import MessageDialogs from './MessageDialogs.svelte';
 	import RoomSettings, { roomSettings } from './RoomSettings.svelte';
@@ -17,8 +17,9 @@
 	import Verification from './Verification.svelte';
 	import { swipeBack, DURATION } from '#lib/client/gestures.ts';
 	import { narrow, native, ready } from '#lib/client/native.ts';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { isChord, shortcuts, type ShortcutId } from '#lib/client/shortcuts.svelte.ts';
+	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { trackPresence } from '#lib/client/presence.ts';
 	import Empty from './Empty.svelte';
 	import { isMac } from '#lib/client/shortcuts.svelte.ts';
@@ -122,6 +123,21 @@
 		}
 		wasStacked = stacked;
 	});
+	// One thing in the sidebar at a time: opening a pane, or another chat, puts these settings away.
+	let before = ui.pane;
+	let beforeRoom = ui.roomId;
+	$effect(() => {
+		const pane = ui.pane;
+		const room = ui.roomId;
+		untrack(() => {
+			if ((pane && pane !== before) || room !== beforeRoom) roomSettings.roomId = undefined;
+			before = pane;
+			beforeRoom = room;
+		});
+	});
+
+	/** The open conversation is on screen, so it shows settings beside itself. */
+	const inRoom = $derived(!!ui.roomId && !!rooms.get(ui.roomId) && (stacked || !layout.narrow));
 	const panelOpen = () => !!(ui.threadRoot || ui.search || ui.pins || (ui.members && innerWidth < 1280));
 
 	// iOS keeps the app in memory: back from the background, focus is reported again.
@@ -157,7 +173,7 @@
 				<RoomView roomId={ui.roomId} />
 			{/key}
 		{:else}
-			<div class="grid flex-1 place-items-center bg-main p-6 text-center">
+			<div class="grid flex-1 place-items-center bg-main p-6 text-center {ui.settingsTab || roomSettings.roomId ? 'md:pr-[368px]' : ''}">
 				{#if !rooms.loaded}
 					<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>
 				{:else}
@@ -166,15 +182,21 @@
 			</div>
 		{/if}
 	</div>
+
+	<!-- The right sidebar where the open chat hasn't one of its own: your settings with no chat open
+	     or from a phone's list, and a space's or another chat's settings. On a phone it fills the screen. -->
+	{#if roomSettings.roomId}
+		<RoomSettings />
+	{:else if ui.settingsTab && !inRoom}
+		<SettingsPane />
+	{/if}
 </div>
 
 {#if switcher.open}<Switcher onclose={() => (switcher.open = false)} />{/if}
 <MessageDialogs />
-{#if roomSettings.roomId}<RoomSettings />{/if}
 {#if explore.open}<Explore />{/if}
 {#if leftRooms.open}<LeftRooms />{/if}
 <ProfileCard />
-{#if ui.settings}<Settings />{/if}
 {#if verification.value.step !== 'idle'}<Verification />{/if}
 <EmojiPicker />
 <Lightbox />

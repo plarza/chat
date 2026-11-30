@@ -47,28 +47,33 @@
 		const pending = files.map((f) => ({ id: ++uploadId, name: f.name }));
 		uploads = [...uploads, ...pending];
 		query = '';
+		const done: { name: string; image: PackImage }[] = [];
+		let failure: Error | undefined;
+		for (const [i, file] of files.entries()) {
+			try {
+				const bitmap = await createImageBitmap(file).catch(() => undefined);
+				const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
+				done.push({ name: shortcodeFrom(file.name), image: { url, info: { mimetype: file.type, size: file.size, w: bitmap?.width, h: bitmap?.height } } });
+			} catch (e) {
+				failure = e as Error;
+			}
+			uploads = uploads.filter((u) => u.id !== pending[i].id);
+		}
+		if (failure) toast(failure.message, 'danger');
+		if (!done.length) return;
+		// The pack as it is now, not as it was before the uploads: it may have changed meanwhile.
 		const next = clone();
 		next.images ??= {};
 		const added: string[] = [];
-		try {
-			for (const [i, file] of files.entries()) {
-				const bitmap = await createImageBitmap(file).catch(() => undefined);
-				const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
-				let code = shortcodeFrom(file.name);
-				for (let n = 2; next.images[code]; n++) code = `${shortcodeFrom(file.name)}_${n}`;
-				next.images[code] = { url, body: code, info: { mimetype: file.type, size: file.size, w: bitmap?.width, h: bitmap?.height } };
-				added.push(code);
-				uploads = uploads.filter((u) => u.id !== pending[i].id);
-			}
-			await save(next);
-			// Name the first one now: its field takes focus with the name selected.
-			if (added[0]) await focusName(added[0], true);
-		} catch (e) {
-			toast((e as Error).message, 'danger');
-		} finally {
-			const ids = new Set(pending.map((p) => p.id));
-			uploads = uploads.filter((u) => !ids.has(u.id));
+		for (const { name, image } of done) {
+			let code = name;
+			for (let n = 2; next.images[code]; n++) code = `${name}_${n}`;
+			next.images[code] = { ...image, body: code };
+			added.push(code);
 		}
+		await save(next);
+		// Name the first one now: its field takes focus with the name selected.
+		await focusName(added[0], true);
 	}
 
 	async function focusName(code: string, select = false) {

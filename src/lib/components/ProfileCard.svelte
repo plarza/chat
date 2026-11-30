@@ -100,7 +100,7 @@
 		if (!o) return [];
 		const { userId, roomId } = o;
 		const list: Action[] = [];
-		if (me) list.push({ label: 'Edit profile', icon: 'icon-[lucide--pencil]', run: () => (ui.roomId ? ui.openSettings('account') : (ui.settings = 'account')) });
+		if (me) list.push({ label: 'Edit profile', icon: 'icon-[lucide--pencil]', run: () => ui.openSettings('account') });
 		else list.push({ label: 'Message', icon: 'icon-[lucide--message-circle]', run: () => dm(userId) });
 		if (roomId && !me) list.push({ label: 'Mention', icon: 'icon-[lucide--at-sign]', run: () => composerFor(roomId).mention(userId, name) });
 		if (!me) list.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', run: () => verifyUser(userId) });

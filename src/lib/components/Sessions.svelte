@@ -96,8 +96,6 @@
 	</div>
 {/snippet}
 
-<h2 class="text-lg font-semibold tracking-tight">Sessions</h2>
-
 {#if !devices}
 	<div class="flex justify-center py-20 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
 {:else}

@@ -67,17 +67,56 @@
 	</div>
 {/snippet}
 
-{#snippet toggle(label: string, on: boolean, set: (on: boolean) => void, hint?: string)}
-	<label class="setting cursor-pointer">
-		<span class="min-w-0">
+{#snippet toggle(label: string, on: boolean, set: (on: boolean) => void, hint?: string, icon?: string)}
+	<label class="setting cursor-pointer {icon ? 'iconed' : ''}">
+		{#if icon}<span class="row-icon"><span class="{icon} size-[18px]"></span></span>{/if}
+		<span class="min-w-0 flex-auto">
 			<span class="block">{label}</span>
-			{#if hint}<span class="block text-sm text-muted">{hint}</span>{/if}
+			{#if hint}<span class="block text-[13px] text-subtle">{hint}</span>{/if}
 		</span>
 		<Toggle checked={on} onchange={set} {label} />
 	</label>
 {/snippet}
 
-<h2 class="text-lg font-semibold tracking-tight">Notifications</h2>
+{#if !s}
+	<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
+{:else}
+	<p class="label mt-8 mb-2 px-1">By default</p>
+	<div class="settings-group">
+		{@render mode('Groups', s.groups, (v) => set('groups', v))}
+		{@render mode('DMs', s.dms, (v) => set('dms', v))}
+	</div>
+
+	<p class="note">A chat’s own setting, from its details or its menu in the list, comes first.</p>
+
+	<p class="label mt-8 mb-2 px-1">Notify me about</p>
+	<div class="settings-group">
+		{@render toggle('Mentions of me', s.userMention, (on) => set('userMention', on), undefined, 'icon-[lucide--at-sign]')}
+		{@render toggle('@room', s.roomMention, (on) => set('roomMention', on), undefined, 'icon-[lucide--megaphone]')}
+		{@render toggle('Invites', s.invites, (on) => set('invites', on), undefined, 'icon-[lucide--mail]')}
+		{@render toggle('Calls', s.calls, (on) => set('calls', on), undefined, 'icon-[lucide--phone]')}
+	</div>
+
+	<p class="label mt-8 mb-2 px-1">Keywords</p>
+	<div class="settings-group">
+		<form class="setting" onsubmit={addKeyword}>
+			<span class="row-icon"><span class="icon-[lucide--plus] size-[18px]"></span></span>
+			<input class="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-subtle" placeholder="Add a word that notifies you" bind:value={keyword} />
+			<button class="btn-soft" disabled={!keyword.trim()}>Add</button>
+		</form>
+		{#if s.keywords.length}
+			<div class="flex flex-wrap gap-1.5 px-4 py-3">
+				{#each s.keywords as k (k)}
+					<span class="flex h-7 items-center gap-1 rounded-full bg-raised pr-1 pl-3 text-sm">
+						{k}
+						<button class="grid size-5 place-items-center rounded-full text-subtle hover:bg-active hover:text-fg" aria-label="Remove {k}" onclick={() => removeKeyword(k)}><span class="icon-[lucide--x] size-3"></span></button>
+					</span>
+				{/each}
+			</div>
+		{/if}
+	</div>
+	<p class="note">These rules follow your account to every device you sign in on.</p>
+{/if}
 
 <p class="label mt-6 mb-2 px-1">This device</p>
 <div class="settings-group">
@@ -101,34 +140,11 @@
 	</div>
 </div>
 
-{#if !s}
-	<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
-{:else}
-	<p class="label mt-8 mb-2 px-1">Notify me about</p>
-	<div class="settings-group">
-		{@render mode('Group chats', s.groups, (v) => set('groups', v))}
-		{@render mode('Direct messages', s.dms, (v) => set('dms', v))}
-		{@render toggle('Mentions of me', s.userMention, (on) => set('userMention', on))}
-		{@render toggle('@room', s.roomMention, (on) => set('roomMention', on))}
-		{@render toggle('Invites', s.invites, (on) => set('invites', on))}
-		{@render toggle('Calls', s.calls, (on) => set('calls', on))}
-	</div>
-
-	<p class="label mt-8 mb-2 px-1">Keywords</p>
-	<div class="settings-group">
-		<form class="setting" onsubmit={addKeyword}>
-			<input class="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle" placeholder="Add a word that notifies you" bind:value={keyword} />
-			<button class="btn-soft" disabled={!keyword.trim()}>Add</button>
-		</form>
-		{#if s.keywords.length}
-			<div class="flex flex-wrap gap-1.5 px-4 py-3">
-				{#each s.keywords as k (k)}
-					<span class="flex h-7 items-center gap-1 rounded-full bg-raised pr-1 pl-3 text-sm">
-						{k}
-						<button class="grid size-5 place-items-center rounded-full text-subtle hover:bg-active hover:text-fg" aria-label="Remove {k}" onclick={() => removeKeyword(k)}><span class="icon-[lucide--x] size-3"></span></button>
-					</span>
-				{/each}
-			</div>
-		{/if}
-	</div>
-{/if}
+<style>
+	.note {
+		padding: 8px 16px 0;
+		font-size: 13px;
+		line-height: 1.35;
+		color: var(--color-subtle);
+	}
+</style>

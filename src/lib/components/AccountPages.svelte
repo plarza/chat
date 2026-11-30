@@ -1,0 +1,66 @@
+<script lang="ts">
+	// Your settings, one page at a time: the menu, then the page a row opens, with a way back. The
+	// same pages, names, icons and order as the iPhone app's (ios/Chat/UI/Settings/SettingsView).
+	import { signOut } from '#lib/client/actions.ts';
+	import { crypto, session, type AccountSettingsTab } from '#lib/client/state.svelte.ts';
+	import { theme } from '#lib/client/theme.svelte.ts';
+	import { touch } from '#lib/client/native.ts';
+	import Avatar from './Avatar.svelte';
+	import Settings from './Settings.svelte';
+	import SettingsHeader from './SettingsHeader.svelte';
+	import SettingsList from './SettingsList.svelte';
+
+	let { tab, go, onclose, onback }: { tab: AccountSettingsTab; go: (t: AccountSettingsTab) => void; onclose?: () => void; onback?: () => void } = $props();
+
+	const TITLES: Record<AccountSettingsTab, string> = { home: 'Settings', account: 'Account', notifications: 'Notifications', appearance: 'Appearance', emoji: 'Emoji', security: 'Security', sessions: 'Sessions', keyboard: 'Keyboard' };
+	const me = $derived(session.value);
+	const c = $derived(crypto.value);
+	const security = $derived(c.verification === 'unverified' ? 'Not verified' : c.recovery === 'incomplete' ? 'Key needed' : undefined);
+	const items = $derived([
+		{ id: 'notifications', label: 'Notifications', icon: 'icon-[lucide--bell]', run: () => go('notifications') },
+		{ id: 'appearance', label: 'Appearance', icon: 'icon-[lucide--palette]', detail: { system: 'System', light: 'Light', dark: 'Dark' }[theme.mode], run: () => go('appearance') },
+		{ id: 'emoji', label: 'Emoji', icon: 'icon-[lucide--smile]', run: () => go('emoji') },
+		{ id: 'security', label: 'Security', icon: 'icon-[lucide--shield-check]', detail: security, warn: true, run: () => go('security') },
+		{ id: 'sessions', label: 'Sessions', icon: 'icon-[lucide--monitor-smartphone]', run: () => go('sessions') },
+		// Shortcuts are for a keyboard: not on a touch screen.
+		...(touch ? [] : [{ id: 'keyboard', label: 'Keyboard', icon: 'icon-[lucide--keyboard]', run: () => go('keyboard') }]),
+		{ id: 'sign-out', label: 'Sign out', icon: 'icon-[lucide--log-out]', danger: true, run: () => void signOut() }
+	]);
+</script>
+
+<SettingsHeader title={TITLES[tab]} onback={tab === 'home' ? onback : () => go('home')} onclose={onclose} />
+<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
+	{#key tab}
+		<div class="section">
+			{#if tab === 'home'}
+				<button class="profile" onclick={() => go('account')}>
+					<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={60} />
+					<span class="min-w-0 flex-1 text-left">
+						<span class="block truncate text-[19px] font-semibold tracking-[-0.015em]">{me.displayName ?? me.userId}</span>
+						<span class="block truncate text-[14px] text-subtle">{me.userId}</span>
+					</span>
+					<span class="icon-[lucide--chevron-right] size-4 shrink-0 text-subtle"></span>
+				</button>
+				<div class="mt-5"><SettingsList {items} /></div>
+			{:else}
+				<Settings {tab} />
+			{/if}
+		</div>
+	{/key}
+</div>
+
+<style>
+	.profile {
+		display: flex;
+		width: 100%;
+		align-items: center;
+		gap: 14px;
+		padding: 16px;
+		border-radius: 22px;
+		background: var(--color-sunken);
+		transition: background-color 100ms;
+	}
+	.profile:hover {
+		background: var(--color-active);
+	}
+</style>

@@ -65,9 +65,11 @@ class Emotes {
 	enabled = $state.raw<Record<string, Record<string, unknown>>>({});
 
 	async load() {
+		// A read that fails leaves what's here alone: taken for empty, the next save would replace
+		// every emoji with just the change.
 		const [user, rooms] = await Promise.all([
-			sdk.getAccountData(USER_PACK).catch(() => undefined) as Promise<PackContent | undefined>,
-			sdk.getAccountData(EMOTE_ROOMS).catch(() => undefined) as Promise<{ rooms?: Record<string, Record<string, unknown>> } | undefined>
+			sdk.getAccountData(USER_PACK) as Promise<PackContent | undefined>,
+			sdk.getAccountData(EMOTE_ROOMS) as Promise<{ rooms?: Record<string, Record<string, unknown>> } | undefined>
 		]);
 		this.user = { id: 'user', name: user?.pack?.display_name ?? 'Your emoji', avatar: user?.pack?.avatar_url, content: user ?? {} };
 		this.enabled = rooms?.rooms ?? {};
@@ -119,6 +121,8 @@ class Emotes {
 	}
 
 	async setEverywhere(roomId: string, stateKey: string, on: boolean) {
+		// Never from a list that didn't load: saving it would drop every other room's.
+		if (!this.user) await this.load();
 		const next = structuredClone($state.snapshot(this.enabled)) as Record<string, Record<string, unknown>>;
 		if (on) (next[roomId] ??= {})[stateKey] = {};
 		else {

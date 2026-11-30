@@ -1,18 +1,18 @@
 import SwiftUI
 
 /// How you work with messages on a phone: swiping to reply, double-tapping to react, swiping back.
-struct ChatsSettings: View {
+/// A part of the Appearance page.
+struct GestureSettings: View {
+    /// Opens the picker for another quick reaction.
+    let choose: () -> Void
     @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
-    @State private var choosing = false
 
     var body: some View {
         @Bindable var prefs = prefs
-        SettingsPage(title: "Chats") {
-            GesturePreview()
-                .padding(.top, 8)
-
+        VStack(alignment: .leading, spacing: 0) {
             SectionLabel("Gestures")
+            GesturePreview().padding(.bottom, 12)
             SettingsGroup {
                 ToggleRow(title: "Swipe to reply", icon: "arrowshape.turn.up.left", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
@@ -37,8 +37,6 @@ struct ChatsSettings: View {
                 ToggleRow(title: "Haptics", subtitle: "A tap you can feel when you send, reply or react", icon: "iphone.radiowaves.left.and.right", isOn: $prefs.haptics)
             }
         }
-        // On the page, not the row: a sheet on a row in a group makes a row of its own.
-        .sheet(isPresented: $choosing) { EmojiPicker { prefs.quickReaction = $0 }.themedSheet() }
     }
 
     private var reactionPicker: some View {
@@ -65,11 +63,11 @@ struct ChatsSettings: View {
                     .accessibilityAddTraits(on ? .isSelected : [])
                     .frame(maxWidth: .infinity)
                 }
-                Button { choosing = true } label: {
+                Button(action: choose, label: {
                     Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(theme.muted)
                         .frame(width: 44, height: 44).background(theme.active, in: .circle)
                         .contentShape(.circle)
-                }
+                })
                 .buttonStyle(.plain)
                 .accessibilityLabel("Choose another emoji")
                 .frame(maxWidth: .infinity)

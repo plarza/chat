@@ -15,6 +15,8 @@ final class Prefs {
     /// Swipe right from anywhere in a chat to go back, not just from the screen's edge.
     var swipeBackAnywhere: Bool { didSet { save("swipeBackAnywhere", swipeBackAnywhere) } }
     var haptics: Bool { didSet { save("haptics", haptics) } }
+    /// “Message deleted” where a deleted message was.
+    var showDeleted: Bool { didSet { save("showDeleted", showDeleted) } }
     /// Previews ask the homeserver to fetch the link.
     var linkPreviews: Bool { didSet { save("linkPreviews", linkPreviews) } }
     /// Off by default: the server would see links from encrypted conversations.
@@ -27,13 +29,14 @@ final class Prefs {
 
     init() {
         let d = UserDefaults.standard
-        d.register(defaults: ["swipeToReply": true, "doubleTapToReact": true, "swipeBackAnywhere": true, "haptics": true, "linkPreviews": true])
+        d.register(defaults: ["swipeToReply": true, "doubleTapToReact": true, "swipeBackAnywhere": true, "haptics": true, "linkPreviews": true, "showDeleted": true])
         swipeToReply = d.bool(forKey: "swipeToReply")
         replyDirection = ReplyDirection(rawValue: d.string(forKey: "replyDirection") ?? "") ?? .left
         doubleTapToReact = d.bool(forKey: "doubleTapToReact")
         quickReaction = d.string(forKey: "quickReaction") ?? "❤️"
         swipeBackAnywhere = d.bool(forKey: "swipeBackAnywhere")
         haptics = d.bool(forKey: "haptics")
+        showDeleted = d.bool(forKey: "showDeleted")
         linkPreviews = d.bool(forKey: "linkPreviews")
         linkPreviewsEncrypted = d.bool(forKey: "linkPreviewsEncrypted")
         Haptics.on = haptics

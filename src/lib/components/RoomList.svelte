@@ -226,7 +226,7 @@
 	<!-- Floats over the bottom of the list, which scrolls on beneath it. -->
 	<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
 		{#if crypto.value.verification === 'unverified'}
-			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning transition-colors hover:bg-hover" onclick={() => (ui.roomId ? ui.openSettings('security') : (ui.settings = 'security'))}>
+			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning transition-colors hover:bg-hover" onclick={() => ui.openSettings('security')}>
 				<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
 				<span class="flex-1">Verify this device</span>
 				<span class="icon-[lucide--chevron-right] size-4 opacity-60"></span>

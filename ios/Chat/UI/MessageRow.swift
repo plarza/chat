@@ -170,7 +170,7 @@ struct MessageRow: View, Equatable {
                     .contentShape(.contextMenuPreview, Self.corners(mine: event.isOwn, grouped: grouped, tail: tail))
                     .contextMenu { menu.tint(theme.fg) }
                     .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
-                if !event.reactions.isEmpty { reactions }
+                if !event.reactions.isEmpty { reactions.transition(.scale(scale: 0.6, anchor: event.isOwn && !rows ? .topTrailing : .topLeading).combined(with: .opacity)) }
                 if event.threadCount > 0, !inThread { threadLink }
                 if event.failed { retry }
                 else if tail || pinned { footer }
@@ -216,7 +216,7 @@ struct MessageRow: View, Equatable {
                 .contentShape(.contextMenuPreview, .rect(cornerRadius: 14, style: .continuous))
                 .contextMenu { menu.tint(theme.fg) }
                 .gesture(DoubleTap(enabled: canDoubleTap, action: quickReact))
-                if !event.reactions.isEmpty { reactions }
+                if !event.reactions.isEmpty { reactions.transition(.scale(scale: 0.6, anchor: event.isOwn && !rows ? .topTrailing : .topLeading).combined(with: .opacity)) }
                 if event.threadCount > 0, !inThread { threadLink }
                 if event.failed { retry }
             }
@@ -424,7 +424,11 @@ struct MessageRow: View, Equatable {
             ForEach(event.reactions) { r in
                 Button { onReact(r.key); Haptics.tap() } label: {
                     HStack(spacing: 4) {
-                        Text(r.key).font(.ui(size: 15))
+                        if r.key.hasPrefix("mxc://") {
+                            RemoteImage(mxc: r.key, size: 20, fit: true) { theme.active.clipShape(.circle) }.frame(width: 18, height: 18)
+                        } else {
+                            Text(r.key).font(.ui(size: 15))
+                        }
                         Text("\(r.count)").font(.ui(size: 12.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(r.mine ? theme.accent : theme.muted)
                             .contentTransition(.numericText())
@@ -440,16 +444,16 @@ struct MessageRow: View, Equatable {
                 .contentShape(.contextMenuPreview, .capsule)
                 .contextMenu {
                     Group {
-                    Section("Reacted with \(r.key)") {
+                    Section(r.key.hasPrefix("mxc://") ? "Reacted" : "Reacted with \(r.key)") {
                         ForEach(r.senders, id: \.self) { id in Text(nameOf(id)) }
                     }
-                    Button(r.mine ? "Remove \(r.key)" : "Add \(r.key)", systemImage: r.mine ? "minus.circle" : "plus.circle") { onReact(r.key) }
+                    Button(r.key.hasPrefix("mxc://") ? (r.mine ? "Remove reaction" : "Add reaction") : r.mine ? "Remove \(r.key)" : "Add \(r.key)", systemImage: r.mine ? "minus.circle" : "plus.circle") { onReact(r.key) }
                     }
                     .tint(theme.fg)
                 }
                 // A new reaction pops in from its centre.
                 .transition(.scale(scale: 0.5).combined(with: .opacity))
-                .accessibilityLabel("\(r.key) \(r.count)\(r.mine ? ", including you" : "")")
+                .accessibilityLabel("\(r.key.hasPrefix("mxc://") ? "Custom emoji" : r.key) \(r.count)\(r.mine ? ", including you" : "")")
                 .accessibilityHint("Touch and hold to see who reacted")
             }
         }
@@ -522,28 +526,18 @@ struct MessageRow: View, Equatable {
     }
 
     /// The quick reaction pops up from the bubble when you add it.
-    private var burstView: some View {
-        Text(config.quickReaction).font(.ui(size: 34))
-            .keyframeAnimator(initialValue: BurstFrame(), trigger: burst) { view, f in
-                view.scaleEffect(f.scale).offset(y: f.y).opacity(f.opacity)
-            } keyframes: { _ in
-                KeyframeTrack(\.scale) {
-                    SpringKeyframe(1.35, duration: 0.22, spring: .snappy)
-                    SpringKeyframe(1, duration: 0.18)
-                    LinearKeyframe(0.6, duration: 0.25)
-                }
-                KeyframeTrack(\.y) {
-                    SpringKeyframe(-30, duration: 0.3, spring: .snappy)
-                    LinearKeyframe(-46, duration: 0.35)
-                }
-                KeyframeTrack(\.opacity) {
-                    LinearKeyframe(1, duration: 0.05)
-                    LinearKeyframe(1, duration: 0.4)
-                    LinearKeyframe(0, duration: 0.2)
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+    /// Only while it plays: one waiting on every message is a hidden emoji on every message.
+    @ViewBuilder private var burstView: some View {
+        if burst > 0 { Burst(emoji: config.quickReaction).id(burst) }
+    }
+
+    /// The menu settles back onto the message first; growing it meanwhile made the two collide.
+    private func reactFromMenu(_ e: String) {
+        Haptics.tap()
+        Task {
+            try? await Task.sleep(for: .seconds(0.3))
+            onReact(e)
+        }
     }
 
     // MARK: Menu
@@ -552,12 +546,14 @@ struct MessageRow: View, Equatable {
         if event.eventId != nil {
             ControlGroup {
                 ForEach((Prefs.reactions.contains(config.quickReaction) ? [] : [config.quickReaction]) + Prefs.reactions, id: \.self) { e in
-                    Button { onReact(e); Haptics.tap() } label: { Text(e) }
+                    Button { reactFromMenu(e) } label: { Text(e) }
                         .accessibilityLabel(event.reactions.contains { $0.key == e && $0.mine } ? "Remove \(e)" : "React \(e)")
                 }
                 Button(action: onMoreReactions) { Label("More reactions", systemImage: "plus") }
             }
             .controlGroupStyle(.palette)
+            // A palette's buttons leave the menu open unless told otherwise: it hid what you'd done.
+            .menuActionDismissBehavior(.enabled)
         }
         if event.canReply { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply) }
         if !inThread, event.eventId != nil { Button("Reply in thread", systemImage: "bubble.left.and.bubble.right", action: onThread) }
@@ -629,6 +625,37 @@ extension VerticalAlignment {
     }
     /// The bottom of a message's bubble, whatever hangs below it (reactions, time).
     static let bubbleBottom = VerticalAlignment(BubbleBottom.self)
+}
+
+/// The quick reaction leaping from a double-tapped message.
+private struct Burst: View {
+    let emoji: String
+    @State private var go = false
+
+    var body: some View {
+        Text(emoji).font(.ui(size: 34))
+            .keyframeAnimator(initialValue: BurstFrame(), trigger: go) { view, f in
+                view.scaleEffect(f.scale).offset(y: f.y).opacity(f.opacity)
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    SpringKeyframe(1.35, duration: 0.22, spring: .snappy)
+                    SpringKeyframe(1, duration: 0.18)
+                    LinearKeyframe(0.6, duration: 0.25)
+                }
+                KeyframeTrack(\.y) {
+                    SpringKeyframe(-30, duration: 0.3, spring: .snappy)
+                    LinearKeyframe(-46, duration: 0.35)
+                }
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(1, duration: 0.05)
+                    LinearKeyframe(1, duration: 0.4)
+                    LinearKeyframe(0, duration: 0.2)
+                }
+            }
+            .onAppear { go = true }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
 }
 
 private struct BurstFrame {

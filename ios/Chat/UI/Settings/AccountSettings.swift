@@ -57,8 +57,6 @@ struct AccountSettings: View {
             NameColorRow(value: nameColor?.dark, busy: busy == "color") { setColor($0) }
             SectionFooter("How your name shows next to your messages, for people using apps that support it.")
 
-            EmojiSection()
-
             SectionLabel("Session")
             SettingsGroup {
                 copyRow("User ID", session.userId ?? "")
