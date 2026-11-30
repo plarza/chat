@@ -62,7 +62,8 @@ class Rooms {
 
 	/** Rooms (not spaces), in the SDK's order (most recent first). */
 	all = $derived(this.order.map((id) => this.byId[id]).filter((r): r is RoomSummary => !!r && !r.isSpace));
-	invites = $derived(this.all.filter((r) => r.membership === 'invited'));
+	/** Invites to rooms and to spaces: a space is joined from here before it's in the rail. */
+	invites = $derived(this.order.map((id) => this.byId[id]).filter((r): r is RoomSummary => r?.membership === 'invited'));
 	joined = $derived(this.all.filter((r) => r.membership !== 'invited'));
 
 	/** Every room that's in some joined space. */

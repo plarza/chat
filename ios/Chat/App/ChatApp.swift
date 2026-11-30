@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct ChatApp: App {
+    @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
@@ -64,6 +65,12 @@ final class AppModel {
         nameColors = NameColors(session: session)
         reactions = Reactions(session: session)
         place = UserDefaults.standard.string(forKey: "place")
+        Push.shared.open = { [weak self] id in self?.open(id) }
+        Push.shared.onScreen = { [weak self] in
+            switch self?.path.last { case .room(let r)?: r; case .thread(let r, _)?: r; default: nil }
+        }
+        session.whenStarted { client, _ in Push.shared.start(client) }
+        session.whenStopped { Push.shared.stop() }
         session.whenStopped { [weak self] in
             self?.timelines.values.forEach { $0.close() }
             self?.timelines = [:]

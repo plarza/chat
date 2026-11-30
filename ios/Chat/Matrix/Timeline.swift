@@ -9,6 +9,26 @@ nonisolated enum ItemOp: Sendable {
     case insert(Int, TItem), set(Int, TItem), remove(Int), truncate(Int), reset([TItem])
 }
 
+nonisolated extension Array where Element == TItem {
+    mutating func apply(_ ops: [ItemOp]) {
+        for op in ops {
+            switch op {
+            case .append(let v): append(contentsOf: v)
+            case .clear: removeAll()
+            case .pushFront(let v): insert(v, at: 0)
+            case .pushBack(let v): append(v)
+            case .popFront: if !isEmpty { removeFirst() }
+            case .popBack: if !isEmpty { removeLast() }
+            case .insert(let i, let v): insert(v, at: Swift.min(i, count))
+            case .set(let i, let v): if i < count { self[i] = v }
+            case .remove(let i): if i < count { remove(at: i) }
+            case .truncate(let n): if n < count { removeSubrange(n...) }
+            case .reset(let v): self = v
+            }
+        }
+    }
+}
+
 nonisolated final class TimelineDiffs: TimelineListener, @unchecked Sendable {
     let out = Forward<[ItemOp]>()
     let me: String
@@ -153,21 +173,7 @@ final class TimelineModel {
 
     private func apply(_ ops: [ItemOp]) {
         var list = items
-        for op in ops {
-            switch op {
-            case .append(let v): list.append(contentsOf: v)
-            case .clear: list.removeAll()
-            case .pushFront(let v): list.insert(v, at: 0)
-            case .pushBack(let v): list.append(v)
-            case .popFront: if !list.isEmpty { list.removeFirst() }
-            case .popBack: if !list.isEmpty { list.removeLast() }
-            case .insert(let i, let v): list.insert(v, at: min(i, list.count))
-            case .set(let i, let v): if i < list.count { list[i] = v }
-            case .remove(let i): if i < list.count { list.remove(at: i) }
-            case .truncate(let n): if n < list.count { list.removeSubrange(n...) }
-            case .reset(let v): list = v
-            }
-        }
+        list.apply(ops)
         let next = names.isEmpty && threads.isEmpty ? list : list.map(named)
         // A reaction makes its message taller: the conversation makes room in one movement with the
         // chip, rather than jumping and then showing it.

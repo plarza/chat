@@ -9,6 +9,7 @@ import { emitDelta, handle, setSnapshot, broadcastLog } from './hub';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
 import { noticeSummary } from './notify';
 import { thumbOf, itemContent, previewText, profileOf, ts } from './convert';
+import { lastMessage } from './timeline';
 import {
 	EncryptionState,
 	LatestEventValue_Tags,
@@ -71,6 +72,7 @@ function latest(value: LatestEventValue): MessagePreview | undefined {
 		case LatestEventValue_Tags.Local: {
 			const v = value.inner;
 			const profile = profileOf(v.profile);
+			const content = itemContent(v.content, profile.name ?? v.sender);
 			return {
 				senderId: v.sender,
 				senderName: profile.name,
@@ -78,8 +80,9 @@ function latest(value: LatestEventValue): MessagePreview | undefined {
 				text: previewText(v.content),
 				ts: ts(v.timestamp),
 				sending: value.tag === LatestEventValue_Tags.Local,
-				isEvent: ['notice', 'call'].includes(itemContent(v.content, profile.name ?? v.sender).type),
-				thumb: thumbOf(itemContent(v.content, profile.name ?? v.sender))
+				isEvent: content.type === 'notice' || content.type === 'call',
+				update: content.type === 'notice' && !!content.update,
+				thumb: thumbOf(content)
 			};
 		}
 		default:
@@ -213,6 +216,7 @@ const backfills: string[] = [];
 let backfilling = 0;
 
 function settle(s: RoomSummary): RoomSummary {
+	if (s.latest?.update) return withLastMessage(s);
 	if (s.latest || s.membership !== 'joined' || s.isSpace) return s;
 	const known = summaries.get(s.id)?.latest;
 	if (!backfilled.has(s.id)) {
@@ -221,6 +225,47 @@ function settle(s: RoomSummary): RoomSummary {
 		void backfill();
 	}
 	return known ? { ...s, latest: known } : s;
+}
+
+// The SDK's latest event can be a chat update ("aiden accepted an invite"). For Show chat updates
+// off, a summary whose latest is one also carries the message before it: the one known already,
+// or one looked up in the room's history, a room at a time.
+const lookedUp = new Set<string>();
+const lookups: string[] = [];
+let lookingUp = false;
+
+function withLastMessage(s: RoomSummary): RoomSummary {
+	const before = summaries.get(s.id);
+	const known = before?.latest && !before.latest.update ? before.latest : before?.lastMessage;
+	if (known) return { ...s, lastMessage: known };
+	if (s.membership === 'joined' && !lookedUp.has(s.id)) {
+		lookedUp.add(s.id);
+		lookups.push(s.id);
+		void lookUp();
+	}
+	return s;
+}
+
+async function lookUp() {
+	if (lookingUp) return;
+	lookingUp = true;
+	try {
+		while (lookups.length) {
+			const id = lookups.shift()!;
+			const found = await lastMessage(id).catch(() => undefined);
+			if (!found) continue;
+			queue = queue.then(() => {
+				const s = summaries.get(id);
+				if (!s?.latest?.update || s.lastMessage) return;
+				const next = { ...s, lastMessage: found };
+				summaries.set(id, next);
+				emitDelta('rooms', { kind: 'delta', ops: [], rooms: [next], loaded } satisfies RoomsEvent);
+				snapshot();
+			});
+		}
+	} finally {
+		lookingUp = false;
+	}
 }
 
 /** Rooms open in a timeline: their sync subscription belongs to the timeline, not the backfill. */
@@ -248,6 +293,7 @@ async function backfill() {
 /** The ignore list changed: the SDK is about to refill every room, so look again for each. */
 export function rememberLatestAgain() {
 	backfilled.clear();
+	lookedUp.clear();
 }
 
 function applyOps(list: string[], ops: ListOp[]): string[] {
@@ -337,6 +383,8 @@ whenStopped(() => {
 	handles = [];
 	rooms.clear();
 	summaries.clear();
+	lookedUp.clear();
+	lookups.length = 0;
 	order = [];
 	loaded = false;
 	loadingDone = false;

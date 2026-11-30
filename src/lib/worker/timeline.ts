@@ -6,13 +6,13 @@
 // converts every item to plain data once, keeps the converted list for late subscribers, and
 // forwards the SDK's diffs as ops on that list.
 
-import type { ItemOp, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
+import type { ItemOp, MessagePreview, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
 import { applyItemOps } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom, openRooms, rememberLatestAgain } from './rooms';
 import { cs } from './api';
 import { ctx, privacy, requireClient, whenReady, whenStopped } from './session';
-import { timelineItem } from './convert';
+import { previewOf, thumbOf, timelineItem } from './convert';
 import { marked } from 'marked';
 import {
 	DateDividerMode,
@@ -280,6 +280,48 @@ handle('searchRoom', async (a: { id: string; roomId: string; term: string; maxEv
 		h.cancel();
 	}
 });
+
+/**
+ * The latest message in a room that isn't a chat update, for the room list when its latest event
+ * is one and updates are hidden: from what the room has cached, then up to three pages more.
+ */
+export async function lastMessage(roomId: string): Promise<MessagePreview | undefined> {
+	const me = ctx.userId ?? '';
+	const timeline = await create(roomId);
+	const items: TItem[] = [];
+	let arrived!: () => void;
+	const first = new Promise<void>((r) => (arrived = r));
+	const h = await timeline.addListener({
+		onUpdate: (diffs: TimelineDiff[]) => {
+			applyItemOps(items, toOps(diffs, me));
+			arrived();
+		}
+	});
+	const find = () => items.findLast((i): i is TEvent => i.kind === 'event' && !(i.content.type === 'notice' && i.content.update) && i.content.type !== 'unsupported');
+	try {
+		// An empty cache sends nothing: don't wait on it for long.
+		await Promise.race([first, new Promise((r) => setTimeout(r, 1500))]);
+		for (let page = 0; !find() && page < 3; page++) {
+			const start = await timeline.paginateBackwards(20);
+			// The page's items can arrive just after it says it's done.
+			await new Promise((r) => setTimeout(r, 200));
+			if (start) break;
+		}
+		const e = find();
+		if (!e) return undefined;
+		return {
+			senderId: e.senderId,
+			senderName: e.senderName,
+			isOwn: e.isOwn,
+			text: previewOf(e.content),
+			ts: e.ts,
+			isEvent: e.content.type === 'notice' || e.content.type === 'call',
+			thumb: thumbOf(e.content)
+		};
+	} finally {
+		h.cancel();
+	}
+}
 
 handle('paginateForward', async (a: { roomId: string; threadRoot: string; count: number }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);

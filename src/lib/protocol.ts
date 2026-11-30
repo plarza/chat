@@ -99,6 +99,8 @@ export interface MessagePreview {
 	sending?: boolean;
 	/** A room event (membership, settings) rather than a message: no sender prefix. */
 	isEvent?: boolean;
+	/** A chat update (who joined or left, name, topic, picture): hidden with Show chat updates off. */
+	update?: boolean;
 	/** A photo, video or sticker: its thumbnail to show beside the preview. */
 	thumb?: MediaRef;
 }
@@ -144,6 +146,8 @@ export interface RoomSummary {
 	unread: { messages: number; notifications: number; mentions: number; marked: boolean };
 	notificationMode?: NotificationMode;
 	latest?: MessagePreview;
+	/** When `latest` is a chat update, the latest message before it, for Show chat updates off. */
+	lastMessage?: MessagePreview;
 	call: { active: boolean; participants: string[] };
 	successor?: string;
 	/** Pinned event ids, oldest pin first. */

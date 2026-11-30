@@ -190,7 +190,8 @@ struct ChatsView: View {
     }
 }
 
-/// Spaces as 40pt circles; tapping one shows its chats, tapping it again goes back to all.
+/// Spaces as 40pt rounded squares, as on the web; tapping one shows its chats, tapping it again goes
+/// back to all. Drag one to reorder them: the order is saved for every device.
 struct SpaceStrip: View {
     @Environment(AppModel.self) private var model
     @Environment(Rooms.self) private var rooms
@@ -208,13 +209,25 @@ struct SpaceStrip: View {
                             model.place = on ? nil : s.id
                             Haptics.selection()
                         } label: {
-                            Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40)
+                            Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40, square: true)
                                 .padding(3)
-                                .overlay(Circle().stroke(theme.fg, lineWidth: 1.5).scaleEffect(on ? 1 : 0.86).opacity(on ? 1 : 0))
+                                .overlay(Avatar.squircle(46).stroke(theme.fg, lineWidth: 1.5).scaleEffect(on ? 1 : 0.86).opacity(on ? 1 : 0))
                                 .animation(.spring(duration: 0.3, bounce: 0.3), value: on)
                                 .overlay(alignment: .bottomTrailing) { SpaceBadge(mentions: badge.mentions, unread: badge.unread) }
                         }
                         .buttonStyle(.plain)
+                        .draggable(s.id) { Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40, square: true) }
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let id = ids.first, id != s.id else { return false }
+                            let list = rooms.topSpaces.map(\.id)
+                            guard let from = list.firstIndex(of: id), let to = list.firstIndex(of: s.id) else { return false }
+                            // Dragged right it lands after the one it's dropped on, dragged left before it.
+                            withAnimation(.snappy(duration: 0.3)) {
+                                rooms.moveSpace(id, before: from < to ? (to + 1 < list.count ? list[to + 1] : nil) : s.id)
+                            }
+                            Haptics.selection()
+                            return true
+                        }
                         .contextMenu {
                             Group {
                             Button(on ? "Show every chat" : "Show its chats", systemImage: on ? "square.stack.3d.up" : "square.stack") { model.place = on ? nil : s.id }
@@ -346,6 +359,12 @@ struct RoomRow: View {
     /// What's typed in the search: it stays full strength in the name, the rest softens.
     var match = ""
     @Environment(\.theme) private var theme
+    @Environment(Prefs.self) private var prefs
+
+    /// The row's message: with chat updates hidden, the latest that isn't one.
+    private var latest: RoomSummary.Preview? {
+        prefs.showUpdates || room.latest?.isUpdate != true ? room.latest : room.lastMessage
+    }
 
     private var name: AttributedString {
         var out = AttributedString(room.name)
@@ -367,7 +386,7 @@ struct RoomRow: View {
                         .tracking(-0.15)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    if let latest = room.latest {
+                    if let latest {
                         Text(Format.listTime(latest.date))
                             .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(room.isUnread ? theme.accent : theme.subtle)
@@ -409,7 +428,7 @@ struct RoomRow: View {
     }
 
     private var previewText: String {
-        guard let l = room.latest else { return room.topic ?? "" }
+        guard let l = latest else { return room.topic ?? "" }
         if l.isUpdate { return l.text }
         if l.isOwn { return "You: \(l.text)" }
         if !room.isDM, let n = l.senderName { return "\(n): \(l.text)" }
@@ -420,15 +439,18 @@ struct RoomRow: View {
 struct InviteRow: View {
     let room: RoomSummary
     @Environment(Rooms.self) private var rooms
+    @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @State private var busy = false
 
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48)
+            Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48, square: room.isSpace)
             VStack(alignment: .leading, spacing: 2) {
                 Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(1)
-                Text(room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
+                Text(room.isSpace
+                     ? room.inviterName.map { "\($0) invited you to this space" } ?? "Invited you to this space"
+                     : room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
             }
             Spacer(minLength: 0)
             // Decline's disc sits close to Join; its 44pt target is the gap between them.
@@ -450,7 +472,12 @@ struct InviteRow: View {
             Button {
                 busy = true
                 Task {
-                    do { try await rooms.join(room.id); Haptics.success() } catch { Toasts.shared.error(error) }
+                    do {
+                        try await rooms.join(room.id)
+                        Haptics.success()
+                        // A space has no chat of its own: show its chats.
+                        if room.isSpace { model.place = room.id }
+                    } catch { Toasts.shared.error(error) }
                     busy = false
                 }
             } label: {

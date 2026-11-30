@@ -5,7 +5,8 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
 ## Features
 
 - Sign in with OAuth (or a password, where that's all the server has); stays signed in from the Keychain.
-- Every chat, latest first, with unread counts and drafts; spaces across the top, tapped again to leave.
+- Every chat, latest first, with unread counts and drafts; spaces across the top, tapped again to leave,
+  and dragged to reorder (the order follows you to the web). Invites to spaces are with the chats'.
   Swipe a chat right to mark it read or unread, left to mute it. Search on the keyboard opens the top
   match; a search that finds nothing in a space offers every chat.
 - Messages in bubbles or rows: replies, reactions, threads, edits, deletes, photos, files, link
@@ -23,6 +24,10 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
 - The web app's settings: profile (picture, banner, name colour), notification rules and keywords,
   emoji packs, appearance, verification with another device, recovery, privacy, ignored people,
   sessions, and a chat's name, topic, picture, access and roles.
+
+- Notifications when the app is closed: the push names the event, and the notification extension
+  (`Notifications/`) fetches and decrypts it from the app's store, so the sender and message show.
+  Tap one to open the chat.
 
 ## How it works
 

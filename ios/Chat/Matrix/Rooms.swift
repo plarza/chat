@@ -35,6 +35,8 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
     var latest: Preview?
     var pinned: [String]
     var hasCall: Bool
+    /// When `latest` is a chat update, the latest message before it, for Show chat updates off.
+    var lastMessage: Preview? = nil
 
     /// What the list's badge shows: a count to look at, a dot for unread, or nothing.
     var badge: (count: Int, mention: Bool, dot: Bool) {
@@ -131,6 +133,8 @@ final class Rooms {
     @ObservationIgnored private weak var service: RoomListService?
     @ObservationIgnored private var spaceFilters: [SpaceFilter] = []
     @ObservationIgnored private(set) var spaceService: SpaceService?
+    @ObservationIgnored private var client: Client?
+    @ObservationIgnored private var me = ""
 
     private static let page: UInt32 = 500
 
@@ -141,8 +145,32 @@ final class Rooms {
 
     /// Rooms, not spaces, in order.
     var all: [RoomSummary] { order.compactMap { byId[$0] }.filter { !$0.isSpace } }
-    var invites: [RoomSummary] { all.filter(\.isInvite) }
-    var topSpaces: [SpaceSummary] { spaces.filter { $0.level == 0 } }
+    /// Invites to rooms and to spaces: a space is joined from here before it's in the strip.
+    var invites: [RoomSummary] { order.compactMap { byId[$0] }.filter(\.isInvite) }
+    /// Top-level spaces in your order (account data, shared with the web); ones not in it go last.
+    var topSpaces: [SpaceSummary] {
+        let rank = Dictionary(spaceOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return spaces.filter { $0.level == 0 }.enumerated()
+            .sorted { (rank[$0.element.id] ?? 1_000_000 + $0.offset) < (rank[$1.element.id] ?? 1_000_000 + $1.offset) }
+            .map(\.element)
+    }
+    private(set) var spaceOrder: [String] = []
+    private static let spaceOrderType = "network.aza.chat.space_order"
+
+    /// Puts a space before another (or last), and saves the order for every device.
+    func moveSpace(_ id: String, before: String?) {
+        var ids = topSpaces.map(\.id).filter { $0 != id }
+        let at = before.flatMap { ids.firstIndex(of: $0) } ?? ids.count
+        ids.insert(id, at: at)
+        guard ids != topSpaces.map(\.id) else { return }
+        spaceOrder = ids
+        guard let client else { return }
+        Task {
+            guard let data = try? JSONSerialization.data(withJSONObject: ["order": ids]) else { return }
+            do { try await client.setAccountData(eventType: Self.spaceOrderType, content: String(decoding: data, as: UTF8.self)) }
+            catch { Toasts.shared.error(error) }
+        }
+    }
 
     func room(_ id: String) -> Room? { sdkRooms[id] }
     func summary(_ id: String) -> RoomSummary? { byId[id] }
@@ -169,6 +197,13 @@ final class Rooms {
 
     private func start(_ client: Client, _ roomList: RoomListService) async {
         service = roomList
+        self.client = client
+        me = (try? client.userId()) ?? ""
+        if let json = try? await client.accountData(eventType: Self.spaceOrderType),
+           let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+           let order = obj["order"] as? [String] {
+            spaceOrder = order
+        }
         do {
             let list = try await roomList.allRooms()
             let loading = LoadingListener()
@@ -228,6 +263,10 @@ final class Rooms {
         byId = [:]
         spaces = []
         spaceFilters = []
+        spaceOrder = []
+        client = nil
+        lookedUp = []
+        lookups = []
         loaded = false
     }
 
@@ -277,6 +316,7 @@ final class Rooms {
             // Keep the last message known when the SDK briefly has none.
             var s = s
             if s.latest == nil, let known = byId[s.id]?.latest { s.latest = known }
+            withLastMessage(&s)
             if let m = chosenMode(s.id) { s.mode = m.mode }
             if byId[s.id] != s { byId[s.id] = s }
         }
@@ -311,9 +351,73 @@ final class Rooms {
         Task {
             guard var s = await Self.summarize([room]).first else { return }
             if s.latest == nil { s.latest = byId[id]?.latest }
+            withLastMessage(&s)
             if let m = chosenMode(id) { s.mode = m.mode }
             byId[id] = s
         }
+    }
+
+    // The SDK's latest event can be a chat update ("aiden accepted an invite"). For Show chat updates
+    // off, a summary whose latest is one also carries the message before it: the one known already,
+    // or one looked up in the room's history, a room at a time.
+    @ObservationIgnored private var lookedUp = Set<String>()
+    @ObservationIgnored private var lookups: [String] = []
+    @ObservationIgnored private var lookingUp = false
+
+    private func withLastMessage(_ s: inout RoomSummary) {
+        guard s.latest?.isUpdate == true else { return }
+        let before = byId[s.id]
+        if let known = before?.latest.flatMap({ $0.isUpdate ? nil : $0 }) ?? before?.lastMessage {
+            s.lastMessage = known
+            return
+        }
+        guard !s.isInvite, lookedUp.insert(s.id).inserted else { return }
+        lookups.append(s.id)
+        guard !lookingUp else { return }
+        lookingUp = true
+        Task { [weak self] in
+            while let self, !self.lookups.isEmpty {
+                let id = self.lookups.removeFirst()
+                guard let room = self.sdkRooms[id], let found = await Self.lastMessage(room, me: self.me) else { continue }
+                if var s = self.byId[id], s.latest?.isUpdate == true, s.lastMessage == nil {
+                    s.lastMessage = found
+                    self.byId[id] = s
+                }
+            }
+            self?.lookingUp = false
+        }
+    }
+
+    /// The latest message in a room that isn't a chat update: from what the room has cached, then
+    /// up to three pages more.
+    nonisolated private static func lastMessage(_ room: Room, me: String) async -> RoomSummary.Preview? {
+        guard let timeline = try? await room.timelineWithConfiguration(configuration: TimelineConfiguration(
+            focus: .live(hideThreadedEvents: true), filter: .all, internalIdPrefix: nil, dateDividerMode: .daily,
+            trackReadReceipts: .allEvents, reportUtds: false)) else { return nil }
+        let diffs = TimelineDiffs(me: me)
+        let box = ItemsBox()
+        let reader = Task { for await ops in diffs.out.stream { box.apply(ops) } }
+        let handle = await timeline.addListener(listener: diffs)
+        defer { handle.cancel(); reader.cancel() }
+        func find() -> TEvent? {
+            box.items.last { i in
+                guard let e = i.event else { return false }
+                if case .notice(_, update: true) = e.content { return false }
+                return e.content != .unsupported
+            }?.event
+        }
+        // An empty cache sends nothing: don't wait on it for long.
+        for _ in 0..<15 where !box.arrived { try? await Task.sleep(for: .milliseconds(100)) }
+        var page = 0
+        while find() == nil, page < 3 {
+            page += 1
+            let start = (try? await timeline.paginateBackwards(numEvents: 20)) ?? true
+            // The page's items can arrive just after it says it's done.
+            try? await Task.sleep(for: .milliseconds(200))
+            if start { break }
+        }
+        guard let e = find() else { return nil }
+        return RoomSummary.Preview(senderName: e.senderName ?? e.senderId, isOwn: e.isOwn, text: Convert.preview(e.content), date: e.date, sending: false)
     }
 
     /// A notification mode just chosen here: the SDK's cached one catches up only after the
@@ -429,4 +533,14 @@ final class Rooms {
 
     func join(_ id: String) async throws { try await sdkRooms[id]?.join() }
     func leave(_ id: String) async throws { try await sdkRooms[id]?.leave() }
+}
+
+/// A timeline's items as they arrive, for a one-off look through it.
+nonisolated final class ItemsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [TItem] = []
+    private var got = false
+    var items: [TItem] { lock.withLock { list } }
+    var arrived: Bool { lock.withLock { got } }
+    func apply(_ ops: [ItemOp]) { lock.withLock { list.apply(ops); got = true } }
 }

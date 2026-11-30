@@ -49,7 +49,7 @@ struct RoomInfoView: View {
                 // topic, which it opens to change when you can.
                 let canEdit = can.name || can.topic || can.avatar
                 let card = HStack(spacing: 14) {
-                    Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 60, presenceOf: room?.isDM == true ? room?.dmUserId : nil)
+                    Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 60, square: room?.isSpace == true, presenceOf: room?.isDM == true ? room?.dmUserId : nil)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(room?.name ?? "").font(.ui(size: 21, weight: .bold)).tracking(-0.5).lineLimit(1)
                         if let topic = room?.topic, !topic.isEmpty {
@@ -262,7 +262,7 @@ private struct EditRoomPage: View {
         let room = rooms.summary(roomId)
         SettingsPage(title: "Edit") {
             Button { if can.avatar { pick = true } } label: {
-                Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 96)
+                Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 96, square: room?.isSpace == true)
                     .overlay { if busy { Circle().fill(.black.opacity(0.35)); ProgressView().tint(.white) } }
                     .overlay(alignment: .bottomTrailing) {
                         if can.avatar {

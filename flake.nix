@@ -65,6 +65,8 @@
                     (lib.fileset.maybeMissing ./.svelte-kit)
                     (lib.fileset.maybeMissing ./sdk/.build)
                     (lib.fileset.maybeMissing ./static/element-call)
+                    # The push gateway is its own package, below.
+                    ./push
                   ]
                 );
               };
@@ -103,6 +105,12 @@
           # every route falling back to index.html. Dependencies come from bun.nix, which must
           # say what bun.lock says: `bun run nix:lock` after changing them.
           default = lib.makeOverridable site { };
+          # The push gateway (push/gateway.ts): the homeserver's notifications, on to Apple.
+          push = pkgs.writeShellApplication {
+            name = "chat-push";
+            runtimeInputs = [ bun ];
+            text = ''exec bun ${./push/gateway.ts}'';
+          };
         }
       );
     };

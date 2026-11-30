@@ -278,7 +278,11 @@ function stateText(s: { tag: string; inner?: any }, who: string): string {
 
 /** One line of text for room list previews and reply quotes. */
 export function previewText(c: TimelineItemContent): string {
-	const t = itemContent(c, 'Someone');
+	return previewOf(itemContent(c, 'Someone'));
+}
+
+/** The same line, from content already converted. */
+export function previewOf(t: TContent): string {
 	switch (t.type) {
 		case 'text':
 			return t.kind === 'emote' ? `* ${t.body}` : t.body;

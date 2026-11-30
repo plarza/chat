@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { layout } from '#lib/client/prefs.svelte.ts';
+	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { flip } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
@@ -53,9 +53,17 @@
 		return rooms.categories(ui.place).map((c) => ({ ...c, rooms: c.rooms.filter(match) })).filter((c) => c.rooms.length);
 	});
 
+	/** The row's message: with chat updates hidden, the latest that isn't one. */
+	function latestOf(r: RoomSummary) {
+		return prefs.showUpdates || !r.latest?.update ? r.latest : r.lastMessage;
+	}
+
 	function preview(r: RoomSummary) {
-		if (r.membership === 'invited') return r.isDm || !r.inviterName ? 'Invited you to chat' : `Invited by ${r.inviterName}`;
-		return r.latest?.text || r.topic || 'No messages yet';
+		if (r.membership === 'invited') {
+			if (r.isSpace) return r.inviterName ? `${r.inviterName} invited you to this space` : 'Invited you to this space';
+			return r.isDm || !r.inviterName ? 'Invited you to chat' : `Invited by ${r.inviterName}`;
+		}
+		return latestOf(r)?.text || r.topic || 'No messages yet';
 	}
 
 	// The + beside the search field: everything new, in one menu. In a space, a new room goes in it.
@@ -181,6 +189,7 @@
 				<ul class="space-y-0.5">
 					{#each section.rooms as room (room.id)}
 						{@const unread = unreadState(room)}
+						{@const latest = latestOf(room)}
 						<!-- On a phone the list is all there is: nothing in it is open. -->
 						{@const active = ui.roomId === room.id && !(layout.narrow && ui.mobileView === 'list')}
 						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
@@ -200,19 +209,20 @@
 										name={room.name}
 										id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
 										size={42}
+										shape={room.isSpace ? 'squircle' : 'circle'}
 										presenceOf={room.isDm && room.heroes.length === 1 ? room.heroes[0].userId : undefined}
 									/>
 								<span class="min-w-0 flex-1 text-left">
 									<span class="flex items-baseline gap-2">
 										<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-bold text-fg' : 'font-medium text-fg'}">{room.name}</span>
-										{#if room.latest}<span class="shrink-0 text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(room.latest.ts)}</span>{/if}
+										{#if latest}<span class="shrink-0 text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(latest.ts)}</span>{/if}
 									</span>
 									<span class="mt-[3px] flex items-center gap-2">
 										{#if draft}
 											<span class="min-w-0 flex-1 truncate text-[13.5px] leading-[18px] text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
 										{:else}
 											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'font-medium text-fg/85' : 'text-subtle'}">
-												{#if room.latest?.thumb}<Thumb source={room.latest.thumb} size={18} />{/if}
+												{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
 												<span class="truncate">{preview(room)}</span>
 											</span>
 										{/if}

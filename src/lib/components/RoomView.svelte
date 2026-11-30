@@ -102,6 +102,8 @@
 		joining = true;
 		try {
 			await sdk.joinRoom({ idOrAlias: roomId });
+			// A space has no chat of its own: show its chats.
+			if (room?.isSpace) ui.go(roomId);
 		} finally {
 			joining = false;
 		}
@@ -228,7 +230,7 @@
 		{#if room?.membership === 'invited'}
 			<div class="grid flex-1 place-items-center p-6">
 				<div class="max-w-sm text-center">
-					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={64}  />
+					<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={64} shape={room.isSpace ? 'squircle' : 'circle'} />
 					<h2 class="mt-4 text-xl font-semibold tracking-tight text-balance">{room.name}</h2>
 					{#if room.topic}<p class="mx-auto mt-1.5 line-clamp-3 max-w-[340px] text-[14px] leading-snug text-balance text-muted">{room.topic}</p>{/if}
 					<p class="mt-2 text-[13px] text-subtle tabular-nums">

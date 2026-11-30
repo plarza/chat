@@ -27,10 +27,12 @@ targets:
     platform: iOS
     sources:
       - path: Chat
+      - path: Shared
     dependencies:
       # A dynamic framework: embedded, or Release (TestFlight) dies in dyld at launch.
       - package: MatrixRustSDK
         embed: true
+      - target: Notifications
     info:
       path: Chat/Info.plist
       properties:
@@ -58,7 +60,12 @@ targets:
         NSPhotoLibraryAddUsageDescription: Chat saves photos and videos you choose to your library.
     entitlements:
       path: Chat/Chat.entitlements
-      properties: {}
+      # Push, and what the notification extension shares: the store (the app group) and the
+      # session (the Keychain group, the app's own: what it saved before stays readable).
+      properties:
+        aps-environment: development
+        com.apple.security.application-groups: [group.network.aza.chat]
+        keychain-access-groups: [$(AppIdentifierPrefix)network.aza.chat]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat
@@ -66,6 +73,37 @@ targets:
         # People can pick another icon in Settings → Appearance (scripts/icons.py makes them).
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Chat Lattice Smile"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
+  # Fills in each notification: fetches and decrypts the message the push only names.
+  Notifications:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Notifications
+      - path: Shared
+    dependencies:
+      # The app embeds it; the extension finds it there.
+      - package: MatrixRustSDK
+        embed: false
+    info:
+      path: Notifications/Info.plist
+      properties:
+        CFBundleDisplayName: Notifications
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    entitlements:
+      path: Notifications/Notifications.entitlements
+      properties:
+        com.apple.security.application-groups: [group.network.aza.chat]
+        keychain-access-groups: [$(AppIdentifierPrefix)network.aza.chat]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.notifications
+        # Called on Apple's threads, not the main one.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
 schemes:
   Chat:
     build:

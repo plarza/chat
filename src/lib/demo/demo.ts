@@ -157,8 +157,21 @@ const fixtures: Fixture[] = [
 		members: [INVITE.from],
 		items: [],
 		summary: { ...summary(`!invite:${HS}`, INVITE.name, `mxc://demo/${INVITE.avatar}.png`, { topic: INVITE.topic, membership: 'invited', inviterId: P[INVITE.from].id, inviterName: P[INVITE.from].name }, [], [INVITE.from]), latest: undefined }
+	},
+	{
+		// A bridge's space, as the WhatsApp bridge invites you to one.
+		members: ['val'],
+		items: [],
+		summary: { ...summary(`!space-invite:${HS}`, 'Reading group', undefined, { isSpace: true, membership: 'invited', inviterId: P.val.id, inviterName: P.val.name }, [], ['val']), latest: undefined }
 	}
 ];
+// A chat whose latest event is a chat update: the message before it shows with updates hidden.
+for (const f of fixtures) {
+	const l = f.summary.latest;
+	if (f.summary.id !== `!dm-kai:${HS}` || !l) continue;
+	f.summary.lastMessage = l;
+	f.summary.latest = { senderId: P.kai.id, senderName: P.kai.name, isOwn: false, text: `${P.kai.name} changed their profile picture`, ts: l.ts + 60_000, isEvent: true, update: true };
+}
 // Latest activity first, as the SDK orders the list.
 fixtures.sort((a, b) => (b.summary.latest?.ts ?? Infinity) - (a.summary.latest?.ts ?? Infinity));
 const everyone = Object.keys(P) as Who[];

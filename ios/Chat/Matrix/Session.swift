@@ -6,60 +6,6 @@ import os
 
 private let log = Logger(subsystem: "network.aza.chat", category: "session")
 
-/// What's stored to come back signed in: the SDK's session, and the store it belongs to.
-nonisolated struct StoredSession: Codable, Sendable {
-    var accessToken: String
-    var refreshToken: String?
-    var userId: String
-    var deviceId: String
-    var homeserverUrl: String
-    var oauthData: String?
-    var slidingSync: Bool
-    /// The store's folder (under Application Support and Caches) and its passphrase.
-    var store: String
-    var passphrase: String
-
-    init(_ s: MatrixRustSDK.Session, store: String, passphrase: String) {
-        accessToken = s.accessToken
-        refreshToken = s.refreshToken
-        userId = s.userId
-        deviceId = s.deviceId
-        homeserverUrl = s.homeserverUrl
-        oauthData = s.oauthData
-        slidingSync = s.slidingSyncVersion != .none
-        self.store = store
-        self.passphrase = passphrase
-    }
-
-    var sdk: MatrixRustSDK.Session {
-        .init(accessToken: accessToken, refreshToken: refreshToken, userId: userId, deviceId: deviceId,
-              homeserverUrl: homeserverUrl, oauthData: oauthData, slidingSyncVersion: slidingSync ? .stable : .none)
-    }
-}
-
-/// The SDK refreshes OAuth tokens on its own thread and hands the new session here.
-nonisolated final class SessionStore: ClientSessionDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: StoredSession?
-
-    init(_ stored: StoredSession?) { self.stored = stored }
-
-    var current: StoredSession? {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue }; if let newValue { Keychain.save("session", newValue) } }
-    }
-
-    func retrieveSessionFromKeychain(userId: String) throws -> MatrixRustSDK.Session {
-        guard let s = current, s.userId == userId else { throw ClientError.Generic(msg: "No session for \(userId)", details: nil) }
-        return s.sdk
-    }
-
-    func saveSessionInKeychain(session: MatrixRustSDK.Session) {
-        guard let s = current else { return }
-        current = StoredSession(session, store: s.store, passphrase: s.passphrase)
-    }
-}
-
 /// Calls back from the SDK's threads, in order, onto the main actor.
 nonisolated final class Forward<T: Sendable>: @unchecked Sendable {
     let stream: AsyncStream<T>
@@ -173,27 +119,20 @@ final class Session {
     }
 
     private func builder(store: String, passphrase: String) -> ClientBuilder {
-        let (data, cache) = Self.paths(store)
+        let (data, cache) = Store.paths(store)
         return ClientBuilder()
             .sqliteStore(config: SqliteStoreBuilder(dataPath: data, cachePath: cache).passphrase(passphrase: passphrase))
             .setSessionDelegate(sessionDelegate: sessionStore)
+            // The notification extension opens the same store: they take turns.
+            .crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: "app"))
             .autoEnableCrossSigning(autoEnableCrossSigning: true)
             .backupDownloadStrategy(backupDownloadStrategy: .afterDecryptionFailure)
             .autoEnableBackups(autoEnableBackups: true)
             .threadsEnabled(enabled: true, threadSubscriptions: false)
     }
 
-    nonisolated private static func paths(_ store: String) -> (String, String) {
-        let fm = FileManager.default
-        let data = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "matrix/\(store)")
-        let cache = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "matrix/\(store)")
-        try? fm.createDirectory(at: data, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
-        return (data.path(percentEncoded: false), cache.path(percentEncoded: false))
-    }
-
     nonisolated private func wipe(_ store: String) async {
-        let (data, cache) = Self.paths(store)
+        let (data, cache) = Store.paths(store)
         try? FileManager.default.removeItem(atPath: data)
         try? FileManager.default.removeItem(atPath: cache)
     }

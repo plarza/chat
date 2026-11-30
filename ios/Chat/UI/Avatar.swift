@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// A round picture, or initials on a colour picked from the ID, as the web app draws them.
+/// A round picture, or initials on a colour picked from the ID, as the web app draws them. A space's
+/// is a rounded square, as on the web.
 struct Avatar: View {
     var url: String?
     var name: String
     var id: String
     var size: CGFloat
+    var square = false
     var online = false
     /// Someone whose presence the corner dot shows (green online, amber away), kept fresh while
     /// this is on screen.
@@ -23,7 +25,7 @@ struct Avatar: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.circle)
+        .clipShape(square ? AnyShape(Self.squircle(size)) : AnyShape(.circle))
         .overlay(alignment: .bottomTrailing) {
             if let presenceOf { PresenceDot(userId: presenceOf, size: size) }
             if online {
@@ -34,6 +36,9 @@ struct Avatar: View {
             }
         }
     }
+
+    /// The web's rounded square: corners 30% of the side.
+    static func squircle(_ size: CGFloat) -> RoundedRectangle { RoundedRectangle(cornerRadius: size * 0.3, style: .continuous) }
 
     static func initial(_ name: String) -> String {
         let trimmed = name.drop { $0 == "@" || $0 == "#" || $0 == "!" }

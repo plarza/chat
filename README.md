@@ -30,6 +30,10 @@ bun run compress            # .br and .gz copies, for servers that serve them
 `VITE_HOMESERVER` sets the server suggested at sign-in. Serve `build/` with every route falling
 back to `index.html`. Files under `_app/immutable/` never change and can be cached forever.
 
+`push/gateway.ts` is the iPhone app's push gateway (the Matrix Push Gateway API, in front of
+Apple's): `nix build .#push`, with `APNS_KEY_FILE`, `APNS_KEY_ID` and `APNS_TEAM_ID` set. Pushers
+ask for event ids only, so no message passes through it.
+
 `bench/` measures the production build against a real homeserver over a simulated slow link
 (see [`bench/README.md`](bench/README.md)). The iPhone app is in [`ios/`](ios/README.md).
 
