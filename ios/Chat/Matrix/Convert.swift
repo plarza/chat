@@ -213,6 +213,10 @@ nonisolated enum Convert {
     }
 
     /// One line, for the room list and reply quotes.
+    static func isUpdate(_ c: TimelineItemContent) -> Bool {
+        if case .notice(_, update: true) = content(c, sender: "") { true } else { false }
+    }
+
     static func previewText(_ c: TimelineItemContent) -> String {
         preview(content(c, sender: "Someone"))
     }

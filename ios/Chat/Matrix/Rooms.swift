@@ -10,6 +10,8 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
         var text: String
         var date: Date
         var sending: Bool
+        /// A line about the chat itself ("aiden accepted an invite"): it names who already.
+        var isUpdate = false
     }
 
     var id: String
@@ -20,6 +22,7 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
     var isSpace: Bool
     var isEncrypted: Bool
     var isFavourite: Bool
+    var isLowPriority: Bool
     var isInvite: Bool
     var inviterName: String?
     var dmUserId: String?
@@ -56,6 +59,7 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
             isSpace: info.isSpace,
             isEncrypted: info.encryptionState == .encrypted,
             isFavourite: info.isFavourite,
+            isLowPriority: info.isLowPriority,
             isInvite: info.membership == .invited,
             inviterName: info.inviter?.displayName ?? info.inviter?.userId,
             dmUserId: dmHero?.userId,
@@ -74,7 +78,7 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
     private static func preview(_ value: LatestEventValue) -> Preview? {
         switch value {
         case .remote(let ts, let sender, let isOwn, let profile, let content):
-            return Preview(senderName: Convert.name(profile) ?? sender, isOwn: isOwn, text: Convert.previewText(content), date: Convert.date(ts), sending: false)
+            return Preview(senderName: Convert.name(profile) ?? sender, isOwn: isOwn, text: Convert.previewText(content), date: Convert.date(ts), sending: false, isUpdate: Convert.isUpdate(content))
         case .local(let ts, let sender, let profile, let content, _):
             return Preview(senderName: Convert.name(profile) ?? sender, isOwn: true, text: Convert.previewText(content), date: Convert.date(ts), sending: true)
         default:

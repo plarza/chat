@@ -40,20 +40,11 @@ struct ChatsView: View {
                     label("Invites")
                     ForEach(rooms.invites) { r in InviteRow(room: r) }
                 }
-                if !list.isEmpty, query.isEmpty, model.place == nil, !rooms.invites.isEmpty { label("Chats") }
-                ForEach(list) { r in
-                    Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query.trimmingCharacters(in: .whitespaces)) }
-                        .onAppear { rooms.onScreen(r.id) }
-                        .buttonStyle(RowStyle())
-                        .contentShape(.contextMenuPreview, .capsule)
-                        .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
-                        .modifier(SwipeActions(
-                            leading: r.isUnread
-                                ? .init(icon: "envelope.open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
-                                : .init(icon: "envelope.badge", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
-                            trailing: r.mode == .mute
-                                ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil, client: session.client) }
-                                : .init(icon: "bell.slash", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
+                // As on the web: pinned chats first, low priority last, named when there's more than one part.
+                let parts = sections(list)
+                ForEach(parts, id: \.id) { part in
+                    if let name = part.name { label(name) }
+                    ForEach(part.rooms) { r in row(r) }
                 }
                 if list.isEmpty {
                     if !rooms.loaded {
@@ -94,6 +85,36 @@ struct ChatsView: View {
         } message: {
             Text(leaving?.isDM == true ? "You won’t see new messages in this conversation." : "You’ll need an invite or the address to join again.")
         }
+    }
+
+    private struct Part { let id: String; let name: String?; let rooms: [RoomSummary] }
+
+    private func sections(_ list: [RoomSummary]) -> [Part] {
+        guard query.isEmpty else { return [Part(id: "all", name: nil, rooms: list)] }
+        let pinned = list.filter(\.isFavourite)
+        let low = list.filter { $0.isLowPriority && !$0.isFavourite }
+        let rest = list.filter { !$0.isFavourite && !$0.isLowPriority }
+        let invites = model.place == nil && !rooms.invites.isEmpty
+        return [
+            Part(id: "pinned", name: "Pinned", rooms: pinned),
+            Part(id: "recent", name: !pinned.isEmpty ? "Recent" : invites ? "Chats" : nil, rooms: rest),
+            Part(id: "low", name: "Low priority", rooms: low),
+        ].filter { !$0.rooms.isEmpty }
+    }
+
+    @ViewBuilder private func row(_ r: RoomSummary) -> some View {
+        Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query.trimmingCharacters(in: .whitespaces)) }
+            .onAppear { rooms.onScreen(r.id) }
+            .buttonStyle(RowStyle())
+            .contentShape(.contextMenuPreview, .capsule)
+            .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
+            .modifier(SwipeActions(
+                leading: r.isUnread
+                    ? .init(icon: "envelope.open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
+                    : .init(icon: "envelope.badge", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
+                trailing: r.mode == .mute
+                    ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil, client: session.client) }
+                    : .init(icon: "bell.slash", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
     }
 
     private func label(_ text: String) -> some View {
@@ -389,6 +410,7 @@ struct RoomRow: View {
 
     private var previewText: String {
         guard let l = room.latest else { return room.topic ?? "" }
+        if l.isUpdate { return l.text }
         if l.isOwn { return "You: \(l.text)" }
         if !room.isDM, let n = l.senderName { return "\(n): \(l.text)" }
         return l.text

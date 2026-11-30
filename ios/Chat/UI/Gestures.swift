@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// A horizontal drag one way only, that starts only when the finger clearly moves sideways: the
+/// A horizontal drag (one way, or either with `sign` 0), that starts only when the finger clearly moves sideways: the
 /// list keeps every vertical drag, and the screen's edge stays the system's.
 struct HorizontalSwipe: UIGestureRecognizerRepresentable {
-    /// -1: toward the left; 1: toward the right.
+    /// -1: toward the left; 1: toward the right; 0: either, the distance signed.
     let sign: CGFloat
     var enabled = true
     let changed: (CGFloat) -> Void
@@ -26,10 +26,11 @@ struct HorizontalSwipe: UIGestureRecognizerRepresentable {
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator(sign: sign) }
 
     func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
-        let t = g.translation(in: g.view).x * sign
+        let x = g.translation(in: g.view).x
+        let t = sign == 0 ? x : max(0, x * sign)
         switch g.state {
-        case .changed: changed(max(0, t))
-        case .ended: ended(max(0, t), g.velocity(in: g.view).x * sign)
+        case .changed: changed(t)
+        case .ended: ended(t, g.velocity(in: g.view).x * (sign == 0 ? 1 : sign))
         case .cancelled, .failed: ended(0, 0)
         default: break
         }
@@ -42,7 +43,7 @@ struct HorizontalSwipe: UIGestureRecognizerRepresentable {
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer else { return false }
             let v = pan.velocity(in: pan.view)
-            guard abs(v.x) > abs(v.y) * 1.4, v.x * sign > 0 else { return false }
+            guard abs(v.x) > abs(v.y) * 1.4, sign == 0 || v.x * sign > 0 else { return false }
             // Leave the edge to going back.
             let x = pan.location(in: nil).x
             return x > 28
@@ -184,7 +185,6 @@ struct SwipeActions: ViewModifier {
     let trailing: Action
     @State private var dx: CGFloat = 0
     @State private var armed = false
-    @State private var axis: Bool?
     private static let threshold: CGFloat = 76
     /// When a row last moved sideways: the tap that ends a swipe isn't a tap.
     static var lastSwipe = Date.distantPast
@@ -210,23 +210,20 @@ struct SwipeActions: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
-            // Alongside the row's own tap: decided sideways or not on the first movement, and only
-            // sideways drags move the row.
-            .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { v in
-                if axis == nil { axis = abs(v.translation.width) > abs(v.translation.height) * 1.4 && v.startLocation.x > 20 }
-                guard axis == true else { return }
+            // A UIKit pan that only begins on a clearly sideways move: a vertical fling is the list's
+            // alone, so scrolling fast never gets caught by a row (a SwiftUI drag alongside the
+            // scroll view could be, and then the list stopped scrolling).
+            .gesture(HorizontalSwipe(sign: 0, changed: { t in
                 SwipeActions.lastSwipe = .now
-                let t = v.translation.width
                 let m = abs(t)
                 dx = (m < Self.threshold ? m : Self.threshold + (m - Self.threshold) * 0.3) * (t < 0 ? -1 : 1)
                 let now = m >= Self.threshold
                 if now != armed { armed = now; if now { Haptics.snap() } }
-            }.onEnded { v in
-                if axis == true, armed { (v.translation.width > 0 ? leading : trailing).run() }
-                axis = nil
+            }, ended: { t, _ in
+                if armed { (t > 0 ? leading : trailing).run() }
                 armed = false
                 withAnimation(.spring(duration: 0.35, bounce: 0.2)) { dx = 0 }
-            })
+            }))
             .accessibilityAction(named: leading.label, leading.run)
             .accessibilityAction(named: trailing.label, trailing.run)
     }
