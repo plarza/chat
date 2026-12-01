@@ -157,12 +157,12 @@ final class AppModel {
                     }
                     try? FileManager.default.removeItem(at: folder)
                     guard session.status == .ready else { break }
-                    showSettings = false
-                    showRecovery = false
                     if let room = items.room {
                         add(arrival, to: room)
                         open(room)
                     } else {
+                        showSettings = false
+                        showRecovery = false
                         path = []
                         unaddressed.append(arrival)
                         pickingChat = true
@@ -185,7 +185,10 @@ final class AppModel {
         if !arrival.text.isEmpty { sharedText[room] = [sharedText[room], arrival.text].compactMap { $0 }.joined(separator: "\n") }
     }
 
+    /// Shows a chat, over whatever was showing.
     func open(_ room: String) {
+        showSettings = false
+        showRecovery = false
         path = [.room(room)]
     }
 }

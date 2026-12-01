@@ -30,10 +30,15 @@ struct RootView: View {
                 NavigationStack(path: $model.path) {
                     ChatsView()
                         .navigationDestination(for: AppModel.Route.self) { route in
-                            switch route {
-                            case .room(let id): RoomScreen(roomId: id)
-                            case .thread(let id, let root): RoomScreen(roomId: id, threadRoot: root)
+                            Group {
+                                switch route {
+                                case .room(let id): RoomScreen(roomId: id)
+                                case .thread(let id, let root): RoomScreen(roomId: id, threadRoot: root)
+                                }
                             }
+                            // Going straight from one chat to another (a tapped notification) keeps the
+                            // stack's place: without this, the last chat's messages and draft stayed.
+                            .id(route)
                         }
                 }
                 .sheet(isPresented: $model.showSettings) { SettingsView().themedSheet() }
