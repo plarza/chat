@@ -26,7 +26,7 @@ struct SharePicker: View {
                         .buttonStyle(RowStyle())
                     }
                     if list.isEmpty {
-                        if rooms.loaded { EmptyState(icon: "magnifyingglass", title: q.isEmpty ? "No chats yet" : "No results", detail: q.isEmpty ? "" : "No chats match “\(q)”.") }
+                        if rooms.loaded { EmptyState(icon: "search", title: q.isEmpty ? "No chats yet" : "No results", detail: q.isEmpty ? "" : "No chats match “\(q)”.") }
                         else { ProgressView().padding(.top, 60) }
                     }
                 }

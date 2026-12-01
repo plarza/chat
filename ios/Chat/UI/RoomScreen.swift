@@ -107,7 +107,7 @@ struct RoomScreen: View {
     private func header(_ room: RoomSummary?) -> some View {
         HStack(spacing: 2) {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
+                Image(icon: "chevron-left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Back")
@@ -121,7 +121,7 @@ struct RoomScreen: View {
                             Text(threadRoot == nil ? (room?.name ?? "") : "Thread")
                                 .font(.ui(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
                             if room?.isEncrypted == true, threadRoot == nil {
-                                Image(systemName: "lock.fill").font(.ui(size: 10)).foregroundStyle(theme.subtle)
+                                Image(icon: "lock").font(.ui(size: 10)).foregroundStyle(theme.subtle)
                                     .accessibilityLabel("Encrypted")
                             }
                         }
@@ -144,7 +144,7 @@ struct RoomScreen: View {
             .accessibilityHint(threadRoot == nil ? "Shows the chat’s details" : "")
             if threadRoot == nil, let room, !room.pinned.isEmpty {
                 Button { showPinned = true } label: {
-                    Image(systemName: "pin").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
+                    Image(icon: "pin").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
                         .frame(width: 44, height: 44).contentShape(.rect)
                         .overlay(alignment: .topTrailing) {
                             if room.pinned.count > 1 {
@@ -344,7 +344,7 @@ struct MessageList: View {
         .overlay(alignment: .bottomTrailing) {
             if !nearBottom {
                 Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) }; Haptics.tap() } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 16, weight: .semibold))
+                    Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
                         .background(theme.float, in: .circle)
                         .overlay(Circle().stroke(theme.line, lineWidth: 0.5))
@@ -494,14 +494,12 @@ struct Composer: View {
     let onJump: (String) -> Void
 
     @Environment(\.theme) private var theme
-    @FocusState private var focused: Bool
+    @State private var focused = false
+    @State private var field = MessageField.Proxy()
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var pickingEmoji = false
-    /// Where the cursor is, and was when the picker took the keyboard's place.
-    @State private var selection: TextSelection?
-    @State private var cursor: Range<Int>?
     /// Custom emoji picked here, by shortcode: two packs can have one of the same name.
     @State private var picked: [String: String] = [:]
     @Environment(Session.self) private var session
@@ -530,7 +528,7 @@ struct Composer: View {
                     }
                     .buttonStyle(.plain)
                     Button { cancel() } label: {
-                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.subtle)
+                        Image(icon: "x").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.subtle)
                             .frame(width: 28, height: 28).background(theme.sunken, in: .circle)
                             .frame(width: 44, height: 44).contentShape(.rect)
                     }
@@ -547,12 +545,12 @@ struct Composer: View {
                 let (sunken, muted) = (theme.sunken, theme.muted)
                 Menu {
                     Group {
-                        Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
-                        Button("Files", systemImage: "folder") { pickingFiles = true }
+                        Button("Photos", icon: "images") { pickingPhotos = true }
+                        Button("Files", icon: "folder") { pickingFiles = true }
                     }
                     .tint(theme.fg)
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 18, weight: .medium))
+                    Image(icon: "plus").font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
                         .background(sunken, in: .circle)
                         .foregroundStyle(muted)
@@ -561,10 +559,7 @@ struct Composer: View {
                 }
                 .menuOrder(.fixed)
                 .accessibilityLabel("Attach")
-                TextField(placeholder, text: $draft, selection: $selection, axis: .vertical)
-                    .font(.ui(size: 16.5))
-                    .lineLimit(1...6)
-                    .focused($focused)
+                MessageField(placeholder: placeholder, text: $draft, focused: $focused, emotes: emotes, proxy: field)
                     .padding(.vertical, 11)
                     .onChange(of: draft) { _, text in
                         guard !text.isEmpty, Date.now.timeIntervalSince(typingSent) > 4 else { return }
@@ -572,10 +567,9 @@ struct Composer: View {
                         timeline.typing(true)
                     }
                 Button {
-                    cursor = focused ? offsets(selection) : nil
                     pickingEmoji = true
                 } label: {
-                    Image(systemName: "face.smiling").font(.system(size: 20, weight: .medium)).foregroundStyle(muted)
+                    Image(icon: "smile").font(.system(size: 18.5)).foregroundStyle(muted)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
@@ -583,7 +577,7 @@ struct Composer: View {
                 .accessibilityLabel("Emoji")
                 if canSend {
                     Button(action: send) {
-                        Image(systemName: editing != nil ? "checkmark" : "arrow.up")
+                        Image(icon: editing != nil ? "check" : "arrow-up")
                             .font(.system(size: 16, weight: .bold))
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 36, height: 36)
@@ -628,8 +622,8 @@ struct Composer: View {
             EmojiPicker(roomId: timeline.roomId,
                         // A message being edited can't become a sticker.
                         onSticker: editing == nil ? { timeline.sendSticker($0); onSent() } : nil,
-                        onCustom: { picked[$0.shortcode] = $0.url; insert(":\($0.shortcode):") },
-                        onPick: insert)
+                        onCustom: { picked[$0.shortcode] = $0.url; field.insert(":\($0.shortcode):", emote: $0.url) },
+                        onPick: { field.insert($0) })
                 .themedSheet()
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
@@ -683,10 +677,10 @@ struct Composer: View {
             if let preview = a.preview {
                 Image(uiImage: preview).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: 72, height: 72)
-                    .overlay { if a.kind == .video { Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(.white).shadow(radius: 3) } }
+                    .overlay { if a.kind == .video { Image(icon: "play-fill").font(.system(size: 18)).foregroundStyle(.white).shadow(radius: 3) } }
             } else {
                 HStack(spacing: 8) {
-                    Image(systemName: MessageRow.fileIcon(a.filename)).font(.system(size: 17)).foregroundStyle(theme.muted)
+                    Image(icon: MessageRow.fileIcon(a.filename)).font(.system(size: 17)).foregroundStyle(theme.muted)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(a.filename).font(.ui(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                         Text(ByteCountFormatter.string(fromByteCount: Int64(a.data.count), countStyle: .file)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
@@ -702,7 +696,7 @@ struct Composer: View {
         .accessibilityLabel(a.filename)
         .overlay(alignment: .topTrailing) {
             Button { attachments.removeAll { $0.id == a.id }; Haptics.tap() } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.main)
+                Image(icon: "x").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.main)
                     .frame(width: 22, height: 22).background(theme.fg, in: .circle)
                     .padding(5)
                     .frame(width: 44, height: 44, alignment: .topTrailing)
@@ -712,22 +706,6 @@ struct Composer: View {
             .accessibilityLabel("Remove \(a.filename)")
         }
         .transition(.scale(scale: 0.8).combined(with: .opacity))
-    }
-
-    private func offsets(_ s: TextSelection?) -> Range<Int>? {
-        guard case .selection(let r) = s?.indices else { return nil }
-        return r.lowerBound.utf16Offset(in: draft)..<r.upperBound.utf16Offset(in: draft)
-    }
-
-    /// Where the cursor was (over anything selected), or at the end.
-    private func insert(_ text: String) {
-        let end = draft.utf16.count
-        let at = cursor ?? end..<end
-        let from = String.Index(utf16Offset: min(at.lowerBound, end), in: draft), to = String.Index(utf16Offset: min(at.upperBound, end), in: draft)
-        draft.replaceSubrange(from..<to, with: text)
-        let after = min(at.lowerBound, end) + text.utf16.count
-        cursor = after..<after
-        selection = TextSelection(insertionPoint: String.Index(utf16Offset: after, in: draft))
     }
 
     private var emotes: [String: String] {
@@ -746,14 +724,12 @@ struct Composer: View {
         let text = draft
         if let e = editing {
             timeline.edit(e, to: text, emotes: emotes)
-            selection = nil
             picked = picked.filter { (stash ?? "").contains(":\($0.key):") }
             draft = stash ?? ""
             stash = nil
         } else {
             let sent = attachments, named = emotes
             picked = [:]
-            selection = nil
             draft = ""
             attachments = []
             timeline.send(text, emotes: named, attachments: sent, replyTo: replying) { text, left in
@@ -808,8 +784,8 @@ struct PinnedView: View {
                         .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
                         .contextMenu {
                             Group {
-                                Button("Show in chat", systemImage: "text.bubble") { if let id = e.eventId { onPick(id) } }
-                                Button("Unpin", systemImage: "pin.slash") { timeline?.pin(e, false) }
+                                Button("Show in chat", icon: "message-square-text") { if let id = e.eventId { onPick(id) } }
+                                Button("Unpin", icon: "pin-off") { timeline?.pin(e, false) }
                             }
                             .tint(theme.fg)
                         }
@@ -862,7 +838,7 @@ struct NoticeRun: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(rows ? .leading : .center)
-                    Image(systemName: "chevron.right").font(.ui(size: 9, weight: .bold))
+                    Image(icon: "chevron-right").font(.ui(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .font(.ui(size: 12.5))

@@ -125,7 +125,7 @@ struct SettingsRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             if let icon {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(iconTint ?? theme.muted)
+                Image(icon: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(iconTint ?? theme.muted)
             }
             // The name keeps its line; a long value beside it truncates instead.
             VStack(alignment: .leading, spacing: 2) {
@@ -164,7 +164,7 @@ struct NavRow<Value: Hashable>: View {
             SettingsRow(title, icon: icon) {
                 HStack(spacing: 8) {
                     if let detail { Text(detail).foregroundStyle(detailColor ?? theme.subtle).lineLimit(1) }
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+                    Image(icon: "chevron-right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
                 }
             }
         }

@@ -87,7 +87,7 @@ struct EmojiPicker: View {
             }
             ScrollView {
                 if stickers, words.isEmpty, parts.isEmpty {
-                    if Emotes.shared.loaded(roomId) { EmptyState(icon: "face.smiling", title: "No stickers yet", detail: "Add some in Settings › Emoji.") }
+                    if Emotes.shared.loaded(roomId) { EmptyState(icon: "smile", title: "No stickers yet", detail: "Add some in Settings › Emoji.") }
                     else { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
                 } else if words.isEmpty {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -111,9 +111,9 @@ struct EmojiPicker: View {
                         ForEach(Array(chunks(custom).enumerated()), id: \.offset) { _, r in row(r) { customCell($0) } }
                         ForEach(Array(chunks(found).enumerated()), id: \.offset) { _, r in row(r) { cell($0) } }
                         if stickers, custom.isEmpty {
-                            EmptyState(icon: "face.dashed", title: "No stickers found", detail: "Try another word.")
+                            EmptyState(icon: "search-x", title: "No stickers found", detail: "Try another word.")
                         } else if custom.isEmpty, found.isEmpty, !all.isEmpty {
-                            EmptyState(icon: "face.dashed", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.")
+                            EmptyState(icon: "search-x", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.")
                         }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 8)
@@ -190,10 +190,10 @@ struct EmojiPicker: View {
 
     private var search: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+            Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
             TextField(stickers ? "Search stickers" : "Search emoji", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
             if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.subtle).frame(width: 36, height: 40).contentShape(.rect) }
+                Button { query = "" } label: { Image(icon: "circle-x").foregroundStyle(theme.subtle).frame(width: 36, height: 40).contentShape(.rect) }
                     .buttonStyle(.plain).accessibilityLabel("Clear")
             }
         }
@@ -212,7 +212,7 @@ struct EmojiPicker: View {
                         Button { Haptics.selection(); jump(p.id) } label: {
                             Group {
                                 if let first = p.pack?.emotes.first { RemoteImage(mxc: first.url, size: 22, fit: true) { theme.active }.frame(width: 20, height: 20) }
-                                else { Image(systemName: p.icon).font(.system(size: 16, weight: .medium)) }
+                                else { Image(icon: p.icon).font(.system(size: 16, weight: .medium)) }
                             }
                             .foregroundStyle(on ? theme.fg : theme.subtle)
                             .frame(width: 36, height: 36)
@@ -263,8 +263,8 @@ nonisolated enum EmojiCatalog {
     private struct Entry: Decodable { let u: String; let g: Int; let l: String; let t: [String]; let k: [String] }
 
     static let groups = [
-        Group(id: 0, name: "Smileys & emotion", icon: "face.smiling"), Group(id: 1, name: "People & body", icon: "hand.raised"),
-        Group(id: 3, name: "Animals & nature", icon: "leaf"), Group(id: 4, name: "Food & drink", icon: "fork.knife"),
+        Group(id: 0, name: "Smileys & emotion", icon: "smile"), Group(id: 1, name: "People & body", icon: "hand"),
+        Group(id: 3, name: "Animals & nature", icon: "leaf"), Group(id: 4, name: "Food & drink", icon: "utensils"),
         Group(id: 5, name: "Travel & places", icon: "car"), Group(id: 6, name: "Activities", icon: "trophy"),
         Group(id: 7, name: "Objects", icon: "lightbulb"), Group(id: 8, name: "Symbols", icon: "heart"), Group(id: 9, name: "Flags", icon: "flag"),
     ]

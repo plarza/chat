@@ -63,7 +63,7 @@ struct AccountSettings: View {
                     .buttonStyle(PillButton(prominent: true))
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if !nameFocused {
-                    Image(systemName: "pencil").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+                    Image(icon: "pencil").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
                         .onTapGesture { nameFocused = true }
                 }
                 Spacer(minLength: 0)
@@ -78,7 +78,7 @@ struct AccountSettings: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(session.userId ?? "").lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "doc.on.doc").font(.system(size: 12))
+                    Image(icon: "copy").font(.system(size: 12))
                 }
                 .font(.ui(size: 15)).foregroundStyle(theme.subtle)
                 .padding(.horizontal, 16).frame(minHeight: 30)
@@ -98,7 +98,7 @@ struct AccountSettings: View {
                 copyRow("Device", (try? session.client?.deviceId()) ?? "")
                 if let accountURL, let url = URL(string: accountURL) {
                     Button { openURL(url) } label: {
-                        SettingsRow("Manage account") { Image(systemName: "arrow.up.forward").foregroundStyle(theme.subtle) }
+                        SettingsRow("Manage account") { Image(icon: "arrow-up-right").foregroundStyle(theme.subtle) }
                     }
                     .buttonStyle(PressRowStyle())
                 }
@@ -109,7 +109,7 @@ struct AccountSettings: View {
             if banner == nil && busy != "banner" {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { pickBanner = true } label: {
-                        Label("Add banner", systemImage: "photo.badge.plus").labelStyle(.titleAndIcon)
+                        Label("Add banner", icon: "image-plus").labelStyle(.titleAndIcon)
                             .font(.ui(size: 14, weight: .semibold))
                     }
                 }
@@ -155,7 +155,7 @@ struct AccountSettings: View {
                 }
                 .frame(width: 96, height: 96)
                 .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "camera.fill").font(.system(size: 13, weight: .semibold))
+                    Image(icon: "camera").font(.system(size: 13, weight: .semibold))
                         .frame(width: 34, height: 34).background(theme.fg, in: .circle).foregroundStyle(theme.main)
                         .overlay(Circle().stroke(theme.main, lineWidth: 4))
                         .offset(x: 2, y: 2)
@@ -179,7 +179,7 @@ struct AccountSettings: View {
             SettingsRow(title) {
                 HStack(spacing: 8) {
                     Text(value).font(.ui(size: 15)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: "doc.on.doc").font(.system(size: 13)).foregroundStyle(theme.subtle)
+                    Image(icon: "copy").font(.system(size: 13)).foregroundStyle(theme.subtle)
                 }
             }
         }

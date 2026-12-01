@@ -52,17 +52,17 @@ struct ChatsView: View {
                     } else if !query.isEmpty, let place = model.place {
                         // Nothing in this space: the same search across every chat is one tap away.
                         let name = rooms.spaces.first { $0.id == place }?.name ?? "this space"
-                        EmptyState(icon: "magnifyingglass", title: "No results", detail: "No chats in \(name) match “\(query.trimmingCharacters(in: .whitespaces))”.") {
+                        EmptyState(icon: "search", title: "No results", detail: "No chats in \(name) match “\(query.trimmingCharacters(in: .whitespaces))”.") {
                             Button("Search every chat") { model.place = nil; Haptics.selection() }.buttonStyle(PillButton())
                         }
                     } else if !query.isEmpty {
-                        EmptyState(icon: "magnifyingglass", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
+                        EmptyState(icon: "search", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
                     } else if model.place != nil {
-                        EmptyState(icon: "square.stack", title: "Nothing here yet", detail: "Rooms added to this space show up here.") {
+                        EmptyState(icon: "layers-2", title: "Nothing here yet", detail: "Rooms added to this space show up here.") {
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
                     } else if rooms.invites.isEmpty {
-                        EmptyState(icon: "bubble.left.and.bubble.right", title: "No chats yet", detail: "When someone messages you or invites you to a chat, it shows up here.")
+                        EmptyState(icon: "messages-square", title: "No chats yet", detail: "When someone messages you or invites you to a chat, it shows up here.")
                     }
                 }
             }
@@ -110,11 +110,11 @@ struct ChatsView: View {
             .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
             .modifier(SwipeActions(
                 leading: r.isUnread
-                    ? .init(icon: "envelope.open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
-                    : .init(icon: "envelope.badge", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
+                    ? .init(icon: "mail-open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
+                    : .init(icon: "mail", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
                 trailing: r.mode == .mute
                     ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil, client: session.client) }
-                    : .init(icon: "bell.slash", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
+                    : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
     }
 
     private func label(_ text: String) -> some View {
@@ -133,7 +133,7 @@ struct ChatsView: View {
             SpaceStrip()
             HStack(spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+                Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
                 TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
                     .font(.ui(size: 16))
                     .focused($searching)
@@ -142,7 +142,7 @@ struct ChatsView: View {
                     .onSubmit { if !query.isEmpty, let first = list.first { model.open(first.id) } }
                 if !query.isEmpty {
                     Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 16)).foregroundStyle(theme.subtle)
+                        Image(icon: "circle-x").font(.system(size: 16)).foregroundStyle(theme.subtle)
                             .frame(width: 44, height: 40).contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -176,7 +176,7 @@ struct ChatsView: View {
     @ViewBuilder private var verifyPrompt: some View {
         if session.verified == false {
             Button { model.showRecovery = true } label: {
-                Label("Verify this device", systemImage: "exclamationmark.shield.fill")
+                Label("Verify this device", icon: "shield-alert")
                     .font(.ui(size: 15, weight: .semibold))
                     .padding(.horizontal, 18)
                     .frame(minHeight: 46)
@@ -230,9 +230,9 @@ struct SpaceStrip: View {
                         }
                         .contextMenu {
                             Group {
-                            Button(on ? "Show every chat" : "Show its chats", systemImage: on ? "square.stack.3d.up" : "square.stack") { model.place = on ? nil : s.id }
+                            Button(on ? "Show every chat" : "Show its chats", icon: on ? "layers" : "layers-2") { model.place = on ? nil : s.id }
                             if badge.unread || badge.mentions > 0 {
-                                Button("Mark all as read", systemImage: "envelope.open") {
+                                Button("Mark all as read", icon: "mail-open") {
                                     for r in rooms.rooms(in: s.id) where r.isUnread { rooms.markRead(r.id) }
                                     Haptics.success()
                                 }
@@ -319,7 +319,7 @@ struct EmptyState<Actions: View>: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon)
+            Image(icon: icon)
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(theme.subtle)
                 .frame(width: 64, height: 64)
@@ -402,7 +402,7 @@ struct RoomRow: View {
                     .lineLimit(1)
                     Spacer(minLength: 4)
                     if room.mode == .mute {
-                        Image(systemName: "bell.slash").font(.system(size: 12)).foregroundStyle(theme.subtle)
+                        Image(icon: "bell-off").font(.system(size: 12)).foregroundStyle(theme.subtle)
                             .accessibilityLabel("Muted")
                     } else if badge.count > 0 {
                         Text(badge.mention && !room.isDM ? "@\(badge.count)" : "\(badge.count)")
@@ -462,7 +462,7 @@ struct InviteRow: View {
                     busy = false
                 }
             } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.muted)
+                Image(icon: "x").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.muted)
                     .frame(width: 32, height: 32).background(theme.sunken, in: .circle)
                     .frame(width: 44, height: 44).contentShape(.rect)
             }
@@ -507,15 +507,15 @@ struct RoomMenu: View {
     @Environment(Session.self) private var session
 
     var body: some View {
-        if room.isUnread { Button("Mark as read", systemImage: "envelope.open") { rooms.markRead(room.id) } }
-        else { Button("Mark as unread", systemImage: "envelope.badge") { rooms.markUnread(room.id) } }
-        Menu("Notifications", systemImage: "bell") {
-            Button { rooms.setMode(room.id, nil, client: session.client) } label: { Label("Default", systemImage: room.mode == nil ? "checkmark" : "") }
-            Button { rooms.setMode(room.id, .all, client: session.client) } label: { Label("All messages", systemImage: room.mode == .all ? "checkmark" : "") }
-            Button { rooms.setMode(room.id, .mentions, client: session.client) } label: { Label("Mentions only", systemImage: room.mode == .mentions ? "checkmark" : "") }
-            Button { rooms.setMode(room.id, .mute, client: session.client) } label: { Label("Mute", systemImage: room.mode == .mute ? "checkmark" : "") }
+        if room.isUnread { Button("Mark as read", icon: "mail-open") { rooms.markRead(room.id) } }
+        else { Button("Mark as unread", icon: "mail") { rooms.markUnread(room.id) } }
+        Menu("Notifications", icon: "bell") {
+            Button { rooms.setMode(room.id, nil, client: session.client) } label: { Label("Default", icon: room.mode == nil ? "check" : "") }
+            Button { rooms.setMode(room.id, .all, client: session.client) } label: { Label("All messages", icon: room.mode == .all ? "check" : "") }
+            Button { rooms.setMode(room.id, .mentions, client: session.client) } label: { Label("Mentions only", icon: room.mode == .mentions ? "check" : "") }
+            Button { rooms.setMode(room.id, .mute, client: session.client) } label: { Label("Mute", icon: room.mode == .mute ? "check" : "") }
         }
-        Button("Leave", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive, action: onLeave)
+        Button("Leave", icon: "log-out", role: .destructive, action: onLeave)
     }
 }
 

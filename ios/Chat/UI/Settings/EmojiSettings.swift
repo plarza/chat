@@ -42,8 +42,8 @@ struct EmojiSettings: View {
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
             } else if emotes.isEmpty {
-                EmptyState(icon: "face.smiling", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images, then type :name: in any chat.") {
-                    Button { picking = true } label: { Label("Add images", systemImage: "photo.badge.plus") }
+                EmptyState(icon: "smile", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images, then type :name: in any chat.") {
+                    Button { picking = true } label: { Label("Add images", icon: "image-plus") }
                         .buttonStyle(PillButton(prominent: true)).disabled(busy)
                 }
                 .frame(maxWidth: .infinity)
@@ -98,7 +98,7 @@ struct EmojiSettings: View {
         HStack(spacing: 8) {
             if emotes.count > 6 {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(theme.subtle)
+                    Image(icon: "search").foregroundStyle(theme.subtle)
                     TextField("Search \(emotes.count) images", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 .font(.ui(size: 15))
@@ -110,7 +110,7 @@ struct EmojiSettings: View {
             }
             Button { picking = true } label: {
                 HStack(spacing: 6) {
-                    if busy { ProgressView().tint(theme.main).controlSize(.small) } else { Image(systemName: "photo.badge.plus") }
+                    if busy { ProgressView().tint(theme.main).controlSize(.small) } else { Image(icon: "image-plus") }
                     Text("Add")
                 }
                 .font(.ui(size: 14, weight: .medium)).foregroundStyle(theme.main)
@@ -307,14 +307,14 @@ private struct EmojiRow: View {
             } label: {
                 HStack(spacing: 3) {
                     Text(emote.kind.rawValue)
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).opacity(0.6)
+                    Image(icon: "chevron-down").font(.system(size: 10, weight: .semibold)).opacity(0.6)
                 }
                 .font(.ui(size: 13, weight: .medium)).foregroundStyle(theme.muted)
                 .padding(.horizontal, 6).frame(minHeight: 44).contentShape(.rect)
             }
             .accessibilityLabel("Use :\(emote.shortcode): as \(emote.kind.rawValue)")
             Button(action: delete) {
-                Image(systemName: "trash").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 40, height: 44).contentShape(.rect)
+                Image(icon: "trash").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 40, height: 44).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Delete :\(emote.shortcode):")

@@ -25,7 +25,7 @@ struct SecuritySettings: View {
         SettingsPage(title: "Security") {
             SectionLabel("This device")
             SettingsGroup {
-                SettingsRow("Verification", icon: "checkmark.shield") {
+                SettingsRow("Verification", icon: "shield-check") {
                     switch session.verified {
                     case true?: Text("Verified").foregroundStyle(theme.success)
                     case false?: Text("Not verified").foregroundStyle(theme.warning)
@@ -34,7 +34,7 @@ struct SecuritySettings: View {
                 }
                 if session.verified == false {
                     if verification.hasOtherDevices != false {
-                        ActionRow(title: "Verify with another device", icon: "laptopcomputer.and.iphone") { verification.request() }
+                        ActionRow(title: "Verify with another device", icon: "monitor-smartphone") { verification.request() }
                     }
                     ActionRow(title: "Enter recovery key", icon: "key") { enterKey = true }
                 }
@@ -42,16 +42,16 @@ struct SecuritySettings: View {
 
             SectionLabel("Recovery")
             SettingsGroup {
-                SettingsRow("Key backup", icon: "lock.icloud") {
+                SettingsRow("Key backup", icon: "cloud") {
                     Text(recoveryLabel.text).foregroundStyle(recoveryLabel.color)
                 }
                 switch session.recovery {
                 case .disabled:
-                    ActionRow(title: "Set up recovery", icon: "plus.circle", busy: busy == "enable") { enable() }
+                    ActionRow(title: "Set up recovery", icon: "circle-plus", busy: busy == "enable") { enable() }
                 case .incomplete:
                     ActionRow(title: "Enter recovery key", icon: "key") { enterKey = true }
                 case .enabled:
-                    ActionRow(title: "Get a new recovery key", icon: "arrow.triangle.2.circlepath", busy: busy == "rotate") { confirmNewKey = true }
+                    ActionRow(title: "Get a new recovery key", icon: "refresh-cw", busy: busy == "rotate") { confirmNewKey = true }
                 default: EmptyView()
                 }
             }
@@ -77,7 +77,7 @@ struct SecuritySettings: View {
                 SectionLabel("Ignored")
                 SettingsGroup {
                     ForEach(ignored, id: \.self) { id in
-                        SettingsRow(id, icon: "person.slash") {
+                        SettingsRow(id, icon: "user-x") {
                             Button("Unignore") { unignore(id) }
                                 .font(.ui(size: 14, weight: .semibold))
                                 .padding(.horizontal, 14).frame(minHeight: 34)
@@ -90,7 +90,7 @@ struct SecuritySettings: View {
 
             SectionLabel("Identity")
             SettingsGroup {
-                ActionRow(title: "Reset identity", icon: "exclamationmark.arrow.triangle.2.circlepath", danger: true, busy: busy == "reset") { confirmReset = true }
+                ActionRow(title: "Reset identity", icon: "rotate-ccw", danger: true, busy: busy == "reset") { confirmReset = true }
             }
             SectionFooter("Only if you’ve lost every device and your recovery key.")
         }
@@ -129,9 +129,9 @@ struct SecuritySettings: View {
             }
             Text(key).font(.ui(size: 16, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { UIPasteboard.general.string = key; Haptics.tap(); toast("Copied") } label: { Label("Copy", systemImage: "doc.on.doc") }
+                Button { UIPasteboard.general.string = key; Haptics.tap(); toast("Copied") } label: { Label("Copy", icon: "copy") }
                     .buttonStyle(PillButton())
-                ShareLink(item: key) { Label("Save", systemImage: "square.and.arrow.up") }
+                ShareLink(item: key) { Label("Save", icon: "share") }
                     .buttonStyle(PillButton())
             }
         }
@@ -304,17 +304,17 @@ struct VerificationSheet: View {
         VStack(spacing: 18) {
             switch verification.step {
             case .incoming(let name):
-                header("shield.lefthalf.filled", "Verification request", "\(name) wants to verify this device.")
+                header("shield", "Verification request", "\(name) wants to verify this device.")
                 Spacer()
                 buttons(primary: ("Continue", verification.accept), secondary: ("Ignore", verification.cancel))
             case .requesting:
-                header("laptopcomputer.and.iphone", "Open Chat on another device", "Accept the request there to continue.")
+                header("monitor-smartphone", "Open Chat on another device", "Accept the request there to continue.")
                 Spacer()
                 ProgressView()
                 Spacer()
                 buttons(primary: nil, secondary: ("Cancel", verification.cancel))
             case .ready:
-                header("face.smiling", "Compare emoji", "Both devices will show the same emoji when it’s really you.")
+                header("smile", "Compare emoji", "Both devices will show the same emoji when it’s really you.")
                 Spacer()
                 buttons(primary: ("Show emoji", verification.startEmoji), secondary: ("Cancel", verification.cancel))
             case .waiting, .idle:
@@ -324,7 +324,7 @@ struct VerificationSheet: View {
                 Spacer()
                 buttons(primary: nil, secondary: ("Cancel", verification.cancel))
             case .emoji(let pairs):
-                header("checkmark.shield", "Do these match?", "Check they show in the same order on your other device.")
+                header("shield-check", "Do these match?", "Check they show in the same order on your other device.")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
                     ForEach(pairs, id: \.self) { p in
                         VStack(spacing: 6) {
@@ -338,17 +338,17 @@ struct VerificationSheet: View {
                 Spacer()
                 buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
             case .decimals(let values):
-                header("number", "Do these match?", "")
+                header("hash", "Do these match?", "")
                 Text(values.map(String.init).joined(separator: "  ")).font(.ui(size: 34, weight: .semibold, design: .monospaced))
                     .lineLimit(1).minimumScaleFactor(0.5)
                 Spacer()
                 buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
             case .done:
-                header("checkmark.seal.fill", "Verified", "This device can read your encrypted messages.", tint: theme.success)
+                header("badge-check", "Verified", "This device can read your encrypted messages.", tint: theme.success)
                 Spacer()
                 buttons(primary: ("Done", verification.cancel), secondary: nil)
             case .cancelled, .failed:
-                header("xmark.octagon", verification.step == .failed ? "Verification failed" : "Verification cancelled", "Nothing changed. You can try again from Settings.", tint: theme.danger)
+                header("octagon-x", verification.step == .failed ? "Verification failed" : "Verification cancelled", "Nothing changed. You can try again from Settings.", tint: theme.danger)
                 Spacer()
                 buttons(primary: ("Close", verification.cancel), secondary: nil)
             }
@@ -364,7 +364,7 @@ struct VerificationSheet: View {
 
     private func header(_ icon: String, _ title: String, _ detail: String, tint: Color? = nil) -> some View {
         VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 34, weight: .medium)).foregroundStyle(tint ?? theme.fg)
+            Image(icon: icon).font(.system(size: 34, weight: .medium)).foregroundStyle(tint ?? theme.fg)
                 .frame(width: 72, height: 72).background(theme.sunken, in: .circle)
             Text(title).font(.ui(size: 21, weight: .bold)).tracking(-0.3).multilineTextAlignment(.center)
             if !detail.isEmpty { Text(detail).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center) }

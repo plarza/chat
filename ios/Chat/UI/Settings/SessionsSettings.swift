@@ -41,7 +41,7 @@ struct SessionsSettings: View {
                 }
                 SettingsGroup {
                     ActionRow(title: others.count == 1 ? "Sign out the other session" : "Sign out all other sessions",
-                              icon: "rectangle.portrait.and.arrow.right", danger: true, busy: busy) { confirm = others.map(\.id) }
+                              icon: "log-out", danger: true, busy: busy) { confirm = others.map(\.id) }
                 }
                 .padding(.top, 20)
             } else if devices != nil {
@@ -68,7 +68,7 @@ struct SessionsSettings: View {
 
     private func row(_ d: Device, isMe: Bool) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: Self.icon(d.name))
+            Image(icon: Self.icon(d.name))
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(theme.muted)
                 .frame(width: 38, height: 38).background(theme.active, in: .rect(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -85,10 +85,10 @@ struct SessionsSettings: View {
             }
             Spacer(minLength: 8)
             Menu {
-                Button("Rename", systemImage: "pencil") { newName = d.name ?? ""; renaming = d }
-                if !isMe { Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirm = [d.id] } }
+                Button("Rename", icon: "pencil") { newName = d.name ?? ""; renaming = d }
+                if !isMe { Button("Sign out", icon: "log-out", role: .destructive) { confirm = [d.id] } }
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(theme.subtle)
+                Image(icon: "ellipsis").font(.system(size: 16, weight: .semibold)).foregroundStyle(theme.subtle)
                     .frame(width: 44, height: 44).contentShape(.rect)
             }
             .accessibilityLabel("Options for \(d.name ?? d.id)")
@@ -104,9 +104,9 @@ struct SessionsSettings: View {
 
     private static func icon(_ name: String?) -> String {
         let n = (name ?? "").lowercased()
-        if n.contains("iphone") || n.contains("ios") || n.contains("android") || n.contains("mobile") { return "iphone" }
-        if n.contains("ipad") || n.contains("tablet") { return "ipad" }
-        if n.contains("mac") || n.contains("windows") || n.contains("linux") || n.contains("desktop") { return "laptopcomputer" }
+        if n.contains("iphone") || n.contains("ios") || n.contains("android") || n.contains("mobile") { return "smartphone" }
+        if n.contains("ipad") || n.contains("tablet") { return "tablet" }
+        if n.contains("mac") || n.contains("windows") || n.contains("linux") || n.contains("desktop") { return "laptop" }
         return "globe"
     }
 

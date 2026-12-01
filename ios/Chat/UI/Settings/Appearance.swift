@@ -33,7 +33,7 @@ struct ColorChoice: View {
                         Circle().strokeBorder(theme.dark ? .white.opacity(0.16) : .black.opacity(0.1), lineWidth: 1)
                     } else {
                         Circle().strokeBorder(theme.lineStrong, lineWidth: 1.5)
-                        Image(systemName: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+                        Image(icon: "plus").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
                     }
                 }
                 .frame(width: 30, height: 30)

@@ -38,9 +38,9 @@ struct NotificationSettingsPage: View {
             SectionLabel("Keywords")
             SettingsGroup {
                 ForEach(keywords, id: \.self) { k in
-                    SettingsRow(k, icon: "text.magnifyingglass") {
+                    SettingsRow(k, icon: "text-search") {
                         Button { Task { await removeKeyword(k) } } label: {
-                            Image(systemName: "minus.circle.fill").font(.system(size: 20)).foregroundStyle(theme.danger)
+                            Image(icon: "circle-minus").font(.system(size: 20)).foregroundStyle(theme.danger)
                                 .frame(width: 44, height: 44).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -49,7 +49,7 @@ struct NotificationSettingsPage: View {
                 }
                 HStack(spacing: 12) {
                     // Lines up with the keywords above it, icon over icon and text over text.
-                    Image(systemName: "plus").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.subtle)
+                    Image(icon: "plus").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.subtle)
                         .accessibilityHidden(true)
                     TextField("Add a word that notifies you", text: $keyword)
                         .font(.ui(size: 16))

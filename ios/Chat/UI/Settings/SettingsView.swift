@@ -25,16 +25,16 @@ struct SettingsView: View {
                 // Every page in one block, in the web app's order.
                 SettingsGroup {
                     NavRow(title: "Notifications", icon: "bell", value: Page.notifications)
-                    NavRow(title: "Appearance", icon: "paintpalette", detail: appearance.mode.rawValue.capitalized, value: Page.appearance)
-                    NavRow(title: "Emoji", icon: "face.smiling", value: Page.emoji)
-                    NavRow(title: "Security", icon: "checkmark.shield",
+                    NavRow(title: "Appearance", icon: "palette", detail: appearance.mode.rawValue.capitalized, value: Page.appearance)
+                    NavRow(title: "Emoji", icon: "smile", value: Page.emoji)
+                    NavRow(title: "Security", icon: "shield-check",
                            detail: session.verified == false ? "Not verified" : session.recovery == .incomplete ? "Key needed" : nil,
                            detailColor: theme.warning, value: Page.security)
-                    NavRow(title: "Sessions", icon: "laptopcomputer.and.iphone", value: Page.sessions)
+                    NavRow(title: "Sessions", icon: "monitor-smartphone", value: Page.sessions)
                     // This phone's own, as the web app's Keyboard is the computer's.
-                    NavRow(title: "Gestures", icon: "hand.draw", value: Page.gestures)
-                    NavRow(title: "App icon", icon: "app.badge", value: Page.appIcon)
-                    ActionRow(title: "Sign out", icon: "rectangle.portrait.and.arrow.right", danger: true) { confirmSignOut = true }
+                    NavRow(title: "Gestures", icon: "pointer", value: Page.gestures)
+                    NavRow(title: "App icon", icon: "app-window", value: Page.appIcon)
+                    ActionRow(title: "Sign out", icon: "log-out", danger: true) { confirmSignOut = true }
                 }
                 .padding(.top, 20)
 
@@ -85,7 +85,7 @@ struct SettingsView: View {
                     Text(session.userId ?? "").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
+                Image(icon: "chevron-right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
             }
             .padding(16)
             .padding(.top, banner == nil ? 0 : -16)

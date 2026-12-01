@@ -57,7 +57,7 @@ struct RoomInfoView: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    if canEdit { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle) }
+                    if canEdit { Image(icon: "chevron-right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle) }
                 }
                 .padding(16)
                 .background(theme.sunken, in: .rect(cornerRadius: 26, style: .continuous))
@@ -69,12 +69,12 @@ struct RoomInfoView: View {
                     card.padding(.top, 8)
                 }
                 // The chat's address, or in a DM who it's with: tap to copy.
-                if let (address, icon) = room?.isDM == true ? room?.dmUserId.map({ ($0, "person") })
-                    : room.flatMap({ rooms.room($0.id)?.canonicalAlias() }).map({ ($0, "number") }) {
+                if let (address, icon) = room?.isDM == true ? room?.dmUserId.map({ ($0, "user") })
+                    : room.flatMap({ rooms.room($0.id)?.canonicalAlias() }).map({ ($0, "hash") }) {
                     Button { UIPasteboard.general.string = address; Haptics.tap(); toast("Copied") } label: {
                         HStack(spacing: 6) {
                             Text(address).lineLimit(1).truncationMode(.middle)
-                            Image(systemName: "doc.on.doc").font(.system(size: 12))
+                            Image(icon: "copy").font(.system(size: 12))
                         }
                         .font(.ui(size: 14)).foregroundStyle(theme.subtle)
                         .padding(.horizontal, 16).frame(minHeight: 40).contentShape(.rect)
@@ -102,7 +102,7 @@ struct RoomInfoView: View {
                     SectionLabel(members.isEmpty ? "Members" : "Members · \(members.count)")
                     if members.count > 8 {
                         HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(theme.subtle)
+                            Image(icon: "search").foregroundStyle(theme.subtle)
                             TextField("Search members", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
                         }
                         .font(.ui(size: 15.5))
@@ -127,7 +127,7 @@ struct RoomInfoView: View {
                 }
 
                 SettingsGroup {
-                    ActionRow(title: room?.isDM == true ? "Leave conversation" : "Leave", icon: "rectangle.portrait.and.arrow.right", danger: true) { confirmLeave = true }
+                    ActionRow(title: room?.isDM == true ? "Leave conversation" : "Leave", icon: "log-out", danger: true) { confirmLeave = true }
                 }
                 .padding(.top, 24)
             }
@@ -168,14 +168,14 @@ struct RoomInfoView: View {
     private func memberRow(_ m: Member) -> some View {
         Menu {
             Section(m.id) {
-                Button("Copy user ID", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.id; Haptics.tap(); toast("Copied") }
+                Button("Copy user ID", icon: "copy") { UIPasteboard.general.string = m.id; Haptics.tap(); toast("Copied") }
                 if can.roles, m.id != session.userId, m.power < can.myPower {
-                    if m.power < 100, can.myPower >= 100 { Button("Make admin", systemImage: "crown") { promoting = m } }
-                    if m.power != 50, can.myPower > 50 { Button("Make moderator", systemImage: "shield") { setPower(m, 50) } }
-                    if m.power > 0 { Button("Make member", systemImage: "person") { setPower(m, 0) } }
+                    if m.power < 100, can.myPower >= 100 { Button("Make admin", icon: "crown") { promoting = m } }
+                    if m.power != 50, can.myPower > 50 { Button("Make moderator", icon: "shield") { setPower(m, 50) } }
+                    if m.power > 0 { Button("Make member", icon: "user") { setPower(m, 0) } }
                 }
                 if m.id != session.userId {
-                    Button("Ignore", systemImage: "person.slash", role: .destructive) { ignoring = m }
+                    Button("Ignore", icon: "user-x", role: .destructive) { ignoring = m }
                 }
             }
         } label: {
@@ -201,7 +201,7 @@ struct RoomInfoView: View {
     private func mode(_ title: String, _ m: RoomSummary.Mode?, _ room: RoomSummary?) -> some View {
         Button { rooms.setMode(roomId, m, client: session.client); Haptics.selection() } label: {
             SettingsRow(title) {
-                if room?.mode == m { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
+                if room?.mode == m { Image(icon: "check").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
                     .transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
             // The tick moves to the new choice on a quick spring.
@@ -266,7 +266,7 @@ private struct EditRoomPage: View {
                     .overlay { if busy { Circle().fill(.black.opacity(0.35)); ProgressView().tint(.white) } }
                     .overlay(alignment: .bottomTrailing) {
                         if can.avatar {
-                            Image(systemName: "camera.fill").font(.system(size: 13, weight: .semibold))
+                            Image(icon: "camera").font(.system(size: 13, weight: .semibold))
                                 .frame(width: 32, height: 32).background(theme.fg, in: .circle).foregroundStyle(theme.main)
                                 .overlay(Circle().stroke(theme.main, lineWidth: 3))
                         }
@@ -355,17 +355,17 @@ private struct AccessPage: View {
             if can.joinRules {
                 SectionLabel("Who can join")
                 SettingsGroup {
-                    choice("Only people invited", "envelope", join == .invite) { setJoin(.invite) }
-                    choice("Anyone can ask to join", "hand.raised", join == .knock) { setJoin(.knock) }
+                    choice("Only people invited", "mail", join == .invite) { setJoin(.invite) }
+                    choice("Anyone can ask to join", "hand", join == .knock) { setJoin(.knock) }
                     choice("Anyone", "globe", join == .open) { if join != .open { opening = .join } }
                 }
             }
             if can.history {
                 SectionLabel("Who can read the history")
                 SettingsGroup {
-                    choice("Members, since they joined", "person.badge.clock", history == .joined) { setHistory(.joined) }
-                    choice("Members, since they were invited", "envelope.badge", history == .invited) { setHistory(.invited) }
-                    choice("All members", "person.2", history == .shared) { setHistory(.shared) }
+                    choice("Members, since they joined", "user-round-check", history == .joined) { setHistory(.joined) }
+                    choice("Members, since they were invited", "mail-plus", history == .invited) { setHistory(.invited) }
+                    choice("All members", "users", history == .shared) { setHistory(.shared) }
                     choice("Anyone", "eye", history == .world_readable) { if history != .world_readable { opening = .history } }
                 }
                 SectionFooter("A change applies to messages from now on.")
@@ -373,11 +373,11 @@ private struct AccessPage: View {
             SectionLabel("Encryption")
             SettingsGroup {
                 if rooms.summary(roomId)?.isEncrypted == true {
-                    SettingsRow("End-to-end encrypted", icon: "lock.fill") { Image(systemName: "checkmark").foregroundStyle(theme.success) }
+                    SettingsRow("End-to-end encrypted", icon: "lock") { Image(icon: "check").foregroundStyle(theme.success) }
                 } else if can.encryption {
                     ActionRow(title: "Turn on encryption", icon: "lock") { confirmEncrypt = true }
                 } else {
-                    SettingsRow("Not encrypted", icon: "lock.open")
+                    SettingsRow("Not encrypted", icon: "lock-open")
                 }
             }
             SectionFooter("Once on, encryption can’t be turned off.")
@@ -400,7 +400,7 @@ private struct AccessPage: View {
     private func choice(_ title: String, _ icon: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
         Button { action(); Haptics.selection() } label: {
             SettingsRow(title, icon: icon) {
-                if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
+                if on { Image(icon: "check").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
                     .transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
             // The tick moves to the new choice on a quick spring.

@@ -73,7 +73,7 @@ struct MediaViewer: View {
     private func topBar(_ item: MediaItem) -> some View {
         HStack(spacing: 12) {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold))
+                Image(icon: "chevron-down").font(.system(size: 17, weight: .semibold))
                     .frame(width: 44, height: 44).contentShape(.circle)
             }
             .glassEffect(.regular.interactive(), in: .circle)
@@ -107,16 +107,16 @@ private struct MediaActions: View {
         Menu {
             Group {
             if let image {
-                ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", systemImage: "square.and.arrow.up") }
-                Button("Save to Photos", systemImage: "square.and.arrow.down") { save(image) }
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.image = image; Haptics.tap(); toast("Copied") }
+                ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", icon: "share") }
+                Button("Save to Photos", icon: "download") { save(image) }
+                Button("Copy", icon: "copy") { UIPasteboard.general.image = image; Haptics.tap(); toast("Copied") }
             } else if item.video {
-                Button("Save to Photos", systemImage: "square.and.arrow.down") { Task { await saveVideo() } }
+                Button("Save to Photos", icon: "download") { Task { await saveVideo() } }
             }
             }
             .tint(.white)
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 17, weight: .semibold))
+            Image(icon: "ellipsis").font(.system(size: 17, weight: .semibold))
                 .frame(width: 44, height: 44).contentShape(.circle)
         }
         .glassEffect(.regular.interactive(), in: .circle)

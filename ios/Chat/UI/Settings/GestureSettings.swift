@@ -12,7 +12,7 @@ struct GestureSettings: View {
             SettingsGroup {
                 ToggleRow(title: "Swipe to reply", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
-                    SettingsRow("Swipe direction", icon: "arrow.left.and.right") {
+                    SettingsRow("Swipe direction", icon: "arrow-left-right") {
                         Segmented(options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)
                     }
                 }
@@ -72,7 +72,7 @@ private struct GesturePreview: View {
                 .background(theme.raised, in: .rect(cornerRadius: 18, style: .continuous))
                 .offset(x: dx)
                 .background(alignment: prefs.replyDirection == .left ? .trailing : .leading) {
-                    Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 14, weight: .semibold))
+                    Image(icon: "reply").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(theme.muted)
                         .frame(width: 30, height: 30).background(theme.active, in: .circle)
                         .scaleEffect(dx == 0 ? 0.3 : 1).opacity(dx == 0 ? 0 : 1)

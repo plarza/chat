@@ -198,7 +198,7 @@ struct SwipeActions: ViewModifier {
                 let p = min(abs(dx) / Self.threshold, 1)
                 // Only while swiping: otherwise it isn't there at all, for VoiceOver either.
                 if dx != 0 {
-                    Image(systemName: a.icon)
+                    Image(icon: a.icon)
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(armed ? .white : a.tint)
                         .frame(width: 44, height: 44)

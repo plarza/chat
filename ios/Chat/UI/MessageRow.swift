@@ -92,7 +92,7 @@ struct MessageRow: View, Equatable {
 
     private var replyArrow: some View {
         let p = min(swipe / Self.threshold, 1)
-        return Image(systemName: armed ? "arrowshape.turn.up.left.fill" : "arrowshape.turn.up.left")
+        return Image(icon: armed ? "reply" : "reply")
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(armed ? theme.accentFg : theme.muted)
             .frame(width: 34, height: 34)
@@ -124,7 +124,7 @@ struct MessageRow: View, Equatable {
 
     private var notice: some View {
         HStack(spacing: 6) {
-            if case .call = event.content { Image(systemName: "phone.fill").font(.ui(size: 11)) }
+            if case .call = event.content { Image(icon: "phone").font(.ui(size: 11)) }
             Text(Convert.preview(event.content))
         }
         .font(.ui(size: 12.5))
@@ -199,7 +199,7 @@ struct MessageRow: View, Equatable {
                         Text(event.displayName).font(.ui(size: 15.5, weight: .semibold)).lineLimit(1)
                             .foregroundStyle(nameColors.color(event.senderId, dark: theme.dark) ?? theme.fg)
                         Text(Format.time(event.date)).font(.ui(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(theme.subtle)
-                        if pinned { Image(systemName: "pin.fill").font(.ui(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
+                        if pinned { Image(icon: "pin").font(.ui(size: 9.5, weight: .semibold)).rotationEffect(.degrees(45)).foregroundStyle(theme.subtle) }
                     }
                     .accessibilityHidden(true)
                 }
@@ -313,21 +313,21 @@ struct MessageRow: View, Equatable {
             }
             if let caption { captionText(caption, fg: fg) }
         case .audio(let media, let filename, let voice, let caption):
-            attachment(icon: "waveform", name: voice ? "Voice message" : filename, detail: nil, fg: fg) {
+            attachment(icon: "audio-lines", name: voice ? "Voice message" : filename, detail: nil, fg: fg) {
                 open(media, filename)
             }
             if let caption { captionText(caption, fg: fg) }
         case .redacted:
-            Label("Message deleted", systemImage: "trash").font(.ui(size: 15).italic()).opacity(0.6)
+            Label("Message deleted", icon: "trash").font(.ui(size: 15).italic()).opacity(0.6)
         case .utd(let reason):
-            Label(reason, systemImage: "lock").font(.ui(size: 15).italic()).opacity(0.6)
+            Label(reason, icon: "lock").font(.ui(size: 15).italic()).opacity(0.6)
         case .poll(let q, let answers):
             VStack(alignment: .leading, spacing: 6) {
-                Label(q, systemImage: "chart.bar").font(.ui(size: 16, weight: .semibold))
+                Label(q, icon: "chart-bar").font(.ui(size: 16, weight: .semibold))
                 ForEach(answers, id: \.self) { a in Text("• \(a)").font(.ui(size: 15)) }
             }
         case .location(let body):
-            Label(body, systemImage: "mappin.and.ellipse").font(.ui(size: 16))
+            Label(body, icon: "map-pin").font(.ui(size: 16))
         default:
             Text(Convert.preview(event.content).isEmpty ? "Unsupported message" : Convert.preview(event.content))
                 .font(.ui(size: 15).italic()).opacity(0.6)
@@ -336,17 +336,17 @@ struct MessageRow: View, Equatable {
 
     /// A symbol for the kind of file, from its name.
     nonisolated static func fileIcon(_ filename: String) -> String {
-        guard let type = UTType(filenameExtension: (filename as NSString).pathExtension) else { return "doc" }
-        if type.conforms(to: .pdf) { return "doc.richtext" }
-        if type.conforms(to: .image) { return "photo" }
+        guard let type = UTType(filenameExtension: (filename as NSString).pathExtension) else { return "file" }
+        if type.conforms(to: .pdf) { return "file-text" }
+        if type.conforms(to: .image) { return "image" }
         if type.conforms(to: .movie) { return "film" }
-        if type.conforms(to: .audio) { return "waveform" }
-        if type.conforms(to: .archive) { return "doc.zipper" }
-        if type.conforms(to: .spreadsheet) { return "tablecells" }
-        if type.conforms(to: .presentation) { return "rectangle.on.rectangle" }
-        if type.conforms(to: .sourceCode) { return "chevron.left.forwardslash.chevron.right" }
-        if type.conforms(to: .text) { return "doc.text" }
-        return "doc"
+        if type.conforms(to: .audio) { return "audio-lines" }
+        if type.conforms(to: .archive) { return "file-archive" }
+        if type.conforms(to: .spreadsheet) { return "file-spreadsheet" }
+        if type.conforms(to: .presentation) { return "presentation" }
+        if type.conforms(to: .sourceCode) { return "file-code" }
+        if type.conforms(to: .text) { return "file-text" }
+        return "file"
     }
 
     private func attachment(icon: String, name: String, detail: String?, fg: Color, open: @escaping () -> Void) -> some View {
@@ -354,7 +354,7 @@ struct MessageRow: View, Equatable {
             HStack(spacing: 10) {
                 ZStack {
                     if fetching { ProgressView().controlSize(.small).tint(fg) }
-                    else { Image(systemName: icon).font(.system(size: 17)) }
+                    else { Image(icon: icon).font(.system(size: 17)) }
                 }
                 .frame(width: 36, height: 36).background(fg.opacity(0.1), in: .circle)
                 VStack(alignment: .leading, spacing: 1) {
@@ -404,7 +404,7 @@ struct MessageRow: View, Equatable {
                 .frame(width: size.width, height: size.height)
                 .overlay {
                     if video {
-                        Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.white)
+                        Image(icon: "play-fill").font(.system(size: 22)).foregroundStyle(.white)
                             .frame(width: 52, height: 52).background(.black.opacity(0.4), in: .circle)
                     }
                 }
@@ -466,7 +466,7 @@ struct MessageRow: View, Equatable {
                     Section(r.key.hasPrefix("mxc://") ? "Reacted" : "Reacted with \(r.key)") {
                         ForEach(r.senders, id: \.self) { id in Text(nameOf(id)) }
                     }
-                    Button(r.key.hasPrefix("mxc://") ? (r.mine ? "Remove reaction" : "Add reaction") : r.mine ? "Remove \(r.key)" : "Add \(r.key)", systemImage: r.mine ? "minus.circle" : "plus.circle") { onReact(r.key) }
+                    Button(r.key.hasPrefix("mxc://") ? (r.mine ? "Remove reaction" : "Add reaction") : r.mine ? "Remove \(r.key)" : "Add \(r.key)", icon: r.mine ? "circle-minus" : "circle-plus") { onReact(r.key) }
                     }
                     .tint(theme.fg)
                 }
@@ -483,10 +483,10 @@ struct MessageRow: View, Equatable {
     private var threadLink: some View {
         Button(action: onThread) {
             HStack(spacing: 6) {
-                Image(systemName: "bubble.left.and.bubble.right").font(.ui(size: 12, weight: .medium))
+                Image(icon: "messages-square").font(.ui(size: 12, weight: .medium))
                 Text(event.threadCount == 1 ? "1 reply" : "\(event.threadCount) replies").font(.ui(size: 13, weight: .semibold))
                 if let latest = event.threadLatest { Text(latest).font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1) }
-                Image(systemName: "chevron.right").font(.ui(size: 10, weight: .bold)).foregroundStyle(theme.subtle)
+                Image(icon: "chevron-right").font(.ui(size: 10, weight: .bold)).foregroundStyle(theme.subtle)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 32)
@@ -500,7 +500,7 @@ struct MessageRow: View, Equatable {
 
     private var retry: some View {
         Button(action: onRetry) {
-            Label("Not sent · Tap to retry", systemImage: "exclamationmark.circle")
+            Label("Not sent · Tap to retry", icon: "circle-alert")
                 .font(.ui(size: 12.5, weight: .medium)).foregroundStyle(theme.danger)
                 .frame(minHeight: 32).contentShape(.rect)
         }
@@ -510,11 +510,11 @@ struct MessageRow: View, Equatable {
     /// The time under the last message of a run, and for yours whether it's been read.
     private var footer: some View {
         HStack(spacing: 4) {
-            if pinned { Image(systemName: "pin.fill").font(.ui(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
+            if pinned { Image(icon: "pin").font(.ui(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
             Text(Format.time(event.date))
             if event.edited { Text("· Edited") }
             if event.isOwn {
-                if event.sending { Image(systemName: "clock").font(.ui(size: 9.5, weight: .semibold)) }
+                if event.sending { Image(icon: "clock").font(.ui(size: 9.5, weight: .semibold)) }
                 else if read { Text("· Read") }
             }
         }
@@ -575,19 +575,19 @@ struct MessageRow: View, Equatable {
             // A palette's buttons leave the menu open unless told otherwise: it hid what you'd done.
             .menuActionDismissBehavior(.enabled)
             // A palette shows six at most: the picker for any other goes just under them.
-            Button("More reactions", systemImage: "face.smiling", action: onMoreReactions)
+            Button("More reactions", icon: "smile", action: onMoreReactions)
         }
-        if event.canReply { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply) }
-        if !inThread, event.eventId != nil { Button("Reply in thread", systemImage: "bubble.left.and.bubble.right", action: onThread) }
-        if event.editable, event.content.words != nil { Button("Edit", systemImage: "pencil", action: onEdit) }
+        if event.canReply { Button("Reply", icon: "reply", action: onReply) }
+        if !inThread, event.eventId != nil { Button("Reply in thread", icon: "messages-square", action: onThread) }
+        if event.editable, event.content.words != nil { Button("Edit", icon: "pencil", action: onEdit) }
         if let body = event.content.words {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap(); toast("Copied") }
+            Button("Copy", icon: "copy") { UIPasteboard.general.string = body; Haptics.tap(); toast("Copied") }
         }
         if config.canPin, event.eventId != nil, !inThread, event.content != .redacted {
-            Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin", action: onPin)
+            Button(pinned ? "Unpin" : "Pin", icon: pinned ? "pin-off" : "pin", action: onPin)
         }
-        if event.failed { Button("Retry", systemImage: "arrow.clockwise", action: onRetry) }
-        if event.isOwn, event.content != .redacted { Button("Delete", systemImage: "trash", role: .destructive, action: onDelete) }
+        if event.failed { Button("Retry", icon: "rotate-cw", action: onRetry) }
+        if event.isOwn, event.content != .redacted { Button("Delete", icon: "trash", role: .destructive, action: onDelete) }
     }
 }
 

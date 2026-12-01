@@ -86,7 +86,7 @@ struct CircleButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: icon)
+            Image(icon: icon)
                 .font(.system(size: size * 0.4, weight: .medium))
                 .frame(width: size, height: size)
                 .background(theme.sunken, in: .circle)

@@ -48,7 +48,7 @@ struct SignInView: View {
             Spacer()
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
-                    Image(systemName: "server.rack").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
+                    Image(icon: "server").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
                     TextField("Server", text: $server)
                         .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
@@ -63,7 +63,7 @@ struct SignInView: View {
                 .background(theme.sunken, in: .capsule)
 
                 if needsPassword {
-                    field("person", "Username", $user, secure: false)
+                    field("user", "Username", $user, secure: false)
                         .focused($focus, equals: .user)
                         .submitLabel(.next)
                         .onSubmit { focus = .password }
@@ -95,7 +95,7 @@ struct SignInView: View {
 
     private func field(_ icon: String, _ title: String, _ text: Binding<String>, secure: Bool) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
+            Image(icon: icon).font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
             Group {
                 if secure { SecureField(title, text: text).textContentType(.password) }
                 else { TextField(title, text: text).textContentType(.username) }

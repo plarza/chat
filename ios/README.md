@@ -53,6 +53,7 @@ before it answers. Anything that can run as the app comes back waits for `Sessio
 |---|---|
 | Build and install on a simulator | `scripts/sim.sh` (`SIM=<udid>`) |
 | Themes after changing the web app's | `scripts/themes.py` |
+| Icons (Lucide) after using a new one | `scripts/lucide.py` |
 | TestFlight | `scripts/testflight.sh [build]` |
 
 The SDK's simulator library is Apple silicon only: build simulators with `ARCHS=arm64`.
