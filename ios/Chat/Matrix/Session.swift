@@ -26,6 +26,12 @@ nonisolated final class SendQueueErrors: SendQueueRoomErrorListener, @unchecked 
     func onError(roomId: String, error: ClientError) { out.send(roomId) }
 }
 
+/// Messages on their way out, in every room.
+nonisolated final class SendQueueUpdates: SendQueueRoomUpdateListener, @unchecked Sendable {
+    let out = Forward<RoomSendQueueUpdate>()
+    func onUpdate(roomId: String, update: RoomSendQueueUpdate) { out.send(update) }
+}
+
 nonisolated final class SyncIndicatorListener: RoomListServiceSyncIndicatorListener, @unchecked Sendable {
     let out = Forward<Bool>()
     func onUpdate(syncIndicator: RoomListServiceSyncIndicator) { out.send(syncIndicator == .show) }
@@ -85,6 +91,17 @@ final class Session {
     @ObservationIgnored private var stopped: [@MainActor () -> Void] = []
 
     static let defaultServer = "matrix.aza.network"
+    /// In front, or on the way there; and whether the store is closed, as it is in the background.
+    @ObservationIgnored private var foreground = true
+    @ObservationIgnored private var paused = false
+    @ObservationIgnored private var launching = false
+    @ObservationIgnored private var settling: Task<Void, Never>?
+    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Messages being sent, by transaction.
+    @ObservationIgnored private var outgoing = Set<String>()
+    /// The time iOS gives to finish up in the background.
+    @ObservationIgnored private var grace = UIBackgroundTaskIdentifier.invalid
+
     private static let redirect = "network.aza.chat:/oauth/callback"
 
     /// Run when a client is signed in and syncing; and when it stops.
@@ -107,14 +124,11 @@ final class Session {
         } catch {
             let message = "\(error)"
             log.error("restore failed: \(message, privacy: .public)")
-            // Offline shouldn't sign you out; a broken store should.
-            if message.localizedCaseInsensitiveContains("network") || message.localizedCaseInsensitiveContains("connect") || message.localizedCaseInsensitiveContains("timed out") {
-                status = .failed("Can't reach the server")
-            } else {
-                await wipe(stored.store)
-                Keychain.delete("session")
-                status = .signedOut
-            }
+            // Never signs you out by itself: the store can fail to open for a moment (busy with the
+            // notification extension), and wiping it loses your keys. Signing out is offered.
+            let offline = message.localizedCaseInsensitiveContains("network") || message.localizedCaseInsensitiveContains("connect") || message.localizedCaseInsensitiveContains("timed out")
+            status = .failed(offline ? "Can't reach the server" : "Chat couldn't open your chats")
+            settle()
         }
     }
 
@@ -227,8 +241,10 @@ final class Session {
     // MARK: Running
 
     private func start(_ client: Client) async {
+        launching = true
         self.client = client
         Media.shared.client = client
+        Media.shared.awake = { [weak self] in await self?.awake() }
         userId = try? client.userId()
         let auth = AuthErrors()
         if let h = try? client.setDelegate(delegate: auth) { handles.append(h) }
@@ -252,6 +268,9 @@ final class Session {
                 (try? client?.getRoom(roomId: roomId))?.enableSendQueue(enable: true)
             }
         }
+        let sends = SendQueueUpdates()
+        if let h = try? await client.subscribeToSendQueueUpdates(listener: sends) { handles.append(h) }
+        listen(sends.out) { [weak self] in self?.track($0) }
         do {
             let sync = try await client.syncService().withOfflineMode().finish()
             self.sync = sync
@@ -299,6 +318,9 @@ final class Session {
         } catch {
             status = .failed("\(error)")
         }
+        launching = false
+        // The app may have gone to the background meanwhile.
+        settle()
     }
 
     /// Feeds an SDK listener's values, in order, to `apply` on the main actor.
@@ -307,6 +329,8 @@ final class Session {
     }
 
     func signOut(callServer: Bool = true) async {
+        // The store must be open to sign out, and not closing under it.
+        await settling?.value
         let client = self.client
         let store = sessionStore.current?.store
         for fn in stopped { fn() }
@@ -320,6 +344,9 @@ final class Session {
         Media.shared.client = nil
         sync = nil
         roomList = nil
+        paused = false
+        outgoing = []
+        wakeWaiting()
         Keychain.delete("session")
         if let store { await wipe(store) }
         userId = nil
@@ -332,11 +359,108 @@ final class Session {
         status = .signedOut
     }
 
-    /// Back to the foreground: sync again at once.
-    func resume() async {
-        guard status == .ready, let sync else { return }
-        await sync.start()
-        await updatePresence(active: true)
+    // MARK: Foreground and background
+
+    // The store is in the app group, and iOS kills an app suspended while it holds a lock on a file
+    // there (0xdead10cc). So in the background the sync stops and the store closes, and both come
+    // back with the app.
+
+    func setForeground(_ on: Bool) {
+        foreground = on
+        if on { settle() } else {
+            beginGrace()
+            settle()
+        }
+    }
+
+    /// Returns once the store is open: in front of anything that can run as the app comes back,
+    /// such as a tapped notification's chat.
+    func awake() async {
+        guard paused else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func wakeWaiting() {
+        let w = waiting
+        waiting = []
+        for c in w { c.resume() }
+    }
+
+    /// Still starting or signing in: `start` settles once it's done.
+    private var starting: Bool { launching || status == .restoring || status == .booting || status == .signingIn }
+
+    /// Opens or closes the store to match where the app is, one change at a time.
+    private func settle() {
+        guard settling == nil, !starting else { return }
+        guard let client = client ?? pending?.client else { paused = false; wakeWaiting(); endGrace(); return }
+        settling = Task {
+            while foreground == paused {
+                if foreground {
+                    do { try await client.resume() } catch {
+                        let message = "\(error)"
+                        log.error("resume failed: \(message, privacy: .public)")
+                        Toasts.shared.error(error)
+                        break
+                    }
+                    paused = false
+                    wakeWaiting()
+                    await sync?.start()
+                    Task { await updatePresence(active: true) }
+                } else {
+                    await pause(client)
+                }
+            }
+            settling = nil
+            if foreground || paused { endGrace() }
+        }
+    }
+
+    private func pause(_ client: Client) async {
+        let away = Task { await updatePresence(active: false) }
+        // A message just sent goes out first, if it can in the time iOS allows.
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !outgoing.isEmpty, !foreground, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        // So does being away, unless the network is slow.
+        _ = await first(of: away, within: .seconds(3))
+        guard !foreground else { Task { await updatePresence(active: true) }; return }
+        await sync?.stop()
+        // Set first: even a pause that fails partway has closed some of the store.
+        paused = true
+        do { try await client.pause() } catch {
+            let message = "\(error)"
+            log.error("pause failed: \(message, privacy: .public)")
+        }
+    }
+
+    /// Waits for a task, but no longer than `limit`: the SDK's calls don't stop when cancelled.
+    private func first(of task: Task<Void, Never>, within limit: Duration) async {
+        let done = AsyncStream<Void>.makeStream()
+        Task { await task.value; done.continuation.yield() }
+        let timer = Task { try? await Task.sleep(for: limit); done.continuation.yield() }
+        for await _ in done.stream { break }
+        timer.cancel()
+    }
+
+    private func track(_ update: RoomSendQueueUpdate) {
+        switch update {
+        case .newLocalEvent(let txn), .retryEvent(let txn): outgoing.insert(txn)
+        case .sentEvent(let txn, _), .cancelledLocalEvent(let txn): outgoing.remove(txn)
+        case .sendError(let txn, _, _): outgoing.remove(txn)
+        default: break
+        }
+    }
+
+    private func beginGrace() {
+        guard grace == .invalid else { return }
+        grace = UIApplication.shared.beginBackgroundTask(withName: "Closing the store") { [weak self] in
+            MainActor.assumeIsolated { self?.endGrace() }
+        }
+    }
+
+    private func endGrace() {
+        guard grace != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(grace)
+        grace = .invalid
     }
 
     // MARK: Privacy

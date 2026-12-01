@@ -37,6 +37,11 @@ wasm. Its listeners feed plain Swift values, converted where they arrive, to `@O
 on the main actor in order (`Matrix/`); SwiftUI draws them (`UI/`). The themes are generated from
 the web app's CSS by `scripts/themes.py`, so both stay the same.
 
+The store is in the app group, shared with the notification extension, and iOS kills an app that's
+suspended holding a lock there (`0xdead10cc`). So in the background the app sends what's on its way
+out, stops the sync and closes the store (`Session.setForeground`), and the extension closes it
+before it answers. Anything that can run as the app comes back waits for `Session.awake()`.
+
 ## Develop
 
 | Task | Command |

@@ -26,8 +26,7 @@ struct ChatApp: App {
         }
         .onChange(of: phase) { _, now in
             model.presences.active = now == .active
-            if now == .active { Task { await model.session.resume() } }
-            if now == .background { Task { await model.session.updatePresence(active: false) } }
+            model.session.setForeground(now != .background)
         }
     }
 }

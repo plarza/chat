@@ -5,6 +5,7 @@ struct RootView: View {
     @Environment(Session.self) private var session
     @Environment(Verification.self) private var verification
     @Environment(\.theme) private var theme
+    @State private var confirmSignOut = false
 
     var body: some View {
         @Bindable var model = model
@@ -19,8 +20,12 @@ struct RootView: View {
                 VStack(spacing: 14) {
                     Text(message).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
                     Button("Try again") { Task { await session.boot() } }.buttonStyle(PillButton(prominent: true))
+                    Button("Sign out") { confirmSignOut = true }.buttonStyle(PillButton(danger: true))
                 }
                 .padding(32)
+                .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                    Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+                }
             default:
                 NavigationStack(path: $model.path) {
                     ChatsView()

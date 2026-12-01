@@ -138,7 +138,10 @@ final class Rooms {
 
     private static let page: UInt32 = 500
 
+    @ObservationIgnored private var awake: @MainActor () async -> Void = {}
+
     init(session: Session) {
+        awake = { [weak session] in await session?.awake() }
         session.whenStarted { [weak self] client, roomList in await self?.start(client, roomList) }
         session.whenStopped { [weak self] in self?.stop() }
     }
@@ -377,6 +380,8 @@ final class Rooms {
         lookingUp = true
         Task { [weak self] in
             while let self, !self.lookups.isEmpty {
+                await self.awake()
+                guard !self.lookups.isEmpty else { break }
                 let id = self.lookups.removeFirst()
                 guard let room = self.sdkRooms[id], let found = await Self.lastMessage(room, me: self.me) else { continue }
                 if var s = self.byId[id], s.latest?.isUpdate == true, s.lastMessage == nil {

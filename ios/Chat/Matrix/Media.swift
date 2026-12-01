@@ -9,6 +9,7 @@ nonisolated final class Media: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _client: Client?
+    private var _awake: @Sendable () async -> Void = {}
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
         c.totalCostLimit = 96 * 1024 * 1024
@@ -19,6 +20,12 @@ nonisolated final class Media: @unchecked Sendable {
     var client: Client? {
         get { lock.withLock { _client } }
         set { lock.withLock { _client = newValue; if newValue == nil { cache.removeAllObjects() } } }
+    }
+
+    /// Waits for the store to be open, as the app comes back.
+    var awake: @Sendable () async -> Void {
+        get { lock.withLock { _awake } }
+        set { lock.withLock { _awake = newValue } }
     }
 
     func cached(_ key: String) -> UIImage? { cache.object(forKey: key as NSString) }
@@ -38,6 +45,7 @@ nonisolated final class Media: @unchecked Sendable {
             let t = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
                 guard let self, let client = self.client else { return nil }
                 guard let source = try? (mxc.map { try MediaSource.fromUrl(url: $0) } ?? json.map { try MediaSource.fromJson(json: $0) }) else { return nil }
+                await self.awake()
                 let data: Data?
                 if let px { data = try? await client.getMediaThumbnail(mediaSource: source, width: px, height: px, animated: false) }
                 else { data = try? await client.getMediaContent(mediaSource: source) }
@@ -65,6 +73,7 @@ nonisolated final class MediaFile: @unchecked Sendable {
 extension Media {
     /// The whole file (a video to play or save), decrypted to a temporary file.
     func file(json: String, filename: String, mimetype: String) async -> MediaFile? {
+        await awake()
         guard let client, let source = try? MediaSource.fromJson(json: json),
               let h = try? await client.getMediaFile(mediaSource: source, filename: filename, mimeType: mimetype, useCache: true, tempDir: nil),
               let path = try? h.path() else { return nil }

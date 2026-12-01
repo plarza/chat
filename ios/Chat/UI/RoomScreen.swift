@@ -64,6 +64,7 @@ struct RoomScreen: View {
         .task { draft = model.drafts[draftKey] ?? "" }
         // Opened by a notification, this can be up before the chats have loaded: again once this one has.
         .task(id: room != nil) {
+            await model.session.awake()
             let t = model.timeline(room: roomId, thread: threadRoot)
             timeline = t
             await t?.open()

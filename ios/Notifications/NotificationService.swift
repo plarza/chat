@@ -62,14 +62,22 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
                 .crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: "notifications"))
                 .homeserverUrl(url: stored.homeserverUrl)
                 .build()
-            try await client.restoreSessionWith(session: stored.sdk, roomLoadSettings: .one(roomId: roomId))
-            let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
-            guard case .event(let item) = try await notifications.getNotification(roomId: roomId, eventId: eventId) else { return nil }
-            return describe(item)
+            let text: Text?
+            do { text = try await Self.text(client, stored, roomId: roomId, eventId: eventId) } catch { text = nil }
+            // iOS suspends the extension once it answers, and kills it if it still holds the store's locks.
+            try? await client.pause()
+            return text
         } catch {
             // The placeholder stays.
             return nil
         }
+    }
+
+    private static func text(_ client: Client, _ stored: StoredSession, roomId: String, eventId: String) async throws -> Text? {
+        try await client.restoreSessionWith(session: stored.sdk, roomLoadSettings: .one(roomId: roomId))
+        let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
+        guard case .event(let item) = try await notifications.getNotification(roomId: roomId, eventId: eventId) else { return nil }
+        return describe(item)
     }
 
     /// A conversation with one person: their name, then the message. A group: its name, then who said it.
