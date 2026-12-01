@@ -113,5 +113,24 @@
           };
         }
       );
+      # What nixbot builds on every push (ci.aza.network): the site and the push gateway as
+      # production runs them, and the type check.
+      checks.x86_64-linux =
+        let
+          built = self.packages.x86_64-linux;
+        in
+        {
+          inherit (built) default push;
+          check = built.default.overrideAttrs {
+            pname = "chat-check";
+            buildPhase = ''
+              runHook preBuild
+              bun run check
+              runHook postBuild
+            '';
+            installPhase = "touch $out";
+            dontFixup = true;
+          };
+        };
     };
 }
