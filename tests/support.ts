@@ -29,8 +29,9 @@ export function serve(port: number, env: Record<string, string> = { VITE_DEMO: '
 		browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 		page = await (await browser.newContext({ viewport: { width: 1280, height: 820 } })).newPage();
 	}, 90_000);
+	// The browser can take a while to close: the server goes regardless, and the wait is bounded.
 	afterAll(async () => {
-		await browser?.close();
 		server?.kill();
-	});
+		await Promise.race([browser?.close(), Bun.sleep(4000)]);
+	}, 10_000);
 }

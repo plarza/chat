@@ -146,3 +146,10 @@ test('on a phone, the avatar is over the + too, and settings fill the list', asy
 	expect((await phone.locator('aside [role=option]').first().innerText()).split('\n')[0]).toBe('Accent colour');
 	await phone.close();
 }, 90_000);
+
+test('a settings page is titled, as on the iPhone', async () => {
+	await open();
+	await sidebar().getByRole('button', { name: 'Notifications' }).click();
+	await sidebar().getByRole('heading', { name: 'Notifications' }).waitFor({ timeout: 5000 });
+	await sidebar().getByRole('button', { name: 'Back' }).click();
+}, 30_000);
