@@ -44,7 +44,11 @@ function announceLoaded() {
 	emitDelta('rooms', { kind: 'delta', ops: [], rooms: [], loaded } satisfies RoomsEvent);
 }
 let handles: TaskHandleInterface[] = [];
-let queue: Promise<void> = Promise.resolve();
+let queue: Promise<unknown> = Promise.resolve();
+/** In order, and one failure doesn't stop the rest: the chain never stays rejected. */
+function serially(fn: () => unknown) {
+	queue = queue.then(fn).catch((e) => console.warn('[rooms] update failed', e));
+}
 
 export function getRoom(roomId: string): RoomInterface {
 	const room = rooms.get(roomId) ?? requireClient().getRoom(roomId);
@@ -142,7 +146,7 @@ function fromInfo(info: RoomInfo, value: LatestEventValue): RoomSummary {
 
 function apply(updates: RoomListEntriesUpdate[]) {
 	// Summaries are built asynchronously, but ops must be applied in order.
-	queue = queue.then(async () => {
+	serially(async () => {
 		const ops: ListOp[] = [];
 		const changed: RoomInterface[] = [];
 		const track = (room: RoomInterface) => {
@@ -254,7 +258,7 @@ async function lookUp() {
 			const id = lookups.shift()!;
 			const found = await lastMessage(id).catch(() => undefined);
 			if (!found) continue;
-			queue = queue.then(() => {
+			serially(() => {
 				const s = summaries.get(id);
 				if (!s?.latest?.update || s.lastMessage) return;
 				const next = { ...s, lastMessage: found };
@@ -329,7 +333,7 @@ function snapshot() {
 function refreshRoom(roomId: string) {
 	const room = rooms.get(roomId);
 	if (!room) return;
-	queue = queue.then(async () => {
+	serially(async () => {
 		const s = settle(await summarize(room));
 		summaries.set(s.id, s);
 		noticeSummary(s, loaded);
@@ -354,7 +358,7 @@ whenReady(async () => {
 				pages++;
 			}
 			loadingDone = true;
-			queue = queue.then(announceLoaded);
+			serially(announceLoaded);
 		}
 	};
 	const loading = list.loadingState({ onUpdate: onLoading });
