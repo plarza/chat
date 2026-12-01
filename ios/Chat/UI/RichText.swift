@@ -1,5 +1,57 @@
 import SwiftUI
 
+/// A custom emoji in a message: its mxc:// address, on the text that stands in for it.
+nonisolated enum EmoteKey: AttributedStringKey {
+    typealias Value = String
+    static let name = "chat.emote"
+}
+
+/// A message's text with its custom emoji drawn in the line, once they've loaded (until then, their
+/// names); alone, they're large.
+struct MessageText: View {
+    let text: AttributedString
+    var italic = false
+    var prefix = ""
+    @State private var images: [String: UIImage] = [:]
+
+    private var urls: [String] { Array(Set(text.runs.compactMap { $0[EmoteKey.self] })).sorted() }
+    private var alone: Bool {
+        text.runs.allSatisfy { $0[EmoteKey.self] != nil || text[$0.range].characters.allSatisfy(\.isWhitespace) }
+            && text.runs.contains { $0[EmoteKey.self] != nil } && text.characters.count <= 200
+    }
+
+    var body: some View {
+        let urls = urls
+        if urls.isEmpty {
+            join(prefix.isEmpty ? Text(text) : Text(prefix) + Text(text))
+        } else {
+            let height = TextScale.scaled(alone && prefix.isEmpty ? 44 : 22)
+            join(text.runs.reduce(Text(prefix)) { out, run in
+                let part = Text(AttributedString(text[run.range]))
+                guard let url = run[EmoteKey.self], let image = images[url] ?? Media.shared.cached(Media.key(mxc: url, json: nil, size: 48)) else { return out + part }
+                return out + Text(Image(uiImage: Self.fit(image, height))).baselineOffset(-height * 0.22)
+            })
+            .task(id: urls) {
+                for url in urls { if let image = await Media.shared.image(mxc: url, size: 48) { images[url] = image } }
+            }
+        }
+    }
+
+    private func join(_ t: Text) -> Text { italic ? t.italic() : t }
+
+    private static let sized: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 300; return c }()
+
+    /// In a line of text an image is drawn at its own size: it's made to the line's.
+    private static func fit(_ image: UIImage, _ height: CGFloat) -> UIImage {
+        let key = "\(ObjectIdentifier(image).hashValue)#\(height)" as NSString
+        if let hit = sized.object(forKey: key) { return hit }
+        let size = CGSize(width: min(height * 3, image.size.width / max(image.size.height, 1) * height), height: height)
+        let out = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        sized.setObject(out, forKey: key)
+        return out
+    }
+}
+
 /// A message body as styled text: the HTML Matrix clients send (the safe subset), or the plain
 /// body with its links found. Parsed once per message and cached.
 nonisolated enum RichText {
@@ -40,7 +92,7 @@ nonisolated enum RichText {
         var i = html.startIndex
         var pendingBreak = false
 
-        func append(_ text: String) {
+        func append(_ text: String, emote: String? = nil) {
             guard skip == 0, !text.isEmpty else { return }
             if pendingBreak, !out.characters.isEmpty { out.append(AttributedString("\n")) }
             pendingBreak = false
@@ -63,6 +115,7 @@ nonisolated enum RichText {
                     s.underlineStyle = .single
                 }
             }
+            if let emote { s[EmoteKey.self] = emote }
             out.append(s)
         }
         func lineBreak() { pendingBreak = true }
@@ -97,7 +150,7 @@ nonisolated enum RichText {
                 case "a":
                     if closing { _ = links.popLast() } else { links.append(attribute("href", in: String(tag)).flatMap(URL.init(string:))) }
                 case "img":
-                    if let alt = attribute("alt", in: String(tag)) { append(alt) }
+                    if let alt = attribute("alt", in: String(tag)) { append(alt, emote: attribute("src", in: String(tag)).flatMap { $0.hasPrefix("mxc://") ? $0 : nil }) }
                 default: break
                 }
             } else {
@@ -107,6 +160,17 @@ nonisolated enum RichText {
             }
         }
         while out.characters.last == "\n" { out.characters.removeLast() }
+        return out
+    }
+
+    /// The custom emoji in a message's HTML: where each one's image is, by shortcode.
+    static func emotes(_ html: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for m in html.matches(of: /<img[^>]*>/) {
+            let tag = String(m.output)
+            guard let url = attribute("src", in: tag), url.hasPrefix("mxc://"), let alt = attribute("alt", in: tag) else { continue }
+            out[alt.trimmingCharacters(in: CharacterSet(charactersIn: ":"))] = url
+        }
         return out
     }
 

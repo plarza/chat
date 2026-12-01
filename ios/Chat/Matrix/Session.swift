@@ -342,6 +342,7 @@ final class Session {
         if callServer { try? await client?.logout() }
         self.client = nil
         Media.shared.client = nil
+        Emotes.shared.clear()
         sync = nil
         roomList = nil
         paused = false

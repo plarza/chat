@@ -14,7 +14,8 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
   power level allows); touch and hold a reaction to see who reacted. Three or more room changes in a
   row fold into one line, as on the web. A conversation's header says when they're online or away.
 - Attach photos or files from the composer's +, or share them to Chat or a chat it suggests in the
-  share sheet: they join the message you're writing, and go out with its text as one. Files and audio open in Quick Look.
+  share sheet: they join the message you're writing, and go out with its text as one. Emoji, custom
+  emoji and stickers are in the picker on the composer's right. Files and audio open in Quick Look.
 - Swipe a message to reply (left or right, as set), double-tap it for your quick reaction, and swipe
   right anywhere to go back.
 - Deleting a message, leaving a chat, ignoring someone, making someone an admin and opening a chat to

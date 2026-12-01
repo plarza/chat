@@ -55,6 +55,8 @@ nonisolated enum TContent: Equatable, Sendable {
     /// What it says in words, if anything: its text, or the caption on its photo or file.
     var words: String? { if case .text(let body, _, _) = self { body } else { caption?.body } }
 
+    var html: String? { if case .text(_, let html, _) = self { html } else { caption?.html } }
+
     /// Notices and state changes sit in the middle of the timeline, small.
     var isEvent: Bool { switch self { case .notice, .call: true; default: false } }
 }

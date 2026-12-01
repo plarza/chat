@@ -250,7 +250,7 @@ final class TimelineModel {
 
     /// One message: the first photo or file carries the text (and the reply), any others follow it.
     /// Anything that can't be put on its way out is handed back.
-    func send(_ text: String, attachments: [Attachment] = [], replyTo: TEvent? = nil, failed: @escaping @MainActor (String, [Attachment]) -> Void) {
+    func send(_ text: String, emotes: [String: String] = [:], attachments: [Attachment] = [], replyTo: TEvent? = nil, failed: @escaping @MainActor (String, [Attachment]) -> Void) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let timeline, !body.isEmpty || !attachments.isEmpty else { return }
         Task {
@@ -258,13 +258,13 @@ final class TimelineModel {
             var left = attachments
             do {
                 if attachments.isEmpty {
-                    let content = messageEventContentFromMarkdown(md: body)
+                    let content = Self.content(body, emotes)
                     if let id = replyTo?.eventId { _ = try await timeline.sendReply(msg: content, eventId: id) }
                     else { _ = try await timeline.send(msg: content) }
                 }
                 for (i, a) in attachments.enumerated() {
                     // Each is queued before the next, so they arrive in order.
-                    try await Self.queue(a, caption: body.isEmpty ? nil : body, replyTo: i == 0 ? replyTo?.eventId : nil, on: timeline).join()
+                    try await Self.queue(a, caption: body.isEmpty ? nil : body, formatted: Self.formatted(body, emotes), replyTo: i == 0 ? replyTo?.eventId : nil, on: timeline).join()
                     body = ""
                     left.removeFirst()
                 }
@@ -275,9 +275,9 @@ final class TimelineModel {
         }
     }
 
-    private static func queue(_ a: Attachment, caption: String?, replyTo: String?, on timeline: Timeline) throws -> SendAttachmentJoinHandle {
-        // The SDK makes the caption's HTML from its Markdown.
-        let params = UploadParameters(source: .data(bytes: a.data, filename: a.filename), caption: caption, formattedCaption: nil,
+    private static func queue(_ a: Attachment, caption: String?, formatted: FormattedBody?, replyTo: String?, on timeline: Timeline) throws -> SendAttachmentJoinHandle {
+        // Without HTML of its own (custom emoji), the SDK makes the caption's from its Markdown.
+        let params = UploadParameters(source: .data(bytes: a.data, filename: a.filename), caption: caption, formattedCaption: formatted,
                                       mentions: nil, inReplyTo: replyTo, extraContentJson: nil)
         let size = UInt64(a.data.count), width = a.size.map { UInt64($0.width) }, height = a.size.map { UInt64($0.height) }
         switch a.kind {
@@ -297,13 +297,27 @@ final class TimelineModel {
         }
     }
 
-    func edit(_ e: TEvent, to text: String) {
+    func edit(_ e: TEvent, to text: String, emotes: [String: String] = [:]) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let timeline, let ref = ref(e), !body.isEmpty else { return }
         let content: EditedContent = e.content.caption != nil
-            ? createCaptionEdit(caption: body, formattedCaption: nil, mentions: nil)
-            : .roomMessage(content: messageEventContentFromMarkdown(md: body))
+            ? createCaptionEdit(caption: body, formattedCaption: Self.formatted(body, emotes), mentions: nil)
+            : .roomMessage(content: Self.content(body, emotes))
         Task { do { try await timeline.edit(eventOrTransactionId: ref, newContent: content) } catch { Toasts.shared.error(error) } }
+    }
+
+    private static func formatted(_ body: String, _ emotes: [String: String]) -> FormattedBody? {
+        EmoteHTML.make(body, emotes).map { FormattedBody(format: .html, body: $0) }
+    }
+
+    private static func content(_ body: String, _ emotes: [String: String]) -> RoomMessageEventContentWithoutRelation {
+        EmoteHTML.make(body, emotes).map { messageEventContentFromHtml(body: body, htmlBody: $0) } ?? messageEventContentFromMarkdown(md: body)
+    }
+
+    func sendSticker(_ s: Emotes.Emote) {
+        guard let timeline else { return }
+        let info = ImageInfo(height: s.height, width: s.width, mimetype: s.mimetype, size: s.size, thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil)
+        Task { do { _ = try await timeline.sendSticker(body: s.body ?? s.shortcode, url: s.url, info: info) } catch { Toasts.shared.error(error) } }
     }
 
     func react(_ e: TEvent, _ key: String) {

@@ -2,11 +2,16 @@ import CoreText
 import SwiftUI
 
 /// The web app's emoji picker, on a sheet: search, a row of sections under it, then the emoji,
-/// eight to a row: the ones you've used lately, custom emoji by pack, and every emoji by group.
+/// eight to a row: the ones you've used lately, custom emoji by pack, and every emoji by group. In the
+/// composer it has a tab for stickers too.
 struct EmojiPicker: View {
     /// The chat it's for: offers that room's custom emoji, and yours. None: ordinary emoji only.
     var roomId: String?
     /// An emoji, or a custom one's mxc:// address.
+    /// Where stickers can be sent: shows their tab.
+    var onSticker: ((Emotes.Emote) -> Void)?
+    /// A custom emoji, for somewhere that takes its shortcode rather than its address.
+    var onCustom: ((Emotes.Emote) -> Void)?
     let onPick: (String) -> Void
 
     @Environment(Session.self) private var session
@@ -19,12 +24,17 @@ struct EmojiPicker: View {
     @State private var top: CGFloat = 0
     @State private var position = ScrollPosition()
     @State private var tapped: String?
+    @State private var tab = Tab.emoji
+
+    private enum Tab: String, CaseIterable { case emoji = "Emoji", stickers = "Stickers" }
+    private var stickers: Bool { tab == .stickers }
+    private var columns: Int { stickers ? 4 : 8 }
+    private var rowHeight: CGFloat { stickers ? 92 : Self.headHeight }
 
     // Every row is a set height, so where a section starts is a sum rather than something to look
     // up: rows far off screen don't exist yet.
-    private static let rowHeight: CGFloat = 44
-    /// The same as a row: the list guesses at rows it hasn't built from the ones it has.
-    private static let headHeight = rowHeight
+    /// The same as a row of emoji: the list guesses at rows it hasn't built from the ones it has.
+    private static let headHeight: CGFloat = 44
 
     private enum Line: Identifiable {
         case head(Part), row(String, [EmojiCatalog.Emoji]), custom(String, [Emotes.Emote])
@@ -33,8 +43,9 @@ struct EmojiPicker: View {
 
     private struct Part: Identifiable { let id: String; let name: String; var icon = ""; var emoji: [EmojiCatalog.Emoji] = []; var pack: Emotes.Pack? }
 
-    private var packs: [Emotes.Pack] { roomId == nil ? [] : Emotes.shared.packs }
+    private var packs: [Emotes.Pack] { stickers ? Emotes.shared.stickers(roomId) : Emotes.shared.emoji(roomId) }
     private var parts: [Part] {
+        if stickers { return packs.map { Part(id: "pack:\($0.id)", name: $0.name, pack: $0) } }
         let used = recent.filter { !$0.hasPrefix("mxc://") }.prefix(24).map { EmojiCatalog.Emoji(char: $0, group: -1, label: $0, codes: [], tags: []) }
         return (used.isEmpty ? [] : [Part(id: "recent", name: "Recent", icon: "clock", emoji: used)])
             + packs.map { Part(id: "pack:\($0.id)", name: $0.name, pack: $0) }
@@ -42,16 +53,16 @@ struct EmojiPicker: View {
     }
     private var words: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
-    private static func chunks<T>(_ a: [T]) -> [[T]] { stride(from: 0, to: a.count, by: 8).map { Array(a[$0..<min($0 + 8, a.count)]) } }
+    private func chunks<T>(_ a: [T]) -> [[T]] { stride(from: 0, to: a.count, by: columns).map { Array(a[$0..<min($0 + columns, a.count)]) } }
 
     /// The list, row by row, and where each section starts in it.
-    private static func lines(_ parts: [Part]) -> (lines: [Line], starts: [(id: String, y: CGFloat)]) {
+    private func lines(_ parts: [Part]) -> (lines: [Line], starts: [(id: String, y: CGFloat)]) {
         var out: [Line] = [], starts: [(id: String, y: CGFloat)] = []
         var y: CGFloat = 0
         for p in parts {
             starts.append((p.id, y))
             out.append(.head(p))
-            y += headHeight
+            y += Self.headHeight
             if let pack = p.pack {
                 for (n, r) in chunks(pack.emotes).enumerated() { out.append(.custom("\(p.id)#\(n)", r)); y += rowHeight }
             } else {
@@ -63,9 +74,10 @@ struct EmojiPicker: View {
 
     var body: some View {
         let parts = parts
-        let (lines, starts) = Self.lines(parts)
+        let (lines, starts) = lines(parts)
         let current = tapped ?? starts.last { $0.y <= top + 8 }?.id ?? parts.first?.id
         VStack(spacing: 0) {
+            if onSticker != nil { tabs }
             search
             if words.isEmpty {
                 sections(parts, current) { id in
@@ -74,7 +86,10 @@ struct EmojiPicker: View {
                 }
             }
             ScrollView {
-                if words.isEmpty {
+                if stickers, words.isEmpty, parts.isEmpty {
+                    if Emotes.shared.loaded(roomId) { EmptyState(icon: "face.smiling", title: "No stickers yet", detail: "Add some in Settings › Emoji.") }
+                    else { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
+                } else if words.isEmpty {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(lines) { line in
                             switch line {
@@ -91,11 +106,13 @@ struct EmojiPicker: View {
                     .padding(.horizontal, 10).padding(.bottom, 20)
                 } else {
                     let custom = packs.flatMap(\.emotes).filter { $0.shortcode.lowercased().contains(words) }
-                    let found = EmojiCatalog.search(all, words)
+                    let found = stickers ? [] : EmojiCatalog.search(all, words)
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(Self.chunks(custom).enumerated()), id: \.offset) { _, r in row(r) { customCell($0) } }
-                        ForEach(Array(Self.chunks(found).enumerated()), id: \.offset) { _, r in row(r) { cell($0) } }
-                        if custom.isEmpty, found.isEmpty, !all.isEmpty {
+                        ForEach(Array(chunks(custom).enumerated()), id: \.offset) { _, r in row(r) { customCell($0) } }
+                        ForEach(Array(chunks(found).enumerated()), id: \.offset) { _, r in row(r) { cell($0) } }
+                        if stickers, custom.isEmpty {
+                            EmptyState(icon: "face.dashed", title: "No stickers found", detail: "Try another word.")
+                        } else if custom.isEmpty, found.isEmpty, !all.isEmpty {
                             EmptyState(icon: "face.dashed", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.")
                         }
                     }
@@ -117,14 +134,14 @@ struct EmojiPicker: View {
         .task { if roomId != nil { await Emotes.shared.load(session.client, room: roomId) } }
     }
 
-    /// Eight to a row; a short one keeps its places.
+    /// Eight emoji to a row, or four stickers; a short one keeps its places.
     private func row<T, C: View>(_ items: [T], @ViewBuilder cell: @escaping (T) -> C) -> some View {
         HStack(spacing: 0) {
-            ForEach(0..<8, id: \.self) { n in
+            ForEach(0..<columns, id: \.self) { n in
                 if n < items.count { cell(items[n]) } else { Color.clear.frame(maxWidth: .infinity) }
             }
         }
-        .frame(height: Self.rowHeight)
+        .frame(height: rowHeight)
     }
 
     private func cell(_ e: EmojiCatalog.Emoji) -> some View {
@@ -134,18 +151,47 @@ struct EmojiPicker: View {
     }
 
     private func customCell(_ e: Emotes.Emote) -> some View {
-        Button { choose(e.url) } label: {
-            RemoteImage(mxc: e.url, size: 32, fit: true) { theme.sunken.clipShape(.circle) }
-                .frame(width: 30, height: 30).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+        Button {
+            if stickers { done { onSticker?(e) } }
+            else if let onCustom { done { onCustom(e) } }
+            else { choose(e.url) }
+        } label: {
+            RemoteImage(mxc: e.url, size: stickers ? 96 : 32, fit: true) { theme.sunken.clipShape(.rect(cornerRadius: stickers ? 14 : 15, style: .continuous)) }
+                .frame(width: stickers ? 76 : 30, height: stickers ? 76 : 30).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
         }
         .buttonStyle(EmojiPress())
-        .accessibilityLabel(":\(e.shortcode):")
+        .accessibilityLabel(stickers ? e.body ?? e.shortcode : ":\(e.shortcode):")
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            ForEach(Tab.allCases, id: \.self) { t in
+                let on = t == tab
+                Button {
+                    guard !on else { return }
+                    Haptics.selection()
+                    position.scrollTo(y: 0)
+                    tapped = nil
+                    query = ""
+                    tab = t
+                } label: {
+                    Text(t.rawValue).font(.ui(size: 15, weight: .semibold)).foregroundStyle(on ? theme.fg : theme.subtle)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(on ? theme.active : .clear, in: .capsule)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, 18)
     }
 
     private var search: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
-            TextField("Search emoji", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField(stickers ? "Search stickers" : "Search emoji", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(theme.subtle).frame(width: 36, height: 40).contentShape(.rect) }
                     .buttonStyle(.plain).accessibilityLabel("Clear")
@@ -154,7 +200,7 @@ struct EmojiPicker: View {
         .font(.ui(size: 16))
         .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 4).frame(minHeight: 40)
         .background(theme.sunken, in: .capsule)
-        .padding(.horizontal, 12).padding(.top, 22).padding(.bottom, 4)
+        .padding(.horizontal, 12).padding(.top, onSticker == nil ? 22 : 10).padding(.bottom, 4)
     }
 
     private func sections(_ parts: [Part], _ current: String?, jump: @escaping (String) -> Void) -> some View {
@@ -189,8 +235,12 @@ struct EmojiPicker: View {
 
     private func choose(_ e: String) {
         if !e.hasPrefix("mxc://") { EmojiCatalog.used(e) }
+        done { onPick(e) }
+    }
+
+    private func done(_ pick: () -> Void) {
         Haptics.tap()
-        onPick(e)
+        pick()
         dismiss()
     }
 }

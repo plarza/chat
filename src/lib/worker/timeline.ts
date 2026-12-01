@@ -362,15 +362,14 @@ const escapeAttr = (s: string) => s.replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '
 
 /** Markdown to HTML with custom emoji as inline images (the SDK's own Markdown can't add them). */
 function withEmotes(body: string, emotes: Record<string, string>): string | undefined {
-	let used = false;
-	const md = body.replace(/:([a-z0-9_-]+):/gi, (all, code: string) => {
-		const url = emotes[code];
-		if (!url) return all;
-		used = true;
-		return `<img data-mx-emoticon src="${escapeAttr(url)}" alt=":${escapeAttr(code)}:" title=":${escapeAttr(code)}:" height="32" />`;
-	});
-	if (!used) return undefined;
-	const html = (marked.parse(md, { async: false, gfm: true, breaks: true }) as string).trim();
+	// Characters of no use in a message stand in for the emoji, so Markdown leaves their names alone.
+	const used: string[] = [];
+	const md = body.replace(/:([a-z0-9_-]+):/gi, (all, code: string) => (emotes[code] ? String.fromCodePoint(0xf0000 + used.push(code) - 1) : all));
+	if (!used.length) return undefined;
+	const each = (s: string, f: (code: string) => string) => s.replace(/[\u{f0000}-\u{ffffd}]/gu, (c) => (used[c.codePointAt(0)! - 0xf0000] ? f(used[c.codePointAt(0)! - 0xf0000]) : c));
+	// In code and inside tags (a link's address) they're what was typed.
+	const typed = (marked.parse(md, { async: false, gfm: true, breaks: true }) as string).replace(/<code[^>]*>[\s\S]*?<\/code>|<[^>]*>/g, (m) => each(m.replace(/%F3%B[0-9A-F](?:%[89AB][0-9A-F]){2}/g, decodeURIComponent), (c) => `:${c}:`));
+	const html = each(typed, (c) => `<img data-mx-emoticon src="${escapeAttr(emotes[c])}" alt=":${escapeAttr(c)}:" title=":${escapeAttr(c)}:" height="32" />`).trim();
 	// A single paragraph goes without its <p>, as the SDK's own Markdown does.
 	const single = html.match(/^<p>([\s\S]*)<\/p>$/);
 	return single && !single[1].includes('<p>') ? single[1] : html;

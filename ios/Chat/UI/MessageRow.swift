@@ -275,7 +275,7 @@ struct MessageRow: View, Equatable {
 
     private func captionText(_ caption: Caption, fg: Color) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: 6) {
-            Text(RichText.attributed(body: caption.body, html: caption.html, style: "\(theme.id).\(theme.dark).\(mine)", mention: mine ? fg : theme.mention, code: fg.opacity(0.12), quote: mine ? fg.opacity(0.7) : theme.muted))
+            MessageText(text: RichText.attributed(body: caption.body, html: caption.html, style: "\(theme.id).\(theme.dark).\(mine)", mention: mine ? fg : theme.mention, code: fg.opacity(0.12), quote: mine ? fg.opacity(0.7) : theme.muted))
                 .font(.ui(size: 16.5))
                 .tint(mine ? fg : theme.accent)
             if event.edited, rows { Text("(edited)").font(.ui(size: 11)).foregroundStyle(theme.subtle) }
@@ -294,9 +294,10 @@ struct MessageRow: View, Equatable {
     @ViewBuilder private func content(fg: Color) -> some View {
         switch event.content {
         case .text(let body, let html, let kind):
-            let text = Text(RichText.attributed(body: body, html: html, style: "\(theme.id).\(theme.dark).\(mine)", mention: mine ? fg : theme.mention, code: fg.opacity(0.12), quote: mine ? fg.opacity(0.7) : theme.muted))
+            let styled = RichText.attributed(body: body, html: html, style: "\(theme.id).\(theme.dark).\(mine)", mention: mine ? fg : theme.mention, code: fg.opacity(0.12), quote: mine ? fg.opacity(0.7) : theme.muted)
+            let text = Text(styled)
             HStack(alignment: .lastTextBaseline, spacing: 6) {
-                (kind == .emote ? Text("* \(event.displayName) ").italic() + text.italic() : text)
+                MessageText(text: styled, italic: kind == .emote, prefix: kind == .emote ? "* \(event.displayName) " : "")
                     .font(.ui(size: 16.5))
                     .tint(mine ? fg : theme.accent)
                     .textSelection(.disabled)

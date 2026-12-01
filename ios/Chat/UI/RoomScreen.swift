@@ -480,7 +480,7 @@ struct TypingDots: View {
     }
 }
 
-/// Writing a message: a floating pill with photos on the left and send on the right.
+/// Writing a message: a floating pill with photos on the left, and emoji and send on the right.
 struct Composer: View {
     let timeline: TimelineModel
     let placeholder: String
@@ -498,6 +498,13 @@ struct Composer: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
+    @State private var pickingEmoji = false
+    /// Where the cursor is, and was when the picker took the keyboard's place.
+    @State private var selection: TextSelection?
+    @State private var cursor: Range<Int>?
+    /// Custom emoji picked here, by shortcode: two packs can have one of the same name.
+    @State private var picked: [String: String] = [:]
+    @Environment(Session.self) private var session
     @State private var typingSent = Date.distantPast
     /// Photos and files still being read: sending waits for them.
     @State private var loading = 0
@@ -554,7 +561,7 @@ struct Composer: View {
                 }
                 .menuOrder(.fixed)
                 .accessibilityLabel("Attach")
-                TextField(placeholder, text: $draft, axis: .vertical)
+                TextField(placeholder, text: $draft, selection: $selection, axis: .vertical)
                     .font(.ui(size: 16.5))
                     .lineLimit(1...6)
                     .focused($focused)
@@ -564,6 +571,16 @@ struct Composer: View {
                         typingSent = .now
                         timeline.typing(true)
                     }
+                Button {
+                    cursor = focused ? offsets(selection) : nil
+                    pickingEmoji = true
+                } label: {
+                    Image(systemName: "face.smiling").font(.system(size: 20, weight: .medium)).foregroundStyle(muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(PressScale())
+                .accessibilityLabel("Emoji")
                 if canSend {
                     Button(action: send) {
                         Image(systemName: editing != nil ? "checkmark" : "arrow.up")
@@ -580,7 +597,6 @@ struct Composer: View {
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
-            .padding(.trailing, canSend ? 0 : 10)
         }
         .background(theme.float, in: .rect(cornerRadius: 22, style: .continuous))
         .clipShape(.rect(cornerRadius: 22, style: .continuous))
@@ -602,10 +618,20 @@ struct Composer: View {
             if id == nil, let saved = stash { draft = saved; stash = nil; return }
             guard id != nil, let body = editing?.content.words else { return }
             if stash == nil { stash = draft }
+            picked.merge(editing?.content.html.map(RichText.emotes) ?? [:]) { _, theirs in theirs }
             draft = body
             focused = true
         }
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
+        .task(id: timeline.roomId) { await Emotes.shared.load(session.client, room: timeline.roomId) }
+        .sheet(isPresented: $pickingEmoji, onDismiss: { focused = true }) {
+            EmojiPicker(roomId: timeline.roomId,
+                        // A message being edited can't become a sticker.
+                        onSticker: editing == nil ? { timeline.sendSticker($0); onSent() } : nil,
+                        onCustom: { picked[$0.shortcode] = $0.url; insert(":\($0.shortcode):") },
+                        onPick: insert)
+                .themedSheet()
+        }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
@@ -688,6 +714,27 @@ struct Composer: View {
         .transition(.scale(scale: 0.8).combined(with: .opacity))
     }
 
+    private func offsets(_ s: TextSelection?) -> Range<Int>? {
+        guard case .selection(let r) = s?.indices else { return nil }
+        return r.lowerBound.utf16Offset(in: draft)..<r.upperBound.utf16Offset(in: draft)
+    }
+
+    /// Where the cursor was (over anything selected), or at the end.
+    private func insert(_ text: String) {
+        let end = draft.utf16.count
+        let at = cursor ?? end..<end
+        let from = String.Index(utf16Offset: min(at.lowerBound, end), in: draft), to = String.Index(utf16Offset: min(at.upperBound, end), in: draft)
+        draft.replaceSubrange(from..<to, with: text)
+        let after = min(at.lowerBound, end) + text.utf16.count
+        cursor = after..<after
+        selection = TextSelection(insertionPoint: String.Index(utf16Offset: after, in: draft))
+    }
+
+    private var emotes: [String: String] {
+        Emotes.shared.named(in: draft, room: timeline.roomId)
+            .merging(picked.filter { draft.contains(":\($0.key):") }) { _, mine in mine }
+    }
+
     private func cancel() {
         replying = nil
         if editing != nil { draft = stash ?? ""; stash = nil }
@@ -698,15 +745,20 @@ struct Composer: View {
     private func send() {
         let text = draft
         if let e = editing {
-            timeline.edit(e, to: text)
+            timeline.edit(e, to: text, emotes: emotes)
+            selection = nil
+            picked = picked.filter { (stash ?? "").contains(":\($0.key):") }
             draft = stash ?? ""
             stash = nil
         } else {
-            let sent = attachments
+            let sent = attachments, named = emotes
+            picked = [:]
+            selection = nil
             draft = ""
             attachments = []
-            timeline.send(text, attachments: sent, replyTo: replying) { text, left in
+            timeline.send(text, emotes: named, attachments: sent, replyTo: replying) { text, left in
                 // Back in the message, ahead of anything written meanwhile.
+                picked.merge(named) { now, _ in now }
                 if editing != nil { stash = [text, stash ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") }
                 else { draft = [text, draft].filter { !$0.isEmpty }.joined(separator: "\n") }
                 attachments = left + attachments
