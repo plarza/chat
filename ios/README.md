@@ -12,7 +12,8 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
   match; a search that finds nothing in a space offers every chat.
 - Messages in bubbles or rows: replies, reactions, threads, edits, deletes, photos, files, link
   previews, typing, read receipts and pinned messages. Pin or unpin from a message's menu (where your
-  power level allows); touch and hold a reaction to see who reacted. Three or more room changes in a
+  power level allows); pinned messages show as themselves, photos and videos included. Touch and hold a
+  reaction to see who reacted, or a photo or video to save it to Photos or copy it. Three or more room changes in a
   row fold into one line, as on the web. A conversation's header says when they're online or away.
 - Attach photos or files from the composer's +, or share them to Chat or a chat it suggests in the
   share sheet: they join the message you're writing, and go out with its text as one. Emoji, custom

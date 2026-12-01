@@ -12,6 +12,8 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
         var sending: Bool
         /// A line about the chat itself ("aiden accepted an invite"): it names who already.
         var isUpdate = false
+        /// A photo, video or sticker: shown small before the words.
+        var still: Still? = nil
     }
 
     var id: String
@@ -80,9 +82,11 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
     private static func preview(_ value: LatestEventValue) -> Preview? {
         switch value {
         case .remote(let ts, let sender, let isOwn, let profile, let content):
-            return Preview(senderName: Convert.name(profile) ?? sender, isOwn: isOwn, text: Convert.previewText(content), date: Convert.date(ts), sending: false, isUpdate: Convert.isUpdate(content))
+            let c = Convert.content(content, sender: Convert.name(profile) ?? sender)
+            return Preview(senderName: Convert.name(profile) ?? sender, isOwn: isOwn, text: Convert.preview(c), date: Convert.date(ts), sending: false, isUpdate: Convert.isUpdate(content), still: c.still)
         case .local(let ts, let sender, let profile, let content, _):
-            return Preview(senderName: Convert.name(profile) ?? sender, isOwn: true, text: Convert.previewText(content), date: Convert.date(ts), sending: true)
+            let c = Convert.content(content, sender: Convert.name(profile) ?? sender)
+            return Preview(senderName: Convert.name(profile) ?? sender, isOwn: true, text: Convert.preview(c), date: Convert.date(ts), sending: true, still: c.still)
         default:
             return nil
         }
@@ -417,7 +421,7 @@ final class Rooms {
             if start { break }
         }
         guard let e = find() else { return nil }
-        return RoomSummary.Preview(senderName: e.senderName ?? e.senderId, isOwn: e.isOwn, text: Convert.preview(e.content), date: e.date, sending: false)
+        return RoomSummary.Preview(senderName: e.senderName ?? e.senderId, isOwn: e.isOwn, text: Convert.preview(e.content), date: e.date, sending: false, still: e.content.still)
     }
 
     /// A notification mode just chosen here: the SDK's cached one catches up only after the

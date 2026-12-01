@@ -61,12 +61,32 @@ nonisolated enum TContent: Equatable, Sendable {
     var isEvent: Bool { switch self { case .notice, .call: true; default: false } }
 }
 
+/// A message's picture, for where the message is shown small (a reply, the chat list, pinned
+/// messages): a photo, a video's still frame, or a sticker.
+nonisolated struct Still: Equatable, Hashable, Sendable {
+    var media: MediaRef
+    var video = false
+}
+
+nonisolated extension TContent {
+    var still: Still? {
+        switch self {
+        case .image(let media, let thumb, _, _): Still(media: thumb ?? media)
+        case .video(_, let thumb?, _, _): Still(media: thumb, video: true)
+        case .sticker(let media, _): Still(media: media)
+        default: nil
+        }
+    }
+}
+
 nonisolated struct TQuote: Equatable, Sendable {
     var eventId: String
     var senderId: String?
     var senderName: String?
     var text: String
     var ready: Bool
+    /// The picture it has, shown beside the words.
+    var still: Still? = nil
 }
 
 nonisolated struct TReaction: Equatable, Sendable, Identifiable {
@@ -236,15 +256,12 @@ nonisolated enum Convert {
         }
     }
 
-    /// One line, for the room list and reply quotes.
+    /// A line about the chat itself, rather than something said.
     static func isUpdate(_ c: TimelineItemContent) -> Bool {
         if case .notice(_, update: true) = content(c, sender: "") { true } else { false }
     }
 
-    static func previewText(_ c: TimelineItemContent) -> String {
-        preview(content(c, sender: "Someone"))
-    }
-
+    /// One line, for the room list and reply quotes.
     static func preview(_ t: TContent) -> String {
         switch t {
         case .text(let body, _, let kind): kind == .emote ? "* \(body)" : body
@@ -265,7 +282,8 @@ nonisolated enum Convert {
     private static func quote(_ id: String, _ d: EmbeddedEventDetails) -> TQuote {
         if case .ready(let content, let sender, let profile, _, _) = d {
             let name = name(profile) ?? sender
-            return TQuote(eventId: id, senderId: sender, senderName: name, text: preview(self.content(content, sender: name)), ready: true)
+            let c = self.content(content, sender: name)
+            return TQuote(eventId: id, senderId: sender, senderName: name, text: preview(c), ready: true, still: c.still)
         }
         return TQuote(eventId: id, senderName: nil, text: "", ready: false)
     }

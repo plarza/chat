@@ -525,6 +525,8 @@ struct Composer: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
+                    // The photo, video or sticker you're replying to, as well as its caption.
+                    if editing == nil, let still = e.content.still { StillThumb(still: still, size: 34, corner: 7) }
                     Button { cancel() } label: {
                         Image(icon: "x").font(.system(size: 12, weight: .bold)).foregroundStyle(theme.subtle)
                             .frame(width: 28, height: 28).background(theme.sunken, in: .circle)
@@ -678,7 +680,7 @@ struct Composer: View {
             if let preview = a.preview {
                 Image(uiImage: preview).resizable().aspectRatio(contentMode: .fill)
                     .frame(width: 72, height: 72)
-                    .overlay { if a.kind == .video { Image(icon: "play-fill").font(.system(size: 18)).foregroundStyle(.white).shadow(radius: 3) } }
+                    .overlay { if a.kind == .video { PlayMark(size: 30) } }
             } else {
                 HStack(spacing: 8) {
                     Image(icon: MessageRow.fileIcon(a.filename)).font(.system(size: 17)).foregroundStyle(theme.muted)
@@ -772,8 +774,7 @@ struct PinnedView: View {
                                         Spacer(minLength: 8)
                                         Text(Format.listTime(e.date)).font(.ui(size: 12, weight: .medium).monospacedDigit()).foregroundStyle(theme.subtle)
                                     }
-                                    Text(Convert.preview(e.content)).font(.ui(size: 15)).foregroundStyle(theme.muted).lineLimit(4)
-                                        .multilineTextAlignment(.leading)
+                                    PinnedContent(event: e)
                                 }
                             }
                             .padding(14)
@@ -812,6 +813,96 @@ struct PinnedView: View {
             await t.open()
         }
         .onDisappear { timeline?.close() }
+    }
+}
+
+/// A pinned message as itself, in its card: the words styled as in the chat, a photo or video
+/// as a picture across the card, a sticker, or a file, voice message, place or poll with its icon.
+private struct PinnedContent: View {
+    let event: TEvent
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch event.content {
+        case .text(let body, let html, let kind):
+            words(body: body, html: html, emote: kind == .emote)
+        case .image(let media, let thumb, let caption, _), .video(let media, let thumb, let caption, _):
+            VStack(alignment: .leading, spacing: 8) {
+                picture(media: media, thumb: thumb)
+                if let caption { words(body: caption.body, html: caption.html, lines: 3) }
+            }
+            .padding(.top, 4)
+        case .sticker(let media, let body):
+            RemoteImage(json: media.json, size: 120, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 14, style: .continuous)) }
+                .frame(width: 120, height: 120)
+                .padding(.top, 4)
+                .accessibilityLabel("Sticker: \(body)")
+        case .file(_, let filename, let size, let caption):
+            attachment(icon: MessageRow.fileIcon(filename), name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, caption: caption)
+        case .audio(_, let filename, let voice, let caption):
+            attachment(icon: "audio-lines", name: voice ? "Voice message" : filename, detail: nil, caption: caption)
+        case .location(let body):
+            Label(body.isEmpty ? "Location" : body, icon: "map-pin").font(.ui(size: 15)).foregroundStyle(theme.muted)
+        case .poll(let question, let answers):
+            VStack(alignment: .leading, spacing: 2) {
+                Label(question, icon: "chart-bar").font(.ui(size: 15, weight: .medium)).foregroundStyle(theme.fg)
+                Text(answers.count == 1 ? "1 answer" : "\(answers.count) answers").font(.ui(size: 13)).foregroundStyle(theme.subtle)
+            }
+        default:
+            Text(Convert.preview(event.content)).font(.ui(size: 15).italic()).foregroundStyle(theme.subtle)
+        }
+    }
+
+    /// Styled as in the chat (links, mentions, custom emoji), a few lines of it.
+    private func words(body: String, html: String?, emote: Bool = false, lines: Int = 6) -> some View {
+        let styled = RichText.attributed(body: body, html: html, style: "\(theme.id).\(theme.dark).pinned", mention: theme.mention, code: theme.fg.opacity(0.12), quote: theme.subtle)
+        return MessageText(text: styled, italic: emote, prefix: emote ? "* \(event.displayName) " : "")
+            .font(.ui(size: 15))
+            .foregroundStyle(theme.muted)
+            .tint(theme.accent)
+            .lineLimit(lines)
+            .multilineTextAlignment(.leading)
+    }
+
+    /// Across the card at the picture's own shape, but never taller than 3:2: a list of pins is for
+    /// scanning, and a portrait photo would fill the screen.
+    private func picture(media: MediaRef, thumb: MediaRef?) -> some View {
+        let video = if case .video = event.content { true } else { false }
+        let w = Double(media.width ?? thumb?.width ?? 4), h = Double(media.height ?? thumb?.height ?? 3)
+        let ratio = min(2.2, max(1.5, w / max(h, 1)))
+        let source = video ? thumb : thumb ?? media
+        return Color.clear
+            .aspectRatio(ratio, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                if let source {
+                    RemoteImage(json: source.json, size: 320) { theme.raised }
+                } else {
+                    // A video with no still: its icon on the card's own surface.
+                    theme.raised.overlay { Image(icon: "film").font(.system(size: 22)).foregroundStyle(theme.subtle) }
+                }
+            }
+            .overlay {
+                if video { PlayMark(size: 44) }
+            }
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(theme.line, lineWidth: 0.5))
+            .accessibilityLabel(video ? "Video" : "Photo")
+    }
+
+    private func attachment(icon: String, name: String, detail: String?, caption: Caption?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(icon: icon).font(.system(size: 16)).foregroundStyle(theme.muted)
+                    .frame(width: 36, height: 36).background(theme.main, in: .circle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.ui(size: 14.5, weight: .medium)).foregroundStyle(theme.fg).lineLimit(1).truncationMode(.middle)
+                    if let detail { Text(detail).font(.ui(size: 12.5).monospacedDigit()).foregroundStyle(theme.subtle) }
+                }
+            }
+            if let caption { words(body: caption.body, html: caption.html, lines: 3) }
+        }
+        .padding(.top, 4)
     }
 }
 

@@ -252,6 +252,8 @@ struct MessageRow: View, Equatable {
             // The caption wraps to the photo's width, so the two make one bubble.
             .frame(width: Self.mediaSize(media: media, thumb: thumb).width)
             .clipShape(rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners))
+            // A hairline edge, so a photo as dark (or as light) as the chat behind it keeps its shape.
+            .overlay((rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners)).stroke(theme.line, lineWidth: 0.5))
             .opacity(event.sending ? 0.6 : 1)
         case .sticker(let media, _):
             RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12, style: .continuous)) }
@@ -403,10 +405,7 @@ struct MessageRow: View, Equatable {
             RemoteImage(json: (thumb ?? media).json, size: size.longest) { theme.raised }
                 .frame(width: size.width, height: size.height)
                 .overlay {
-                    if video {
-                        Image(icon: "play-fill").font(.system(size: 22)).foregroundStyle(.white)
-                            .frame(width: 52, height: 52).background(.black.opacity(0.4), in: .circle)
-                    }
+                    if video { PlayMark(size: 52) }
                 }
                 .contentShape(.rect)
         }
@@ -421,6 +420,7 @@ struct MessageRow: View, Equatable {
         Button { onJump(q.eventId) } label: {
             HStack(spacing: 8) {
                 Capsule().fill((mine ? theme.mineFg : theme.accent).opacity(0.6)).frame(width: 3)
+                if let still = q.still { StillThumb(still: still, size: 34, corner: 7) }
                 VStack(alignment: .leading, spacing: 1) {
                     // In your own bubble the name keeps the bubble's text colour, so it always reads.
                     Text(q.senderName ?? "Reply").font(.ui(size: 13, weight: .semibold))
@@ -582,6 +582,16 @@ struct MessageRow: View, Equatable {
         if event.editable, event.content.words != nil { Button("Edit", icon: "pencil", action: onEdit) }
         if let body = event.content.words {
             Button("Copy", icon: "copy") { UIPasteboard.general.string = body; Haptics.tap(); toast("Copied") }
+        }
+        // A photo or video goes to your library from here, without opening it first.
+        switch event.content {
+        case .image(let media, _, let caption, _):
+            Button(caption == nil ? "Copy" : "Copy photo", icon: "image") { Task { await PhotoLibrary.copy(json: media.json) } }
+            Button("Save to Photos", icon: "download") { Task { await PhotoLibrary.save(json: media.json) } }
+        case .video(let media, _, _, let filename):
+            Button("Save to Photos", icon: "download") { Task { await PhotoLibrary.saveVideo(json: media.json, filename: filename) } }
+        default:
+            EmptyView()
         }
         if config.canPin, event.eventId != nil, !inThread, event.content != .redacted {
             Button(pinned ? "Unpin" : "Pin", icon: pinned ? "pin-off" : "pin", action: onPin)

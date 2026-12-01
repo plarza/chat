@@ -108,10 +108,10 @@ private struct MediaActions: View {
             Group {
             if let image {
                 ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", icon: "share") }
-                Button("Save to Photos", icon: "download") { save(image) }
+                Button("Save to Photos", icon: "download") { PhotoLibrary.save(image) }
                 Button("Copy", icon: "copy") { UIPasteboard.general.image = image; Haptics.tap(); toast("Copied") }
             } else if item.video {
-                Button("Save to Photos", icon: "download") { Task { await saveVideo() } }
+                Button("Save to Photos", icon: "download") { Task { await PhotoLibrary.saveVideo(json: item.media.json, filename: item.filename) } }
             }
             }
             .tint(.white)
@@ -127,7 +127,11 @@ private struct MediaActions: View {
         }
     }
 
-    private func save(_ image: UIImage) {
+}
+
+/// Photos and videos into the photo library: from the viewer, or straight from a message's menu.
+enum PhotoLibrary {
+    static func save(_ image: UIImage) {
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 Task { @MainActor in toast("Allow Chat to add to Photos in Settings", danger: true) }
@@ -139,9 +143,22 @@ private struct MediaActions: View {
         }
     }
 
-    private func saveVideo() async {
+    /// The full picture, fetched if it isn't here yet.
+    static func save(json: String) async {
+        guard let image = await Media.shared.image(json: json, size: nil) else { return toast("Couldn’t download the photo", danger: true) }
+        save(image)
+    }
+
+    static func copy(json: String) async {
+        guard let image = await Media.shared.image(json: json, size: nil) else { return toast("Couldn’t download the photo", danger: true) }
+        UIPasteboard.general.image = image
+        Haptics.tap()
+        toast("Copied")
+    }
+
+    static func saveVideo(json: String, filename: String) async {
         toast("Saving…")
-        guard let file = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4") else {
+        guard let file = await Media.shared.file(json: json, filename: filename, mimetype: "video/mp4") else {
             toast("Couldn’t download the video", danger: true)
             return
         }

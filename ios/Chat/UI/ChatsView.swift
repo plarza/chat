@@ -401,9 +401,13 @@ struct RoomRow: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Group {
+                    HStack(spacing: 6) {
                         if let draft { Text("Draft: ").foregroundStyle(theme.danger) + Text(draft.replacingOccurrences(of: "\n", with: " ")) }
-                        else { Text(previewText) }
+                        else {
+                            // A photo, video or sticker shows itself, small, before the words.
+                            if let still = latest?.still { StillThumb(still: still, size: 18, corner: 4) }
+                            Text(previewText)
+                        }
                     }
                     .font(.ui(size: 14.5))
                     .foregroundStyle(room.isUnread ? theme.muted : theme.subtle)
