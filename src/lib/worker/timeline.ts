@@ -89,13 +89,14 @@ async function timelineFor(roomId: string, threadRoot?: string): Promise<Timelin
 	if (o) return o.timeline;
 	// Being opened: wait for that one rather than make another (a page asked for while a room
 	// opens would otherwise load into a timeline nobody sees).
-	let t = opening.get(key) ?? spare.get(key);
-	if (!t) {
-		t = create(roomId, threadRoot);
-		spare.set(key, t);
-		t.catch(() => spare.delete(key));
-	}
-	return t;
+	const t = opening.get(key) ?? spare.get(key);
+	if (t) return t;
+	// Kept a minute, for the actions that tend to follow (a reaction, then a receipt), not for good.
+	const made = create(roomId, threadRoot);
+	const drop = () => spare.get(key) === made && spare.delete(key);
+	spare.set(key, made);
+	made.then(() => setTimeout(drop, 60_000), drop);
+	return made;
 }
 
 function toOps(diffs: TimelineDiff[], me: string): ItemOp[] {
@@ -255,7 +256,10 @@ handle('cancelSearch', (id: string) => void searches.delete(id));
 handle('searchRoom', async (a: { id: string; roomId: string; term: string; maxEvents?: number }) => {
 	const me = ctx.userId ?? '';
 	searches.add(a.id);
-	const timeline = await create(a.roomId);
+	const timeline = await create(a.roomId).catch((e) => {
+		searches.delete(a.id);
+		throw e;
+	});
 	const items: TItem[] = [];
 	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => void applyItemOps(items, toOps(diffs, me)) });
 	const words = a.term.toLowerCase().split(/\s+/).filter(Boolean);
