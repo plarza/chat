@@ -46,7 +46,7 @@ function videoMeta(url: string): Promise<{ width: number; height: number; durati
 	});
 }
 
-export async function prepare(p: Pending, target: { roomId: string; threadRoot?: string; replyTo?: string; caption?: string }): Promise<OutgoingAttachment> {
+export async function prepare(p: Pending, target: Pick<OutgoingAttachment, 'roomId' | 'threadRoot' | 'replyTo' | 'caption' | 'mentions' | 'emotes'>): Promise<OutgoingAttachment> {
 	const base: OutgoingAttachment = {
 		...target,
 		localId: p.localId,

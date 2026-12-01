@@ -394,7 +394,10 @@ export interface OutgoingAttachment {
 	filename: string;
 	mimetype: string;
 	data: ArrayBuffer;
+	/** The message's text (Markdown), with its mentions and custom emoji as in an OutgoingMessage. */
 	caption?: string;
+	mentions?: OutgoingMessage['mentions'];
+	emotes?: OutgoingMessage['emotes'];
 	kind: 'image' | 'video' | 'audio' | 'file';
 	width?: number;
 	height?: number;
@@ -514,7 +517,8 @@ export interface Api {
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	cancelAttachment(localId: string): void;
-	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: { userIds: string[]; room: boolean }; emotes?: Record<string, string> }): void;
+	/** `caption`: the message is a photo or file, and the body its caption. */
+	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; caption?: boolean; mentions?: { userIds: string[]; room: boolean }; emotes?: Record<string, string> }): void;
 	sendSticker(args: { roomId: string; threadRoot?: string; url: string; body: string; info?: Record<string, unknown> }): void;
 	redact(args: { roomId: string; threadRoot?: string; itemId: string; reason?: string }): void;
 	react(args: { roomId: string; threadRoot?: string; itemId: string; key: string }): void;

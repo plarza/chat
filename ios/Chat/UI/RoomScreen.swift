@@ -17,6 +17,9 @@ struct RoomScreen: View {
     @State private var replying: TEvent?
     @State private var editing: TEvent?
     @State private var draft = ""
+    @State private var draftLoaded = false
+    /// What you'd written before editing a message, back when the edit's done or cancelled.
+    @State private var stash: String?
     @State private var showInfo = false
     @State private var showPinned = false
     @State private var viewing: Viewing?
@@ -47,7 +50,9 @@ struct RoomScreen: View {
         .safeAreaInset(edge: .top, spacing: 0) { header(room) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let timeline, room?.isInvite != true {
-                Composer(timeline: timeline, placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread", replying: $replying, editing: $editing, draft: $draft) { jump = $0 }
+                Composer(timeline: timeline, placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread", replying: $replying, editing: $editing, draft: $draft, stash: $stash,
+                         attachments: Binding(get: { model.attachments[draftKey] ?? [] }, set: { model.attachments[draftKey] = $0.isEmpty ? nil : $0 }),
+                         onSent: { if let room = rooms.summary(roomId) { Suggestions.sent(to: room) } }) { jump = $0 }
             }
         }
         .background(theme.main)
@@ -61,7 +66,13 @@ struct RoomScreen: View {
             MediaViewer(items: v.items, current: v.start)
                 .navigationTransition(.zoom(sourceID: v.start, in: media))
         }
-        .task { draft = model.drafts[draftKey] ?? "" }
+        .task {
+            if !draftLoaded { draft = model.drafts[draftKey] ?? ""; draftLoaded = true }
+            takeSharedText()
+        }
+        .onChange(of: model.sharedText[draftKey]) { takeSharedText() }
+        // A picture shared here is for a new message, not the one being edited.
+        .onChange(of: model.attachments[draftKey]?.count ?? 0) { old, new in if new > old { stopEditing() } }
         // Opened by a notification, this can be up before the chats have loaded: again once this one has.
         .task(id: room != nil) {
             await model.session.awake()
@@ -71,10 +82,26 @@ struct RoomScreen: View {
             t?.markRead()
         }
         .onDisappear {
+            let draft = stash ?? draft
             model.drafts[draftKey] = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
             timeline?.markRead()
             timeline?.typing(false)
         }
+    }
+
+    private func stopEditing() {
+        guard editing != nil else { return }
+        draft = stash ?? ""
+        stash = nil
+        editing = nil
+    }
+
+    /// From the share sheet: after what you'd written, never over it.
+    private func takeSharedText() {
+        guard draftLoaded, let text = model.sharedText[draftKey] else { return }
+        model.sharedText[draftKey] = nil
+        stopEditing()
+        draft = draft.isEmpty ? text : "\(draft)\n\(text)"
     }
 
     private func header(_ room: RoomSummary?) -> some View {
@@ -460,6 +487,10 @@ struct Composer: View {
     @Binding var replying: TEvent?
     @Binding var editing: TEvent?
     @Binding var draft: String
+    @Binding var stash: String?
+    @Binding var attachments: [Attachment]
+    /// A message went out (not an edit).
+    var onSent: () -> Void
     let onJump: (String) -> Void
 
     @Environment(\.theme) private var theme
@@ -468,10 +499,13 @@ struct Composer: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var typingSent = Date.distantPast
-    /// What you'd written before editing a message, back when the edit's done or cancelled.
-    @State private var stash: String?
+    /// Photos and files still being read: sending waits for them.
+    @State private var loading = 0
 
-    private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSend: Bool {
+        let written = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return editing != nil ? written : loading == 0 && (written || !attachments.isEmpty)
+    }
 
     var body: some View {
         // One card: what you're replying to or editing on top, then the field.
@@ -501,6 +535,7 @@ struct Composer: View {
                 // Slides up out of the field, as if the message behind it were lifted in.
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            if editing == nil, !attachments.isEmpty || loading > 0 { tray.transition(.move(edge: .bottom).combined(with: .opacity)) }
             HStack(alignment: .bottom, spacing: 4) {
                 let (sunken, muted) = (theme.sunken, theme.muted)
                 Menu {
@@ -559,11 +594,13 @@ struct Composer: View {
         .padding(.top, 4)
         .animation(.snappy(duration: 0.2), value: canSend)
         .animation(.snappy(duration: 0.2), value: replying?.eventId)
+        .animation(.snappy(duration: 0.2), value: attachments.map(\.id))
+        .animation(.snappy(duration: 0.2), value: loading)
         .animation(.snappy(duration: 0.2), value: editing?.eventId)
         .onChange(of: editing?.eventId) { _, id in
             // Editing left some other way (replying instead): what you'd written comes back.
             if id == nil, let saved = stash { draft = saved; stash = nil; return }
-            guard id != nil, let e = editing, case .text(let body, _, _) = e.content else { return }
+            guard id != nil, let body = editing?.content.words else { return }
             if stash == nil { stash = draft }
             draft = body
             focused = true
@@ -572,33 +609,83 @@ struct Composer: View {
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
+            loading += urls.count
+            focused = true
             Task {
                 for url in urls {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    // Off the main thread: a big file shouldn't stall the screen.
-                    guard let data = await Task.detached(operation: { try? Data(contentsOf: url) }).value else {
-                        toast("Couldn’t read \(url.lastPathComponent)", danger: true)
-                        continue
-                    }
-                    let type = UTType(filenameExtension: url.pathExtension)
-                    timeline.sendFile(data, mimetype: type?.preferredMIMEType ?? "application/octet-stream", filename: url.lastPathComponent)
+                    if let a = await Attachment.file(url) { attachments.append(a) }
+                    else { toast("Couldn’t read \(url.lastPathComponent)", danger: true) }
+                    loading -= 1
                 }
-                Haptics.tap()
             }
         }
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
             photos = []
+            loading += items.count
+            focused = true
             Task {
                 for item in items {
-                    guard let data = try? await item.loadTransferable(type: Data.self),
-                          let jpeg = await Task.detached(operation: { ImageData.jpeg(data, maxSide: 2560) }).value else { continue }
-                    timeline.sendImage(jpeg.data, size: jpeg.size, mimetype: "image/jpeg", filename: "photo.jpg")
+                    if let data = try? await item.loadTransferable(type: Data.self), let a = await Attachment.image(data) { attachments.append(a) }
+                    else { toast("Couldn’t read that photo", danger: true) }
+                    loading -= 1
                 }
-                Haptics.tap()
             }
         }
+    }
+
+    /// The photos and files that go with the message.
+    private var tray: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(attachments) { a in tile(a) }
+                ForEach(0..<loading, id: \.self) { _ in
+                    ProgressView().controlSize(.small).frame(width: 72, height: 72)
+                        .background(theme.sunken, in: .rect(cornerRadius: 14, style: .continuous))
+                }
+            }
+            .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+    }
+
+    private func tile(_ a: Attachment) -> some View {
+        Group {
+            if let preview = a.preview {
+                Image(uiImage: preview).resizable().aspectRatio(contentMode: .fill)
+                    .frame(width: 72, height: 72)
+                    .overlay { if a.kind == .video { Image(systemName: "play.fill").font(.system(size: 18)).foregroundStyle(.white).shadow(radius: 3) } }
+            } else {
+                HStack(spacing: 8) {
+                    Image(systemName: MessageRow.fileIcon(a.filename)).font(.system(size: 17)).foregroundStyle(theme.muted)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(a.filename).font(.ui(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(a.data.count), countStyle: .file)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
+                    }
+                }
+                .padding(.leading, 12).padding(.trailing, 32)
+                .frame(maxWidth: 220).frame(height: 72)
+                .background(theme.sunken)
+            }
+        }
+        .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(a.filename)
+        .overlay(alignment: .topTrailing) {
+            Button { attachments.removeAll { $0.id == a.id }; Haptics.tap() } label: {
+                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.main)
+                    .frame(width: 22, height: 22).background(theme.fg, in: .circle)
+                    .padding(5)
+                    .frame(width: 44, height: 44, alignment: .topTrailing)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(a.filename)")
+        }
+        .transition(.scale(scale: 0.8).combined(with: .opacity))
     }
 
     private func cancel() {
@@ -615,8 +702,16 @@ struct Composer: View {
             draft = stash ?? ""
             stash = nil
         } else {
+            let sent = attachments
             draft = ""
-            timeline.send(text, replyTo: replying)
+            attachments = []
+            timeline.send(text, attachments: sent, replyTo: replying) { text, left in
+                // Back in the message, ahead of anything written meanwhile.
+                if editing != nil { stash = [text, stash ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") }
+                else { draft = [text, draft].filter { !$0.isEmpty }.joined(separator: "\n") }
+                attachments = left + attachments
+            }
+            onSent()
         }
         editing = nil
         replying = nil

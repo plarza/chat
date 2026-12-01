@@ -248,20 +248,62 @@ final class TimelineModel {
         return nil
     }
 
-    func send(_ text: String, replyTo: TEvent? = nil) {
+    /// One message: the first photo or file carries the text (and the reply), any others follow it.
+    /// Anything that can't be put on its way out is handed back.
+    func send(_ text: String, attachments: [Attachment] = [], replyTo: TEvent? = nil, failed: @escaping @MainActor (String, [Attachment]) -> Void) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty, let timeline else { return }
-        let content = messageEventContentFromMarkdown(md: body)
+        guard let timeline, !body.isEmpty || !attachments.isEmpty else { return }
         Task {
-            if let id = replyTo?.eventId { _ = try? await timeline.sendReply(msg: content, eventId: id) }
-            else { _ = try? await timeline.send(msg: content) }
+            var body = body
+            var left = attachments
+            do {
+                if attachments.isEmpty {
+                    let content = messageEventContentFromMarkdown(md: body)
+                    if let id = replyTo?.eventId { _ = try await timeline.sendReply(msg: content, eventId: id) }
+                    else { _ = try await timeline.send(msg: content) }
+                }
+                for (i, a) in attachments.enumerated() {
+                    // Each is queued before the next, so they arrive in order.
+                    try await Self.queue(a, caption: body.isEmpty ? nil : body, replyTo: i == 0 ? replyTo?.eventId : nil, on: timeline).join()
+                    body = ""
+                    left.removeFirst()
+                }
+            } catch {
+                Toasts.shared.error(error)
+                failed(body, left)
+            }
+        }
+    }
+
+    private static func queue(_ a: Attachment, caption: String?, replyTo: String?, on timeline: Timeline) throws -> SendAttachmentJoinHandle {
+        // The SDK makes the caption's HTML from its Markdown.
+        let params = UploadParameters(source: .data(bytes: a.data, filename: a.filename), caption: caption, formattedCaption: nil,
+                                      mentions: nil, inReplyTo: replyTo, extraContentJson: nil)
+        let size = UInt64(a.data.count), width = a.size.map { UInt64($0.width) }, height = a.size.map { UInt64($0.height) }
+        switch a.kind {
+        case .image:
+            return try timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: ImageInfo(
+                height: height, width: width, mimetype: a.mimetype, size: size, thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil,
+                isAnimated: a.mimetype == "image/gif" ? true : nil))
+        case .video:
+            let thumb = a.thumb.map { UploadSource.data(bytes: $0.data, filename: "thumbnail.jpg") }
+            let info = a.thumb.map { ThumbnailInfo(height: UInt64($0.size.height), width: UInt64($0.size.width), mimetype: "image/jpeg", size: UInt64($0.data.count)) }
+            return try timeline.sendVideo(params: params, thumbnailSource: thumb, videoInfo: VideoInfo(
+                duration: a.duration, height: height, width: width, mimetype: a.mimetype, size: size, thumbnailInfo: info, thumbnailSource: nil, blurhash: nil))
+        case .audio:
+            return try timeline.sendAudio(params: params, audioInfo: AudioInfo(duration: a.duration, size: size, mimetype: a.mimetype))
+        case .file:
+            return try timeline.sendFile(params: params, fileInfo: FileInfo(mimetype: a.mimetype, size: size, thumbnailInfo: nil, thumbnailSource: nil))
         }
     }
 
     func edit(_ e: TEvent, to text: String) {
-        guard let timeline, let ref = ref(e) else { return }
-        let content = messageEventContentFromMarkdown(md: text)
-        Task { try? await timeline.edit(eventOrTransactionId: ref, newContent: .roomMessage(content: content)) }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let timeline, let ref = ref(e), !body.isEmpty else { return }
+        let content: EditedContent = e.content.caption != nil
+            ? createCaptionEdit(caption: body, formattedCaption: nil, mentions: nil)
+            : .roomMessage(content: messageEventContentFromMarkdown(md: body))
+        Task { do { try await timeline.edit(eventOrTransactionId: ref, newContent: content) } catch { Toasts.shared.error(error) } }
     }
 
     func react(_ e: TEvent, _ key: String) {
@@ -300,22 +342,5 @@ final class TimelineModel {
         guard !on || privacy().typing else { return }
         let room = room
         Task { try? await room.typingNotice(isTyping: on) }
-    }
-
-    func sendFile(_ data: Data, mimetype: String, filename: String) {
-        guard let timeline else { return }
-        let params = UploadParameters(source: .data(bytes: data, filename: filename), caption: nil, formattedCaption: nil,
-                                      mentions: nil, inReplyTo: nil, extraContentJson: nil)
-        let info = FileInfo(mimetype: mimetype, size: UInt64(data.count), thumbnailInfo: nil, thumbnailSource: nil)
-        _ = try? timeline.sendFile(params: params, fileInfo: info)
-    }
-
-    func sendImage(_ data: Data, size: CGSize, mimetype: String, filename: String) {
-        guard let timeline else { return }
-        let params = UploadParameters(source: .data(bytes: data, filename: filename), caption: nil, formattedCaption: nil,
-                                      mentions: nil, inReplyTo: nil, extraContentJson: nil)
-        let info = ImageInfo(height: UInt64(size.height), width: UInt64(size.width), mimetype: mimetype, size: UInt64(data.count),
-                             thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil)
-        _ = try? timeline.sendImage(params: params, thumbnailSource: nil, imageInfo: info)
     }
 }

@@ -1,3 +1,4 @@
+import Intents
 import MatrixRustSDK
 import SwiftUI
 
@@ -22,11 +23,16 @@ struct ChatApp: App {
                 .environment(model.nameColors)
                 .environment(model.reactions)
                 .task { await model.boot() }
-                .onOpenURL { _ in }
+                .onOpenURL { if $0.scheme == SharedItems.url.scheme, $0.host() == SharedItems.url.host() { model.takeShared() } }
+                .onContinueUserActivity("INSendMessageIntent") { activity in
+                    if let room = (activity.interaction?.intent as? INSendMessageIntent)?.conversationIdentifier { model.open(room) }
+                }
         }
         .onChange(of: phase) { _, now in
             model.presences.active = now == .active
             model.session.setForeground(now != .background)
+            // In case the share sheet couldn't open the app itself.
+            if now == .active { model.takeShared() }
         }
     }
 }
@@ -55,6 +61,16 @@ final class AppModel {
         didSet { UserDefaults.standard.set(drafts, forKey: "drafts") }
     }
 
+    /// Photos and files in the message you're writing in each chat (and thread).
+    var attachments: [String: [Attachment]] = [:]
+    /// Text shared to a chat, for its composer to add to what's there.
+    var sharedText: [String: String] = [:]
+    /// Shared to Chat itself: waiting for you to pick which chat.
+    var unaddressed: [Arrival] = []
+    var pickingChat = false
+    struct Arrival { var text: String; var attachments: [Attachment] }
+
+    @ObservationIgnored private var taking = false
     @ObservationIgnored private var timelines: [String: TimelineModel] = [:]
 
     init() {
@@ -69,12 +85,19 @@ final class AppModel {
             switch self?.path.last { case .room(let r)?: r; case .thread(let r, _)?: r; default: nil }
         }
         session.whenStarted { client, _ in Push.shared.start(client) }
+        session.whenStarted { [weak self] _, _ in self?.takeShared() }
         session.whenStopped { Push.shared.stop() }
         session.whenStopped { [weak self] in
             self?.timelines.values.forEach { $0.close() }
             self?.timelines = [:]
             self?.path = []
             self?.drafts = [:]
+            self?.attachments = [:]
+            self?.sharedText = [:]
+            self?.unaddressed = []
+            self?.pickingChat = false
+            SharedItems.discardAll()
+            Suggestions.forgetAll()
         }
     }
 
@@ -112,6 +135,54 @@ final class AppModel {
             recent.removeAll { $0 == old }
             timelines.removeValue(forKey: old)?.close()
         }
+    }
+
+    // MARK: The share sheet
+
+    /// Puts what the share sheet left into the message you're writing in the chat picked there, or
+    /// asks which chat. Signed out, it waits for you to sign in.
+    func takeShared() {
+        guard session.status == .ready, !taking else { return }
+        taking = true
+        Task {
+            // More can arrive while these are read.
+            while case let waiting = SharedItems.waiting(), !waiting.isEmpty {
+                for (items, folder) in waiting {
+                    var arrival = Arrival(text: items.text, attachments: [])
+                    for name in items.files {
+                        // Without the number it was kept under.
+                        let shown = String(name.drop { $0 != "-" }.dropFirst())
+                        if let a = await Attachment.file(folder.appending(path: name), filename: shown) { arrival.attachments.append(a) }
+                        else { toast("Couldn’t read \(shown)", danger: true) }
+                    }
+                    try? FileManager.default.removeItem(at: folder)
+                    guard session.status == .ready else { break }
+                    showSettings = false
+                    showRecovery = false
+                    if let room = items.room {
+                        add(arrival, to: room)
+                        open(room)
+                    } else {
+                        path = []
+                        unaddressed.append(arrival)
+                        pickingChat = true
+                    }
+                }
+            }
+            taking = false
+        }
+    }
+
+    func deliverShared(to room: String) {
+        for a in unaddressed { add(a, to: room) }
+        unaddressed = []
+        pickingChat = false
+        open(room)
+    }
+
+    private func add(_ arrival: Arrival, to room: String) {
+        attachments[room, default: []] += arrival.attachments
+        if !arrival.text.isEmpty { sharedText[room] = [sharedText[room], arrival.text].compactMap { $0 }.joined(separator: "\n") }
     }
 
     func open(_ room: String) {

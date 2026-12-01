@@ -33,6 +33,7 @@ targets:
       - package: MatrixRustSDK
         embed: true
       - target: Notifications
+      - target: Share
     info:
       path: Chat/Info.plist
       properties:
@@ -42,6 +43,8 @@ targets:
         # Sign-in comes back on the reverse of the app's domain, as the web app's iOS sign-in did.
         CFBundleURLTypes:
           - CFBundleURLSchemes: [network.aza.chat, network-aza-chat]
+        # A chat the share sheet or Siri suggests (Matrix/Suggestions.swift).
+        NSUserActivityTypes: [INSendMessageIntent]
         UILaunchScreen:
           UIColorName: Background
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
@@ -103,6 +106,38 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.notifications
         # Called on Apple's threads, not the main one.
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+  # Chat in the share sheet, and the chats it suggests there: hands what's shared to the app.
+  Share:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Share
+      - path: Shared/SharedItems.swift
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: Chat
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
+          NSExtensionAttributes:
+            IntentsSupported: [INSendMessageIntent]
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsMovieWithMaxCount: 10
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: Share/Share.entitlements
+      properties:
+        com.apple.security.application-groups: [group.network.aza.chat]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.share
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
 schemes:
   Chat:

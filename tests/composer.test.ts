@@ -89,3 +89,50 @@ test('editing keeps the draft aside and gives it back', async () => {
 	await page.waitForTimeout(300);
 	expect(await box().inputValue()).toBe('my draft');
 }, 30_000);
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const attach = (...names: string[]) => page.locator('section .composer input[type=file]').setInputFiles(names.map((name) => ({ name, mimeType: 'image/png', buffer: png })));
+const messages = () => page.locator('section article[data-item-id]');
+const tray = () => page.locator('section .composer').getByRole('button', { name: /^Remove / });
+
+test('a picture joins the message: it waits in its room, and goes out with the text as one', async () => {
+	await openRoom(/^general/);
+	await box().fill('');
+	const before = await messages().count();
+	await attach('one.png');
+	await tray().waitFor();
+	expect(await messages().count()).toBe(before);
+
+	await openRoom(/^paradoxes/);
+	expect(await tray().count()).toBe(0);
+	await openRoom(/^general/);
+	expect(await tray().count()).toBe(1);
+
+	await box().fill('look at this');
+	await box().press('Enter');
+	await page.waitForTimeout(800);
+	expect(await messages().count()).toBe(before + 1);
+	expect(await messages().last().locator('img[alt="look at this"]').count()).toBe(1);
+	expect(await tray().count()).toBe(0);
+}, 30_000);
+
+test('editing a caption leaves a waiting picture alone, and several pictures caption only the first', async () => {
+	await openRoom(/^general/);
+	const before = await messages().count();
+	await attach('two.png', 'three.png');
+	await tray().first().waitFor();
+	await box().press('ArrowUp');
+	expect(await box().inputValue()).toBe('look at this');
+	await box().fill('look again');
+	await box().press('Enter');
+	await page.waitForTimeout(500);
+	expect(await messages().count()).toBe(before);
+	expect(await messages().last().innerText()).toContain('look again');
+	expect(await tray().count()).toBe(2);
+
+	await box().fill('a pair');
+	await box().press('Enter');
+	await page.waitForTimeout(800);
+	expect(await messages().count()).toBe(before + 2);
+	expect(await page.locator('section article').getByText('a pair', { exact: true }).count()).toBe(1);
+}, 30_000);

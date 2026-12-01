@@ -20,7 +20,7 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable {
         switch e.content {
         case .image(let media, let thumb, let caption, let filename), .video(let media, let thumb, let caption, let filename):
             let video = if case .video = e.content { true } else { false }
-            return MediaItem(id: id, media: media, thumb: thumb, video: video, caption: caption == filename ? nil : caption, filename: filename,
+            return MediaItem(id: id, media: media, thumb: thumb, video: video, caption: caption?.body, filename: filename,
                              sender: e.displayName, date: e.date, preview: Media.key(mxc: nil, json: (thumb ?? media).json, size: MessageRow.mediaSize(media: media, thumb: thumb).longest))
         default: return nil
         }

@@ -236,11 +236,17 @@ struct MessageRow: View, Equatable {
         switch event.content {
         case .image(let media, let thumb, let caption, _), .video(let media, let thumb, let caption, _):
             VStack(alignment: .leading, spacing: 0) {
+                if let q = event.replyTo {
+                    quote(q, fg: rows ? theme.fg : fg).padding(.horizontal, 12).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(rows ? theme.raised : mine ? theme.mine : theme.theirs)
+                        .foregroundStyle(rows ? theme.fg : fg)
+                }
                 mediaView(media: media, thumb: thumb)
-                if let caption, !caption.isEmpty, case .image(_, _, _, let filename) = event.content, caption != filename {
-                    captionView(caption, fg: fg)
-                } else if let caption, !caption.isEmpty, case .video(_, _, _, let filename) = event.content, caption != filename {
-                    captionView(caption, fg: fg)
+                if let caption {
+                    captionText(caption, fg: rows ? theme.fg : fg).padding(.horizontal, 12).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(rows ? theme.raised : mine ? theme.mine : theme.theirs)
                 }
             }
             // The caption wraps to the photo's width, so the two make one bubble.
@@ -267,10 +273,14 @@ struct MessageRow: View, Equatable {
         }
     }
 
-    private func captionView(_ caption: String, fg: Color) -> some View {
-        Text(caption).font(.ui(size: 16.5)).padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(rows ? theme.raised : mine ? theme.mine : theme.theirs).foregroundStyle(rows ? theme.fg : fg)
+    private func captionText(_ caption: Caption, fg: Color) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 6) {
+            Text(RichText.attributed(body: caption.body, html: caption.html, style: "\(theme.id).\(theme.dark).\(mine)", mention: mine ? fg : theme.mention, code: fg.opacity(0.12), quote: mine ? fg.opacity(0.7) : theme.muted))
+                .font(.ui(size: 16.5))
+                .tint(mine ? fg : theme.accent)
+            if event.edited, rows { Text("(edited)").font(.ui(size: 11)).foregroundStyle(theme.subtle) }
+        }
+        .foregroundStyle(fg)
     }
 
     /// 18pt corners, tighter where a run of messages joins.
@@ -296,14 +306,16 @@ struct MessageRow: View, Equatable {
                 if event.edited, rows { Text("(edited)").font(.ui(size: 11)).foregroundStyle(theme.subtle) }
             }
             .opacity(kind == .notice ? 0.75 : 1)
-        case .file(let media, let filename, let size):
+        case .file(let media, let filename, let size, let caption):
             attachment(icon: Self.fileIcon(filename), name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, fg: fg) {
                 open(media, filename)
             }
-        case .audio(let media, let filename, let voice):
+            if let caption { captionText(caption, fg: fg) }
+        case .audio(let media, let filename, let voice, let caption):
             attachment(icon: "waveform", name: voice ? "Voice message" : filename, detail: nil, fg: fg) {
                 open(media, filename)
             }
+            if let caption { captionText(caption, fg: fg) }
         case .redacted:
             Label("Message deleted", systemImage: "trash").font(.ui(size: 15).italic()).opacity(0.6)
         case .utd(let reason):
@@ -566,8 +578,8 @@ struct MessageRow: View, Equatable {
         }
         if event.canReply { Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply) }
         if !inThread, event.eventId != nil { Button("Reply in thread", systemImage: "bubble.left.and.bubble.right", action: onThread) }
-        if event.editable, case .text = event.content { Button("Edit", systemImage: "pencil", action: onEdit) }
-        if case .text(let body, _, _) = event.content {
+        if event.editable, event.content.words != nil { Button("Edit", systemImage: "pencil", action: onEdit) }
+        if let body = event.content.words {
             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = body; Haptics.tap(); toast("Copied") }
         }
         if config.canPin, event.eventId != nil, !inThread, event.content != .redacted {

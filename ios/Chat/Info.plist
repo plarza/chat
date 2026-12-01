@@ -45,6 +45,10 @@
 	<string>Chat uses the camera to take photos to send.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Chat saves photos and videos you choose to your library.</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

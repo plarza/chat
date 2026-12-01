@@ -13,7 +13,8 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
   previews, typing, read receipts and pinned messages. Pin or unpin from a message's menu (where your
   power level allows); touch and hold a reaction to see who reacted. Three or more room changes in a
   row fold into one line, as on the web. A conversation's header says when they're online or away.
-- Attach photos or files from the composer's +; files and audio open in Quick Look.
+- Attach photos or files from the composer's +, or share them to Chat or a chat it suggests in the
+  share sheet: they join the message you're writing, and go out with its text as one. Files and audio open in Quick Look.
 - Swipe a message to reply (left or right, as set), double-tap it for your quick reaction, and swipe
   right anywhere to go back.
 - Deleting a message, leaving a chat, ignoring someone, making someone an admin and opening a chat to
@@ -36,6 +37,9 @@ matrix-rust-sdk's prebuilt Swift bindings (`MatrixRustSDK`) do the sync, encrypt
 wasm. Its listeners feed plain Swift values, converted where they arrive, to `@Observable` models
 on the main actor in order (`Matrix/`); SwiftUI draws them (`UI/`). The themes are generated from
 the web app's CSS by `scripts/themes.py`, so both stay the same.
+
+The share extension (`Share/`) leaves what's shared in the app group and opens the app, which adds it
+to the message (`AppModel.takeShared`). iOS suggests the chats you send to (`Matrix/Suggestions.swift`).
 
 The store is in the app group, shared with the notification extension, and iOS kills an app that's
 suspended holding a lock there (`0xdead10cc`). So in the background the app sends what's on its way

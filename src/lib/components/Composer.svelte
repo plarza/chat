@@ -22,7 +22,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
-	import { pending, prepare, type Pending } from '#lib/client/attachments.ts';
+	import { pending, prepare } from '#lib/client/attachments.ts';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
@@ -45,19 +45,17 @@
 
 	const cs = $derived(composerFor(roomId, threadRoot));
 	let textarea = $state<HTMLTextAreaElement>();
-	let files = $state<Pending[]>([]);
 	let sending = $state(false);
 	/** Display names inserted by mention autocomplete, to turn back into links on send. */
 	let mentioned = new Map<string, string>();
 
-	// The text belongs to the conversation (compose.svelte.ts): switching conversations shows
-	// theirs. Files and mentions picked here are for this one only.
+	// The text and files belong to the conversation (compose.svelte.ts): switching conversations
+	// shows theirs. Mentions picked here are for this one only.
 	let current = '';
 	$effect.pre(() => {
 		const key = threadRoot ? `${roomId}|${threadRoot}` : roomId;
 		if (key === current) return;
 		current = key;
-		files = [];
 		mentioned = new Map();
 	});
 
@@ -245,45 +243,72 @@
 
 	async function send() {
 		const body = cs.text.trim();
-		if ((!body && !files.length) || sending) return;
+		if ((!body && (cs.editing || !cs.files.length)) || sending) return;
+		// Moving to another conversation while this goes out: what fails comes back to this one.
+		const state = cs;
+		const target = { roomId, threadRoot };
 		sending = true;
 		typing(false);
 		const replyTo = cs.replyTo?.eventId;
 		const editing = cs.editing;
 		const { body: md, mentions } = withMentions(body);
-		const queued = files;
+		// An edit leaves the files where they are, for the message they're part of.
+		let queued = editing ? [] : cs.files;
+		const used = usedEmotes(md);
+		let unsent = body;
 		// Sent: the box empties (an edit ends, which brings your draft back).
 		if (editing) cs.stopEditing();
-		else cs.draft = '';
+		else {
+			cs.draft = '';
+			cs.files = [];
+		}
 		cs.replyTo = undefined;
-		files = [];
 		mentioned = new Map();
 		try {
 			if (editing) {
-				await sdk.edit({ roomId, threadRoot, itemId: editing.id, body: md, mentions, emotes: usedEmotes(md) });
+				await sdk.edit({ ...target, itemId: editing.id, body: md, caption: editing.content.type === 'media', mentions, emotes: used });
 			} else {
-				if (md.startsWith('/') && !md.startsWith('//')) {
+				const isCommand = md.startsWith('/') && !md.startsWith('//');
+				const text = md.startsWith('//') ? md.slice(1) : md;
+				if (isCommand) {
 					if (!(await command(md, mentions, replyTo))) {
-						cs.draft = body;
+						state.draft = body;
+						state.files = queued;
 						return;
 					}
-				} else if (md) {
-					const text = md.startsWith('//') ? md.slice(1) : md;
-					await sdk.send({ roomId, threadRoot, body: text, mentions, replyTo, emotes: usedEmotes(text) });
+					unsent = '';
+				} else if (md && !queued.length) {
+					await sdk.send({ ...target, body: text, mentions, replyTo, emotes: used });
+					unsent = '';
 				}
-				for (const p of queued) {
-					const a = await prepare(p, { roomId, threadRoot, replyTo: md ? undefined : replyTo });
-					await sdk.sendAttachment(a);
+				// One message: the first carries the text (and the reply); any others follow it.
+				for (let first = true; queued.length; first = false) {
+					const p = queued[0];
+					const withText = first && !isCommand && !!text;
+					await sdk.sendAttachment(
+						await prepare(p, {
+							...target,
+							replyTo: first && !isCommand ? replyTo : undefined,
+							...(withText ? { caption: text, mentions, emotes: used } : {})
+						})
+					);
+					unsent = '';
+					queued = queued.slice(1);
 					if (p.preview) URL.revokeObjectURL(p.preview);
 				}
 			}
 		} catch (e) {
 			console.error('[composer] send failed', e);
 			// Back in the box to try again: as the edit it was, or as the draft.
+			toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
 			if (editing) {
-				cs.edit(editing);
-				cs.editBody = body;
-			} else cs.draft = body;
+				state.edit(editing);
+				state.editBody = body;
+			} else {
+				// Ahead of anything written meanwhile.
+				state.draft = [unsent, state.draft].filter(Boolean).join('\n');
+				state.files = [...queued, ...state.files];
+			}
 		} finally {
 			sending = false;
 			textarea?.focus();
@@ -365,7 +390,7 @@
 	}
 
 	export function addFiles(list: FileList | File[]) {
-		files = [...files, ...[...list].map(pending)];
+		cs.files = [...cs.files, ...[...list].map(pending)];
 		textarea?.focus();
 	}
 
@@ -475,10 +500,10 @@
 		</div>
 	{/if}
 
-	{#if files.length}
+	{#if cs.files.length && !cs.editing}
 		<!-- Each attachment floats on its own; nothing behind them. -->
 		<div class="-mx-1 mb-1 flex gap-2.5 overflow-x-auto px-1 pt-1.5 pb-2">
-			{#each files as f (f.localId)}
+			{#each cs.files as f (f.localId)}
 				<div class="group animate-pop relative shrink-0">
 					{#if f.preview && f.kind === 'image'}
 						<img src={f.preview} alt={f.file.name} class="size-[72px] rounded-[14px] object-cover shadow-[var(--shadow-float)]" />
@@ -499,7 +524,7 @@
 						aria-label="Remove {f.file.name}"
 						onclick={() => {
 							if (f.preview) URL.revokeObjectURL(f.preview);
-							files = files.filter((x) => x !== f);
+							cs.files = cs.files.filter((x) => x !== f);
 						}}><span class="icon-[lucide--x] size-3"></span></button
 					>
 				</div>
@@ -552,7 +577,7 @@
 		<button class="icon-btn rounded-full" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? `:${c.shortcode}:` : u), { roomId })} {disabled}>
 			<span class="icon-[lucide--smile] size-5"></span>
 		</button>
-		{#if cs.text.trim() || files.length}
+		{#if cs.text.trim() || (cs.files.length && !cs.editing)}
 			<!-- Sends without taking focus from the box, so a touch keyboard stays up. -->
 			<button
 				out:vanish={{ scale: 0.6, duration: 150 }}

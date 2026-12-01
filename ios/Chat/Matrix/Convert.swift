@@ -22,12 +22,18 @@ nonisolated struct MediaRef: Equatable, Hashable, Sendable {
     var height: Int?
 }
 
+/// What's written with a photo or file.
+nonisolated struct Caption: Equatable, Hashable, Sendable {
+    var body: String
+    var html: String?
+}
+
 nonisolated enum TContent: Equatable, Sendable {
     case text(body: String, html: String?, kind: TextKind)
-    case image(media: MediaRef, thumb: MediaRef?, caption: String?, filename: String)
-    case video(media: MediaRef, thumb: MediaRef?, caption: String?, filename: String)
-    case file(media: MediaRef, filename: String, size: Int?)
-    case audio(media: MediaRef, filename: String, voice: Bool)
+    case image(media: MediaRef, thumb: MediaRef?, caption: Caption?, filename: String)
+    case video(media: MediaRef, thumb: MediaRef?, caption: Caption?, filename: String)
+    case file(media: MediaRef, filename: String, size: Int?, caption: Caption?)
+    case audio(media: MediaRef, filename: String, voice: Bool, caption: Caption?)
     case sticker(media: MediaRef, body: String)
     case location(body: String)
     case poll(question: String, answers: [String])
@@ -39,6 +45,15 @@ nonisolated enum TContent: Equatable, Sendable {
     case unsupported
 
     enum TextKind: Sendable { case text, notice, emote }
+
+    var caption: Caption? {
+        switch self {
+        case .image(_, _, let c, _), .video(_, _, let c, _), .file(_, _, _, let c), .audio(_, _, _, let c): c
+        default: nil
+        }
+    }
+    /// What it says in words, if anything: its text, or the caption on its photo or file.
+    var words: String? { if case .text(let body, _, _) = self { body } else { caption?.body } }
 
     /// Notices and state changes sit in the middle of the timeline, small.
     var isEvent: Bool { switch self { case .notice, .call: true; default: false } }
@@ -107,6 +122,12 @@ nonisolated enum Convert {
         MediaRef(json: s.toJson(), width: w.map(Int.init), height: h.map(Int.init))
     }
 
+    /// Some clients repeat the file's name as its caption: that's none.
+    private static func caption(_ body: String?, _ formatted: FormattedBody?, _ filename: String) -> Caption? {
+        guard let body, !body.isEmpty, body != filename else { return nil }
+        return Caption(body: body, html: html(formatted))
+    }
+
     static func message(_ m: MessageType) -> TContent {
         switch m {
         case .text(let c): return .text(body: c.body, html: html(c.formatted), kind: .text)
@@ -115,13 +136,13 @@ nonisolated enum Convert {
         case .image(let c):
             return .image(media: ref(c.source, c.info?.width, c.info?.height),
                           thumb: c.info?.thumbnailSource.map { ref($0, c.info?.thumbnailInfo?.width ?? c.info?.width, c.info?.thumbnailInfo?.height ?? c.info?.height) },
-                          caption: c.caption, filename: c.filename)
+                          caption: caption(c.caption, c.formattedCaption, c.filename), filename: c.filename)
         case .video(let c):
             return .video(media: ref(c.source, c.info?.width, c.info?.height),
                           thumb: c.info?.thumbnailSource.map { ref($0, c.info?.width, c.info?.height) },
-                          caption: c.caption, filename: c.filename)
-        case .file(let c): return .file(media: ref(c.source, nil, nil), filename: c.filename, size: c.info?.size.map(Int.init))
-        case .audio(let c): return .audio(media: ref(c.source, nil, nil), filename: c.filename, voice: c.voice != nil)
+                          caption: caption(c.caption, c.formattedCaption, c.filename), filename: c.filename)
+        case .file(let c): return .file(media: ref(c.source, nil, nil), filename: c.filename, size: c.info?.size.map(Int.init), caption: caption(c.caption, c.formattedCaption, c.filename))
+        case .audio(let c): return .audio(media: ref(c.source, nil, nil), filename: c.filename, voice: c.voice != nil, caption: caption(c.caption, c.formattedCaption, c.filename))
         case .location(let c): return .location(body: c.body)
         case .gallery(let c): return .text(body: c.body, html: html(c.formatted), kind: .text)
         case .other(_, let body): return .text(body: body, html: nil, kind: .text)
@@ -225,10 +246,10 @@ nonisolated enum Convert {
     static func preview(_ t: TContent) -> String {
         switch t {
         case .text(let body, _, let kind): kind == .emote ? "* \(body)" : body
-        case .image(_, _, let caption, _): caption ?? "Photo"
-        case .video(_, _, let caption, _): caption ?? "Video"
-        case .file(_, let filename, _): filename
-        case .audio(_, _, let voice): voice ? "Voice message" : "Audio"
+        case .image(_, _, let caption, _): caption?.body ?? "Photo"
+        case .video(_, _, let caption, _): caption?.body ?? "Video"
+        case .file(_, let filename, _, let caption): caption?.body ?? filename
+        case .audio(_, _, let voice, let caption): caption?.body ?? (voice ? "Voice message" : "Audio")
         case .sticker: "Sticker"
         case .location: "Location"
         case .poll(let q, _): q

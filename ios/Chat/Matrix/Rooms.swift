@@ -537,7 +537,10 @@ final class Rooms {
     }
 
     func join(_ id: String) async throws { try await sdkRooms[id]?.join() }
-    func leave(_ id: String) async throws { try await sdkRooms[id]?.leave() }
+    func leave(_ id: String) async throws {
+        try await sdkRooms[id]?.leave()
+        Suggestions.forget(id)
+    }
 }
 
 /// A timeline's items as they arrive, for a one-off look through it.

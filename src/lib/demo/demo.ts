@@ -238,9 +238,13 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 		emit(root ? `timeline:${roomId}|${root}` : `timeline:${roomId}`, { kind: 'diff', ops: [{ op: 'pushBack', item: e }] });
 	}
 
+	/** Files you've sent, by source. */
+	const sent = new Map<string, Blob>();
+
 	async function handle(method: string, arg: any): Promise<unknown> {
 		switch (method) {
 			case 'media':
+				if (sent.has(arg.source)) return { data: await sent.get(arg.source)!.arrayBuffer() };
 				if (typeof arg.source === 'string' && arg.source.startsWith('demo:')) {
 					const r = await fetch(photo(arg.source.slice(5)));
 					return { data: await r.arrayBuffer(), mimetype: 'image/png' };
@@ -314,6 +318,23 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'send':
 				pushOwn(arg.roomId, arg.threadRoot, { type: 'text', kind: arg.kind ?? 'text', body: arg.body }, arg.replyTo);
 				return;
+			case 'sendAttachment': {
+				const source = `sent:${arg.localId}`;
+				sent.set(source, new Blob([arg.data], { type: arg.mimetype }));
+				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: arg.kind, filename: arg.filename, caption: arg.caption, media: { source, mimetype: arg.mimetype, width: arg.width, height: arg.height, size: arg.data.byteLength } }, arg.replyTo);
+				return;
+			}
+			case 'edit': {
+				const list = timelineOf(arg.roomId, arg.threadRoot);
+				const index = list.findIndex((i) => i.id === arg.itemId);
+				const e = list[index];
+				if (e?.kind !== 'event') return;
+				const content: TContent = e.content.type === 'media' ? { ...e.content, caption: arg.body } : { type: 'text', kind: 'text', body: arg.body };
+				const copy: TEvent = { ...e, content, edited: true };
+				list[index] = copy;
+				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, item: copy }] });
+				return;
+			}
 			case 'react': {
 				const e = timelineOf(arg.roomId, arg.threadRoot).find((i): i is TEvent => i.kind === 'event' && i.id === arg.itemId);
 				if (!e) return;

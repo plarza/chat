@@ -34,6 +34,8 @@ import {
 	TimelineReadReceiptTracking,
 	UploadSource,
 	type RoomMessageEventContentWithoutRelationInterface,
+	createCaptionEdit,
+	MessageFormat,
 	type SendAttachmentJoinHandleInterface,
 	type TaskHandleInterface,
 	type TimelineDiff,
@@ -395,6 +397,12 @@ function content(
 	return c;
 }
 
+/** A caption's HTML when it has custom emoji; without, the SDK makes it from the Markdown. */
+function formattedCaption(caption: string | undefined, emotes?: Record<string, string>) {
+	const html = caption && emotes ? withEmotes(caption, emotes) : undefined;
+	return html ? { format: new MessageFormat.Html(), body: html } : undefined;
+}
+
 handle('send', async (m: OutgoingMessage) => {
 	const t = await timelineFor(m.roomId, m.threadRoot);
 	const c = content(m.body, m.kind, m.mentions, m.plain, m.emotes);
@@ -402,10 +410,15 @@ handle('send', async (m: OutgoingMessage) => {
 	else await t.send(c);
 });
 
-handle('edit', async (a: { roomId: string; threadRoot?: string; itemId: string; body: string; mentions?: OutgoingMessage['mentions']; emotes?: Record<string, string> }) => {
+handle('edit', async (a: { roomId: string; threadRoot?: string; itemId: string; body: string; caption?: boolean; mentions?: OutgoingMessage['mentions']; emotes?: Record<string, string> }) => {
 	const t = await timelineFor(a.roomId, a.threadRoot);
 	const o = open.get(keyOf(a.roomId, a.threadRoot));
-	await t.edit(itemRef(o, a.itemId), new EditedContent.RoomMessage({ content: content(a.body, 'text', a.mentions, false, a.emotes) }));
+	await t.edit(
+		itemRef(o, a.itemId),
+		a.caption
+			? createCaptionEdit(a.body, formattedCaption(a.body, a.emotes), a.mentions)
+			: new EditedContent.RoomMessage({ content: content(a.body, 'text', a.mentions, false, a.emotes) })
+	);
 });
 
 handle('sendSticker', async (a: { roomId: string; threadRoot?: string; url: string; body: string; info?: Record<string, unknown> }) => {
@@ -494,8 +507,8 @@ handle('sendAttachment', async (a: OutgoingAttachment) => {
 	const params = {
 		source: new UploadSource.Data({ bytes: a.data, filename: a.filename }),
 		caption: a.caption || undefined,
-		formattedCaption: undefined,
-		mentions: undefined,
+		formattedCaption: formattedCaption(a.caption, a.emotes),
+		mentions: a.caption ? a.mentions : undefined,
 		inReplyTo: a.replyTo,
 		extraContentJson: undefined
 	};
@@ -539,12 +552,17 @@ handle('sendAttachment', async (a: OutgoingAttachment) => {
 			job = t.sendFile(params, { mimetype: a.mimetype, size, thumbnailInfo: undefined, thumbnailSource: undefined });
 	}
 	uploads.set(a.localId, job);
-	// Progress shows on the local echo in the timeline; this resolves once the upload is queued.
-	job
-		.join()
-		.then(() => emit(`upload:${a.localId}`, { current: 1, total: 1, done: true }, { snapshot: false }))
-		.catch((e: unknown) => emit(`upload:${a.localId}`, { current: 0, total: 1, error: String(e) }, { snapshot: false }))
-		.finally(() => uploads.delete(a.localId));
+	// Progress shows on the local echo in the timeline; this resolves once the upload is queued, so
+	// several go out in the order they were added, and one that can't be queued says so.
+	try {
+		await job.join();
+		emit(`upload:${a.localId}`, { current: 1, total: 1, done: true }, { snapshot: false });
+	} catch (e) {
+		emit(`upload:${a.localId}`, { current: 0, total: 1, error: String(e) }, { snapshot: false });
+		throw e;
+	} finally {
+		uploads.delete(a.localId);
+	}
 });
 
 handle('cancelAttachment', (localId: string) => {

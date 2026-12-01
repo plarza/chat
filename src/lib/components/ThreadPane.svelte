@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { canEdit } from '#lib/client/compose.svelte.ts';
 	import { paneOut } from '#lib/client/motion.ts';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
@@ -25,7 +26,7 @@
 		const items = view?.items ?? [];
 		for (let i = items.length - 1; i >= 0; i--) {
 			const it = items[i];
-			if (it.kind === 'event' && it.isOwn && it.editable && it.content.type === 'text') return it;
+			if (it.kind === 'event' && canEdit(it)) return it;
 		}
 	}
 

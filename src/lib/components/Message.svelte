@@ -3,7 +3,7 @@
 	import type { TEvent } from '#lib/protocol.ts';
 	import { untrack } from 'svelte';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { composerFor } from '#lib/client/compose.svelte.ts';
+	import { canEdit, composerFor, wordsOf } from '#lib/client/compose.svelte.ts';
 	import { fullTime, stamp, time } from '#lib/client/format.ts';
 	import { rooms, session, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
@@ -65,7 +65,7 @@
 		const copy: MenuItem[] = [];
 		if (item.canReply) answer.push({ label: 'Reply', icon: 'icon-[lucide--reply]', action: () => composer.reply(item) });
 		if (!threadRoot && item.eventId && !isNotice) answer.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', action: () => ui.openThread(item.eventId) });
-		if (item.isOwn && item.editable && c.type === 'text') act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
+		if (canEdit(item)) act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
 		if (item.eventId && !isNotice && c.type !== 'redacted') {
 			const pinned = rooms.get(roomId)?.pinned.includes(item.eventId) ?? false;
 			const eventId = item.eventId;
@@ -78,7 +78,8 @@
 		const target = item.eventId ? { roomId, threadRoot, eventId: item.eventId } : undefined;
 		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) act.push({ label: 'Forward', icon: 'icon-[lucide--forward]', action: () => openMessageDialog('forward', target) });
 		if (c.type === 'media') act.push({ label: 'Download', icon: 'icon-[lucide--download]', action: () => download(c.media.source, c.filename, c.media.mimetype) });
-		if (c.type === 'text') copy.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(c.body) });
+		const words = wordsOf(c);
+		if (words !== undefined) copy.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(words) });
 		if (item.eventId) copy.push({ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
 		if (target) copy.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', action: () => openMessageDialog('source', target) });
 		const items: MenuItem[] = [answer, act, copy].filter((g) => g.length).flatMap((g, i) => g.map((it, j) => (i > 0 && j === 0 ? { ...it, separator: true } : it)));
@@ -286,7 +287,7 @@
 			{#if !threadRoot && item.eventId}
 				<button class="icon-btn size-8 rounded-full" use:tip={'Thread'} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
 			{/if}
-			{#if item.isOwn && item.editable && c.type === 'text'}
+			{#if canEdit(item)}
 				<button class="icon-btn size-8 rounded-full" use:tip={'Edit'} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
 			{/if}
 			{#if held.shift}
@@ -358,7 +359,6 @@
 						<div class="overflow-hidden rounded-[18px] [&>*]:mt-0! [&>*]:rounded-none">
 							<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
 						</div>
-						{#if !c.caption}{/if}
 					</div>
 					{#if c.caption}<div class="bubble relative {item.isOwn ? 'mine' : ''}"><MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} /></div>{/if}
 				{:else if c.type === 'text' && item.jumbo}

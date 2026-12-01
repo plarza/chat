@@ -11,7 +11,7 @@
 	import { untrack } from 'svelte';
 	import { burst, messageGestures } from '#lib/client/gestures.ts';
 	import { haptic } from '#lib/client/native.ts';
-	import { composerFor } from '#lib/client/compose.svelte.ts';
+	import { canEdit, composerFor } from '#lib/client/compose.svelte.ts';
 	import { isMac, shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { openMessageDialog } from './MessageDialogs.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
@@ -376,7 +376,7 @@
 		else if (item && shortcuts.matches('reply', e) && item.canReply) {
 			composerFor(roomId, threadRoot).reply(item);
 			backToComposer();
-		} else if (item && shortcuts.matches('edit', e) && item.isOwn && item.editable && item.content.type === 'text') {
+		} else if (item && shortcuts.matches('edit', e) && canEdit(item)) {
 			composerFor(roomId, threadRoot).edit(item);
 			backToComposer();
 		} else if (item && shortcuts.matches('forwardMessage', e) && item.eventId) openMessageDialog('forward', { roomId, threadRoot, eventId: item.eventId });

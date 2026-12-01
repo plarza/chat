@@ -4,13 +4,22 @@
 // shows whichever is current (`text`), so starting an edit never overwrites your draft, and
 // finishing or cancelling it brings the draft back as you left it.
 
-import type { TEvent } from '#lib/protocol.ts';
+import type { TContent, TEvent } from '#lib/protocol.ts';
+import type { Pending } from './attachments.ts';
+
+/** What a message says in words, if anything: its text, or the caption on its photo or file. */
+export const wordsOf = (c: TContent): string | undefined => (c.type === 'text' ? c.body : c.type === 'media' && c.caption ? c.caption : undefined);
+
+/** Yours, and with words to change. */
+export const canEdit = (e: TEvent): boolean => e.isOwn && e.editable && wordsOf(e.content) !== undefined;
 
 export class ComposerState {
 	replyTo = $state<TEvent | undefined>();
 	editing = $state<TEvent | undefined>();
 	/** The message you're writing. */
 	draft = $state('');
+	/** Photos and files that go with it: the first carries the text as its caption. */
+	files = $state.raw<Pending[]>([]);
 	/** The message you're editing, while you are. */
 	editBody = $state('');
 	/** Bumped to ask the composer to take focus. */
@@ -31,10 +40,11 @@ export class ComposerState {
 		this.focus++;
 	}
 	edit(e: TEvent) {
-		if (e.content.type !== 'text') return;
+		const words = wordsOf(e.content);
+		if (words === undefined) return;
 		this.replyTo = undefined;
 		this.editing = e;
-		this.editBody = e.content.body;
+		this.editBody = words;
 		this.focus++;
 	}
 	/** A mention for the composer to insert at the cursor. */
