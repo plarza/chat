@@ -4,37 +4,15 @@
 //
 // Drafts belong to their conversation and shortcuts never reach the message box: moving
 // between rooms with Alt+↑/↓ once loaded your last message for editing and kept it as a draft.
-import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chromium, type Browser, type Page } from '../bench/node_modules/playwright-core';
-import { spawn, type Subprocess } from 'bun';
+import { beforeAll, expect, test } from 'bun:test';
+import { page, serve } from './support';
 
 const PORT = 5399;
-let server: Subprocess;
-let browser: Browser;
-let page: Page;
-
+serve(PORT);
 beforeAll(async () => {
-	server = spawn(['bunx', 'vite', 'dev', '--port', String(PORT), '--strictPort', '--bypass-lock'], {
-		cwd: new URL('..', import.meta.url).pathname,
-		env: { ...process.env, VITE_DEMO: '1' },
-		stdout: 'ignore',
-		stderr: 'ignore'
-	});
-	for (let i = 0; i < 60; i++) {
-		if (await fetch(`http://localhost:${PORT}/`).then((r) => r.ok, () => false)) break;
-		await Bun.sleep(500);
-	}
-	// Chrome where it's installed, else Playwright's own Chromium.
-	browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
-	page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 	await page.goto(`http://localhost:${PORT}/`);
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
-}, 90_000);
-
-afterAll(async () => {
-	await browser?.close();
-	server?.kill();
-});
+}, 60_000);
 
 const box = () => page.locator('section textarea');
 const openRoom = async (name: RegExp) => {

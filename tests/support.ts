@@ -1,0 +1,36 @@
+// What the end-to-end tests share: the app on a Vite dev server, opened in Chrome.
+import { afterAll, beforeAll } from 'bun:test';
+import { chromium, type Browser, type Page } from '../bench/node_modules/playwright-core';
+
+export let browser: Browser;
+export let page: Page;
+
+/** Serves the app on `port` for the calling file's tests (the demo, unless `env` says otherwise). */
+export function serve(port: number, env: Record<string, string> = { VITE_DEMO: '1' }) {
+	let server: Bun.Subprocess<'ignore', 'pipe', 'ignore'>;
+	beforeAll(async () => {
+		server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
+			cwd: new URL('..', import.meta.url).pathname,
+			env: { ...process.env, ...env },
+			stdout: 'pipe',
+			stderr: 'ignore'
+		});
+		// Up once it says where; what it says after that is read and dropped.
+		const lines = server.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
+		for (let out = ''; !out.includes(`localhost:${port}`); ) {
+			const next = await lines.next();
+			if (next.done) throw new Error(`Vite exited: ${out}`);
+			out += next.value;
+		}
+		void (async () => {
+			while (!(await lines.next()).done);
+		})();
+		// Chrome where it's installed, else Playwright's own Chromium.
+		browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+		page = await (await browser.newContext({ viewport: { width: 1280, height: 820 } })).newPage();
+	}, 90_000);
+	afterAll(async () => {
+		await browser?.close();
+		server?.kill();
+	});
+}

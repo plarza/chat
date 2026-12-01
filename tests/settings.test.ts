@@ -5,39 +5,18 @@
 // Your avatar sits in the sidebar over the +, and opens your settings in the sidebar in place of
 // the chats. Its search then finds settings: by other words for them and through typos, changes a
 // switch or a choice right in the results, and opens anything else on its page, pointed out.
-import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { chromium, type Browser, type Page } from '../bench/node_modules/playwright-core';
-import { spawn, type Subprocess } from 'bun';
+import { beforeAll, expect, test } from 'bun:test';
+import { browser, page, serve } from './support';
+import type { Page } from '../bench/node_modules/playwright-core';
 
 const PORT = 5399;
-let server: Subprocess;
-let browser: Browser;
-let page: Page;
-
+serve(PORT);
 beforeAll(async () => {
-	server = spawn(['bunx', 'vite', 'dev', '--port', String(PORT), '--strictPort', '--bypass-lock'], {
-		cwd: new URL('..', import.meta.url).pathname,
-		env: { ...process.env, VITE_DEMO: '1' },
-		stdout: 'ignore',
-		stderr: 'ignore'
-	});
-	for (let i = 0; i < 60; i++) {
-		if (await fetch(`http://localhost:${PORT}/`).then((r) => r.ok, () => false)) break;
-		await Bun.sleep(500);
-	}
-	// Chrome where it's installed, else Playwright's own Chromium.
-	browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
-	page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 	await page.goto(`http://localhost:${PORT}/`);
 	await page.evaluate(() => localStorage.clear());
 	await page.reload();
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
-}, 90_000);
-
-afterAll(async () => {
-	await browser?.close();
-	server?.kill();
-});
+}, 60_000);
 
 const sidebar = () => page.locator('aside').first();
 const search = () => sidebar().locator('[data-search] input');
