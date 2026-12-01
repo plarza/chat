@@ -154,19 +154,34 @@ export interface RoomSummary {
 	pinned: string[];
 }
 
-/** An op on an ordered list of ids, mirroring the SDK's VectorDiff. */
-export type ListOp =
-	| { op: 'append'; ids: string[] }
-	| { op: 'clear' }
-	| { op: 'pushFront'; id: string }
-	| { op: 'pushBack'; id: string }
-	| { op: 'popFront' }
-	| { op: 'popBack' }
-	| { op: 'insert'; index: number; id: string }
-	| { op: 'set'; index: number; id: string }
+/** A change to an ordered list (room ids, a timeline's items), mirroring the SDK's VectorDiff. */
+export type ListOp<T = string> =
+	| { op: 'append' | 'reset'; values: T[] }
+	| { op: 'clear' | 'popFront' | 'popBack' }
+	| { op: 'pushFront' | 'pushBack'; value: T }
+	| { op: 'insert' | 'set'; index: number; value: T }
 	| { op: 'remove'; index: number }
-	| { op: 'truncate'; length: number }
-	| { op: 'reset'; ids: string[] };
+	| { op: 'truncate'; length: number };
+
+/** Apply a list's ops to it, in place. */
+export function applyOps<T>(out: T[], ops: ListOp<T>[]): T[] {
+	for (const o of ops) {
+		switch (o.op) {
+			case 'reset': out.length = 0; out.push(...o.values); break;
+			case 'append': out.push(...o.values); break;
+			case 'clear': out.length = 0; break;
+			case 'pushFront': out.unshift(o.value); break;
+			case 'pushBack': out.push(o.value); break;
+			case 'popFront': out.shift(); break;
+			case 'popBack': out.pop(); break;
+			case 'insert': out.splice(o.index, 0, o.value); break;
+			case 'set': out[o.index] = o.value; break;
+			case 'remove': out.splice(o.index, 1); break;
+			case 'truncate': out.length = Math.min(out.length, o.length); break;
+		}
+	}
+	return out;
+}
 
 export type RoomsEvent =
 	| { kind: 'snapshot'; order: string[]; rooms: RoomSummary[]; loaded: boolean }
@@ -304,40 +319,9 @@ export type TVirtual =
 
 export type TItem = TEvent | TVirtual;
 
-export type ItemOp =
-	| { op: 'append'; items: TItem[] }
-	| { op: 'clear' }
-	| { op: 'pushFront'; item: TItem }
-	| { op: 'pushBack'; item: TItem }
-	| { op: 'popFront' }
-	| { op: 'popBack' }
-	| { op: 'insert'; index: number; item: TItem }
-	| { op: 'set'; index: number; item: TItem }
-	| { op: 'remove'; index: number }
-	| { op: 'truncate'; length: number }
-	| { op: 'reset'; items: TItem[] };
+export type ItemOp = ListOp<TItem>;
 
 export type PaginationState = 'idle' | 'loading' | 'start';
-
-/** Apply a timeline's ops to its list of items, in place. */
-export function applyItemOps(out: TItem[], ops: ItemOp[]): TItem[] {
-	for (const o of ops) {
-		switch (o.op) {
-			case 'append': out.push(...o.items); break;
-			case 'clear': out.length = 0; break;
-			case 'pushFront': out.unshift(o.item); break;
-			case 'pushBack': out.push(o.item); break;
-			case 'popFront': out.shift(); break;
-			case 'popBack': out.pop(); break;
-			case 'insert': out.splice(o.index, 0, o.item); break;
-			case 'set': out[o.index] = o.item; break;
-			case 'remove': out.splice(o.index, 1); break;
-			case 'truncate': out.length = Math.min(out.length, o.length); break;
-			case 'reset': out.length = 0; out.push(...o.items); break;
-		}
-	}
-	return out;
-}
 
 export type TimelineEvent =
 	| { kind: 'snapshot'; items: TItem[]; pagination: PaginationState }

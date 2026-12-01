@@ -34,6 +34,10 @@ back to `index.html`. Files under `_app/immutable/` never change and can be cach
 Apple's): `nix build .#push`, with `APNS_KEY_FILE`, `APNS_KEY_ID` and `APNS_TEAM_ID` set. Pushers
 ask for event ids only, so no message passes through it.
 
+`bun test tests/` runs the end-to-end tests in Chrome (or Playwright's Chromium), after
+`cd bench && bun install`: most against the demo, and `tests/session.test.ts` against a Tuwunel
+homeserver it starts in Docker.
+
 `bench/` measures the production build against a real homeserver over a simulated slow link
 (see [`bench/README.md`](bench/README.md)). The iPhone app is in [`ios/`](ios/README.md).
 
@@ -45,6 +49,8 @@ ask for event ids only, so no message passes through it.
   closes it.
 - Where SharedWorker isn't available (Chrome on Android), the tab holding a Web Lock runs the
   client in a dedicated worker.
+- The worker holds a Web Lock on the store, since two clients on one store corrupt it. After a
+  deploy, the new version's worker waits for it and has the old version's tabs reload.
 - The SDK fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
 - The iPhone app is SwiftUI over the SDK's Swift bindings.
 - `src/lib/worker/` hosts the SDK, `src/lib/client/` holds the UI's state, and

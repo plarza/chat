@@ -7,12 +7,12 @@
 // forwards the SDK's diffs as ops on that list.
 
 import type { ItemOp, MessagePreview, OutgoingAttachment, OutgoingMessage, PaginationState, TEvent, TItem, TimelineEvent } from '#lib/protocol.ts';
-import { applyItemOps } from '#lib/protocol.ts';
+import { applyOps } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { getRoom, openRooms, rememberLatestAgain } from './rooms';
 import { cs } from './api';
 import { ctx, privacy, requireClient, whenReady, whenStopped } from './session';
-import { previewOf, thumbOf, timelineItem } from './convert';
+import { listOp, previewOf, thumbOf, timelineItem } from './convert';
 import { marked } from 'marked';
 import {
 	DateDividerMode,
@@ -27,7 +27,6 @@ import {
 	PaginationStatus_Tags,
 	ReceiptType,
 	SendTarget,
-	TimelineDiff_Tags,
 	TimelineFilter,
 	TimelineFocus,
 	TimelineEventFocusThreadMode,
@@ -39,6 +38,7 @@ import {
 	type SendAttachmentJoinHandleInterface,
 	type TaskHandleInterface,
 	type TimelineDiff,
+	type TimelineItemInterface,
 	type TimelineInterface
 } from './sdk';
 
@@ -99,23 +99,7 @@ async function timelineFor(roomId: string, threadRoot?: string): Promise<Timelin
 	return made;
 }
 
-function toOps(diffs: TimelineDiff[], me: string): ItemOp[] {
-	return diffs.map((d): ItemOp => {
-		switch (d.tag) {
-			case TimelineDiff_Tags.Append: return { op: 'append', items: d.inner.values.map((v) => timelineItem(v, me)) };
-			case TimelineDiff_Tags.Clear: return { op: 'clear' };
-			case TimelineDiff_Tags.PushFront: return { op: 'pushFront', item: timelineItem(d.inner.value, me) };
-			case TimelineDiff_Tags.PushBack: return { op: 'pushBack', item: timelineItem(d.inner.value, me) };
-			case TimelineDiff_Tags.PopFront: return { op: 'popFront' };
-			case TimelineDiff_Tags.PopBack: return { op: 'popBack' };
-			case TimelineDiff_Tags.Insert: return { op: 'insert', index: d.inner.index, item: timelineItem(d.inner.value, me) };
-			case TimelineDiff_Tags.Set: return { op: 'set', index: d.inner.index, item: timelineItem(d.inner.value, me) };
-			case TimelineDiff_Tags.Remove: return { op: 'remove', index: d.inner.index };
-			case TimelineDiff_Tags.Truncate: return { op: 'truncate', length: d.inner.length };
-			case TimelineDiff_Tags.Reset: return { op: 'reset', items: d.inner.values.map((v) => timelineItem(v, me)) };
-		}
-	});
-}
+const toOps = (diffs: TimelineDiff[], me: string): ItemOp[] => diffs.map((d) => listOp(d, (v: TimelineItemInterface) => timelineItem(v, me)));
 
 function snapshot(o: Open) {
 	setSnapshot(`timeline:${o.key}`, { kind: 'snapshot', items: o.items, pagination: o.pagination } satisfies TimelineEvent);
@@ -159,10 +143,10 @@ topicStarter('timeline', async (topic, rest) => {
 			onUpdate(diffs: TimelineDiff[]) {
 				const ops = toOps(diffs, me);
 				// In place: what goes out is copied by postMessage.
-				o.items = applyItemOps(o.items, ops);
+				o.items = applyOps(o.items, ops);
 				// Replies only know what they quote once asked: fetch any that aren't loaded.
 				for (const op of ops) {
-					const added = op.op === 'append' || op.op === 'reset' ? op.items : 'item' in op ? [op.item] : [];
+					const added = 'values' in op ? op.values : 'value' in op ? [op.value] : [];
 					for (const it of added) {
 						if (it.kind !== 'event' || !it.eventId || !it.replyTo || it.replyTo.state === 'ready' || asked.has(it.eventId)) continue;
 						asked.add(it.eventId);
@@ -261,7 +245,7 @@ handle('searchRoom', async (a: { id: string; roomId: string; term: string; maxEv
 		throw e;
 	});
 	const items: TItem[] = [];
-	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => void applyItemOps(items, toOps(diffs, me)) });
+	const h = await timeline.addListener({ onUpdate: (diffs: TimelineDiff[]) => void applyOps(items, toOps(diffs, me)) });
 	const words = a.term.toLowerCase().split(/\s+/).filter(Boolean);
 	const text = (e: TItem) => {
 		if (e.kind !== 'event') return '';
@@ -299,7 +283,7 @@ export async function lastMessage(roomId: string): Promise<MessagePreview | unde
 	const first = new Promise<void>((r) => (arrived = r));
 	const h = await timeline.addListener({
 		onUpdate: (diffs: TimelineDiff[]) => {
-			applyItemOps(items, toOps(diffs, me));
+			applyOps(items, toOps(diffs, me));
 			arrived();
 		}
 	});

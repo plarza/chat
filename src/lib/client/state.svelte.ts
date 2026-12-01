@@ -12,7 +12,7 @@ import type {
 	TItem,
 	VerificationFlow
 } from '#lib/protocol.ts';
-import { applyItemOps } from '#lib/protocol.ts';
+import { applyOps } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
 import { forget, remembered, rememberedTimeline, rememberState, rememberTimeline, type Remembered } from './cache.ts';
 
@@ -143,26 +143,6 @@ class Rooms {
 }
 
 export const rooms = new Rooms();
-
-function applyIds(list: string[], ops: ListOp[]): string[] {
-	let out = list.slice();
-	for (const o of ops) {
-		switch (o.op) {
-			case 'append': out.push(...o.ids); break;
-			case 'clear': out = []; break;
-			case 'pushFront': out.unshift(o.id); break;
-			case 'pushBack': out.push(o.id); break;
-			case 'popFront': out.shift(); break;
-			case 'popBack': out.pop(); break;
-			case 'insert': out.splice(o.index, 0, o.id); break;
-			case 'set': out[o.index] = o.id; break;
-			case 'remove': out.splice(o.index, 1); break;
-			case 'truncate': out.length = Math.min(out.length, o.length); break;
-			case 'reset': out = o.ids.slice(); break;
-		}
-	}
-	return out;
-}
 
 // ---------------------------------------------------------------------------------------------
 // Selection, persisted per tab in the URL hash and across sessions in localStorage.
@@ -409,7 +389,7 @@ export class TimelineView {
 					this.ready = true;
 					break;
 				case 'diff': {
-					const next = applyItems(this.held ?? this.items, ev.ops);
+					const next = applyOps((this.held ?? this.items).slice(), ev.ops);
 					// The SDK empties its cache when the ignore list changes, then refills. Keep what's
 					// on screen until the refill arrives, instead of flashing an empty room.
 					if (!next.some((i) => i.kind === 'event') && this.items.some((i) => i.kind === 'event')) {
@@ -484,7 +464,6 @@ export function prefetchRoom(roomId: string) {
 	}, 15_000);
 }
 
-const applyItems = (items: TItem[], ops: ItemOp[]): TItem[] => applyItemOps(items.slice(), ops);
 
 // ---------------------------------------------------------------------------------------------
 // Wiring
@@ -572,7 +551,7 @@ export function start() {
 			liveById = {};
 			for (const r of ev.rooms) liveById[r.id] = r;
 		} else {
-			if (ev.ops.length) liveOrder = applyIds(liveOrder, ev.ops);
+			if (ev.ops.length) liveOrder = applyOps(liveOrder.slice(), ev.ops);
 			if (ev.rooms.length) {
 				liveById = { ...liveById };
 				for (const r of ev.rooms) liveById[r.id] = r;

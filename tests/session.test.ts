@@ -10,14 +10,18 @@ import { page, serve } from './support';
 
 const PORT = 5397;
 const APP = `http://localhost:${PORT}/`;
-const HS = 'http://localhost:8028';
-const container = `chat-test-${process.pid}`;
+// A port nothing else is using (other sessions run homeservers here too).
+const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+const HS = `http://localhost:${free.port}`;
+free.stop(true);
+const container = 'chat-test-session';
 serve(PORT, { VITE_HOMESERVER: HS });
 
 beforeAll(async () => {
 	const env = { SERVER_NAME: 'test.local', PORT: '8018', ADDRESS: '0.0.0.0', DATABASE_PATH: '/tmp/db', ALLOW_FEDERATION: 'false', TRUSTED_SERVERS: '[]', ALLOW_REGISTRATION: 'true', REGISTRATION_TOKEN: 'bench' };
 	const flags = Object.entries(env).flatMap(([k, v]) => ['-e', `TUWUNEL_${k}=${v}`]);
-	if (await Bun.spawn(['docker', 'run', '--rm', '-d', '--name', container, '-p', '8028:8018', ...flags, 'ghcr.io/matrix-construct/tuwunel:latest']).exited) throw new Error('docker run failed');
+	await Bun.spawn(['docker', 'rm', '-f', container], { stderr: 'ignore' }).exited; // left by a run that was killed
+	if (await Bun.spawn(['docker', 'run', '--rm', '-d', '--name', container, '-p', `${new URL(HS).port}:8018`, ...flags, 'ghcr.io/matrix-construct/tuwunel:latest']).exited) throw new Error('docker run failed');
 	const logs = Bun.spawn(['sh', '-c', `docker logs -f ${container} 2>&1`], { stdout: 'pipe' });
 	let out = '';
 	for await (const chunk of logs.stdout.pipeThrough(new TextDecoderStream())) if ((out += chunk).includes('Listening on')) break;

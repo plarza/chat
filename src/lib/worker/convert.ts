@@ -1,6 +1,6 @@
 // SDK records -> plain protocol data.
 
-import type { MediaInfo, MediaRef, SendState, TContent, TEmbedded, TEvent, TItem, TReaction } from '#lib/protocol.ts';
+import type { ListOp, MediaInfo, MediaRef, SendState, TContent, TEmbedded, TEvent, TItem, TReaction } from '#lib/protocol.ts';
 import { errorMessage } from './hub';
 import {
 	EmbeddedEventDetails_Tags,
@@ -29,6 +29,13 @@ import {
 } from './sdk';
 
 export const ts = (v: bigint | number | undefined) => (v === undefined ? 0 : Number(v));
+
+/** One of the SDK's VectorDiffs (the room list's or a timeline's) as a list op, its values mapped. */
+export function listOp<S, T>(diff: { tag: string; inner?: unknown }, map: (v: S) => T): ListOp<T> {
+	const { values, value, ...rest } = (diff.inner ?? {}) as { values?: S[]; value?: S };
+	const op = diff.tag[0].toLowerCase() + diff.tag.slice(1);
+	return { op, ...rest, ...(values && { values: values.map(map) }), ...(value !== undefined && { value: map(value) }) } as ListOp<T>;
+}
 
 export function profileOf(p: ProfileDetails): { name?: string; avatar?: string; ambiguous?: boolean } {
 	if (p.tag === ProfileDetails_Tags.Ready) {

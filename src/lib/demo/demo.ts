@@ -241,7 +241,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			replyTo: target && { eventId: target.eventId!, senderId: target.senderId, senderName: target.senderName, preview: target.content.type === 'text' ? target.content.body : 'Photo', state: 'ready' }
 		});
 		list.push(e);
-		emit(root ? `timeline:${roomId}|${root}` : `timeline:${roomId}`, { kind: 'diff', ops: [{ op: 'pushBack', item: e }] });
+		emit(root ? `timeline:${roomId}|${root}` : `timeline:${roomId}`, { kind: 'diff', ops: [{ op: 'pushBack', value: e }] });
 	}
 
 	/** Files you've sent, by source. */
@@ -346,7 +346,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				const content: TContent = e.content.type === 'media' ? { ...e.content, caption: arg.body } : { type: 'text', kind: 'text', body: arg.body, html: emoteHtml(arg) };
 				const copy: TEvent = { ...e, content, edited: true };
 				list[index] = copy;
-				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, item: copy }] });
+				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, value: copy }] });
 				return;
 			}
 			case 'react': {
@@ -367,7 +367,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				const index = list.indexOf(e);
 				const copy = { ...e };
 				list[index] = copy;
-				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, item: copy }] });
+				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, value: copy }] });
 				return;
 			}
 			case 'searchRoom': {

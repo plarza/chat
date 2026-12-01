@@ -1,6 +1,6 @@
 // The UI's end of the worker protocol: typed requests and topic subscriptions.
 
-import { applyItemOps, type Api, type ApiArg, type ApiMethod, type FromWorker, type TimelineEvent, type TopicData, type ToWorker } from '#lib/protocol.ts';
+import { applyOps, type Api, type ApiArg, type ApiMethod, type FromWorker, type TimelineEvent, type TopicData, type ToWorker } from '#lib/protocol.ts';
 
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
 
@@ -25,7 +25,7 @@ function latest(topic: string, data: unknown, last: unknown): unknown {
 	if (ev.kind === 'snapshot') return { ...ev, items: ev.items.slice() };
 	const was = last as Extract<TimelineEvent, { kind: 'snapshot' }> | undefined;
 	if (!was) return undefined;
-	if (ev.kind === 'diff') applyItemOps(was.items, ev.ops);
+	if (ev.kind === 'diff') applyOps(was.items, ev.ops);
 	else was.pagination = ev.state;
 	return was;
 }

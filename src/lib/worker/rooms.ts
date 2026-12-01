@@ -4,18 +4,17 @@
 // (the SDK's own order: most recent activity first). Spaces, DMs and favourites are views the
 // UI derives from that one list.
 
-import type { ListOp, Membership, MessagePreview, NotificationMode, RoomSummary, RoomsEvent } from '#lib/protocol.ts';
+import { applyOps, type Membership, type MessagePreview, type NotificationMode, type RoomSummary, type RoomsEvent } from '#lib/protocol.ts';
 import { broadcast, emitDelta, handle, setSnapshot } from './hub';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
 import { noticeSummary } from './notify';
-import { thumbOf, itemContent, previewText, profileOf, ts } from './convert';
+import { thumbOf, itemContent, listOp, previewText, profileOf, ts } from './convert';
 import { lastMessage } from './timeline';
 import {
 	EncryptionState,
 	LatestEventValue_Tags,
 	Membership as SdkMembership,
 	RoomListEntriesDynamicFilterKind,
-	RoomListEntriesUpdate_Tags,
 	RoomListLoadingState,
 	RoomNotificationMode,
 	type LatestEventValue,
@@ -147,51 +146,14 @@ function fromInfo(info: RoomInfo, value: LatestEventValue): RoomSummary {
 function apply(updates: RoomListEntriesUpdate[]) {
 	// Summaries are built asynchronously, but ops must be applied in order.
 	serially(async () => {
-		const ops: ListOp[] = [];
 		const changed: RoomInterface[] = [];
 		const track = (room: RoomInterface) => {
 			rooms.set(room.id(), room);
 			changed.push(room);
 			return room.id();
 		};
-		for (const u of updates) {
-			switch (u.tag) {
-				case RoomListEntriesUpdate_Tags.Append:
-					ops.push({ op: 'append', ids: u.inner.values.map(track) });
-					break;
-				case RoomListEntriesUpdate_Tags.Clear:
-					ops.push({ op: 'clear' });
-					break;
-				case RoomListEntriesUpdate_Tags.PushFront:
-					ops.push({ op: 'pushFront', id: track(u.inner.value) });
-					break;
-				case RoomListEntriesUpdate_Tags.PushBack:
-					ops.push({ op: 'pushBack', id: track(u.inner.value) });
-					break;
-				case RoomListEntriesUpdate_Tags.PopFront:
-					ops.push({ op: 'popFront' });
-					break;
-				case RoomListEntriesUpdate_Tags.PopBack:
-					ops.push({ op: 'popBack' });
-					break;
-				case RoomListEntriesUpdate_Tags.Insert:
-					ops.push({ op: 'insert', index: u.inner.index, id: track(u.inner.value) });
-					break;
-				case RoomListEntriesUpdate_Tags.Set:
-					ops.push({ op: 'set', index: u.inner.index, id: track(u.inner.value) });
-					break;
-				case RoomListEntriesUpdate_Tags.Remove:
-					ops.push({ op: 'remove', index: u.inner.index });
-					break;
-				case RoomListEntriesUpdate_Tags.Truncate:
-					ops.push({ op: 'truncate', length: u.inner.length });
-					break;
-				case RoomListEntriesUpdate_Tags.Reset:
-					ops.push({ op: 'reset', ids: u.inner.values.map(track) });
-					break;
-			}
-		}
-		order = applyOps(order, ops);
+		const ops = updates.map((u) => listOp(u, track));
+		order = applyOps(order.slice(), ops);
 		const fresh = await Promise.all(
 			[...new Set(changed)].map((room) =>
 				summarize(room).catch((e) => {
@@ -298,26 +260,6 @@ async function backfill() {
 export function rememberLatestAgain() {
 	backfilled.clear();
 	lookedUp.clear();
-}
-
-function applyOps(list: string[], ops: ListOp[]): string[] {
-	let out = list.slice();
-	for (const o of ops) {
-		switch (o.op) {
-			case 'append': out.push(...o.ids); break;
-			case 'clear': out = []; break;
-			case 'pushFront': out.unshift(o.id); break;
-			case 'pushBack': out.push(o.id); break;
-			case 'popFront': out.shift(); break;
-			case 'popBack': out.pop(); break;
-			case 'insert': out.splice(o.index, 0, o.id); break;
-			case 'set': out[o.index] = o.id; break;
-			case 'remove': out.splice(o.index, 1); break;
-			case 'truncate': out.length = Math.min(out.length, o.length); break;
-			case 'reset': out = o.ids.slice(); break;
-		}
-	}
-	return out;
 }
 
 function snapshot() {
