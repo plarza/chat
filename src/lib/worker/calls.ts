@@ -7,6 +7,7 @@ import { emit, handle, hasSubscribers, topicStarter } from './hub';
 import { getRoom } from './rooms';
 import { ctx, requireClient } from './session';
 import {
+	EncryptionState,
 	EncryptionSystem,
 	generateWebviewUrl,
 	getElementCallRequiredPermissions,
@@ -47,7 +48,7 @@ handle('startCall', async (a: CallStart) => {
 	const room = getRoom(a.roomId);
 	const callId = crypto.randomUUID();
 	const isDm = await room.isDirect();
-	const encrypted = (await room.latestEncryptionState()) !== undefined && room.encryptionState() !== 0;
+	const encrypted = (await room.latestEncryptionState()) === EncryptionState.Encrypted;
 
 	const intent = a.intent === 'join'
 		? isDm ? (a.voiceOnly ? Intent.JoinExistingDmVoice : Intent.JoinExistingDm) : Intent.JoinExisting

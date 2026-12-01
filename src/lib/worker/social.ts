@@ -7,6 +7,7 @@ import { ctx, requireClient, whenReady, whenStopped } from './session';
 import {
 	MediaSource,
 	MembershipState_Tags,
+	Membership,
 	MessageLikeEventType,
 	PowerLevel_Tags,
 	RoomMemberRole,
@@ -104,7 +105,7 @@ handle('spaceChildren', async (spaceId: string): Promise<SpaceChild[]> => {
 		topic: r.topic,
 		isSpace: String(r.roomType?.tag ?? r.roomType) === 'Space',
 		memberCount: Number(r.numJoinedMembers),
-		joined: r.state !== undefined && String(r.state) === '1',
+		joined: r.state === Membership.Joined,
 		via: r.via
 	}));
 });
