@@ -604,4 +604,6 @@ export type FromWorker =
 	| { t: 'ev'; topic: string; data: unknown }
 	| { t: 'log'; level: 'info' | 'warn' | 'error'; message: string }
 	/** The SDK broke beyond repair (a wasm trap or panic): the worker is closing; start another. */
-	| { t: 'fatal'; reason: string; generation: number };
+	| { t: 'fatal'; reason: string; generation: number }
+	/** A newer version's worker is waiting for the store: reload onto it. */
+	| { t: 'reload' };

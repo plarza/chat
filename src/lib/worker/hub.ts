@@ -91,13 +91,8 @@ export function hasSubscribers(topic: string) {
 	return (topics.get(topic)?.subscribers.size ?? 0) > 0;
 }
 
-/** Tell every tab this worker is done for, and which one to start in its place. */
-export function broadcastFatal(reason: string, generation: number) {
-	for (const peer of peers) peer.post({ t: 'fatal', reason, generation });
-}
-
-export function broadcastLog(level: 'info' | 'warn' | 'error', message: string) {
-	for (const peer of peers) peer.post({ t: 'log', level, message });
+export function broadcast(msg: FromWorker) {
+	for (const peer of peers) peer.post(msg);
 }
 
 async function subscribe(peer: Peer, name: string) {

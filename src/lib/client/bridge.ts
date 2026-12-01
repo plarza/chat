@@ -91,7 +91,11 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 			console[msg.level]('[worker]', msg.message);
 			return;
 		case 'fatal':
-			restart(msg.generation, msg.reason);
+			return restart(msg.generation, msg.reason);
+		case 'reload':
+			// Not under someone's eyes: what they're writing isn't kept.
+			if (document.hidden) location.reload();
+			else document.addEventListener('visibilitychange', () => location.reload(), { once: true });
 	}
 }
 

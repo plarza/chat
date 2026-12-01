@@ -2,7 +2,7 @@
 // fallback), restoring the session, syncing (simplified sliding sync only) and signing out.
 
 import type { LoginDetails, SessionState } from '#lib/protocol.ts';
-import { emit, errorMessage, handle } from './hub';
+import { broadcast, emit, errorMessage, handle } from './hub';
 import { deleteDatabase, kv } from './kv';
 import {
 	BackupDownloadStrategy,
@@ -94,8 +94,26 @@ function builder(storeName: string, passphrase: string) {
 // Boot: restore a saved session, if any.
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * One client per store, whatever its version. A SharedWorker is shared per script URL, so after a
+ * deploy an old tab's worker and a new tab's would both open the store, which corrupts it: the
+ * newer one waits, and has the older one's tabs reload onto it.
+ */
+function holdStore(): Promise<void> {
+	const channel = new BroadcastChannel('matrix-store');
+	channel.postMessage(self.location.href);
+	return new Promise((held) =>
+		navigator.locks.request('matrix-store', () => {
+			channel.onmessage = (e) => e.data !== self.location.href && broadcast({ t: 'reload' });
+			held();
+			return new Promise(() => {});
+		})
+	);
+}
+
 export async function boot() {
 	emit('session', state);
+	await holdStore();
 	// The SDK is most of what a first visit downloads. Someone signed out can read the sign-in
 	// screen while it arrives (signing in waits for it), so only a stored session waits here.
 	const sdk = loadSdk();
@@ -118,16 +136,11 @@ export async function boot() {
 		await client.restoreSession(stored.session);
 		await start(client);
 	} catch (e) {
+		// The store holds the only copy of this device's keys: it stays, and the next start tries
+		// again. Signing in afresh replaces it (signedIn).
 		console.error('[session] restore failed', e);
-		// A network failure shouldn't sign the user out; a broken store should.
-		const message = errorMessage(e);
-		if (/network|fetch|timed out|connection/i.test(message)) {
-			setState({ status: 'error', error: message });
-		} else {
-			current = undefined;
-			await wipe(stored.storeName);
-			setState({ status: 'signedOut', error: 'Signed out' });
-		}
+		current = undefined;
+		setState({ status: 'error', error: errorMessage(e) });
 	}
 }
 
@@ -211,8 +224,10 @@ async function signedIn() {
 	if (client.slidingSyncVersion() === SlidingSyncVersion.None) {
 		throw new Error("This server doesn't support sliding sync");
 	}
+	const old = await kv.get<Stored>('session');
 	current = { session: client.session(), storeName, passphrase };
 	await kv.set('session', current);
+	if (old) await wipe(old.storeName);
 	await start(client);
 }
 
@@ -255,8 +270,8 @@ function keepSending(client: ClientInterface) {
 			}
 		})
 	);
-	self.addEventListener('online', () => client.enableAllSendQueues(true));
 }
+self.addEventListener('online', () => ctx.client?.enableAllSendQueues(true));
 
 async function start(client: ClientInterface) {
 	ctx.client = client;
@@ -272,7 +287,7 @@ async function start(client: ClientInterface) {
 	const delegate = client.setDelegate({
 		didReceiveAuthError(isSoftLogout: boolean) {
 			console.warn('[session] auth error, soft logout:', isSoftLogout);
-			void signOut(false);
+			void signOut(false, isSoftLogout);
 		},
 		onBackgroundTaskErrorReport(task: string, error: unknown) {
 			console.error(`[session] background task ${task} failed`, error);
@@ -339,7 +354,8 @@ async function wipe(storeName: string) {
 	await Promise.all(dbs.filter((d) => d.name?.startsWith(storeName)).map((d) => deleteDatabase(d.name!)));
 }
 
-async function signOut(callServer: boolean) {
+/** A soft logout keeps the store and its keys: the device still exists, only the token went. */
+async function signOut(callServer: boolean, soft = false) {
 	const client = ctx.client;
 	const stored = current;
 	for (const fn of onStop) {
@@ -360,6 +376,7 @@ async function signOut(callServer: boolean) {
 	}
 	ctx.client = ctx.sync = ctx.roomList = ctx.userId = undefined;
 	current = undefined;
+	if (soft) return setState({ status: 'error', error: 'Your server signed you out. Sign in again.' });
 	await kv.del('session');
 	if (stored) await wipe(stored.storeName);
 	state = { status: 'signedOut', sync: 'idle', syncing: false };

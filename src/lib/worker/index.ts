@@ -5,7 +5,7 @@
 // Where SharedWorker is missing (Chrome on Android), the UI runs this as a dedicated Worker
 // behind a Web Lock, so still only one client exists per origin.
 
-import { broadcastFatal, connect } from './hub';
+import { broadcast, connect } from './hub';
 import { boot } from './session';
 import './rooms';
 import './timeline';
@@ -27,7 +27,7 @@ function fatal(reason: string) {
 	dead = true;
 	console.error('[worker] fatal, restarting:', reason);
 	// Workers are named matrix, matrix:1, matrix:2…: the tabs agree on the next one.
-	broadcastFatal(reason, Number(self.name.split(':')[1] ?? '0') + 1);
+	broadcast({ t: 'fatal', reason, generation: Number(self.name.split(':')[1] ?? '0') + 1 });
 	setTimeout(() => self.close(), 50);
 }
 const isTrap = (e: unknown) => e instanceof WebAssembly.RuntimeError || (e instanceof Error && e.name === 'RuntimeError');
