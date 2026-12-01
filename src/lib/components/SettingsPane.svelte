@@ -1,26 +1,24 @@
 <script lang="ts">
 	import { paneOut } from '#lib/client/motion.ts';
-	// Settings in the right sidebar: the open chat's (from the gear) or yours (from your avatar).
-	// Each is a menu whose rows open a page, with a way back.
+	// The open chat's settings, in the right sidebar (from its gear): a menu whose rows open a
+	// page, with a way back. Yours are in the left sidebar (AccountSettings).
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/native.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { isChatTab, rooms, ui, type ChatSettingsTab } from '#lib/client/state.svelte.ts';
+	import { rooms, ui, type ChatSettingsTab } from '#lib/client/state.svelte.ts';
 	import { toast } from './Toast.svelte';
 	import RoomSettings from './RoomSettings.svelte';
-	import AccountPages from './AccountPages.svelte';
 	import Avatar from './Avatar.svelte';
 	import SettingsHeader from './SettingsHeader.svelte';
 	import SettingsList from './SettingsList.svelte';
 
-	// A chat's settings need its room; yours open anywhere.
 	let { roomId = '' }: { roomId?: string } = $props();
 
 	let paneEl = $state<HTMLElement>();
 	const closePane = () => (ui.settingsTab = undefined);
 	const back = () => slideAway(paneEl, closePane);
 	const room = $derived(rooms.get(roomId));
-	const tab = $derived(ui.settingsTab ?? 'home');
+	const tab = $derived(ui.settingsTab ?? 'chat');
 
 	const CHAT: Record<Exclude<ChatSettingsTab, 'chat'>, { label: string; icon: string }> = {
 		'room-notifications': { label: 'Notifications', icon: 'icon-[lucide--bell]' },
@@ -50,9 +48,6 @@
 {/snippet}
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
-	{#if !isChatTab(tab)}
-		<AccountPages {tab} go={(t) => (ui.settingsTab = t)} onback={narrow() ? back : undefined} />
-	{:else}
 		<SettingsHeader title={tab === 'chat' ? 'Chat settings' : CHAT[tab].label} onback={tab === 'chat' ? (narrow() ? back : undefined) : () => (ui.settingsTab = 'chat')} />
 		<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
 			{#key tab}
@@ -87,13 +82,12 @@
 								</button>
 							{/each}
 						</div>
-						<button class="mt-3 flex h-9 items-center gap-1 px-4 text-[13.5px] font-medium text-muted hover:text-fg" onclick={() => (ui.settingsTab = 'notifications')}>
+						<button class="mt-3 flex h-9 items-center gap-1 px-4 text-[13.5px] font-medium text-muted hover:text-fg" onclick={() => ui.openSettings('notifications')}>
 							Your notification settings<span class="icon-[lucide--chevron-right] size-4"></span>
 						</button>
 					{/if}
 				</div>
 			{/key}
 		</div>
-	{/if}
 </aside>
 

@@ -1,5 +1,4 @@
 <script lang="ts">
-	import AccountButton from './AccountButton.svelte';
 	import { rooms, ui, verification } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { reportFocus } from '#lib/client/notifications.ts';
@@ -49,6 +48,8 @@
 			e.stopPropagation();
 		};
 		if (shortcuts.matches('search', e)) return run(void (switcher.open = !switcher.open));
+		// Your settings, with their search ready to type in; again puts them away.
+		if (shortcuts.matches('settings', e)) return run(void ui.openSettings('home', true));
 		if (dialogOpen) return;
 		if (can('previousChat')) return run(stepRoom(false, false));
 		if (can('nextChat')) return run(stepRoom(true, false));
@@ -63,8 +64,10 @@
 			document.querySelector('section [aria-label="Jump to latest"]')?.dispatchEvent(new MouseEvent('click'));
 			return;
 		}
-		// Typing anywhere goes to the composer.
-		const composer = document.querySelector<HTMLTextAreaElement>('section textarea');
+		// Typing anywhere goes to the composer, or with your settings open, to their search.
+		const composer = ui.account
+			? document.querySelector<HTMLInputElement>('aside [data-search] input')
+			: document.querySelector<HTMLTextAreaElement>('section textarea');
 		if (plain && !inField && composer && !composer.disabled && e.key.length === 1) composer.focus();
 	}
 
@@ -82,10 +85,9 @@
 	// On a wide screen there's room for a conversation: never leave it blank, open the first one.
 	$effect(() => {
 		if (!rooms.loaded || ui.roomId || matchMedia('(max-width: 767px)').matches) return;
-		const first = rooms
-			.categories(ui.place)
-			.flatMap((c) => c.rooms)
-			.find((r) => r.membership === 'joined');
+		// Chats isn't a space: its rooms are every joined one, pinned first as the list has them.
+		const list = ui.place === 'chats' ? [...rooms.joined.filter((r) => r.isFavourite), ...rooms.joined.filter((r) => !r.isFavourite && !r.isLowPriority)] : rooms.categories(ui.place).flatMap((c) => c.rooms);
+		const first = list.find((r) => r.membership === 'joined');
 		if (first) ui.open(first.id);
 	});
 
@@ -165,9 +167,6 @@
 			: 'max-md:invisible max-md:translate-x-full max-md:shadow-none'}"
 		use:swipeBack={{ enabled: () => narrow() && stacked && !panelOpen(), onback: () => (ui.mobileView = 'list'), under: () => list }}
 	>
-		<!-- You, in the corner, apart from the room's own buttons. (On a phone it's in the space strip.) -->
-		<!-- The same height as the room's pill beside it (h-11 on the 15px root). -->
-		<AccountButton size={40} class="absolute top-[10px] right-[12px] z-30 max-md:hidden" />
 		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !narrow())}
 			{#key ui.roomId}
 				<RoomView roomId={ui.roomId} />
@@ -183,8 +182,8 @@
 		{/if}
 	</div>
 
-	<!-- The right sidebar where the open chat hasn't one of its own: your settings with no chat open
-	     or from a phone's list, and a space's or another chat's settings. On a phone it fills the screen. -->
+	<!-- The right sidebar where the open chat hasn't one of its own: a space's or another chat's
+	     settings. On a phone it fills the screen. -->
 	{#if roomSettings.roomId}
 		<RoomSettings />
 	{:else if ui.settingsTab && !inRoom}

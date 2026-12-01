@@ -1,6 +1,6 @@
 // The composer and the keyboard, end to end: the demo build in Chrome.
 //
-//   bun test tests/        (from the repo; needs Chrome, and playwright-core from bench/)
+//   bun test tests/        (from the repo; needs Chrome or Playwright's Chromium, and playwright-core from bench/)
 //
 // Drafts belong to their conversation and shortcuts never reach the message box: moving
 // between rooms with Alt+↑/↓ once loaded your last message for editing and kept it as a draft.
@@ -24,7 +24,8 @@ beforeAll(async () => {
 		if (await fetch(`http://localhost:${PORT}/`).then((r) => r.ok, () => false)) break;
 		await Bun.sleep(500);
 	}
-	browser = await chromium.launch({ channel: 'chrome' });
+	// Chrome where it's installed, else Playwright's own Chromium.
+	browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 	page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 	await page.goto(`http://localhost:${PORT}/`);
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });

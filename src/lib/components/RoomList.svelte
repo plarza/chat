@@ -17,6 +17,9 @@
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import SpaceRail from './SpaceRail.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
+	import AccountSettings from './AccountSettings.svelte';
+	import { touch } from '#lib/client/native.ts';
+	import { tick } from 'svelte';
 
 	// The pointer resting on a room for a moment: it's probably next.
 	let intent: ReturnType<typeof setTimeout> | undefined;
@@ -26,6 +29,29 @@
 	}
 
 	let filter = $state('');
+	// With your settings open, the search finds settings instead of chats.
+	let settingsQuery = $state('');
+	const inSettings = $derived(!!ui.account);
+	let settingsEl = $state<ReturnType<typeof AccountSettings>>();
+	let searchEl = $state<HTMLInputElement>();
+	// Settings opened: their search is ready to type in (not on a touch screen, where it would
+	// bring up the keyboard). Closed: what was typed goes with them.
+	let wasInSettings = false;
+	$effect(() => {
+		const now = inSettings;
+		if (now && !wasInSettings && !touch) void tick().then(() => searchEl?.focus());
+		if (!now) settingsQuery = '';
+		wasInSettings = now;
+	});
+	function searchKey(e: KeyboardEvent) {
+		if (inSettings && settingsEl?.key(e)) return e.preventDefault();
+		if (e.key !== 'Escape') return;
+		if (inSettings && !settingsQuery) {
+			ui.account = undefined;
+			searchEl?.blur();
+		} else if (inSettings) settingsQuery = '';
+		else filter = '';
+	}
 	let collapsed = $state<Record<string, boolean>>({});
 	let creating = $state<false | 'room' | 'dm' | 'space'>(false);
 	let footerH = $state(76);
@@ -139,19 +165,34 @@
 		<label class="search min-w-0 flex-1" data-search>
 			<span class="icon-[lucide--search] size-[16px] shrink-0"></span>
 			<input
-				placeholder={ui.place === 'chats' ? 'Search' : `Search ${title}`}
-				bind:value={filter}
-				onkeydown={(e) => e.key === 'Escape' && (filter = '')}
+				bind:this={searchEl}
+				placeholder={inSettings ? 'Search settings' : ui.place === 'chats' ? 'Search' : `Search ${title}`}
+				aria-label={inSettings ? 'Search settings' : 'Search chats'}
+				bind:value={() => (inSettings ? settingsQuery : filter), (v) => (inSettings ? (settingsQuery = v) : (filter = v))}
+				onkeydown={searchKey}
+				enterkeyhint={inSettings ? 'go' : 'search'}
+				autocomplete="off"
+				spellcheck="false"
 			/>
-			{#if filter}
-				<button class="clear" aria-label="Clear" onclick={() => (filter = '')}><span class="icon-[lucide--x] size-3.5"></span></button>
+			{#if inSettings ? settingsQuery : filter}
+				<button class="clear" aria-label="Clear" onclick={() => (inSettings ? (settingsQuery = '') : (filter = ''), searchEl?.focus())}><span class="icon-[lucide--x] size-3.5"></span></button>
 			{/if}
 		</label>
-		<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" use:tip={'New'} aria-label="New" onclick={addMenu}>
-			<span class="icon-[lucide--plus] size-[18px]"></span>
-		</button>
+		<!-- New things, or with your settings open, the way back to the chats. -->
+		{#if inSettings}
+			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" use:tip={'Close settings'} aria-label="Close settings" onclick={() => (ui.account = undefined)}>
+				<span class="icon-[lucide--x] size-[18px]"></span>
+			</button>
+		{:else}
+			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" use:tip={'New'} aria-label="New" onclick={addMenu}>
+				<span class="icon-[lucide--plus] size-[18px]"></span>
+			</button>
+		{/if}
 	</div>
 
+	{#if inSettings}
+		<AccountSettings bind:this={settingsEl} query={settingsQuery} onpick={() => (settingsQuery = '')} />
+	{:else}
 	<div class="scroll flex-1 px-[12px]" style="padding-bottom: calc({footerH}px + 12px)">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
@@ -237,9 +278,11 @@
 		{/each}
 	</div>
 
+	{/if}
+
 	<!-- Floats over the bottom of the list, which scrolls on beneath it. -->
 	<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
-		{#if crypto.value.verification === 'unverified'}
+		{#if crypto.value.verification === 'unverified' && !inSettings}
 			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning transition-colors hover:bg-hover" onclick={() => ui.openSettings('security')}>
 				<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
 				<span class="flex-1">Verify this device</span>

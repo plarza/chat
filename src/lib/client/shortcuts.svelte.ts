@@ -4,6 +4,7 @@
 
 export type ShortcutId =
 	| 'search'
+	| 'settings'
 	| 'previousChat'
 	| 'nextChat'
 	| 'previousUnread'
@@ -25,6 +26,7 @@ export interface Shortcut {
 
 export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
 	search: { label: 'Search chats', group: 'Moving around', keys: 'mod+k' },
+	settings: { label: 'Settings', group: 'Moving around', keys: 'mod+,' },
 	previousChat: { label: 'Previous chat', group: 'Moving around', keys: 'alt+arrowup' },
 	nextChat: { label: 'Next chat', group: 'Moving around', keys: 'alt+arrowdown' },
 	previousUnread: { label: 'Previous unread chat', group: 'Moving around', keys: 'alt+shift+arrowup' },

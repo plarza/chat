@@ -1,6 +1,6 @@
 // The chat list, end to end: the demo build in Chrome.
 //
-//   bun test tests/        (from the repo; needs Chrome, and playwright-core from bench/)
+//   bun test tests/        (from the repo; needs Chrome or Playwright's Chromium, and playwright-core from bench/)
 //
 // With Show chat updates off, a chat whose latest event is one ("aiden accepted an invite") shows
 // the message before it; and an invite to a space is in the list to accept, where it was hidden.
@@ -24,7 +24,8 @@ beforeAll(async () => {
 		if (await fetch(`http://localhost:${PORT}/`).then((r) => r.ok, () => false)) break;
 		await Bun.sleep(500);
 	}
-	browser = await chromium.launch({ channel: 'chrome' });
+	// Chrome where it's installed, else Playwright's own Chromium.
+	browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 	page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
 }, 90_000);
 

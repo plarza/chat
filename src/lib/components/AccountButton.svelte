@@ -1,18 +1,17 @@
 <script lang="ts">
-	// You, as a circle: opens settings. In the top-right corner on a wide screen, at the end of
-	// the space strip on a phone. Its dot is the connection: green syncing, red trouble.
+	// You, as a circle at the end of the space strip, over the +: opens your settings in the
+	// sidebar, in place of the chats. Its dot is the connection: green syncing, red trouble.
 	import Avatar from './Avatar.svelte';
-	import { isChatTab, session, ui } from '#lib/client/state.svelte.ts';
+	import { session, ui } from '#lib/client/state.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
-	import { narrow } from '#lib/client/native.ts';
 
 	let { size = 44, class: cls = '' }: { size?: number; class?: string } = $props();
 
 	const me = $derived(session.value);
 	// Your settings are open: ringed, as the gear is filled when a chat's are.
-	const open = $derived(ui.pane === 'settings' && !isChatTab(ui.settingsTab));
+	const open = $derived(!!ui.account);
 	const status = $derived(me.sync === 'running' ? 'bg-success' : me.sync === 'offline' || me.sync === 'error' ? 'bg-danger' : 'bg-subtle');
-	const label = $derived(me.sync === 'offline' ? 'Settings · offline' : me.sync === 'error' ? 'Settings · connection problem' : 'Settings');
+	const label = $derived((open ? 'Close settings' : 'Settings') + (me.sync === 'offline' ? ' · offline' : me.sync === 'error' ? ' · connection problem' : ''));
 </script>
 
 <button

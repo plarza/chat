@@ -211,8 +211,12 @@ class Ui {
 	pins = $state(false);
 	/** The search pane is open. */
 	search = $state(false);
-	/** The settings pane is open, on this section: the open room's and yours, side by side. */
-	settingsTab = $state<SettingsTab | undefined>(undefined);
+	/** The open chat's settings, in the right sidebar, on this section (its gear). */
+	settingsTab = $state<ChatSettingsTab | undefined>(undefined);
+	/** Your settings, in the left sidebar in place of the chats, on this page (your avatar). */
+	account = $state<AccountSettingsTab | undefined>(undefined);
+	/** A setting to bring into view and point out once its page shows: a settings search's pick. */
+	spotlight = $state<{ id: string; n: number }>();
 	callRoom = $state<string | undefined>(undefined);
 	callVoice = $state(false);
 
@@ -236,6 +240,7 @@ class Ui {
 	}
 
 	go(place: Place) {
+		this.account = undefined;
 		this.place = place;
 		save('ui.place', place);
 		this.open(this.lastRoom[place]);
@@ -304,12 +309,27 @@ class Ui {
 		return this.threadRoot ? 'thread' : this.settingsTab ? 'settings' : this.search ? 'search' : this.pins ? 'pins' : this.members ? 'members' : undefined;
 	}
 
-	/** Settings, in the right sidebar on a section; its button again (chat or account) closes it. */
+	/**
+	 * Settings on a section; its button again closes them. A chat's are in the right sidebar, yours
+	 * take the left one's place (on a phone, the list's: back to it from a conversation).
+	 */
 	openSettings(tab: SettingsTab = 'chat', toggle = false) {
-		const showing = this.pane === 'settings' && isChatTab(this.settingsTab) === isChatTab(tab);
+		if (!isChatTab(tab)) {
+			this.account = toggle && this.account ? undefined : tab;
+			if (this.account) this.mobileView = 'list';
+			return;
+		}
+		const showing = this.pane === 'settings';
 		this.closePanes();
 		if (!(toggle && showing)) this.settingsTab = tab;
 		save('ui.members', this.members);
+	}
+
+	/** A setting found by search: its page, then the setting itself, pointed out. */
+	showSetting(page: AccountSettingsTab, id?: string) {
+		this.account = page;
+		this.mobileView = 'list';
+		if (id) this.spotlight = { id, n: (this.spotlight?.n ?? 0) + 1 };
 	}
 
 	/** Its button: shows that pane in place of any other, or closes it if it's the one showing. */

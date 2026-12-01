@@ -104,7 +104,7 @@
 		{/each}
 	</nav>
 
-	<AccountButton size={40} class="ml-0.5 md:hidden" />
+	<AccountButton size={40} class="ml-0.5" />
 </div>
 
 
