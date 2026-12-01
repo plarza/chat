@@ -61,8 +61,9 @@ struct RoomScreen: View {
             MediaViewer(items: v.items, current: v.start)
                 .navigationTransition(.zoom(sourceID: v.start, in: media))
         }
-        .task {
-            draft = model.drafts[draftKey] ?? ""
+        .task { draft = model.drafts[draftKey] ?? "" }
+        // Opened by a notification, this can be up before the chats have loaded: again once this one has.
+        .task(id: room != nil) {
             let t = model.timeline(room: roomId, thread: threadRoot)
             timeline = t
             await t?.open()

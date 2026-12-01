@@ -72,15 +72,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
 
+    // Completion handlers, not async: an async one is answered off the main thread, where UIKit
+    // asserts as it updates the app's snapshot, so a tapped notification crashed the app.
+
     /// Open: shown, unless it's from the chat on screen.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         let room = notification.request.content.userInfo["room_id"] as? String
-        let reading = await MainActor.run { Push.shared.onScreen() }
-        return room != nil && room == reading ? [] : [.banner, .list, .sound]
+        done(room != nil && room == Push.shared.onScreen() ? [] : [.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let room = response.notification.request.content.userInfo["room_id"] as? String else { return }
-        await MainActor.run { Push.shared.open(room) }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if let room = response.notification.request.content.userInfo["room_id"] as? String { Push.shared.open(room) }
+        done()
     }
 }
