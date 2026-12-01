@@ -136,3 +136,54 @@ test('editing a caption leaves a waiting picture alone, and several pictures cap
 	expect(await messages().count()).toBe(before + 2);
 	expect(await page.locator('section article').getByText('a pair', { exact: true }).count()).toBe(1);
 }, 30_000);
+
+const dialog = () => page.getByRole('dialog', { name: 'Emoji' });
+const smile = () => page.locator('section .composer').getByRole('button', { name: 'Emoji', exact: true });
+/** Where the newest message's custom emoji comes from. */
+const emoteSource = () => messages().last().locator('[data-mxc*="mxc"], img[data-mx-emoticon]').first().getAttribute('data-mxc');
+
+test('emoji and stickers are tabs of one picker, and a sticker is sent as it is picked', async () => {
+	await openRoom(/^general/);
+	await tray().first().waitFor({ state: 'detached' });
+	expect(await page.locator('section .composer').getByRole('button', { name: 'Stickers' }).count()).toBe(0);
+	const before = await messages().count();
+	await smile().click();
+	expect(await dialog().getByRole('tab').allInnerTexts()).toEqual(['Emoji', 'Stickers']);
+	expect(await dialog().getByRole('button', { name: ':only_sticker:' }).count()).toBe(0);
+	await dialog().getByRole('button', { name: ':wave:' }).first().hover();
+	expect(await dialog().getByText('wave', { exact: true }).count()).toBe(0);
+	expect(await dialog().getByText(':wave:', { exact: true }).count()).toBe(1);
+
+	await dialog().getByRole('tab', { name: 'Stickers' }).click();
+	await dialog().getByRole('textbox').fill('only');
+	await dialog().getByRole('button', { name: ':only_sticker:' }).click();
+	await page.waitForTimeout(600);
+	expect(await messages().count()).toBe(before + 1);
+	expect(await messages().last().getByRole('button', { name: 'Open only_sticker' }).count()).toBe(1);
+}, 30_000);
+
+test('of two emoji with one name, the one picked is sent, and an edit keeps it', async () => {
+	await box().fill('');
+	await smile().click();
+	await dialog().getByRole('button', { name: ':wave:' }).nth(1).click();
+	expect(await box().inputValue()).toBe(':wave:');
+	await box().press('Enter');
+	await page.waitForTimeout(500);
+	const second = await emoteSource();
+	expect(second).toStartWith('mxc://');
+
+	await box().press('ArrowUp');
+	await smile().click();
+	// A message being edited can't become a sticker.
+	expect(await dialog().getByRole('tab').count()).toBe(0);
+	await page.keyboard.press('Escape');
+	await box().fill('hello :wave:');
+	await box().press('Enter');
+	await page.waitForTimeout(500);
+	expect(await emoteSource()).toBe(second);
+
+	await box().fill(':wave:');
+	await box().press('Enter');
+	await page.waitForTimeout(500);
+	expect(await emoteSource()).not.toBe(second);
+}, 30_000);

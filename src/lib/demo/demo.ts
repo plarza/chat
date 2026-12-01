@@ -193,7 +193,13 @@ if (typeof window !== 'undefined')
 
 export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) {
 	const subs = new Set<string>();
-	const accountData = new Map<string, unknown>();
+	// Two packs, with an emoji of the same name in each; one image is only a sticker.
+	const faces = Object.values(P).slice(0, 3).map((p) => p.avatar);
+	const accountData = new Map<string, unknown>([
+		['im.ponies.user_emotes', { images: { wave: { url: faces[0] }, only_sticker: { url: faces[1], usage: ['sticker'] } } }],
+		['im.ponies.emote_rooms', { rooms: { '!emoji:demo': { '': {} } } }]
+	]);
+	const roomPack = { pack: { display_name: 'Demo pack' }, images: { wave: { url: faces[2] } } };
 	// Some people chose a name colour (MSC4522); most didn't.
 	const tint = (on_light: string, on_dark: string) => ({ 'eu.she-a.color': { on_light, on_dark } });
 	const profiles: Record<string, Record<string, unknown>> = { [P.val.id]: tint('#b4237a', '#f27ab9'), [P.nadia.id]: tint('#1f7a54', '#5fd49b') };
@@ -241,6 +247,9 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	/** Files you've sent, by source. */
 	const sent = new Map<string, Blob>();
 
+	const emoteHtml = (a: { body: string; emotes?: Record<string, string> }) =>
+		a.emotes && a.body.replace(/:([a-z0-9_-]+):/gi, (all, c) => (a.emotes![c] ? `<img data-mx-emoticon src="${a.emotes![c]}" alt="${all}" title="${all}" height="32" />` : all));
+
 	async function handle(method: string, arg: any): Promise<unknown> {
 		switch (method) {
 			case 'media':
@@ -256,6 +265,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			}
 			case 'api': {
 				const path: string = arg.path;
+				if (path.includes('/state/im.ponies.room_emotes/')) return structuredClone(roomPack);
 				if (path.includes('/presence/')) {
 					const id = decodeURIComponent(path.split('/presence/')[1].split('/')[0]);
 					return { presence: ONLINE.has(id) ? 'online' : 'offline', currently_active: true };
@@ -316,7 +326,11 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				return { userId: arg, displayName: p?.name, avatarUrl: p?.avatar };
 			}
 			case 'send':
-				pushOwn(arg.roomId, arg.threadRoot, { type: 'text', kind: arg.kind ?? 'text', body: arg.body }, arg.replyTo);
+				pushOwn(arg.roomId, arg.threadRoot, { type: 'text', kind: arg.kind ?? 'text', body: arg.body, html: emoteHtml(arg) }, arg.replyTo);
+				return;
+			case 'sendSticker':
+				sent.set(arg.url, await fetch(photo(arg.url.replace('mxc://demo/', ''))).then((r) => r.blob()));
+				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: 'sticker', filename: arg.body, media: { source: arg.url, width: 160, height: 160 } });
 				return;
 			case 'sendAttachment': {
 				const source = `sent:${arg.localId}`;
@@ -329,7 +343,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				const index = list.findIndex((i) => i.id === arg.itemId);
 				const e = list[index];
 				if (e?.kind !== 'event') return;
-				const content: TContent = e.content.type === 'media' ? { ...e.content, caption: arg.body } : { type: 'text', kind: 'text', body: arg.body };
+				const content: TContent = e.content.type === 'media' ? { ...e.content, caption: arg.body } : { type: 'text', kind: 'text', body: arg.body, html: emoteHtml(arg) };
 				const copy: TEvent = { ...e, content, edited: true };
 				list[index] = copy;
 				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, item: copy }] });

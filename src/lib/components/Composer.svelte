@@ -48,6 +48,10 @@
 	let sending = $state(false);
 	/** Display names inserted by mention autocomplete, to turn back into links on send. */
 	let mentioned = new Map<string, string>();
+	/** Custom emoji picked here, by shortcode: two packs can have one of the same name. */
+	let picked = new Map<string, string>();
+	let setAside: Map<string, string> | undefined;
+	const pickedCode = (e: Emote) => (picked.set(e.shortcode, e.url), `:${e.shortcode}:`);
 
 	// The text and files belong to the conversation (compose.svelte.ts): switching conversations
 	// shows theirs. Mentions picked here are for this one only.
@@ -57,6 +61,25 @@
 		if (key === current) return;
 		current = key;
 		mentioned = new Map();
+		picked = new Map();
+		setAside = undefined;
+	});
+
+	// The custom emoji a message being edited already has are the ones it keeps; what was picked
+	// for the draft is set aside with it.
+	$effect(() => {
+		const c = cs.editing?.content;
+		if (setAside) picked = setAside;
+		setAside = undefined;
+		if (!c) return;
+		setAside = picked;
+		picked = new Map(picked);
+		const html = c.type === 'text' ? c.html : c.type === 'media' ? c.captionHtml : undefined;
+		for (const img of html ? new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img[data-mx-emoticon]') : []) {
+			const src = img.getAttribute('src');
+			const code = img.getAttribute('alt')?.replace(/^:|:$/g, '');
+			if (code && src?.startsWith('mxc://')) picked.set(code, src);
+		}
 	});
 
 	// Starting an edit puts the cursor at the end of the message.
@@ -191,7 +214,7 @@
 		} else if (s.kind === 'command') {
 			insert = `/${s.c.name} `;
 		} else if (s.kind === 'custom') {
-			insert = `:${s.e.shortcode}: `;
+			insert = `${pickedCode(s.e)} `;
 		} else {
 			insert = s.e.unicode;
 			useEmoji(s.e.unicode);
@@ -223,6 +246,7 @@
 		const codes = new Set([...text.matchAll(/:([a-z0-9_-]+):/gi)].map((m) => m[1]));
 		if (!codes.size) return undefined;
 		const out: Record<string, string> = {};
+		for (const c of codes) if (picked.has(c)) out[c] = picked.get(c)!;
 		for (const e of emotes.emoticons(roomId)) if (codes.has(e.shortcode) && !out[e.shortcode]) out[e.shortcode] = e.url;
 		return Object.keys(out).length ? out : undefined;
 	}
@@ -255,6 +279,7 @@
 		// An edit leaves the files where they are, for the message they're part of.
 		let queued = editing ? [] : cs.files;
 		const used = usedEmotes(md);
+		const wasPicked = picked;
 		let unsent = body;
 		// Sent: the box empties (an edit ends, which brings your draft back).
 		if (editing) cs.stopEditing();
@@ -264,6 +289,8 @@
 		}
 		cs.replyTo = undefined;
 		mentioned = new Map();
+		// After an edit, what was picked for the draft comes back with it.
+		if (!editing) picked = new Map();
 		try {
 			if (editing) {
 				await sdk.edit({ ...target, itemId: editing.id, body: md, caption: editing.content.type === 'media', mentions, emotes: used });
@@ -301,6 +328,7 @@
 			console.error('[composer] send failed', e);
 			// Back in the box to try again: as the edit it was, or as the draft.
 			toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
+			if (cs === state) picked = new Map([...wasPicked, ...picked]);
 			if (editing) {
 				state.edit(editing);
 				state.editBody = body;
@@ -558,23 +586,20 @@
 				typing(false);
 			}}
 		></textarea>
-		{#if emotes.stickers(roomId).length}
-			<button
-				class="icon-btn rounded-full"
-				use:tip={'Stickers'}
-				aria-label="Stickers"
-				onclick={(e) =>
-					pickEmoji(
-						e.currentTarget,
-						(url, s) => s && sdk.sendSticker({ roomId, threadRoot, url, body: s.body ?? s.shortcode, info: s.info }).catch((err) => toast(err.message, 'danger')),
-						{ roomId, stickers: true }
-					)}
-				{disabled}
-			>
-				<span class="icon-[lucide--sticker] size-5"></span>
-			</button>
-		{/if}
-		<button class="icon-btn rounded-full" use:tip={'Emoji'} aria-label="Emoji" onclick={(e) => pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? `:${c.shortcode}:` : u), { roomId })} {disabled}>
+		<button
+			class="icon-btn rounded-full"
+			use:tip={'Emoji'}
+			aria-label="Emoji"
+			onclick={(e) =>
+				pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? pickedCode(c) : u), {
+					roomId,
+					// A message being edited can't become a sticker.
+					onsticker: cs.editing
+						? undefined
+						: (s) => void sdk.sendSticker({ roomId, threadRoot, url: s.url, body: s.body ?? s.shortcode, info: s.info }).catch((err) => toast(err.message, 'danger'))
+				})}
+			{disabled}
+		>
 			<span class="icon-[lucide--smile] size-5"></span>
 		</button>
 		{#if cs.text.trim() || (cs.files.length && !cs.editing)}

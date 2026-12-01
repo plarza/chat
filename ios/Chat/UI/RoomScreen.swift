@@ -502,6 +502,7 @@ struct Composer: View {
     @State private var pickingEmoji = false
     /// Custom emoji picked here, by shortcode: two packs can have one of the same name.
     @State private var picked: [String: String] = [:]
+    @State private var pickedStash: [String: String]?
     @Environment(Session.self) private var session
     @State private var typingSent = Date.distantPast
     /// Photos and files still being read: sending waits for them.
@@ -608,6 +609,9 @@ struct Composer: View {
         .animation(.snappy(duration: 0.2), value: loading)
         .animation(.snappy(duration: 0.2), value: editing?.eventId)
         .onChange(of: editing?.eventId) { _, id in
+            // What was picked for the draft is set aside with it, and comes back when the edit's over.
+            if let saved = pickedStash { picked = saved }
+            pickedStash = id == nil ? nil : picked
             // Editing left some other way (replying instead): what you'd written comes back.
             if id == nil, let saved = stash { draft = saved; stash = nil; return }
             guard id != nil, let body = editing?.content.words else { return }
@@ -724,7 +728,6 @@ struct Composer: View {
         let text = draft
         if let e = editing {
             timeline.edit(e, to: text, emotes: emotes)
-            picked = picked.filter { (stash ?? "").contains(":\($0.key):") }
             draft = stash ?? ""
             stash = nil
         } else {

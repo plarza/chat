@@ -6,14 +6,15 @@
 		y: number;
 		/** Unicode emoji, or a custom one (then `emoji` is its mxc:// URL). */
 		onpick: (emoji: string, custom?: Emote) => void;
-		/** Offer this room's custom emoji (and stickers) too. */
+		/** Offer this room's custom emoji too. */
 		roomId?: string;
-		stickers?: boolean;
+		/** Where stickers can be sent: shows their tab. */
+		onsticker?: (sticker: Emote) => void;
 	}
 	export const picker = $state<{ open?: Open }>({});
 
 	/** Open the picker anchored to an element. */
-	export function pickEmoji(anchor: HTMLElement, onpick: (emoji: string, custom?: Emote) => void, opts: { roomId?: string; stickers?: boolean } = {}) {
+	export function pickEmoji(anchor: HTMLElement, onpick: (emoji: string, custom?: Emote) => void, opts: Pick<Open, 'roomId' | 'onsticker'> = {}) {
 		const r = anchor.getBoundingClientRect();
 		picker.open = { x: r.right, y: r.top, onpick, ...opts };
 	}
@@ -24,7 +25,7 @@
 	import { GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
-	import { narrow, touch } from '#lib/client/native.ts';
+	import { haptic, narrow, touch } from '#lib/client/native.ts';
 
 	// Eight 40px cells a row inside a 16px margin; tall enough for six rows under the search and
 	// the sections.
@@ -44,7 +45,8 @@
 	});
 
 	const byGroup = $derived(GROUPS.map((g) => ({ ...g, emoji: all.filter((e) => e.group === g.id) })));
-	const stickerMode = $derived(!!picker.open?.stickers);
+	let tab = $state<'emoji' | 'stickers'>('emoji');
+	const stickerMode = $derived(tab === 'stickers' && !!picker.open?.onsticker);
 	const packs = $derived(picker.open ? emotes.byPack(picker.open.roomId, stickerMode ? 'sticker' : 'emoticon') : []);
 	const customResults = $derived.by(() => {
 		const q = query.toLowerCase().trim();
@@ -74,7 +76,8 @@
 		close();
 	}
 	function pickCustom(e: Emote) {
-		picker.open?.onpick(e.url, e);
+		if (stickerMode) picker.open?.onsticker?.(e);
+		else picker.open?.onpick(e.url, e);
 		close();
 	}
 	function close() {
@@ -82,6 +85,15 @@
 		query = '';
 		hovered = undefined;
 		current = undefined;
+		tab = 'emoji';
+	}
+	function showTab(t: typeof tab) {
+		if (t === tab) return;
+		haptic('selection');
+		tab = t;
+		query = '';
+		hovered = undefined;
+		grid?.scrollTo({ top: 0 });
 	}
 	function jump(id: string) {
 		const el = grid?.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
@@ -139,10 +151,17 @@
 		class="picker fixed z-50 flex flex-col overflow-hidden bg-main {sheet ? 'animate-sheet inset-x-0 rounded-t-[26px] pb-[env(safe-area-inset-bottom)]' : 'animate-pop rounded-[26px]'}"
 		style={sheet ? 'bottom:var(--keyboard,0px);height:min(460px,62dvh)' : `left:${pos.x}px;top:${pos.y}px;width:${W}px;height:${H}px`}
 		role="dialog"
-		aria-label={stickerMode ? 'Stickers' : 'Emoji'}
+		aria-label="Emoji"
 	>
 		{#if sheet}<div class="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-line-strong" aria-hidden="true"></div>{/if}
-		<div class="shrink-0 px-3 {sheet ? 'pt-2.5' : 'pt-3'}">
+		{#if picker.open.onsticker}
+			<div class="flex shrink-0 gap-1 px-3 {sheet ? 'pt-2.5' : 'pt-3'}" role="tablist">
+				{#each [['emoji', 'Emoji'], ['stickers', 'Stickers']] as const as [id, label] (id)}
+					<button class="tab {tab === id ? 'on' : ''}" role="tab" aria-selected={tab === id} onclick={() => showTab(id)}>{label}</button>
+				{/each}
+			</div>
+		{/if}
+		<div class="shrink-0 px-3 {sheet || picker.open.onsticker ? 'pt-2.5' : 'pt-3'}">
 			<label class="flex h-10 items-center gap-2 rounded-full bg-sunken pr-2 pl-3.5 text-subtle focus-within:text-fg">
 				<span class="icon-[lucide--search] size-4 shrink-0"></span>
 				<!-- svelte-ignore a11y_autofocus -->
@@ -165,12 +184,12 @@
 			</label>
 		</div>
 
-		{#if !query && sections.length > 1}
+		{#if !query && sections.length}
 			<nav class="sections flex shrink-0 items-center gap-0.5 overflow-x-auto px-3 pt-2 pb-1" aria-label="Sections">
 				{#each sections as sec (sec.id)}
 					<button class="section {current === sec.id ? 'on' : ''}" aria-label={sec.name} title={sec.name} onclick={() => jump(sec.id)}>
 						{#if 'pack' in sec && sec.pack}
-							<MxcImage mxc={sec.pack.pack.avatar ?? sec.pack.images[0].url} size={32} alt={sec.name} class="size-5 rounded-full object-cover" />
+							<MxcImage mxc={sec.pack.images[0].url} size={32} alt={sec.name} class="size-5 object-contain" />
 						{:else}
 							<span class="{sec.icon} size-[17px]"></span>
 						{/if}
@@ -194,8 +213,8 @@
 						{#each results as e (e.unicode)}{@render cell(e)}{/each}
 					</div>
 				{/if}
-				{#if all.length && !results.length && !customResults.length}
-					<p class="py-14 text-center text-[14px] text-subtle">No emoji for “{query}”</p>
+				{#if !customResults.length && (stickerMode || (all.length && !results.length))}
+					<p class="py-14 text-center text-[14px] text-subtle">No {stickerMode ? 'stickers' : 'emoji'} for “{query}”</p>
 				{/if}
 			{:else}
 				{#if recent.length && !stickerMode}
@@ -224,14 +243,13 @@
 			{/if}
 		</div>
 
-		<!-- What's under the pointer: big, with its name and shortcode. A finger has no "under", so
+		<!-- What's under the pointer: big, with its shortcode. A finger has no "under", so
 		     the sheet on a phone leaves it out and gives the grid the room. -->
 		{#if !sheet}
 		<div class="flex h-12 shrink-0 items-center gap-2.5 px-4">
 			{#if hovered}
 				{#if hovered.url}<MxcImage mxc={hovered.url} size={32} class="size-7 object-contain" />{:else}<span class="text-[26px] leading-none">{hovered.glyph}</span>{/if}
-				<span class="min-w-0 flex-1 truncate text-[14px] font-medium text-fg">{hovered.name}</span>
-				{#if hovered.code}<span class="shrink-0 truncate text-[12.5px] text-subtle">:{hovered.code}:</span>{/if}
+				<span class="min-w-0 truncate text-[14px] font-medium text-fg">{hovered.code ? `:${hovered.code}:` : hovered.name}</span>
 			{:else}
 				<span class="text-[13px] text-subtle">{stickerMode ? 'Pick a sticker' : 'Pick an emoji'}</span>
 			{/if}
@@ -247,9 +265,28 @@
 			0 12px 40px -8px rgb(0 0 0 / 0.22),
 			0 2px 8px rgb(0 0 0 / 0.06);
 	}
+	.tab {
+		flex: 1;
+		height: 36px;
+		border-radius: 999px;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--color-subtle);
+		transition:
+			background-color 100ms,
+			color 100ms;
+	}
+	@media (hover: hover) {
+		.tab:hover {
+			color: var(--color-fg);
+		}
+	}
+	.tab.on {
+		color: var(--color-fg);
+		background: var(--color-active);
+	}
 	.sections {
 		scrollbar-width: none;
-		justify-content: space-between;
 	}
 	.sections::-webkit-scrollbar {
 		display: none;

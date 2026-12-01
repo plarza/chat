@@ -12,7 +12,7 @@ export const GROUPS = [
 	{ id: 0, name: 'Smileys & emotion', icon: 'icon-[lucide--smile]' },
 	{ id: 1, name: 'People & body', icon: 'icon-[lucide--hand]' },
 	{ id: 3, name: 'Animals & nature', icon: 'icon-[lucide--leaf]' },
-	{ id: 4, name: 'Food & drink', icon: 'icon-[lucide--apple]' },
+	{ id: 4, name: 'Food & drink', icon: 'icon-[lucide--utensils]' },
 	{ id: 5, name: 'Travel & places', icon: 'icon-[lucide--car]' },
 	{ id: 6, name: 'Activities', icon: 'icon-[lucide--trophy]' },
 	{ id: 7, name: 'Objects', icon: 'icon-[lucide--lightbulb]' },
