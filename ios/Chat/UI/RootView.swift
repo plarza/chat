@@ -76,22 +76,3 @@ struct PillButton: ButtonStyle {
             .animation(.easeOut(duration: 0.15), value: enabled)
     }
 }
-
-/// A round 40pt control on the sunken surface, like the web app's sidebar buttons.
-struct CircleButton: View {
-    var icon: String
-    var size: CGFloat = 40
-    var action: () -> Void
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Button(action: action) {
-            Image(icon: icon)
-                .font(.system(size: size * 0.4, weight: .medium))
-                .frame(width: size, height: size)
-                .background(theme.sunken, in: .circle)
-                .foregroundStyle(theme.muted)
-        }
-        .buttonStyle(.plain)
-    }
-}

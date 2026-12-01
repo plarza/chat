@@ -113,11 +113,6 @@ nonisolated final class SpacesListener: SpaceServiceSpaceFiltersListener, @unche
     func onUpdate(filterUpdates: [SpaceFilterUpdate]) { out.send(filterUpdates) }
 }
 
-nonisolated final class RoomInfoChanges: RoomInfoListener, @unchecked Sendable {
-    let out = Forward<RoomInfo>()
-    func call(roomInfo: RoomInfo) { out.send(roomInfo) }
-}
-
 /// Every room, in the SDK's order (latest activity first), and the spaces they're in.
 @Observable
 final class Rooms {
@@ -534,6 +529,22 @@ final class Rooms {
         guard let room = sdkRooms[id] else { return }
         byId[id]?.markedUnread = true
         Task { try? await room.setUnreadFlag(newValue: true); refresh(id) }
+    }
+
+    /// Pinned to the top of the list, on every device (the `m.favourite` tag).
+    func setFavourite(_ id: String, _ on: Bool) {
+        guard let room = sdkRooms[id] else { return }
+        byId[id]?.isFavourite = on
+        if on { byId[id]?.isLowPriority = false }
+        Task { try? await room.setIsFavourite(isFavourite: on, tagOrder: nil); refresh(id) }
+    }
+
+    /// Kept at the bottom of the list (the `m.lowpriority` tag).
+    func setLowPriority(_ id: String, _ on: Bool) {
+        guard let room = sdkRooms[id] else { return }
+        byId[id]?.isLowPriority = on
+        if on { byId[id]?.isFavourite = false }
+        Task { try? await room.setIsLowPriority(isLowPriority: on, tagOrder: nil); refresh(id) }
     }
 
     func join(_ id: String) async throws { try await sdkRooms[id]?.join() }

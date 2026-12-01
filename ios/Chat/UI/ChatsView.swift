@@ -132,29 +132,7 @@ struct ChatsView: View {
         VStack(spacing: 8) {
             SpaceStrip()
             HStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
-                TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
-                    .font(.ui(size: 16))
-                    .focused($searching)
-                    .submitLabel(.search)
-                    // Search on the keyboard opens the best match.
-                    .onSubmit { if !query.isEmpty, let first = list.first { model.open(first.id) } }
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(icon: "circle-x").font(.system(size: 16)).foregroundStyle(theme.subtle)
-                            .frame(width: 44, height: 40).contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.trailing, -12)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 40)
-            .background(theme.sunken, in: .capsule)
-            .contentShape(.capsule)
-            .onTapGesture { searching = true }
+                searchField
                 // While searching, a way out: clears it and puts the keyboard away.
                 if searching {
                     Button("Cancel") { query = ""; searching = false }
@@ -171,6 +149,36 @@ struct ChatsView: View {
         .padding(.top, 6)
         .padding(.bottom, 8)
         .background(theme.main)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+            TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
+                .font(.ui(size: 16))
+                .focused($searching)
+                .submitLabel(.search)
+                // Search on the keyboard opens the best match: a name starting with it, else the first.
+                .onSubmit {
+                    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+                    guard !q.isEmpty, let best = list.first(where: { $0.name.lowercased().hasPrefix(q) }) ?? list.first else { return }
+                    model.open(best.id)
+                }
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(icon: "circle-x").font(.system(size: 16)).foregroundStyle(theme.subtle)
+                        .frame(width: 44, height: 40).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, -12)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .background(theme.sunken, in: .capsule)
+        .contentShape(.capsule)
+        .onTapGesture { searching = true }
     }
 
     @ViewBuilder private var verifyPrompt: some View {
@@ -499,7 +507,7 @@ struct InviteRow: View {
     }
 }
 
-/// A chat's long-press menu: notifications and mark as read.
+/// A chat's long-press menu, as the web's: read or unread, pinned or low priority, notifications.
 struct RoomMenu: View {
     let room: RoomSummary
     let onLeave: () -> Void
@@ -509,6 +517,10 @@ struct RoomMenu: View {
     var body: some View {
         if room.isUnread { Button("Mark as read", icon: "mail-open") { rooms.markRead(room.id) } }
         else { Button("Mark as unread", icon: "mail") { rooms.markUnread(room.id) } }
+        Button(room.isFavourite ? "Unpin" : "Pin", icon: room.isFavourite ? "pin-off" : "pin") { rooms.setFavourite(room.id, !room.isFavourite); Haptics.selection() }
+        Button { rooms.setLowPriority(room.id, !room.isLowPriority); Haptics.selection() } label: {
+            Label("Low priority", icon: room.isLowPriority ? "check" : "arrow-down-to-line")
+        }
         Menu("Notifications", icon: "bell") {
             Button { rooms.setMode(room.id, nil, client: session.client) } label: { Label("Default", icon: room.mode == nil ? "check" : "") }
             Button { rooms.setMode(room.id, .all, client: session.client) } label: { Label("All messages", icon: room.mode == .all ? "check" : "") }
@@ -519,12 +531,19 @@ struct RoomMenu: View {
     }
 }
 
+/// Someone without a name yet, as the web shows them: their ID's local part (`@mira:example.org` is mira).
+func shortName(_ userId: String) -> String {
+    String(userId.drop { $0 == "@" }.prefix { $0 != ":" })
+}
+
 enum Format {
     static func listTime(_ d: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
         if cal.isDateInYesterday(d) { return "Yesterday" }
         if let days = cal.dateComponents([.day], from: d, to: .now).day, days < 7 { return d.formatted(.dateTime.weekday(.abbreviated)) }
+        // Another year's says which.
+        if !cal.isDate(d, equalTo: .now, toGranularity: .year) { return d.formatted(.dateTime.day().month(.abbreviated).year(.twoDigits)) }
         return d.formatted(.dateTime.day().month(.abbreviated))
     }
 

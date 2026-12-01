@@ -165,12 +165,19 @@ extension View {
 /// The web app's type sizes, scaled with the system's text size (Dynamic Type), up to a cap
 /// where the layout still holds.
 @MainActor enum TextScale {
-    static var category: UIContentSizeCategory = .large
+    static var category: UIContentSizeCategory = .large {
+        didSet { if category != oldValue { cache = [:] } }
+    }
     private static let metrics = UIFontMetrics(forTextStyle: .body)
+    /// Every text asks on every redraw, from a handful of sizes: each is worked out once.
+    private static var cache: [CGFloat: CGFloat] = [:]
 
     static func scaled(_ size: CGFloat) -> CGFloat {
+        if let hit = cache[size] { return hit }
         let capped = min(category, .accessibilityMedium)
-        return metrics.scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
+        let value = metrics.scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
+        cache[size] = value
+        return value
     }
 }
 

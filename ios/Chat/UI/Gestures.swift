@@ -141,43 +141,6 @@ final class PopDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { false }
 }
 
-/// A sideways drag either way, starting only when the finger clearly moves sideways.
-struct SidewaysSwipe: UIGestureRecognizerRepresentable {
-    let changed: (CGFloat) -> Void
-    let ended: (CGFloat, CGFloat) -> Void
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let g = UIPanGestureRecognizer()
-        g.delegate = context.coordinator
-        g.maximumNumberOfTouches = 1
-        return g
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func handleUIGestureRecognizerAction(_ g: UIPanGestureRecognizer, context: Context) {
-        let t = g.translation(in: g.view).x
-        switch g.state {
-        case .changed: changed(t)
-        case .ended: ended(t, g.velocity(in: g.view).x)
-        case .cancelled, .failed: ended(0, 0)
-        default: break
-        }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let pan = g as? UIPanGestureRecognizer else { return false }
-            let v = pan.velocity(in: pan.view)
-            return abs(v.x) > abs(v.y) * 1.4 && pan.location(in: nil).x > 20
-        }
-        // Alongside a row's own press handling; never alongside the list's scrolling.
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            !(other.view is UIScrollView)
-        }
-    }
-}
-
 /// A row with an action on each side: drag it past the line and let go.
 struct SwipeActions: ViewModifier {
     struct Action { let icon: String; let label: String; let tint: Color; let run: () -> Void }

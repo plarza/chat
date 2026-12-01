@@ -168,7 +168,7 @@ struct RoomScreen: View {
 
     private func subtitle(_ room: RoomSummary?) -> String? {
         if let t = timeline, !t.typing.isEmpty {
-            let names = t.typing.prefix(2).map { id in t.items.lazy.compactMap(\.event).last { $0.senderId == id }?.displayName ?? id }
+            let names = t.typing.prefix(2).map { id in MessageList.name(of: id, in: t) }
             return t.typing.count > 2 ? "Several people are typing…" : names.joined(separator: " and ") + (t.typing.count == 1 ? " is typing…" : " are typing…")
         }
         guard threadRoot == nil, let room else { return room?.name }
@@ -213,7 +213,6 @@ struct MessageList: View {
     @State private var deleting: TEvent?
     /// Messages that arrived while scrolled up.
     @State private var unseen = 0
-    @State private var lastCount = 0
     /// Runs of room changes opened out to show each one.
     @State private var expandedRuns: Set<String> = []
     @State private var canPin = false
@@ -405,7 +404,7 @@ struct MessageList: View {
 
     static func name(of id: String, in timeline: TimelineModel) -> String {
         if id == timeline.me { return "You" }
-        return timeline.items.lazy.compactMap(\.event).last { $0.senderId == id }?.displayName ?? id
+        return timeline.items.lazy.compactMap(\.event).last { $0.senderId == id }?.displayName ?? shortName(id)
     }
 
     struct Row: Identifiable {
@@ -417,8 +416,6 @@ struct MessageList: View {
         var id: String { run == nil ? item.id : "run:\(item.id)" }
     }
 
-    /// Without the deleted messages, except one that starts a thread (it's the way in); a day with
-    /// nothing left in it loses its label.
     /// Without deleted messages or chat updates, where they're hidden: except a message that starts
     /// a thread, the way into it. A day with nothing left in it loses its divider.
     static func visible(_ items: [TItem], deleted: Bool, updates: Bool) -> [TItem] {
