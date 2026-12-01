@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Your six reactions, in one row: tap one to swap it for another emoji, drag it to move it. The
 	// first is what a double tap adds; the hover bar offers the first three.
-	import { haptic } from '#lib/client/native.ts';
+	import { haptic } from '#lib/client/device.ts';
 	import { reactions } from '#lib/client/reactions.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { pickEmoji } from './EmojiPicker.svelte';
@@ -28,10 +28,10 @@
 			if (Math.abs(dx) < 6) return;
 			start.moved = true;
 			(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-			haptic('light');
+			haptic();
 		}
 		const to = Math.max(0, Math.min(reactions.list.length - 1, start.i + Math.round(dx / step())));
-		if (drag && to !== drag.to) haptic('selection');
+		if (drag && to !== drag.to) haptic();
 		drag = { from: start.i, dx, to };
 	}
 	function up(e: PointerEvent, i: number) {

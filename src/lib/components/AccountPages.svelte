@@ -4,7 +4,7 @@
 	import { signOut } from '#lib/client/actions.ts';
 	import { crypto, session, type AccountSettingsTab } from '#lib/client/state.svelte.ts';
 	import { theme } from '#lib/client/theme.svelte.ts';
-	import { touch } from '#lib/client/native.ts';
+	import { touch } from '#lib/client/device.ts';
 	import Avatar from './Avatar.svelte';
 	import MxcImage from './MxcImage.svelte';
 	import { people } from '#lib/client/people.svelte.ts';

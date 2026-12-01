@@ -39,12 +39,16 @@
 	let error = $state<string>();
 	let joining = $state<string>();
 
+	/** Counts searches, so a slow answer to an older one can't replace a newer one's. */
+	let asked = 0;
 	async function search(more = false) {
+		const n = ++asked;
 		loading = true;
 		error = undefined;
 		try {
 			if (explore.spaceId) {
 				const kids: SpaceChild[] = await sdk.spaceChildren(explore.spaceId);
+				if (n !== asked) return;
 				const q = query.trim().toLowerCase();
 				results = kids
 					.filter((k) => !q || k.name.toLowerCase().includes(q) || k.topic?.toLowerCase().includes(q))
@@ -58,6 +62,7 @@
 				since: more ? next : undefined,
 				filter: query.trim() ? { generic_search_term: query.trim() } : undefined
 			});
+			if (n !== asked) return;
 			const page = res.chunk.map(
 				(r): Found => ({
 					id: r.room_id,
@@ -73,10 +78,11 @@
 			results = more ? [...results, ...page] : page;
 			next = res.next_batch;
 		} catch (e) {
+			if (n !== asked) return;
 			error = (e as Error).message;
 			if (!more) results = [];
 		} finally {
-			loading = false;
+			if (n === asked) loading = false;
 		}
 	}
 

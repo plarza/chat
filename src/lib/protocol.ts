@@ -542,7 +542,6 @@ export interface Api {
 
 export type ApiMethod = keyof Api;
 export type ApiArg<M extends ApiMethod> = Parameters<Api[M]>[0];
-export type ApiResult<M extends ApiMethod> = ReturnType<Api[M]>;
 
 /** Topics the UI can subscribe to, and the events each one carries. */
 export interface Topics {

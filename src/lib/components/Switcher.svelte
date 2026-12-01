@@ -1,9 +1,6 @@
 <script lang="ts" module>
-	/** ⌘K, or the hint in the sidebar's search field. */
+	/** ⌘K: jump to any chat. */
 	export const switcher = $state({ open: false });
-	export function openSwitcher() {
-		switcher.open = true;
-	}
 </script>
 
 <script lang="ts">
@@ -42,6 +39,11 @@
 	$effect(() => {
 		void query;
 		selected = 0;
+	});
+	// The highlighted row stays in view as the arrow keys move it.
+	let list = $state<HTMLUListElement>();
+	$effect(() => {
+		list?.children[selected]?.scrollIntoView({ block: 'nearest' });
 	});
 
 	/** The rooms you opened last first, without the one you're in (so ⌘K, Enter goes back to the
@@ -82,7 +84,7 @@
 		<input class="{anchor ? 'h-10 text-[14.5px]' : 'h-12 text-[15px]'} min-w-0 flex-1 bg-transparent outline-none placeholder:text-subtle" {placeholder} bind:value={query} {onkeydown} autofocus />
 		<kbd class="rounded-full border border-line px-2 font-sans text-[11px] text-subtle">esc</kbd>
 	</div>
-	<ul class="max-h-[50vh] overflow-y-auto p-1.5 {anchor ? 'pt-0' : ''}">
+	<ul bind:this={list} class="max-h-[50vh] scroll-py-1.5 overflow-y-auto p-1.5 {anchor ? 'pt-0' : ''}">
 		{#each results as r, i (r.id)}
 			{@const where = r.isDm ? 'Direct message' : (rooms.topSpaces.find((s) => s.descendants.includes(r.id))?.name ?? '')}
 			<li>

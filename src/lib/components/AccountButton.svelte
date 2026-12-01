@@ -15,7 +15,7 @@
 </script>
 
 <button
-	class="flex shrink-0 rounded-full transition-[transform,box-shadow] active:scale-95 {open ? 'shadow-[0_0_0_2px_var(--color-main),0_0_0_4px_var(--color-fg)]' : ''} {cls}"
+	class="flex shrink-0 rounded-full transition-[transform,box-shadow] active:scale-95 {open ? 'shadow-[0_0_0_2px_var(--color-sidebar),0_0_0_4px_var(--color-fg)]' : ''} {cls}"
 	style="width:{size}px;height:{size}px"
 	aria-label={label}
 	aria-pressed={open}
@@ -24,7 +24,7 @@
 >
 	<span class="relative flex">
 		<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} {size} class="shadow-[var(--shadow-float)]" />
-		<span class="absolute -right-px -bottom-px rounded-full ring-2 ring-main {status}" style="width:{Math.round(size * 0.27)}px;height:{Math.round(size * 0.27)}px"></span>
+		<span class="absolute -right-px -bottom-px rounded-full ring-2 ring-sidebar {status}" style="width:{Math.round(size * 0.27)}px;height:{Math.round(size * 0.27)}px"></span>
 		{#if me.syncing}<span class="absolute inset-[-3px] animate-spin rounded-full border-2 border-transparent border-t-subtle/60"></span>{/if}
 	</span>
 </button>

@@ -2,7 +2,7 @@
 // the context menu. All listeners are passive except where noted, so scrolling never waits on
 // the page; moving things is done with transforms, which the compositor animates.
 
-import { haptic } from './native.ts';
+import { haptic } from './device.ts';
 
 /** The curve and length of iOS's navigation push and pop. */
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
@@ -139,7 +139,7 @@ export function swipeBack(node: HTMLElement, opts: SwipeBack) {
 				set(done ? width : 0, true);
 				setTimeout(() => {
 					if (done) {
-						haptic('light');
+						haptic();
 						o.onback();
 					}
 					// Let the layer's own classes take over again, without animating.
@@ -196,7 +196,7 @@ export function messageGestures(node: HTMLElement, opts: MessageGestures) {
 				if (now !== armed) {
 					armed = now;
 					icon.dataset.armed = now ? '1' : '';
-					if (now) haptic('light');
+					if (now) haptic();
 				}
 			},
 			end() {
@@ -309,7 +309,7 @@ export function installLongPress() {
 				s.target.dispatchEvent(ev);
 				if (ev.defaultPrevented) {
 					opened = true;
-					haptic('medium');
+					haptic();
 				}
 			}, 450);
 		},

@@ -60,7 +60,7 @@
 		try {
 			stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
 		} catch {
-			error = "Couldn't open the camera.";
+			error = 'Couldn’t open the camera.';
 			return;
 		}
 		scanning = true;

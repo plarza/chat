@@ -3,7 +3,7 @@
 	// The open chat's settings, in the right sidebar (from its gear): a menu whose rows open a
 	// page, with a way back. Yours are in the left sidebar (AccountSettings).
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
-	import { narrow } from '#lib/client/native.ts';
+	import { narrow } from '#lib/client/device.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms, ui, type ChatSettingsTab } from '#lib/client/state.svelte.ts';
 	import { toast } from './Toast.svelte';
@@ -31,10 +31,10 @@
 	const chatItems = $derived(Object.entries(CHAT).filter(([id]) => id !== 'room').map(([id, t]) => ({ id, ...t, run: () => (ui.settingsTab = id as ChatSettingsTab) })));
 
 	const MODES = [
-		{ id: 'default', label: 'Default', hint: undefined },
-		{ id: 'all', label: 'All messages', hint: undefined },
-		{ id: 'mentions', label: 'Mentions only', hint: undefined },
-		{ id: 'mute', label: 'Mute', hint: undefined }
+		{ id: 'default', label: 'Default' },
+		{ id: 'all', label: 'All messages' },
+		{ id: 'mentions', label: 'Mentions only' },
+		{ id: 'mute', label: 'Mute' }
 	] as const;
 	const mode = $derived(room?.notificationMode ?? 'default');
 	function setMode(m: (typeof MODES)[number]['id']) {

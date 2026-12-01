@@ -17,7 +17,7 @@
 
 <script lang="ts">
 	import { vanish } from '#lib/client/motion.ts';
-	import { narrow } from '#lib/client/native.ts';
+	import { narrow } from '#lib/client/device.ts';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';

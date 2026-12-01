@@ -33,7 +33,7 @@
 	import MxcImage from './MxcImage.svelte';
 	import Thumb from './Thumb.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
-	import { haptic, touch } from '#lib/client/native.ts';
+	import { haptic, touch } from '#lib/client/device.ts';
 
 	let {
 		roomId,
@@ -610,7 +610,7 @@
 				use:tip={cs.editing ? 'Save' : 'Send'}
 				aria-label={cs.editing ? 'Save' : 'Send'}
 				onpointerdown={(e) => e.preventDefault()}
-				onclick={() => (haptic('light'), void send())}
+				onclick={() => (haptic(), void send())}
 				{disabled}
 			>
 				<span class="{cs.editing ? 'icon-[lucide--check]' : 'icon-[lucide--arrow-up]'} size-5"></span>

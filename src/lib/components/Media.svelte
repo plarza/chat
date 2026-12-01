@@ -1,7 +1,9 @@
 <script lang="ts">
 	import type { TContent } from '#lib/protocol.ts';
 	import { bytes, duration } from '#lib/client/format.ts';
-	import { download, mediaUrl } from '#lib/client/media.ts';
+	import { download, mediaNow, mediaUrl } from '#lib/client/media.ts';
+	import { whenNear } from '#lib/client/near.ts';
+	import { untrack } from 'svelte';
 	import { lightbox } from './Lightbox.svelte';
 
 	let { content, progress, from }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number }; from?: { id: string; name: string; avatar?: string; ts?: number } } = $props();
@@ -18,39 +20,35 @@
 		return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
 	});
 
-	let visible = $state(false);
-	let src = $state<string>();
+	/** What's shown before it's opened: a picture whole or as a thumbnail, a video's still. */
+	const still = $derived.by(() => {
+		if (content.kind === 'image' || content.kind === 'sticker') {
+			// Animated images and small files load whole; others as a server-side thumbnail.
+			const whole = m.animated || (m.size !== undefined && m.size < 200_000) || m.mimetype === 'image/svg+xml';
+			return whole ? { source: m.source, opts: { mimetype: m.mimetype } } : { source: m.thumbnail ?? m.source, opts: { width: box.w, height: box.h, mimetype: m.mimetype } };
+		}
+		if (content.kind === 'video' && m.thumbnail) return { source: m.thumbnail, opts: {} };
+	});
+
+	// Already loaded (scrolling back, a room opened again): there on the first frame, no fade.
+	const cached = untrack(() => (still ? mediaNow(still.source, still.opts) : undefined));
+	let src = $state<string | undefined>(cached);
+	let visible = $state(!!cached);
 	let playing = $state<string>();
 	let failed = $state(false);
 	let loadingFull = $state(false);
 
 	function lazy(el: HTMLElement) {
-		const io = new IntersectionObserver(
-			([e]) => {
-				if (e.isIntersecting) {
-					visible = true;
-					io.disconnect();
-				}
-			},
-			{ rootMargin: '600px 0px' }
-		);
-		io.observe(el);
-		return { destroy: () => io.disconnect() };
+		const stop = whenNear(el, () => (visible = true));
+		return { destroy: stop };
 	}
 
 	$effect(() => {
-		if (!visible) return;
+		if (!visible || !still) return;
 		let live = true;
-		const kind = content.kind;
-		let p: Promise<string> | undefined;
-		if (kind === 'image' || kind === 'sticker') {
-			// Animated images and small files load whole; others as a server-side thumbnail.
-			const whole = m.animated || (m.size !== undefined && m.size < 200_000) || m.mimetype === 'image/svg+xml';
-			p = whole ? mediaUrl(m.source, { mimetype: m.mimetype }) : mediaUrl(m.thumbnail ?? m.source, { width: box.w, height: box.h, mimetype: m.mimetype });
-		} else if (kind === 'video' && m.thumbnail) {
-			p = mediaUrl(m.thumbnail, {});
-		}
-		p?.then((u) => live && (src = u)).catch(() => live && (failed = true));
+		mediaUrl(still.source, still.opts)
+			.then((u) => live && (src = u))
+			.catch(() => live && (failed = true));
 		return () => (live = false);
 	});
 
@@ -92,7 +90,7 @@
 		aria-label="Open {content.filename}"
 	>
 		{#if src}
-			<img {src} alt={content.caption ?? content.filename} class="animate-fade size-full object-contain" draggable="false" />
+			<img {src} alt={content.caption ?? content.filename} class="{src === cached ? '' : 'animate-fade'} size-full object-contain" draggable="false" decoding="async" />
 		{:else if failed}
 			<span class="grid size-full place-items-center text-subtle"><span class="icon-[lucide--image-off] size-6"></span></span>
 		{:else}

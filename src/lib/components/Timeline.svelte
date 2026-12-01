@@ -10,7 +10,7 @@
 	import { people } from '#lib/client/people.svelte.ts';
 	import { untrack } from 'svelte';
 	import { burst, messageGestures } from '#lib/client/gestures.ts';
-	import { haptic } from '#lib/client/native.ts';
+	import { haptic, touch } from '#lib/client/device.ts';
 	import { canEdit, composerFor } from '#lib/client/compose.svelte.ts';
 	import { isMac, shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { openMessageDialog } from './MessageDialogs.svelte';
@@ -316,7 +316,7 @@
 		if (!item) return;
 		// A custom emoji's image isn't to hand here: only an emoji leaps out.
 		if (!reactions.first.startsWith('mxc://')) burst(x, y, reactions.first);
-		haptic('light');
+		haptic();
 		const key = reactions.first;
 		if (!item.reactions.some((r) => r.key === key && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key }).catch((e) => console.warn(e));
 	}
@@ -324,7 +324,9 @@
 	// Dragging the conversation down puts the keyboard away, as in Messages.
 	let dragStart: number | undefined;
 	function ontouchstart(e: TouchEvent) {
-		dragStart = document.documentElement.hasAttribute('data-keyboard') ? e.touches[0]?.clientY : undefined;
+		// The on-screen keyboard is up while a field has focus on a touch screen.
+		const field = document.activeElement?.matches('textarea, input');
+		dragStart = touch && field ? e.touches[0]?.clientY : undefined;
 	}
 	function ontouchmove(e: TouchEvent) {
 		if (dragStart === undefined) return;
@@ -339,7 +341,7 @@
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
-	// Selecting messages with the keyboard (Cinny's timeline navigation): the composer's
+	// Selecting messages with the keyboard: the composer's
 	// shortcut selects the newest; arrows move; keys act on the selected one.
 	let selectedId = $state<string>();
 	const articles = () => [...(list?.querySelectorAll<HTMLElement>('article[data-item-id]') ?? [])];

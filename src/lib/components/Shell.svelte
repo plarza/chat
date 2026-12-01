@@ -6,7 +6,6 @@
 	import Lightbox from './Lightbox.svelte';
 	import RoomList from './RoomList.svelte';
 	import RoomView from './RoomView.svelte';
-	import SettingsPane from './SettingsPane.svelte';
 	import Switcher, { switcher } from './Switcher.svelte';
 	import MessageDialogs from './MessageDialogs.svelte';
 	import RoomSettings, { roomSettings } from './RoomSettings.svelte';
@@ -15,7 +14,7 @@
 	import ProfileCard from './ProfileCard.svelte';
 	import Verification from './Verification.svelte';
 	import { swipeBack, DURATION } from '#lib/client/gestures.ts';
-	import { narrow, native, ready } from '#lib/client/native.ts';
+	import { narrow } from '#lib/client/device.ts';
 	import { onMount, untrack } from 'svelte';
 	import { isChord, shortcuts, type ShortcutId } from '#lib/client/shortcuts.svelte.ts';
 	import { layout } from '#lib/client/prefs.svelte.ts';
@@ -97,16 +96,11 @@
 		reportFocus();
 	});
 
-	// Title shows unread mentions; so does the app's icon.
+	// The tab's title shows unread mentions; so does the icon of Chat added to a home screen or dock.
 	$effect(() => {
 		const { mentions } = rooms.badge(rooms.joined);
 		document.title = mentions ? `(${mentions}) Chat` : 'Chat';
-		void native?.post({ kind: 'badge', count: mentions }).catch(() => {});
-	});
-
-	// The app shows once the room list has something in it (the SDK's cache), or has loaded.
-	$effect(() => {
-		if (rooms.loaded || rooms.order.length) ready();
+		if ('setAppBadge' in navigator) void (mentions ? navigator.setAppBadge(mentions) : navigator.clearAppBadge()).catch(() => {});
 	});
 
 	// On a phone the room list and the open conversation are a stack, as in iOS: the
@@ -119,6 +113,8 @@
 	$effect(() => {
 		if (wasStacked && !stacked) {
 			leaving = true;
+			// The chat's settings go with it: they're its pane, not the list's.
+			if (layout.narrow) untrack(() => (ui.settingsTab = undefined));
 			const t = setTimeout(() => (leaving = false), DURATION);
 			wasStacked = stacked;
 			return () => clearTimeout(t);
@@ -138,12 +134,8 @@
 		});
 	});
 
-	/** The open conversation is on screen, so it shows settings beside itself. */
-	const inRoom = $derived(!!ui.roomId && !!rooms.get(ui.roomId) && (stacked || !layout.narrow));
 	const panelOpen = () => !!(ui.threadRoot || ui.search || ui.pins || (ui.members && innerWidth < 1280));
 
-	// iOS keeps the app in memory: back from the background, focus is reported again.
-	onMount(() => native?.on('open-room', ({ roomId }: { roomId: string }) => roomId && ui.reveal(roomId)));
 	onMount(trackPresence);
 </script>
 
@@ -172,7 +164,7 @@
 				<RoomView roomId={ui.roomId} />
 			{/key}
 		{:else}
-			<div class="grid flex-1 place-items-center bg-main p-6 text-center {ui.settingsTab || roomSettings.roomId ? 'md:pr-[368px]' : ''}">
+			<div class="grid flex-1 place-items-center bg-main p-6 text-center {roomSettings.roomId ? 'md:pr-[368px]' : ''}">
 				{#if !rooms.loaded}
 					<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>
 				{:else}
@@ -186,8 +178,6 @@
 	     settings. On a phone it fills the screen. -->
 	{#if roomSettings.roomId}
 		<RoomSettings />
-	{:else if ui.settingsTab && !inRoom}
-		<SettingsPane />
 	{/if}
 </div>
 

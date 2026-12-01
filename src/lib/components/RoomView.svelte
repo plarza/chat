@@ -20,7 +20,7 @@
 	import { openRoomSettings, roomSettings } from './RoomSettings.svelte';
 	import { isChatTab } from '#lib/client/state.svelte.ts';
 	import { openMenu, type MenuItem } from './Menu.svelte';
-	import { touch } from '#lib/client/native.ts';
+	import { touch } from '#lib/client/device.ts';
 
 	let { roomId }: { roomId: string } = $props();
 

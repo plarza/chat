@@ -18,7 +18,7 @@
 	import SpaceRail from './SpaceRail.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
 	import AccountSettings from './AccountSettings.svelte';
-	import { touch } from '#lib/client/native.ts';
+	import { touch } from '#lib/client/device.ts';
 	import { tick } from 'svelte';
 
 	// The pointer resting on a room for a moment: it's probably next.
@@ -45,6 +45,18 @@
 	});
 	function searchKey(e: KeyboardEvent) {
 		if (inSettings && settingsEl?.key(e)) return e.preventDefault();
+		// Return opens the best match, as on the iPhone, and clears the search for next time.
+		if (!inSettings && e.key === 'Enter' && filter.trim() && !e.isComposing) {
+			const q = filter.trim().toLowerCase();
+			const found = sections.flatMap((x) => x.rooms);
+			const top = found.find((r) => r.name.toLowerCase().startsWith(q)) ?? found[0];
+			if (!top) return;
+			e.preventDefault();
+			filter = '';
+			ui.open(top.id);
+			if (!touch) searchEl?.blur();
+			return;
+		}
 		if (e.key !== 'Escape') return;
 		if (inSettings && !settingsQuery) {
 			ui.account = undefined;

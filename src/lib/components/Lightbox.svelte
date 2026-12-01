@@ -11,13 +11,18 @@
 	import Avatar from './Avatar.svelte';
 
 	let full = $state<string>();
+	let failed = $state(false);
 
 	$effect(() => {
 		const o = lightbox.open;
 		full = undefined;
+		failed = false;
 		if (!o) return;
 		let live = true;
-		mediaUrl(o.source, { mimetype: o.mimetype }).then((u) => live && (full = u));
+		mediaUrl(o.source, { mimetype: o.mimetype }).then(
+			(u) => live && (full = u),
+			() => live && (failed = true)
+		);
 		return () => (live = false);
 	});
 
@@ -75,6 +80,39 @@
 			}
 		} else lastTap = e.timeStamp;
 	}
+
+	// With a mouse: double-click to zoom in where clicked (or back out), a pinch on a trackpad or
+	// ⌘/Ctrl and the wheel to zoom, and drag a zoomed picture to look around it.
+	function zoomAt(z: number, x: number, y: number) {
+		const next = Math.min(5, Math.max(1, z));
+		const k = next / zoom;
+		pan = next === 1 ? { x: 0, y: 0 } : { x: (pan.x - (x - innerWidth / 2)) * k + (x - innerWidth / 2), y: (pan.y - (y - innerHeight / 2)) * k + (y - innerHeight / 2) };
+		zoom = next;
+	}
+	function onwheel(e: WheelEvent) {
+		if (!e.ctrlKey && !e.metaKey) return;
+		e.preventDefault();
+		moving = true;
+		zoomAt(zoom * Math.exp(-e.deltaY / 200), e.clientX, e.clientY);
+		clearTimeout(settle);
+		settle = setTimeout(() => (moving = false), 120);
+	}
+	let settle: ReturnType<typeof setTimeout> | undefined;
+	let grab = $state<{ x: number; y: number; p: { x: number; y: number } }>();
+	function onpointerdown(e: PointerEvent) {
+		if (e.pointerType !== 'mouse' || zoom <= 1.01) return;
+		e.preventDefault();
+		grab = { x: e.clientX, y: e.clientY, p: { ...pan } };
+		moving = true;
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	}
+	function onpointermove(e: PointerEvent) {
+		if (grab) pan = { x: grab.p.x + e.clientX - grab.x, y: grab.p.y + e.clientY - grab.y };
+	}
+	function onpointerup() {
+		grab = undefined;
+		moving = false;
+	}
 </script>
 
 <svelte:window
@@ -120,15 +158,26 @@
 			</button>
 			<button class="icon-btn rounded-full text-white/80 hover:bg-white/10 hover:text-white" aria-label="Close" title="Close" onclick={close}><span class="icon-[lucide--x] size-5"></span></button>
 		</header>
-		<div class="grid min-h-0 flex-1 place-items-center p-4 pt-0">
+		<div class="relative grid min-h-0 flex-1 place-items-center p-4 pt-0" {onwheel}>
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 			<img
 				src={full ?? o.preview}
 				alt={o.filename}
-				class="animate-pop max-h-[calc(100dvh-72px)] max-w-[calc(100vw-32px)] rounded object-contain {full ? '' : 'blur-sm'} {moving ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'}"
+				class="animate-pop max-h-[calc(100dvh-72px)] max-w-[calc(100vw-32px)] rounded object-contain select-none {full || failed ? '' : 'blur-sm'} {moving ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'} {zoom > 1.01 ? (grab ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'}"
 				style="{o.width && o.height ? `aspect-ratio:${o.width}/${o.height};` : ''}transform:translate3d({pan.x}px,{pan.y + drag}px,0) scale({zoom})"
+				draggable="false"
 				onclick={(e) => e.stopPropagation()}
+				ondblclick={(e) => zoomAt(zoom > 1.01 ? 1 : 2.5, e.clientX, e.clientY)}
+				{onpointerdown}
+				{onpointermove}
+				{onpointerup}
+				onpointercancel={onpointerup}
 			/>
+			{#if failed}
+				<p class="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm text-white"><span class="icon-[lucide--image-off] size-4"></span>Couldn’t load the full picture</p>
+			{:else if !full}
+				<span class="icon-[lucide--loader-circle] absolute size-6 animate-spin text-white/70"></span>
+			{/if}
 		</div>
 	</div>
 {/if}

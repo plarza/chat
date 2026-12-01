@@ -1,4 +1,4 @@
-// Custom emoji and stickers: image packs (MSC2545, the format Cinny, FluffyChat and others use).
+// Custom emoji and stickers: image packs (MSC2545, the format other Matrix clients share).
 //
 // - Your own pack: account data `im.ponies.user_emotes`.
 // - Room packs: state events `im.ponies.room_emotes`, one per state key.
@@ -117,7 +117,7 @@ class Emotes {
 
 	async saveUser(content: PackContent) {
 		await sdk.setAccountData({ type: USER_PACK, content });
-		this.user = { id: 'user', name: content.pack?.display_name ?? 'Your emoji', content };
+		this.user = { id: 'user', name: content.pack?.display_name ?? 'Your emoji', avatar: content.pack?.avatar_url, content };
 	}
 
 	async setEverywhere(roomId: string, stateKey: string, on: boolean) {

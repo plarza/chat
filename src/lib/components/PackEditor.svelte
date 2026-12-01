@@ -5,7 +5,7 @@
 	import { held } from '#lib/client/keys.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { tick } from 'svelte';
-	import { touch } from '#lib/client/native.ts';
+	import { touch } from '#lib/client/device.ts';
 	import Empty from './Empty.svelte';
 	import { openMenu } from './Menu.svelte';
 	import MxcImage from './MxcImage.svelte';
@@ -55,6 +55,7 @@
 				const bitmap = await createImageBitmap(file).catch(() => undefined);
 				const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
 				done.push({ name: shortcodeFrom(file.name), image: { url, info: { mimetype: file.type, size: file.size, w: bitmap?.width, h: bitmap?.height } } });
+				bitmap?.close();
 			} catch (e) {
 				failure = e as Error;
 			}
@@ -172,13 +173,13 @@
 
 			<ul class="rows" bind:this={list}>
 				{#each uploads as u (u.id)}
-					<li class="row uploading">
+					<li class="item uploading">
 						<span class="pic"><span class="icon-[lucide--loader-circle] size-4 animate-spin text-subtle"></span></span>
 						<span class="min-w-0 flex-1 truncate text-[13.5px] text-subtle">Adding {u.name}…</span>
 					</li>
 				{/each}
 				{#each shown as [code, img] (code)}
-					<li class="row">
+					<li class="item">
 						<span class="pic"><MxcImage mxc={img.url} size={96} alt=":{code}:" class="size-8 object-contain" /></span>
 						{#if editable}
 							<label class="name {clash?.code === code ? 'clash' : ''}" title={clash?.code === code ? `:${clash.tried}: is taken` : undefined}>
@@ -331,7 +332,7 @@
 		flex-direction: column;
 		gap: 2px;
 	}
-	.row {
+	.item {
 		display: flex;
 		min-height: 48px;
 		align-items: center;
@@ -341,8 +342,8 @@
 		transition: background-color 100ms;
 	}
 	@media (hover: hover) {
-		.row:hover,
-		.row:focus-within {
+		.item:hover,
+		.item:focus-within {
 			background: var(--color-hover);
 		}
 	}
@@ -434,8 +435,8 @@
 			opacity: 0;
 			transition: opacity 100ms;
 		}
-		.row:hover .delete,
-		.row:focus-within .delete,
+		.item:hover .delete,
+		.item:focus-within .delete,
 		.delete.now {
 			opacity: 1;
 		}

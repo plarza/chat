@@ -8,7 +8,7 @@ import { crypto, type AccountSettingsTab } from './state.svelte.ts';
 import { layout, prefs, SOUNDS } from './prefs.svelte.ts';
 import { theme, type Mode } from './theme.svelte.ts';
 import { keycaps, SHORTCUTS, shortcuts, type ShortcutId } from './shortcuts.svelte.ts';
-import { touch } from './native.ts';
+import { touch } from './device.ts';
 import { signOut } from './actions.ts';
 
 export interface SettingEntry {
@@ -180,7 +180,7 @@ const SETTINGS: SettingEntry[] = [
 ];
 
 /** Every setting there is to find, with the pages themselves and each keyboard shortcut. */
-export function settingsIndex(): SettingEntry[] {
+function settingsIndex(): SettingEntry[] {
 	const pages = (Object.keys(PAGES) as (keyof typeof PAGES)[])
 		.filter((p) => !(touch && p === 'keyboard'))
 		.map((p): SettingEntry => ({ id: `page-${p}`, label: PAGES[p].label, page: p, words: PAGES[p].words }));

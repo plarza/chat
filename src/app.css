@@ -84,9 +84,6 @@
 	--l-success: #1f9e47;
 	--l-warning: #c27c0e;
 }
-/* Light: Tokyo Night Day */
-
-/* Dark: Default */
 /*
 	Themes, each from a real editor theme's palette, built for this design: one surface for rail,
 	sidebar and room; fields (sunken) and others' bubbles (raised) a clear step off it; your
@@ -781,12 +778,12 @@ label.rounded-full:has(> input:focus-visible) {
 }
 
 /*
-	The app's height, less the keyboard's: the iOS app reports the keyboard as `--keyboard` with
-	the length of its animation, and the page moves up with it.
+	The app's height, less the on-screen keyboard's (`--keyboard`, from device.ts's trackKeyboard):
+	the page shrinks above it rather than being slid up under it.
 */
 .app-height {
 	height: calc(100dvh - var(--keyboard, 0px));
-	transition: height var(--keyboard-duration, 250ms) cubic-bezier(0.38, 0.7, 0.125, 1);
+	transition: height 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
 }
 
 /* Swipe a message left to reply: the arrow it uncovers. */
@@ -865,10 +862,6 @@ label.rounded-full:has(> input:focus-visible) {
 	animation: backdrop-in 250ms ease-out;
 }
 
-/*
-	A pane (thread, search, pinned messages, members) on a wider screen: a material sheet floating
-	over the right of the room, under the header. The room pads its timeline and composer by its width.
-*/
 /* The room's header: a bar on a phone, floating round buttons on a wider screen. */
 .room-shell {
 	--head-h: calc(56px + env(safe-area-inset-top));
@@ -961,9 +954,6 @@ label.rounded-full:has(> input:focus-visible) {
 	.pane {
 		animation: pane-in 200ms var(--ease-snap);
 	}
-	.pane > header {
-		border-bottom-color: transparent !important;
-	}
 	/* Too narrow for the room beside it: the pane fills the room. */
 	@media (max-width: 1099px) {
 		.pane {
@@ -972,7 +962,7 @@ label.rounded-full:has(> input:focus-visible) {
 			max-width: none !important;
 		}
 	}
-		.pane .composer {
+	.pane .composer {
 		/* The room's composer sits 15px off the bottom: a pane's sits level with it, on the pane's 12px gutter. */
 		padding-bottom: 15px;
 		padding-left: 12px;
@@ -994,11 +984,7 @@ label.rounded-full:has(> input:focus-visible) {
 		border-left: 0 !important;
 		box-shadow: -8px 0 24px oklch(0 0 0 / 0.18) !important;
 		animation: push-in 420ms cubic-bezier(0.32, 0.72, 0, 1) !important;
-		transition: bottom var(--keyboard-duration, 250ms) cubic-bezier(0.38, 0.7, 0.125, 1);
-	}
-	.pane > header {
-		box-sizing: content-box;
-		padding-top: env(safe-area-inset-top);
+		transition: bottom 250ms cubic-bezier(0.38, 0.7, 0.125, 1);
 	}
 }
 @keyframes pane-in {
@@ -1179,21 +1165,8 @@ dialog .field:focus {
 	background: var(--color-fg);
 	color: var(--color-main);
 }
-/* Your profile as others see it: a soft card like the groups, its banner a shade deeper. */
-.settings-pane .profile-card {
-	border: 0;
-	border-radius: 22px;
-	background: var(--color-sunken);
-}
-.settings-pane .profile-card > button:first-child {
-	background: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.06));
-	height: 96px;
-}
 .settings-pane .setting > span.flex-wrap {
 	justify-content: flex-end;
-}
-.settings-pane .profile-card .ring-float {
-	--tw-ring-color: var(--color-sunken);
 }
 /* A heading with an action on its right, on the same line and rhythm as the other headings. */
 .settings-pane .sessions-head {
@@ -1224,14 +1197,6 @@ dialog .field:focus {
 /* Theme previews: three to a row. */
 .settings-pane .grid-cols-3 {
 	gap: 12px 8px;
-}
-.settings-pane .grid-cols-3 > button > span:first-child {
-	border-radius: 16px;
-}
-.settings-pane .grid-cols-3 > button > span:last-child {
-	font-size: 12.5px;
-	line-height: 1.3;
-	padding-left: 2px;
 }
 /* A heading sits 8px above whatever it names, whatever margin that brings. */
 .settings-pane p.label + * {
@@ -1505,17 +1470,6 @@ input:active:not(:disabled) + .switch::after {
 	dialog .settings-group select,
 	dialog .settings-group .field {
 		background: var(--color-main);
-	}
-	dialog .profile-card {
-		border: 0;
-		border-radius: 22px;
-		background: var(--color-sunken);
-	}
-	dialog .profile-card > button:first-child {
-		background: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.06));
-	}
-	dialog .profile-card .ring-float {
-		--tw-ring-color: var(--color-sunken);
 	}
 	/* A choice of a few: pills on no track, the chosen one filled, as in the sidebar. */
 	dialog .settings-group .setting span.bg-raised {

@@ -41,7 +41,7 @@
 </script>
 
 <script lang="ts">
-	import { haptic, touch } from '#lib/client/native.ts';
+	import { haptic, touch } from '#lib/client/device.ts';
 	import { vanish } from '#lib/client/motion.ts';
 	import MxcImage from './MxcImage.svelte';
 
@@ -147,7 +147,7 @@
 					<button
 						class="grid size-11 place-items-center rounded-full text-[26px] leading-none transition-transform active:scale-125 {r.mine.includes(q) ? 'bg-accent-soft' : ''}"
 						aria-label={`React ${q}`}
-						onclick={() => (haptic('light'), run({ label: q, action: () => r.react(q) }))}>{@render glyph(q, 'size-8')}</button
+						onclick={() => (haptic(), run({ label: q, action: () => r.react(q) }))}>{@render glyph(q, 'size-8')}</button
 					>
 				{/each}
 				<button class="grid size-11 place-items-center rounded-full bg-hover text-muted" aria-label="More reactions" onclick={() => run({ label: 'more', action: r.more })}>

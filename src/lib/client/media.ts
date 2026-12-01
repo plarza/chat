@@ -52,13 +52,27 @@ async function load(key: string, fetcher: () => Promise<{ data: ArrayBuffer; mim
 	return p;
 }
 
-/** A media file (or a thumbnail of it, when a size is given). */
-export function mediaUrl(source: string, opts: { width?: number; height?: number; mimetype?: string; animated?: boolean } = {}): Promise<string> {
+type MediaOpts = { width?: number; height?: number; mimetype?: string; animated?: boolean };
+
+function mediaKey(source: string, opts: MediaOpts) {
 	const dpr = Math.min(devicePixelRatio || 1, 2);
 	const w = opts.width ? Math.round(opts.width * dpr) : undefined;
 	const h = opts.height ? Math.round(opts.height * dpr) : undefined;
-	const key = `${source}|${w ?? ''}x${h ?? ''}|${opts.animated ? 'a' : ''}`;
+	return { key: `${source}|${w ?? ''}x${h ?? ''}|${opts.animated ? 'a' : ''}`, w, h };
+}
+
+/** A media file (or a thumbnail of it, when a size is given). */
+export function mediaUrl(source: string, opts: MediaOpts = {}): Promise<string> {
+	const { key, w, h } = mediaKey(source, opts);
 	return load(key, () => sdk.media({ source, width: w, height: h, animated: opts.animated }), opts.mimetype);
+}
+
+/** The media file's URL if it's already loaded: shown on the first frame, without a flash. */
+export function mediaNow(source: string, opts: MediaOpts = {}): string | undefined {
+	const { key } = mediaKey(source, opts);
+	const hit = cache.get(key);
+	if (hit) touch(key, hit);
+	return hit?.url;
 }
 
 // Avatars are kept on this device too (Cache Storage), so a visit shows them without waiting for

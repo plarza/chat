@@ -150,6 +150,7 @@ export function short(ts: number): string {
 	const d = new Date(ts);
 	const now = new Date();
 	if (d.toDateString() === now.toDateString()) return time(ts);
+	if (d.toDateString() === new Date(now.getTime() - 864e5).toDateString()) return 'Yesterday';
 	if (now.getTime() - ts < 6 * 864e5) return weekdayFmt.format(d);
 	return d.getFullYear() === now.getFullYear() ? monthDayFmt.format(d) : shortDateFmt.format(d);
 }

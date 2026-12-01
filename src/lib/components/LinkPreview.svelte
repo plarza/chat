@@ -50,7 +50,8 @@
 </script>
 
 <script lang="ts">
-	import { avatarUrl } from '#lib/client/media.ts';
+	import { avatarUrl, mediaUrl } from '#lib/client/media.ts';
+	import { whenNear } from '#lib/client/near.ts';
 
 	let { url }: { url: string } = $props();
 
@@ -61,19 +62,20 @@
 	// Fetch once the message scrolls near the view.
 	$effect(() => {
 		if (!el) return;
-		const io = new IntersectionObserver(
-			([e]) => {
-				if (!e.isIntersecting) return;
-				io.disconnect();
-				fetchPreview(url).then((p) => {
-					preview = p;
-					if (p?.image) avatarUrl(p.image, p.imageWidth && p.imageWidth >= 400 ? 800 : 96).then((u) => (image = u)).catch(() => {});
-				});
-			},
-			{ rootMargin: '400px 0px' }
+		let live = true;
+		const stop = whenNear(el, () =>
+			fetchPreview(url).then((p) => {
+				if (!live) return;
+				preview = p;
+				// A wide picture across the card at its width (an avatar-sized thumbnail would blur), else a small square.
+				const wide = !!p?.imageWidth && p.imageWidth >= 400;
+				if (p?.image) (wide ? mediaUrl(p.image, { width: 440, height: 232 }) : avatarUrl(p.image, 64)).then((u) => live && (image = u)).catch(() => {});
+			})
 		);
-		io.observe(el);
-		return () => io.disconnect();
+		return () => {
+			live = false;
+			stop();
+		};
 	});
 
 	const large = $derived(!!preview?.imageWidth && preview.imageWidth >= 400 && (!preview.imageHeight || preview.imageWidth / preview.imageHeight > 1.2));

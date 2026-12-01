@@ -576,9 +576,6 @@
 		-webkit-backdrop-filter: blur(14px) saturate(1.4);
 		transition: background-color 120ms, transform 120ms var(--ease-snap);
 	}
-	.on-banner.wide {
-		padding: 0 14px 0 12px;
-	}
 	@media (hover: hover) {
 		.on-banner:hover {
 			background: rgb(0 0 0 / 0.45);
@@ -718,10 +715,10 @@
 	}
 	@media (hover: hover) {
 		.theme-tile:hover {
-			box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-line-strong);
+			box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--pane-bg, var(--color-sidebar)), 0 0 0 4px var(--color-line-strong);
 		}
 	}
 	.theme-tile.selected {
-		box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--color-float), 0 0 0 4px var(--color-fg);
+		box-shadow: inset 0 0 0 1px var(--color-line), 0 0 0 2px var(--pane-bg, var(--color-sidebar)), 0 0 0 4px var(--color-fg);
 	}
 </style>

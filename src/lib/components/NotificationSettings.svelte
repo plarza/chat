@@ -7,11 +7,10 @@
 	import Toggle from './Toggle.svelte';
 	import Select from './Select.svelte';
 	import { toast } from './Toast.svelte';
-	import { native, touch } from '#lib/client/native.ts';
-	import { nativePermission, requestNativeNotifications } from '#lib/client/notifications.ts';
+	import { touch } from '#lib/client/device.ts';
 
 	let s = $state<NotificationSettingsState>();
-	let permission = $state(native ? nativePermission() : typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+	let permission = $state(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 	let keyword = $state('');
 
 	const load = () => sdk.notificationSettings().then((v) => (s = v), (e) => toast(e.message, 'danger'));
@@ -29,8 +28,7 @@
 	}
 
 	async function setDesktop(on: boolean) {
-		if (on && native) permission = await requestNativeNotifications();
-		else if (on && permission === 'default') permission = await Notification.requestPermission();
+		if (on && permission === 'default') permission = await Notification.requestPermission();
 		prefs.set('notifications', on);
 	}
 
@@ -100,7 +98,7 @@
 	<div class="settings-group">
 		<form class="setting" onsubmit={addKeyword}>
 			<span class="row-icon"><span class="icon-[lucide--plus] size-[18px]"></span></span>
-			<input class="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-subtle" placeholder="Add a word that notifies you" bind:value={keyword} />
+			<input class="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-subtle" placeholder="Add a keyword" bind:value={keyword} />
 			<button class="btn-soft" disabled={!keyword.trim()}>Add</button>
 		</form>
 		{#if s.keywords.length}
@@ -119,10 +117,10 @@
 <p class="label mt-6 mb-2 px-1">This device</p>
 <div class="settings-group">
 	{@render toggle(
-		native || touch ? 'Notifications' : 'Desktop notifications',
+		touch ? 'Notifications' : 'Desktop notifications',
 		prefs.notifications && permission === 'granted',
 		setDesktop,
-		permission === 'denied' ? (native ? 'Turned off in iOS Settings' : 'Blocked in your browser’s site settings') : permission === 'unsupported' ? 'Not supported in this browser' : undefined
+		permission === 'denied' ? 'Blocked in your browser’s site settings' : permission === 'unsupported' ? 'Not supported in this browser' : undefined
 	)}
 	<div class="setting">
 		<label for="notification-sound">Sound</label>
@@ -138,5 +136,3 @@
 	</div>
 </div>
 
-<style>
-</style>

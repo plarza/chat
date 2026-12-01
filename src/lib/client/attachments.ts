@@ -38,11 +38,12 @@ function videoMeta(url: string): Promise<{ width: number; height: number; durati
 		v.muted = true;
 		v.preload = 'metadata';
 		v.src = url;
-		v.onloadeddata = () => resolve({ width: v.videoWidth, height: v.videoHeight, durationMs: Math.round(v.duration * 1000), frame: v });
-		v.onerror = () => resolve({ width: 0, height: 0, durationMs: 0 });
+		// The frame a second in (or halfway through a shorter one): the first is often black.
 		v.onloadedmetadata = () => {
 			v.currentTime = Math.min(1, v.duration / 2);
 		};
+		v.onseeked = () => resolve({ width: v.videoWidth, height: v.videoHeight, durationMs: Math.round(v.duration * 1000), frame: v });
+		v.onerror = () => resolve({ width: 0, height: 0, durationMs: 0 });
 	});
 }
 
@@ -70,11 +71,13 @@ export async function prepare(p: Pending, target: Pick<OutgoingAttachment, 'room
 			base.durationMs = meta.durationMs || undefined;
 			if (meta.frame && meta.width) base.thumbnail = await thumbnail(meta.frame, meta.width, meta.height);
 		} else if (p.kind === 'audio') {
-			const a = new Audio(URL.createObjectURL(p.file));
+			const url = URL.createObjectURL(p.file);
+			const a = new Audio(url);
 			base.durationMs = await new Promise((r) => {
 				a.onloadedmetadata = () => r(Math.round(a.duration * 1000));
 				a.onerror = () => r(undefined);
 			});
+			URL.revokeObjectURL(url);
 		}
 	} catch (e) {
 		console.warn('[attachments] could not measure', e);

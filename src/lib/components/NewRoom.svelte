@@ -145,6 +145,8 @@
 				<input bind:this={input} class="h-6 min-w-32 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={kind === 'dm'}
 					onkeydown={(e) => {
 						if (e.key === 'Enter' && query.trim().length >= 2 && results[0]) (e.preventDefault(), pick(results[0]));
+						// Everyone's in: Return starts the conversation.
+						else if (e.key === 'Enter' && !query.trim() && kind === 'dm' && picked.length && !busy) (e.preventDefault(), create());
 						else if (e.key === 'Backspace' && !query && picked.length) picked = picked.slice(0, -1);
 					}} />
 			</div>

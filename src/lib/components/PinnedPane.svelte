@@ -2,10 +2,11 @@
 	import { paneOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
-	import { narrow } from '#lib/client/native.ts';
+	import { narrow } from '#lib/client/device.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { TimelineView, ui } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
+	import PaneHeader from './PaneHeader.svelte';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -19,16 +20,12 @@
 	// Most recently pinned first.
 	const pins = $derived((view?.items.filter((i): i is TEvent => i.kind === 'event') ?? []).toReversed());
 
-
 	let paneEl = $state<HTMLElement>();
 	const closePane = () => (ui.pins = false);
 </script>
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Pinned messages">
-	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4 md:hidden">
-		<button class="icon-btn -ml-3 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-		<h2 class="flex-1 text-base font-semibold tracking-tight">Pinned <span class="font-normal text-subtle tabular-nums">{pins.length || ''}</span></h2>
-	</header>
+	<PaneHeader title="Pinned" count={pins.length} onback={() => slideAway(paneEl, closePane)} />
 	<div class="scroll flex-1 pb-4">
 		{#if !view?.ready}
 			<div class="flex justify-center py-16 text-subtle"><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>

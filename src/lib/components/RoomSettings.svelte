@@ -20,7 +20,7 @@
 	import Avatar from './Avatar.svelte';
 	import { paneOut } from '#lib/client/motion.ts';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
-	import { narrow } from '#lib/client/native.ts';
+	import { narrow } from '#lib/client/device.ts';
 	import Switcher from './Switcher.svelte';
 	import Toggle from './Toggle.svelte';
 	import { toast } from './Toast.svelte';
@@ -223,7 +223,7 @@
 </script>
 
 {#snippet role(current: number, disabled: boolean, set: (level: number) => void)}
-	<Select value={current} {disabled} options={roleOptions(current).map((r) => ({ value: r.level, label: r.label, disabled: r.level > myLevel }))} onchange={set} />
+	<Select class="w-[124px]" value={current} {disabled} options={roleOptions(current).map((r) => ({ value: r.level, label: r.label, disabled: r.level > myLevel }))} onchange={set} />
 {/snippet}
 
 {#snippet choice(label: string, selected: boolean, disabled: boolean, pick: () => void)}
@@ -261,10 +261,10 @@
 				{:else if tab === 'general'}
 					<h2 class="text-lg font-semibold tracking-tight">General</h2>
 					<div class="mt-6 flex items-center gap-4">
-						<button class="group relative rounded-2xl disabled:cursor-default" aria-label="Change avatar" disabled={!canSet('m.room.avatar')} onclick={() => avatarInput?.click()}>
-							<Avatar mxc={get('m.room.avatar').url} name={room?.name ?? '?'} id={roomId} size={64} shape={room?.isSpace ? 'squircle' : 'circle'} />
+						<button class="group relative {isSpace ? 'rounded-[30%]' : 'rounded-full'} disabled:cursor-default" aria-label="Change avatar" disabled={!canSet('m.room.avatar')} onclick={() => avatarInput?.click()}>
+							<Avatar mxc={get('m.room.avatar').url} name={room?.name ?? '?'} id={roomId} size={64} shape={isSpace ? 'squircle' : 'circle'} />
 							{#if canSet('m.room.avatar')}
-								<span class="absolute inset-0 grid place-items-center rounded-2xl bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100"><span class="icon-[lucide--camera] size-5"></span></span>
+								<span class="absolute inset-0 grid place-items-center {isSpace ? 'rounded-[30%]' : 'rounded-full'} bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100"><span class="icon-[lucide--camera] size-5"></span></span>
 							{/if}
 						</button>
 						<input bind:this={avatarInput} type="file" accept="image/*" hidden onchange={(e) => e.currentTarget.files?.[0] && setAvatar(e.currentTarget.files[0])} />
@@ -283,10 +283,16 @@
 					{#if canEditDetails}
 					<form
 						class="mt-6 space-y-4"
-						onsubmit={(e) => {
+						onsubmit={async (e) => {
 							e.preventDefault();
-							if (name !== (get('m.room.name').name ?? '')) void save('m.room.name', { name: name.trim() }, '', 'Saved');
-							if (topic !== (get('m.room.topic').topic ?? '')) void save('m.room.topic', { topic: topic.trim() }, '', 'Saved');
+							try {
+								if (name !== (get('m.room.name').name ?? '')) await setState(roomId, 'm.room.name', { name: name.trim() });
+								if (topic !== (get('m.room.topic').topic ?? '')) await setState(roomId, 'm.room.topic', { topic: topic.trim() });
+								await load();
+								toast('Saved');
+							} catch (err) {
+								toast((err as Error).message, 'danger');
+							}
 						}}
 					>
 						<label class="block">
@@ -506,7 +512,8 @@
 		onclose={() => (adding = false)}
 		onpick={(id) => {
 			adding = false;
-			void save('m.space.child', { via: [serverOf(id)] }, id, `Added ${rooms.get(id)?.name ?? 'room'}`);
+			// Through your own server, which can reach it (a room's id needn't name a server).
+			void save('m.space.child', { via: [myServer] }, id, `Added ${rooms.get(id)?.name ?? 'room'}`);
 		}}
 	/>
 {/if}

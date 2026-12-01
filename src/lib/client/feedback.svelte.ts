@@ -13,7 +13,8 @@ export const toasts = $state<{ items: ToastItem[] }>({ items: [] });
 export function toast(text: string, tone: ToastItem['tone'] = 'default', undo?: () => void) {
 	const id = next++;
 	toasts.items = [...toasts.items, { id, text, tone, undo }];
-	setTimeout(() => dismissToast(id), undo ? 6000 : 2600);
+	// Long enough to read: an error, or a chance to undo, stays longer.
+	setTimeout(() => dismissToast(id), undo ? 6000 : tone === 'danger' ? 4500 : 2600);
 }
 export function dismissToast(id: number) {
 	toasts.items = toasts.items.filter((t) => t.id !== id);

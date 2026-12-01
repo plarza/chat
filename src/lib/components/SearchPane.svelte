@@ -2,7 +2,7 @@
 	import { paneOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
-	import { narrow } from '#lib/client/native.ts';
+	import { narrow } from '#lib/client/device.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { api } from '#lib/client/api.ts';
@@ -10,6 +10,7 @@
 	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
+	import PaneHeader from './PaneHeader.svelte';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -114,11 +115,15 @@
 		}
 	}
 
-	// Search again when the scope changes.
-	$effect(() => {
-		void scope;
-		if (searched) void search();
-	});
+	// Results come as you type, once you pause: no need to press Return (it still searches at once).
+	let typingTimer: ReturnType<typeof setTimeout> | undefined;
+	function oninput() {
+		clearTimeout(typingTimer);
+		const q = term.trim();
+		if (q.length < 2 || q === searched) return;
+		typingTimer = setTimeout(() => void search(), 450);
+	}
+	$effect(() => () => clearTimeout(typingTimer));
 
 	/** The body split into plain and matching parts, for highlighting. */
 	function parts(body: string) {
@@ -141,14 +146,11 @@
 </script>
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
-	<header class="flex h-14 shrink-0 items-center gap-2 border-b border-line pr-2 pl-4 md:hidden">
-		<button class="icon-btn -ml-3 w-8" aria-label="Back" onclick={() => slideAway(paneEl, closePane)}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-		<h2 class="flex-1 text-base font-semibold tracking-tight">Search</h2>
-	</header>
-	<form class="space-y-[10px] px-[12px] pt-1 pb-3 max-md:pt-3" onsubmit={(e) => (e.preventDefault(), search())}>
+	<PaneHeader title="Search" onback={() => slideAway(paneEl, closePane)} />
+	<form class="space-y-[10px] px-[12px] pt-1 pb-3 max-md:pt-3" onsubmit={(e) => (e.preventDefault(), clearTimeout(typingTimer), search())}>
 		<label class="flex h-[40px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
-			<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} use:focusOnOpen />
+			<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} {oninput} use:focusOnOpen enterkeyhint="search" />
 		</label>
 		<!-- Where to look: the same pills as the settings sections. -->
 		<div class="flex gap-[6px]">
@@ -177,7 +179,7 @@
 				{#if scope === 'room'}<button class="btn-soft h-8 px-3.5 text-[13px]" onclick={() => ((scope = 'all'), void search())}>Search every room</button>{/if}
 			</Empty>
 		{:else if !searched && !term.trim()}
-			<Empty icon="icon-[lucide--text-search]" title={scope === 'room' ? 'Search this room' : 'Search every room'} hint="Type a word or phrase and press Return." />
+			<Empty icon="icon-[lucide--text-search]" title={scope === 'room' ? 'Search this room' : 'Search every room'} hint="Type a word or phrase." />
 		{/if}
 
 		{#each hits as h (h.roomId + h.eventId)}

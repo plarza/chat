@@ -25,7 +25,7 @@
 	import { GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
-	import { haptic, narrow, touch } from '#lib/client/native.ts';
+	import { haptic, narrow, touch } from '#lib/client/device.ts';
 
 	// Eight 40px cells a row inside a 16px margin; tall enough for six rows under the search and
 	// the sections.
@@ -89,7 +89,7 @@
 	}
 	function showTab(t: typeof tab) {
 		if (t === tab) return;
-		haptic('selection');
+		haptic();
 		tab = t;
 		query = '';
 		hovered = undefined;
@@ -119,6 +119,22 @@
 	}
 	$effect(() => {
 		if (picker.open && !query && sections.length) queueMicrotask(spy);
+	});
+
+	// With many packs the section buttons scroll: the edge fades where there are more, and the
+	// section you're in comes into view.
+	let nav = $state<HTMLElement>();
+	let overflowing = $state(false);
+	function measureNav() {
+		if (nav) overflowing = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+	}
+	$effect(() => {
+		void sections.length;
+		queueMicrotask(measureNav);
+	});
+	$effect(() => {
+		const id = current;
+		if (id && nav) nav.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 	});
 
 	const name = (label: string) => label.charAt(0).toUpperCase() + label.slice(1);
@@ -185,9 +201,9 @@
 		</div>
 
 		{#if !query && sections.length}
-			<nav class="sections flex shrink-0 items-center gap-0.5 overflow-x-auto px-3 pt-2 pb-1" aria-label="Sections">
+			<nav class="sections flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto px-3 pt-2 pb-1" class:more={overflowing} aria-label="Sections" bind:this={nav} onscroll={measureNav}>
 				{#each sections as sec (sec.id)}
-					<button class="section {current === sec.id ? 'on' : ''}" aria-label={sec.name} title={sec.name} onclick={() => jump(sec.id)}>
+					<button class="section {current === sec.id ? 'on' : ''}" data-id={sec.id} aria-label={sec.name} title={sec.name} onclick={() => jump(sec.id)}>
 						{#if 'pack' in sec && sec.pack}
 							<MxcImage mxc={sec.pack.images[0].url} size={32} alt={sec.name} class="size-5 object-contain" />
 						{:else}
@@ -291,11 +307,16 @@
 	.sections::-webkit-scrollbar {
 		display: none;
 	}
+	.sections.more {
+		mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+	}
+	/* They share the row, from 34px each down to 28px before it scrolls. */
 	.section {
 		display: grid;
 		place-items: center;
-		flex: none;
-		width: 34px;
+		flex: 1 1 0;
+		min-width: 28px;
+		max-width: 34px;
 		height: 34px;
 		border-radius: 999px;
 		color: var(--color-subtle);

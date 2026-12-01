@@ -1,10 +1,5 @@
 // Appearance: the mode (system, light or dark) and which theme each mode uses.
 
-import { reportTheme } from './native.ts';
-
-/** Tell the iOS app once the new colours are on screen. */
-const report = () => requestAnimationFrame(reportTheme);
-
 export type Mode = 'system' | 'light' | 'dark';
 
 /** Swatches for the settings previews: rail, sidebar, main, raised, text, accent. */
@@ -26,7 +21,6 @@ export const DARK_THEMES = [
 	{ id: 'nord', name: 'Nord', swatch: ['#2e3440', '#2e3440', '#2e3440', '#3b4252', '#eceff4', '#88c0d0'] }
 ] as const;
 
-/** Accent colours. `theme` keeps the theme's own (Tokyo Night's blue, for one). */
 /**
  * Each theme's own colours, in the same thirteen places (eleven hues, a dark and a light neutral):
  * the accent, name colour and bubble pickers offer the current theme's, and a pick is kept as
@@ -151,7 +145,6 @@ class Theme {
 	setAccent(accent: string) {
 		this.accent = accent;
 		write('theme.accent', accent);
-		report();
 	}
 
 	setMode(m: Mode) {
@@ -160,7 +153,6 @@ class Theme {
 		const r = document.documentElement;
 		if (m === 'system') delete r.dataset.theme;
 		else r.dataset.theme = m;
-		report();
 	}
 	setLight(id: string) {
 		this.light = id;
@@ -168,7 +160,6 @@ class Theme {
 		const r = document.documentElement;
 		if (id === 'default') delete r.dataset.light;
 		else r.dataset.light = id;
-		report();
 	}
 	setDark(id: string) {
 		this.dark = id;
@@ -176,7 +167,6 @@ class Theme {
 		const r = document.documentElement;
 		if (id === 'default') delete r.dataset.dark;
 		else r.dataset.dark = id;
-		report();
 	}
 }
 
