@@ -42,11 +42,19 @@ struct HorizontalSwipe: UIGestureRecognizerRepresentable {
 
         func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
             guard let pan = g as? UIPanGestureRecognizer else { return false }
-            let v = pan.velocity(in: pan.view)
-            guard abs(v.x) > abs(v.y) * 1.4, sign == 0 || v.x * sign > 0 else { return false }
+            // The whole move so far, not the finger's speed at this instant: a thumb's arc starts
+            // a little up or down, and an instant's speed said "vertical" for swipes plainly sideways.
+            let t = pan.translation(in: pan.view)
+            guard abs(t.x) > abs(t.y), sign == 0 || t.x * sign > 0 else { return false }
             // Leave the edge to going back.
-            let x = pan.location(in: nil).x
+            let x = pan.location(in: nil).x - t.x
             return x > 28
+        }
+
+        // The list's scrolling waits for this to decide, which it does on the first few points of
+        // movement: otherwise the two raced, and a scroll that began first took a sideways swipe.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            (other.view as? UIScrollView)?.panGestureRecognizer === other
         }
     }
 }
