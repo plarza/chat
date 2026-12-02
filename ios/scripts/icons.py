@@ -53,9 +53,6 @@ ICONS = [
     # The main icon: a speech bubble in a few big pixels.
     dict(name="Chunky", fill=gradient("#b07cff", "#6a2ed8"), dark="#e2d4ff",
          layer=pixels([".XXX.", "XXXXX", "XXXXX", ".XXX.", "XX..."], width=560)),
-    # The app's @, as a 7×7 pixel font draws it.
-    dict(name="Chat", fill=gradient("#6f7bff", "#4651e6"), dark="#c9ceff",
-         layer=pixels([".XXXXX.", "X.....X", "X.XXX.X", "X.X.X.X", "X.XXXXX", "X......", ".XXXXX."])),
     # A matrix, the maths sense: brackets round four dots.
     dict(name="Lattice", fill=gradient("#34343a", "#16161a"), dark="#f2f2f7",
          layer=pixels(["XX.....XX", "X.......X", "X..X.X..X", "X.......X", "X..X.X..X", "X.......X", "XX.....XX"])),
@@ -84,14 +81,14 @@ def write(icon, path):
     open(os.path.join(path, "icon.json"), "w").write(json.dumps(doc, indent=2))
 
 
-def render(path, out, rendition="Default", size=180):
+def render(path, out, rendition="Default", size=264):
     subprocess.run([ICTOOL, path, "--export-image", "--output-file", out, "--platform", "iOS", "--rendition", rendition,
                     "--width", str(size), "--height", str(size), "--scale", "1"], check=True, capture_output=True)
 
 
 def preview(name, path):
-    """The icon in its own colours, for the picker (the same in dark mode: the picker shows each
-    icon as it is, not as the dark Home Screen draws it)."""
+    """The icon in its own colours, for the picker and the sign-in screen (the same in dark mode:
+    each icon is shown as it is, not as the dark Home Screen draws it). Sharp at 88pt @3x."""
     folder = os.path.join(RES, "Assets.xcassets", "Icons", f"{name}.imageset")
     os.makedirs(folder, exist_ok=True)
     render(path, os.path.join(folder, "icon.png"))

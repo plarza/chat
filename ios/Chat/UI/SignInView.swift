@@ -30,7 +30,7 @@ struct SignInView: View {
     private var content: some View {
         VStack(spacing: 0) {
             Spacer()
-            Image("Icon")
+            Image("Icons/Chunky")
                 .resizable()
                 .frame(width: 88, height: 88)
                 .accessibilityHidden(true)

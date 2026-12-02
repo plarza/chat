@@ -63,6 +63,10 @@ final class Push {
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // An alternate icon the app no longer has (the old @) goes back to the main one.
+        if let name = application.alternateIconName, !AppIconPicker.choices.contains(where: { $0.id == name }) {
+            application.setAlternateIconName(nil)
+        }
         return true
     }
 

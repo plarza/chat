@@ -74,7 +74,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # People can pick another icon in Settings → Appearance (scripts/icons.py makes them).
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Chat Lattice Smile"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Lattice Smile"
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
   # Fills in each notification: fetches and decrypts the message the push only names.
   Notifications:

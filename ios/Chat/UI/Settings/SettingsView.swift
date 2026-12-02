@@ -169,7 +169,6 @@ struct AppIconPicker: View {
     struct Choice: Identifiable { let id: String?; let name: String; let preview: String }
     static let choices: [Choice] = [
         Choice(id: nil, name: "Chunky", preview: "Icons/Chunky"),
-        Choice(id: "Chat", name: "Chat", preview: "Icons/Chat"),
         Choice(id: "Lattice", name: "Lattice", preview: "Icons/Lattice"),
         Choice(id: "Smile", name: "Smile", preview: "Icons/Smile"),
     ]
