@@ -322,7 +322,8 @@ nonisolated enum Convert {
         }
         var jumbo = false
         if case .text(let body, let html, _) = content, html == nil, body.count <= 32 { jumbo = e.lazyProvider.containsOnlyEmojis() }
-        let receipts = e.readReceipts.filter { $0.key != me }.sorted { ($0.value.timestamp ?? 0) > ($1.value.timestamp ?? 0) }
+        // Not yours, and not the sender's: whoever wrote it has read it.
+        let receipts = e.readReceipts.filter { $0.key != me && $0.key != e.sender }.sorted { ($0.value.timestamp ?? 0) > ($1.value.timestamp ?? 0) }
             .map { TReceipt(userId: $0.key, date: $0.value.timestamp.map(date)) }
         return TEvent(
             eventId: eventId, txnId: txnId, senderId: e.sender, senderName: name, senderAvatar: avatar(e.senderProfile),

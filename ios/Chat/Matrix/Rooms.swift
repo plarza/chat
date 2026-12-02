@@ -69,8 +69,10 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
             dmUserId: dmHero?.userId,
             memberCount: Int(info.joinedMembersCount),
             unreadMessages: Int(info.numUnreadMessages),
-            unreadNotifications: Int(info.numUnreadNotifications),
-            unreadMentions: Int(info.numUnreadMentions),
+            // Counted here from the messages this phone has, which after a while away is only the
+            // last few; the server's count sees them all (but not into encrypted ones): the higher.
+            unreadNotifications: Int(max(info.numUnreadNotifications, info.notificationCount)),
+            unreadMentions: Int(max(info.numUnreadMentions, info.highlightCount)),
             markedUnread: info.isMarkedUnread,
             mode: info.cachedUserDefinedNotificationMode.map { switch $0 { case .allMessages: .all; case .mentionsAndKeywordsOnly: .mentions; case .mute: .mute } },
             latest: Self.preview(latest),

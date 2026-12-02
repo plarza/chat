@@ -129,9 +129,11 @@ function fromInfo(info: RoomInfo, value: LatestEventValue): RoomSummary {
 		heroes,
 		memberCount: Number(info.joinedMembersCount),
 		unread: {
+			// Counted here from the messages this client has, which after a while away is only the
+			// last few; the server's count sees them all (but not into encrypted ones): the higher.
 			messages: Number(info.numUnreadMessages),
-			notifications: Number(info.numUnreadNotifications),
-			mentions: Number(info.numUnreadMentions),
+			notifications: Math.max(Number(info.numUnreadNotifications), Number(info.notificationCount)),
+			mentions: Math.max(Number(info.numUnreadMentions), Number(info.highlightCount)),
 			marked: info.isMarkedUnread
 		},
 		notificationMode:

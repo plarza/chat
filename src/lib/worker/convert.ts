@@ -376,7 +376,8 @@ function eventItem(e: EventTimelineItem, uniqueId: string, me: string): TEvent {
 	}));
 
 	const receipts = [...(e.readReceipts as Map<string, { timestamp?: bigint }>).entries()]
-		.filter(([user]) => user !== me)
+		// Not yours, and not the sender's: whoever wrote it has read it.
+		.filter(([user]) => user !== me && user !== e.sender)
 		.sort((a, b) => ts(b[1].timestamp) - ts(a[1].timestamp))
 		.map(([userId, r]) => ({ userId, ts: ts(r.timestamp) }));
 
