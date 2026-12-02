@@ -33,7 +33,8 @@ test('with chat updates hidden, the message before it shows instead', async () =
 test('an invite to a space is in the list, to accept', async () => {
 	await load(true);
 	const invite = row('Reading group');
-	expect(await invite.innerText()).toContain('invited you to this space');
+	// What it is first, then who asked: the end of a long line is what's cut.
+	expect(await invite.innerText()).toContain('Space · Val');
 	await invite.click();
 	await page.getByRole('button', { name: 'Accept' }).waitFor({ timeout: 5000 });
 }, 30_000);

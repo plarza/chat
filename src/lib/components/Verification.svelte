@@ -93,6 +93,12 @@
 		stream = undefined;
 	}
 
+	/** Another of your devices that asked: it's the one this verifies, not this one. */
+	let asker = $state<string>();
+	$effect(() => {
+		if (flow.step === 'incoming' && flow.request.senderId === session.value.userId) asker = flow.request.deviceName ?? flow.request.deviceId;
+		else if (flow.step === 'requesting') asker = undefined;
+	});
 	const isSelf = $derived(
 		flow.step === 'requesting' ? !flow.userId : flow.step === 'incoming' ? flow.request.senderId === session.value.userId : true
 	);
@@ -178,7 +184,7 @@
 			{:else if flow.step === 'waiting'}
 				<div class="grid place-items-center py-10"><span class="icon-[lucide--loader-circle] size-5 animate-spin text-subtle"></span></div>
 			{:else if flow.step === 'done'}
-				{@render state('icon-[lucide--check]', 'good', 'Verified', isSelf ? 'This device can read your encrypted messages.' : 'You’ll be told if their identity ever changes.')}
+				{@render state('icon-[lucide--check]', 'good', 'Verified', isSelf ? (asker ? `${asker} can now read your encrypted messages.` : 'This device can read your encrypted messages.') : 'You’ll be told if their identity ever changes.')}
 				<button class="btn-primary btn-lg mt-6 w-full" onclick={close}>Done</button>
 			{:else if flow.step === 'cancelled' || flow.step === 'failed'}
 				{@render state('icon-[lucide--x]', 'bad', flow.step === 'cancelled' ? 'Cancelled' : 'Failed', flow.reason)}

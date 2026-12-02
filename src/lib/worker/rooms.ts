@@ -224,8 +224,9 @@ async function lookUp() {
 			if (!found) continue;
 			serially(() => {
 				const s = summaries.get(id);
-				if (!s?.latest?.update || s.lastMessage) return;
-				const next = { ...s, lastMessage: found };
+				if (!s) return;
+				const next = !s.latest ? { ...s, latest: found } : s.latest.update && !s.lastMessage ? { ...s, lastMessage: found } : undefined;
+				if (!next) return;
 				summaries.set(id, next);
 				emitDelta('rooms', { kind: 'delta', ops: [], rooms: [next], loaded } satisfies RoomsEvent);
 				snapshot();
@@ -249,6 +250,14 @@ async function backfill() {
 			const batch = backfills.splice(0, 10);
 			await ctx.roomList.setRoomSubscriptions(batch).catch(() => {});
 			for (let i = 0; i < 20 && batch.some((id) => !summaries.get(id)?.latest); i++) await new Promise((r) => setTimeout(r, 500));
+			// Still none (its newest events are reactions or a thread's replies, which the SDK passes
+			// over): read its timeline for the last message, as for a room whose latest is an update.
+			for (const id of batch) {
+				if (summaries.get(id)?.latest || lookedUp.has(id)) continue;
+				lookedUp.add(id);
+				lookups.push(id);
+			}
+			void lookUp();
 			try {
 				ctx.roomList.removeRoomSubscriptions(batch.filter((id) => !openRooms.has(id)));
 			} catch {}

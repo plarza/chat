@@ -369,9 +369,12 @@ final class Rooms {
     @ObservationIgnored private var lookingUp = false
 
     private func withLastMessage(_ s: inout RoomSummary) {
-        guard s.latest?.isUpdate == true else { return }
+        // None at all, on a new device, when its newest events are reactions or a thread's replies
+        // (which the SDK passes over): the last message is looked up the same way.
+        let missing = s.latest == nil && !s.isSpace
+        guard s.latest?.isUpdate == true || missing else { return }
         let before = byId[s.id]
-        if let known = before?.latest.flatMap({ $0.isUpdate ? nil : $0 }) ?? before?.lastMessage {
+        if !missing, let known = before?.latest.flatMap({ $0.isUpdate ? nil : $0 }) ?? before?.lastMessage {
             s.lastMessage = known
             return
         }
@@ -385,7 +388,11 @@ final class Rooms {
                 guard !self.lookups.isEmpty else { break }
                 let id = self.lookups.removeFirst()
                 guard let room = self.sdkRooms[id], let found = await Self.lastMessage(room, me: self.me) else { continue }
-                if var s = self.byId[id], s.latest?.isUpdate == true, s.lastMessage == nil {
+                guard var s = self.byId[id] else { continue }
+                if s.latest == nil {
+                    s.latest = found
+                    self.byId[id] = s
+                } else if s.latest?.isUpdate == true, s.lastMessage == nil {
                     s.lastMessage = found
                     self.byId[id] = s
                 }

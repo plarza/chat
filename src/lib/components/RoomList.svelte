@@ -98,7 +98,8 @@
 
 	function preview(r: RoomSummary) {
 		if (r.membership === 'invited') {
-			if (r.isSpace) return r.inviterName ? `${r.inviterName} invited you to this space` : 'Invited you to this space';
+			// What it is first: the end of a long line is what's cut.
+			if (r.isSpace) return r.inviterName ? `Space · ${r.inviterName}` : 'Space';
 			return r.isDm || !r.inviterName ? 'Invited you to chat' : `Invited by ${r.inviterName}`;
 		}
 		return latestOf(r)?.text || r.topic || 'No messages yet';

@@ -209,6 +209,9 @@ export function errorMessage(e: unknown): string {
 		// uniffi errors are Errors named after their variant, with the details in `inner`.
 		const any = e as { tag?: string; inner?: Record<string, unknown>; message?: string };
 		if (any.inner && typeof any.inner === 'object') {
+			// A server's refusal: its own words ("Wrong username or password"), not its code.
+			const said = typeof any.inner.msg === 'string' ? any.inner.msg.replace(/^M_[A-Z_]+:\s*/, '').trim().replace(/\.$/, '') : '';
+			if (said) return said;
 			const detail = Object.values(any.inner).find((v) => typeof v === 'string' && v);
 			if (detail) return String(detail);
 		}
