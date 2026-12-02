@@ -26,8 +26,6 @@ struct MessageRow: View, Equatable {
     let tail: Bool
     let isDM: Bool
     let inThread: Bool
-    /// Someone has read this far (yours only).
-    let read: Bool
     let highlighted: Bool
     var pinned = false
     let config: RowConfig
@@ -59,7 +57,7 @@ struct MessageRow: View, Equatable {
 
     nonisolated static func == (a: MessageRow, b: MessageRow) -> Bool {
         a.event == b.event && a.grouped == b.grouped && a.tail == b.tail && a.isDM == b.isDM && a.inThread == b.inThread
-            && a.read == b.read && a.highlighted == b.highlighted && a.pinned == b.pinned && a.config == b.config
+            && a.highlighted == b.highlighted && a.pinned == b.pinned && a.config == b.config
     }
 
     private static let threshold: CGFloat = 64
@@ -176,7 +174,7 @@ struct MessageRow: View, Equatable {
                 if !event.reactions.isEmpty { reactions.transition(.scale(scale: 0.6, anchor: event.isOwn && !rows ? .topTrailing : .topLeading).combined(with: .opacity)) }
                 if event.threadCount > 0, !inThread { threadLink }
                 if event.failed { retry }
-                else if tail || pinned { footer }
+                else if tail || pinned || !event.readBy.isEmpty { footer }
             }
             if !event.isOwn { Spacer(minLength: 40) }
         }
@@ -226,8 +224,11 @@ struct MessageRow: View, Equatable {
                 if !event.reactions.isEmpty { reactions.transition(.scale(scale: 0.6, anchor: event.isOwn && !rows ? .topTrailing : .topLeading).combined(with: .opacity)) }
                 if event.threadCount > 0, !inThread { threadLink }
                 if event.failed { retry }
+                // At the row's end, out of the text's way.
+                if !event.readBy.isEmpty { ReadBy(readers: event.readBy, size: 16).frame(maxWidth: .infinity, alignment: .trailing) }
             }
-            Spacer(minLength: 0)
+            // The whole width, so the faces reach the margin (a spacer beside it took half what was spare).
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, Spacing.margin)
         .padding(.top, grouped ? 3 : 12)
@@ -510,31 +511,33 @@ struct MessageRow: View, Equatable {
         .buttonStyle(.plain)
     }
 
-    /// The time under the last message of a run, and for yours whether it's been read.
+    /// The time under the last message of a run, and the faces of whoever has read this far.
     private var footer: some View {
         HStack(spacing: 4) {
-            if pinned { Image(icon: "pin").font(.ui(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
-            Text(Format.time(event.date))
-            if event.edited { Text("· Edited") }
-            if event.isOwn {
-                if event.sending { Image(icon: "clock").font(.ui(size: 9.5, weight: .semibold)) }
-                else if read { Text("· Read") }
+            if tail || pinned {
+                HStack(spacing: 4) {
+                    if pinned { Image(icon: "pin").font(.ui(size: 8.5, weight: .semibold)).rotationEffect(.degrees(45)) }
+                    Text(Format.time(event.date))
+                    if event.edited { Text("· Edited") }
+                }
+                .accessibilityHidden(true)
             }
+            // Ringed, they're 2pt taller than the line: they overhang it rather than move the time.
+            if !event.readBy.isEmpty { ReadBy(readers: event.readBy, size: 14).frame(height: footerHeight - 3).transition(.opacity) }
         }
         .font(.ui(size: 11, weight: .medium).monospacedDigit())
         .foregroundStyle(theme.subtle)
         // Lines up with the sender's name above and the text inside the bubble.
         .padding(.horizontal, 12)
-        .accessibilityHidden(true)
         .frame(minHeight: footerHeight - 3)
-        .animation(.easeOut(duration: 0.25), value: read)
+        .animation(.easeOut(duration: 0.25), value: event.readBy.map(\.userId))
     }
 
     private var spokenTime: String {
         var parts = [Format.time(event.date)]
         if event.edited { parts.append("edited") }
         if pinned { parts.append("pinned") }
-        if event.isOwn { if event.sending { parts.append("sending") } else if read { parts.append("read") } }
+        if event.isOwn, event.sending { parts.append("sending") }
         return parts.joined(separator: ", ")
     }
 
@@ -749,5 +752,75 @@ private struct Arrival: ViewModifier {
                 guard on, !arrived else { return }
                 withAnimation(.spring(duration: 0.42, bounce: 0.28)) { arrived = true }
             }
+    }
+}
+
+/// Who has read this far, as their faces: tap for each name and when they read it.
+private struct ReadBy: View {
+    let readers: [TReceipt]
+    let size: CGFloat
+    @State private var showing = false
+    @Environment(\.theme) private var theme
+
+    private static let shown = 5
+
+    var body: some View {
+        Button { showing = true } label: {
+            HStack(spacing: 6) {
+                HStack(spacing: -size * 0.3) {
+                    ForEach(readers.prefix(Self.shown)) { r in
+                        Avatar(url: r.avatar, name: r.displayName, id: r.userId, size: size)
+                            .padding(1.5).background(theme.main, in: .circle)
+                    }
+                }
+                if readers.count > Self.shown { Text("+\(readers.count - Self.shown)") }
+            }
+            // A finger's worth to tap, without making the line any taller.
+            .padding(.vertical, 12).padding(.horizontal, 6).contentShape(.rect).padding(.vertical, -12).padding(.horizontal, -6)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(spoken)
+        .accessibilityHint("Shows when each read it")
+        .popover(isPresented: $showing) {
+            // Solid, as the web's popovers are: glass over a dark bubble smears it across the names.
+            ReadList(readers: readers).presentationCompactAdaptation(.popover).presentationBackground(theme.float)
+        }
+    }
+
+    private var spoken: String {
+        let names = readers.map(\.displayName)
+        return switch names.count {
+        case 1: "Read by \(names[0])"
+        case 2: "Read by \(names[0]) and \(names[1])"
+        case 3: "Read by \(names[0]), \(names[1]) and \(names[2])"
+        default: "Read by \(names[0]), \(names[1]) and \(names.count - 2) others"
+        }
+    }
+}
+
+/// Each person who has read this far, and when, latest first.
+private struct ReadList: View {
+    let readers: [TReceipt]
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(readers) { r in
+                    HStack(spacing: 10) {
+                        Avatar(url: r.avatar, name: r.displayName, id: r.userId, size: 28)
+                        Text(r.displayName).font(.ui(size: 15, weight: .medium)).foregroundStyle(theme.fg).lineLimit(1)
+                        Spacer(minLength: 12)
+                        if let d = r.date { Text(Format.when(d)).font(.ui(size: 13).monospacedDigit()).foregroundStyle(theme.subtle) }
+                    }
+                    .padding(.vertical, 7)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.horizontal, Spacing.margin).padding(.vertical, 9)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: 280)
+        .frame(maxHeight: 360)
     }
 }

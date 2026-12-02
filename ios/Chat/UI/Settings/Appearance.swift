@@ -99,7 +99,7 @@ struct AppearancePreview: View {
     }
 
     private func row(_ e: TEvent, config: RowConfig, grouped: Bool) -> some View {
-        MessageRow(event: e, grouped: grouped, tail: true, isDM: false, inThread: false, read: false, highlighted: false,
+        MessageRow(event: e, grouped: grouped, tail: true, isDM: false, inThread: false, highlighted: false,
                    config: config, media: media, onReact: { _ in }, onReply: {}, onEdit: {}, onDelete: {}, onRetry: {},
                    onThread: {}, onView: { _ in }, onJump: { _ in }, onMoreReactions: {})
     }

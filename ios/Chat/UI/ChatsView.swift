@@ -560,6 +560,11 @@ enum Format {
 
     static func time(_ d: Date) -> String { d.formatted(date: .omitted, time: .shortened) }
 
+    /// A moment: its time today, and the day before it otherwise ("Yesterday 21:55").
+    static func when(_ d: Date) -> String {
+        Calendar.current.isDateInToday(d) ? time(d) : "\(listTime(d)) \(time(d))"
+    }
+
     static func day(_ d: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(d) { return "Today" }

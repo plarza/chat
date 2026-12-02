@@ -274,7 +274,6 @@ struct MessageList: View {
         // A thread's own timeline carries its first message too: it's shown once, above the replies.
         let items = root?.eventId.map { id in timeline.items.filter { $0.event?.eventId != id } } ?? timeline.items
         let rows = Self.rows(prefs.showDeleted && prefs.showUpdates ? items : Self.visible(items, deleted: prefs.showDeleted, updates: prefs.showUpdates))
-        let readUpTo = rows.lastIndex { !($0.item.event?.readBy.isEmpty ?? true) } ?? -1
         let config = config
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -283,7 +282,7 @@ struct MessageList: View {
                     .id(prefs.showDeleted && prefs.showUpdates ? 0 : timeline.items.count)
                     .onAppear { Task { await timeline.paginate() } }
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ForEach(rows, id: \.id) { row in
                     if let run = row.run {
                         NoticeRun(run: run, expanded: Binding(
                             get: { expandedRuns.contains(row.id) },
@@ -294,7 +293,7 @@ struct MessageList: View {
                     switch row.item.kind {
                     case .event(let e):
                         MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
-                                   read: e.isOwn && index <= readUpTo, highlighted: highlighted == e.eventId,
+                                   highlighted: highlighted == e.eventId,
                                    pinned: e.eventId.map { room?.pinned.contains($0) == true } ?? false, config: config, media: media,
                                    onReact: { timeline.react(e, $0) },
                                    onReply: { replying = e; editing = nil },
@@ -428,7 +427,7 @@ struct MessageList: View {
 
     private func threadRoot(_ e: TEvent, config: RowConfig) -> some View {
         VStack(spacing: 0) {
-            MessageRow(event: e, grouped: false, tail: true, isDM: room?.isDM == true, inThread: true, read: false, highlighted: false,
+            MessageRow(event: e, grouped: false, tail: true, isDM: room?.isDM == true, inThread: true, highlighted: false,
                        config: config, media: media, onReact: { _ in }, onReply: {}, onEdit: {}, onDelete: {}, onRetry: {}, onThread: {},
                        onView: onView, onJump: { _ in }, onMoreReactions: {})
                 .allowsHitTesting(false)

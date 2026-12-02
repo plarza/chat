@@ -145,13 +145,18 @@ final class TimelineModel {
             Task { [weak self, room] in
                 await timeline.fetchMembers()
                 var names: [String: String] = [:]
+                var avatars: [String: String] = [:]
                 if let members = try? await room.members() {
                     while let chunk = members.nextChunk(chunkSize: 500) {
-                        for m in chunk { if let n = m.displayName, !n.isEmpty { names[m.userId] = n } }
+                        for m in chunk {
+                            if let n = m.displayName, !n.isEmpty { names[m.userId] = n }
+                            if let a = m.avatarUrl { avatars[m.userId] = a }
+                        }
                     }
                 }
                 guard let self else { return }
                 self.names = names
+                self.avatars = avatars
                 items = items.map(named)
                 if threadRoot == nil, !pinned { await loadThreads() }
             }
@@ -187,7 +192,7 @@ final class TimelineModel {
     private func apply(_ ops: [ItemOp]) {
         var list = items
         list.apply(ops)
-        let next = names.isEmpty && threads.isEmpty ? list : list.map(named)
+        let next = names.isEmpty && avatars.isEmpty && threads.isEmpty ? list : list.map(named)
         // A reaction makes its message taller: the conversation makes room in one movement with the
         // chip, rather than jumping and then showing it.
         if ready, Self.onlyReactions(items, next), !UIAccessibility.isReduceMotionEnabled {
@@ -205,6 +210,8 @@ final class TimelineModel {
 
     /// Members' display names by user ID.
     @ObservationIgnored private var names: [String: String] = [:]
+    /// Members' pictures by user ID.
+    @ObservationIgnored private var avatars: [String: String] = [:]
     /// Thread roots' reply counts and latest replies, from the server: a timeline restored from
     /// the cache can come without the summaries.
     @ObservationIgnored private var threads: [String: (count: Int, latest: String?)] = [:]
@@ -237,6 +244,14 @@ final class TimelineModel {
         }
         if let id = e.replyTo?.senderName, let name = names[id] {
             e.replyTo?.senderName = name
+            changed = true
+        }
+        // Who has read it, by name and picture.
+        for i in e.readBy.indices {
+            let id = e.readBy[i].userId
+            guard e.readBy[i].name != names[id] || e.readBy[i].avatar != avatars[id] else { continue }
+            e.readBy[i].name = names[id]
+            e.readBy[i].avatar = avatars[id]
             changed = true
         }
         if let t = e.threadLatest, let sep = t.range(of: ": "), let name = names[String(t[..<sep.lowerBound])] {

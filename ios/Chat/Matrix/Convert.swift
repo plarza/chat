@@ -98,6 +98,16 @@ nonisolated struct TReaction: Equatable, Sendable, Identifiable {
     var id: String { key }
 }
 
+/// Someone who has read up to a message, and when. Their name and picture come with the member list.
+nonisolated struct TReceipt: Equatable, Sendable, Identifiable {
+    var userId: String
+    var date: Date?
+    var name: String?
+    var avatar: String?
+    var id: String { userId }
+    var displayName: String { name ?? userId }
+}
+
 nonisolated struct TEvent: Equatable, Sendable {
     var eventId: String?
     var txnId: String?
@@ -111,7 +121,8 @@ nonisolated struct TEvent: Equatable, Sendable {
     var editable: Bool
     var canReply: Bool
     var reactions: [TReaction]
-    var readBy: [String]
+    /// Who has read this far and no further, latest first.
+    var readBy: [TReceipt]
     var sending: Bool
     var failed: Bool
     var replyTo: TQuote?
@@ -311,7 +322,8 @@ nonisolated enum Convert {
         }
         var jumbo = false
         if case .text(let body, let html, _) = content, html == nil, body.count <= 32 { jumbo = e.lazyProvider.containsOnlyEmojis() }
-        let receipts = e.readReceipts.filter { $0.key != me }.sorted { ($0.value.timestamp ?? 0) > ($1.value.timestamp ?? 0) }.map(\.key)
+        let receipts = e.readReceipts.filter { $0.key != me }.sorted { ($0.value.timestamp ?? 0) > ($1.value.timestamp ?? 0) }
+            .map { TReceipt(userId: $0.key, date: $0.value.timestamp.map(date)) }
         return TEvent(
             eventId: eventId, txnId: txnId, senderId: e.sender, senderName: name, senderAvatar: avatar(e.senderProfile),
             isOwn: e.isOwn, date: date(e.timestamp), content: content, edited: edited, editable: e.isEditable,
