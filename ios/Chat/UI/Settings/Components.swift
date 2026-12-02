@@ -1,3 +1,4 @@
+import UIKit
 import MatrixRustSDK
 import SwiftUI
 
@@ -45,9 +46,40 @@ extension View {
     /// A sheet's first page: nothing to go back to, so nothing in its bar, and the page runs up under
     /// the bar to the sheet's top line. The bar stays rather than being hidden: from a hidden bar the
     /// system lays each pushed page's bar out 16pt too high until the push ends, so its back button
-    /// slid in under the sheet's edge and then dropped.
-    func sheetRoot() -> some View {
+    /// slid in under the sheet's edge and then dropped. Empty, it would still take the taps meant
+    /// for what's under it (your profile, the chat's card): it takes them only with a page pushed
+    /// (`deeper`), when there's a back button in it.
+    func sheetRoot(deeper: Bool) -> some View {
         ignoresSafeArea(.container, edges: .top)
+            .background(BarTouches(on: deeper))
+    }
+}
+
+/// Whether the navigation bar of the stack this is in takes touches.
+private struct BarTouches: UIViewControllerRepresentable {
+    let on: Bool
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ vc: Controller, context: Context) {
+        vc.on = on
+        vc.apply()
+    }
+
+    final class Controller: UIViewController {
+        var on = false
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            apply()
+        }
+        func apply() {
+            guard let nav = navigationController ?? parent?.navigationController else { return }
+            // The stack turns its bar's touches off for a push or pop and back on after: set them
+            // once it's done.
+            if let t = nav.transitionCoordinator {
+                t.animate(alongsideTransition: nil) { [weak self] _ in self?.apply() }
+                return
+            }
+            nav.navigationBar.isUserInteractionEnabled = on
+        }
     }
 }
 
@@ -353,6 +385,8 @@ final class Toasts {
 func toast(_ text: String, danger: Bool = false) { Toasts.shared.show(text, danger: danger) }
 
 struct ToastHost: ViewModifier {
+    /// How far below the top of the safe area: clear of a screen's own header.
+    var top: CGFloat = 0
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var id = UUID()
@@ -365,8 +399,12 @@ struct ToastHost: ViewModifier {
                     .lineLimit(3)
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     .foregroundStyle(t.danger ? .white : theme.fg)
-                    .glassEffect(t.danger ? .regular.tint(theme.danger) : .regular, in: .capsule)
-                    .padding(.horizontal, 24).padding(.top, 8)
+                    // Solid, not glass: it lands on the header (or the spaces, or a back button),
+                    // whose words read through glass and through its own.
+                    .background(t.danger ? theme.danger : theme.float, in: .capsule)
+                    .overlay(Capsule().stroke(theme.line, lineWidth: t.danger ? 0 : 0.5))
+                    .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.12), radius: 14, y: 4)
+                    .padding(.horizontal, 24).padding(.top, 8 + top)
                     // Drops in from under the status bar and settles; leaves the way it came.
                     .transition(reduceMotion ? .opacity : .offset(y: -44).combined(with: .scale(scale: 0.88, anchor: .top)).combined(with: .opacity))
                     .id(t.id)
@@ -380,5 +418,5 @@ struct ToastHost: ViewModifier {
 }
 
 extension View {
-    func toasts() -> some View { modifier(ToastHost()) }
+    func toasts(top: CGFloat = 0) -> some View { modifier(ToastHost(top: top)) }
 }

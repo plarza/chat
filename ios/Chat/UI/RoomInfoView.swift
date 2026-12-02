@@ -127,7 +127,7 @@ struct RoomInfoView: View {
                     ActionRow(title: room?.isDM == true ? "Leave conversation" : "Leave", icon: "log-out", danger: true) { confirmLeave = true }
                 }
             }
-            .sheetRoot()
+            .sheetRoot(deeper: !path.isEmpty)
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .edit: EditRoomPage(roomId: roomId, can: can)

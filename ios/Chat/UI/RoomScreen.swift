@@ -68,6 +68,8 @@ struct RoomScreen: View {
         }
         .background(theme.main)
         .background(SwipeBack(anywhere: prefs.backFromAnywhere))
+        // Under the header (its 44pt glass and 6pt below), not over the chat's name.
+        .toasts(top: 50)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showInfo) { RoomInfoView(roomId: roomId).themedSheet() }
         .sheet(isPresented: $showPinned) {
@@ -147,29 +149,11 @@ struct RoomScreen: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Back")
             Button { if threadRoot == nil { showInfo = true } } label: {
-                HStack(spacing: 10) {
-                    if let room {
-                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 34, presenceOf: room.isDM && threadRoot == nil ? room.dmUserId : nil)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 4) {
-                            Text(threadRoot == nil ? (room?.name ?? "") : "Thread")
-                                .font(.ui(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
-                            if room?.isEncrypted == true, threadRoot == nil {
-                                Image(icon: "lock").font(.ui(size: 10)).foregroundStyle(theme.subtle)
-                                    .accessibilityLabel("Encrypted")
-                            }
-                        }
-                        if let sub = subtitle(room) {
-                            let typing = timeline?.typing.isEmpty == false
-                            HStack(spacing: 5) {
-                                if typing { TypingDots(color: theme.accent).transition(.opacity) }
-                                Text(sub).font(.ui(size: 12.5)).foregroundStyle(typing ? theme.accent : theme.subtle).lineLimit(1)
-                                    .contentTransition(.opacity)
-                            }
-                            .animation(.easeOut(duration: 0.2), value: typing)
-                        }
-                    }
+                // Its own width; a name too long for that runs to the margin, where it's cut. (Cut
+                // text is only as wide as what's left of it, which left the pill short of the margin.)
+                ViewThatFits(in: .horizontal) {
+                    headerName(room).fixedSize(horizontal: true, vertical: false)
+                    headerName(room).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, 4).padding(.trailing, 16)
                 .frame(minHeight: 44)
@@ -178,23 +162,16 @@ struct RoomScreen: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityHint(threadRoot == nil ? "Shows the chat’s details" : "")
-            Spacer(minLength: 0)
+            // The free width is the pill's to grow into (a spacer beside it cost the row's 8pt gap).
+            .frame(maxWidth: .infinity, alignment: .leading)
             if threadRoot == nil, let room, !room.pinned.isEmpty {
                 Button { showPinned = true } label: {
                     Image(icon: "pin").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
                         .frame(width: 44, height: 44).contentShape(.circle)
-                        .overlay(alignment: .topTrailing) {
-                            if room.pinned.count > 1 {
-                                Text("\(room.pinned.count)").font(.ui(size: 9.5, weight: .bold).monospacedDigit())
-                                    .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                                    .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg)
-                                    .offset(x: 4, y: -4)
-                            }
-                        }
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Pinned messages")
+                .accessibilityLabel(room.pinned.count > 1 ? "\(room.pinned.count) pinned messages" : "Pinned message")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
@@ -204,6 +181,34 @@ struct RoomScreen: View {
         // The conversation fades out under the status bar and the glass, in the theme's colour,
         // so they float over calm ground instead of over half a message.
         .background { Fade(color: theme.main, toward: .top).ignoresSafeArea(edges: .top).padding(.bottom, -Fade.tail) }
+    }
+
+    /// The chat's picture, name and what's happening in it, as the header's pill shows them.
+    private func headerName(_ room: RoomSummary?) -> some View {
+        HStack(spacing: 10) {
+            if let room {
+                Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 34, presenceOf: room.isDM && threadRoot == nil ? room.dmUserId : nil)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(threadRoot == nil ? (room?.name ?? "") : "Thread")
+                        .font(.ui(size: 16.5, weight: .semibold)).tracking(-0.2).lineLimit(1)
+                    if room?.isEncrypted == true, threadRoot == nil {
+                        Image(icon: "lock").font(.ui(size: 10)).foregroundStyle(theme.subtle)
+                            .accessibilityLabel("Encrypted")
+                    }
+                }
+                if let sub = subtitle(room) {
+                    let typing = timeline?.typing.isEmpty == false
+                    HStack(spacing: 5) {
+                        if typing { TypingDots(color: theme.accent).transition(.opacity) }
+                        Text(sub).font(.ui(size: 12.5)).foregroundStyle(typing ? theme.accent : theme.subtle).lineLimit(1)
+                            .contentTransition(.opacity)
+                    }
+                    .animation(.easeOut(duration: 0.2), value: typing)
+                }
+            }
+        }
     }
 
     private func subtitle(_ room: RoomSummary?) -> String? {
@@ -361,7 +366,9 @@ struct MessageList: View {
             if near, onPresent != nil { Task { await timeline.paginateForwards() } }
         }
         .onChange(of: timeline.items.count) { old, new in
-            if !nearBottom, new > old, timeline.items.last?.event?.isOwn == false { unseen += new - old }
+            // Messages from others, not the rows that come with them (the "New" line, a day's heading).
+            guard !nearBottom, new > old else { return }
+            unseen += timeline.items.suffix(new - old).filter { $0.event.map { !$0.isOwn && !$0.content.isEvent } ?? false }.count
         }
         // Sending while scrolled up brings you down to what you sent.
         .onChange(of: timeline.items.last?.id) { _, _ in
@@ -985,6 +992,8 @@ struct NoticeRun: View {
             } label: {
                 HStack(spacing: 5) {
                     Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(rows ? .leading : .center)
+                        // Too long, the names give way and "and 2 more" stays whole.
+                        .truncationMode(.middle)
                     Image(icon: "chevron-right").font(.ui(size: 9, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }

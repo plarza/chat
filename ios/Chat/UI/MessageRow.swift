@@ -443,7 +443,7 @@ struct MessageRow: View, Equatable {
     }
 
     private var reactions: some View {
-        FlowRow(spacing: 4) {
+        FlowRow(spacing: 4, trailing: mine) {
             ForEach(event.reactions) { r in
                 Button { onReact(r.key); Haptics.tap() } label: {
                     HStack(spacing: 4) {
@@ -710,6 +710,8 @@ extension CGSize {
 /// Wraps its children onto more lines when they don't fit, like text.
 struct FlowRow: Layout {
     var spacing: CGFloat = 4
+    /// Each line against the trailing edge, as under your own bubble.
+    var trailing = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxW = proposal.width ?? .infinity
@@ -725,13 +727,24 @@ struct FlowRow: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
+        // Into lines first, so a line can sit against the trailing edge.
+        var lines: [[(LayoutSubview, CGSize)]] = [[]]
+        var x: CGFloat = 0
         for s in subviews {
             let size = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX { y += line + spacing; x = bounds.minX; line = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            if x > 0, x + size.width > bounds.width { lines.append([]); x = 0 }
+            lines[lines.count - 1].append((s, size))
             x += size.width + spacing
-            line = max(line, size.height)
+        }
+        var y = bounds.minY
+        for line in lines {
+            let width = line.map(\.1.width).reduce(0, +) + spacing * CGFloat(max(0, line.count - 1))
+            var x = trailing ? bounds.maxX - width : bounds.minX
+            for (s, size) in line {
+                s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += (line.map(\.1.height).max() ?? 0) + spacing
         }
     }
 }

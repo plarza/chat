@@ -4,15 +4,22 @@ import SwiftUI
 /// back, and the taps you feel. The preview acts the gestures out as they're set.
 struct GestureSettings: View {
     @Environment(Prefs.self) private var prefs
+    @Environment(\.theme) private var theme
 
     var body: some View {
         @Bindable var prefs = prefs
         SettingsPage(title: "Gestures") {
-            SettingsCard { GesturePreview() }
+            // On the chat's own ground with its own bubbles, as Appearance's preview is: on the
+            // sunken surface the others' bubble, the same grey, all but vanished.
+            SettingsCard(surface: false) {
+                GesturePreview()
+                    .background(theme.main, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Spacing.corner, style: .continuous).stroke(theme.line, lineWidth: 1))
+            }
             SettingsGroup(footer: prefs.swipeToReply && prefs.replyDirection == .right ? "Swiping right replies, so go back from the screen’s left edge." : nil) {
                 ToggleRow(title: "Swipe to reply", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
-                    ChoiceRow(title: "Swipe direction", icon: "arrow-left-right", options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)
+                    ChoiceRow(title: "Swipe direction", options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)
                 }
                 ToggleRow(title: "Double-tap to react", isOn: $prefs.doubleTapToReact)
                 ToggleRow(title: "Swipe anywhere to go back",
@@ -62,7 +69,8 @@ private struct GesturePreview: View {
         let dx: CGFloat = prefs.swipeToReply && step == .swipe ? 56 * sign : 0
         return HStack {
             Text(text).font(.ui(size: 15)).padding(.horizontal, 12).padding(.vertical, 8)
-                .background(theme.raised, in: .rect(cornerRadius: 18, style: .continuous))
+                .background(theme.theirs, in: .rect(cornerRadius: 18, style: .continuous))
+                .foregroundStyle(theme.theirsFg)
                 .offset(x: dx)
                 .background(alignment: prefs.replyDirection == .left ? .trailing : .leading) {
                     Image(icon: "reply").font(.system(size: 14, weight: .semibold))

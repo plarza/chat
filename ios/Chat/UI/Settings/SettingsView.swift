@@ -53,7 +53,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            .sheetRoot()
+            .sheetRoot(deeper: !path.isEmpty)
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .account: AccountSettings()

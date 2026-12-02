@@ -96,8 +96,9 @@ struct SessionsSettings: View {
         .frame(minHeight: 56)
     }
 
+    /// When it was last used and where from, short enough for the address to fit ("23 min. ago").
     private func detail(_ d: Device) -> String {
-        [d.lastSeen.map { "Active \($0.formatted(.relative(presentation: .named)))" }, d.ip].compactMap { $0 }.joined(separator: " · ").ifEmpty(d.id)
+        [d.lastSeen.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)).capitalizedFirst }, d.ip].compactMap { $0 }.joined(separator: " · ").ifEmpty(d.id)
     }
 
     private static func icon(_ name: String?) -> String {
@@ -168,4 +169,6 @@ struct SessionsSettings: View {
 
 extension String {
     func ifEmpty(_ other: String) -> String { isEmpty ? other : self }
+    /// "yesterday" as "Yesterday", at the start of a line.
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
