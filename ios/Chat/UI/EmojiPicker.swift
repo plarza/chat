@@ -19,6 +19,7 @@ struct EmojiPicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var all: [EmojiCatalog.Emoji] = []
+    @State private var searcher: EmojiSearch?
     @State private var recent = EmojiCatalog.recent
     /// How far down the list is scrolled, and where a tap on a section sends it.
     @State private var top: CGFloat = 0
@@ -119,7 +120,8 @@ struct EmojiPicker: View {
                     .padding(.horizontal, Spacing.margin).padding(.bottom, 20)
                 } else {
                     let custom = packs.flatMap(\.emotes).filter { $0.shortcode.lowercased().contains(words) }
-                    let found = stickers ? [] : EmojiCatalog.search(all, words)
+                    let usage = EmojiCatalog.usage
+                    let found = stickers ? [] : searcher?.search(words, uses: { usage[$0.char] ?? 0 }) ?? []
                     LazyVStack(spacing: 0) {
                         ForEach(Array(chunks(custom).enumerated()), id: \.offset) { _, r in row(r) { customCell($0) } }
                         ForEach(Array(chunks(found).enumerated()), id: \.offset) { _, r in row(r) { cell($0) } }
@@ -143,7 +145,7 @@ struct EmojiPicker: View {
         // Scrolling scrolls; the handle is what makes the sheet taller.
         .presentationContentInteraction(.scrolls)
         .presentationDragIndicator(.visible)
-        .task { all = await EmojiCatalog.load() }
+        .task { all = await EmojiCatalog.load(); searcher = await EmojiCatalog.searcher() }
         .task { if roomId != nil { await Emotes.shared.load(session.client, room: roomId) } }
     }
 
@@ -285,12 +287,15 @@ nonisolated enum EmojiCatalog {
         Group(id: 7, name: "Objects", icon: "lightbulb"), Group(id: 8, name: "Symbols", icon: "heart"), Group(id: 9, name: "Flags", icon: "flag"),
     ]
 
-    private static let loading = Task.detached(priority: .userInitiated) { () -> [Emoji] in
+    /// The emoji, and the search over them (EmojiSearch): with the meanings, read once.
+    private static let loading = Task.detached(priority: .userInitiated) { () -> (all: [Emoji], search: EmojiSearch) in
         guard let url = Bundle.main.url(forResource: "emoji", withExtension: "json"), let data = try? Data(contentsOf: url),
-              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [] }
-        return entries.filter { drawable($0.u) }.map { Emoji(char: $0.u, group: $0.g, label: $0.l, codes: $0.t, tags: $0.k) }
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return ([], EmojiSearch([], meaning: nil)) }
+        let all = entries.filter { drawable($0.u) }.map { Emoji(char: $0.u, group: $0.g, label: $0.l, codes: $0.t, tags: $0.k) }
+        return (all, EmojiSearch(all, meaning: .load()))
     }
-    static func load() async -> [Emoji] { await loading.value }
+    static func load() async -> [Emoji] { await loading.value.all }
+    static func searcher() async -> EmojiSearch { await loading.value.search }
 
     /// Emoji newer than this phone's font come out as a box, or fall apart into several.
     private static func drawable(_ s: String) -> Bool {
@@ -305,17 +310,15 @@ nonisolated enum EmojiCatalog {
         return glyph != 0
     }
 
-    /// Names that start with what you typed first, then any that mention it.
-    static func search(_ all: [Emoji], _ q: String) -> [Emoji] {
-        let first = all.filter { $0.label.lowercased().hasPrefix(q) || $0.codes.contains { $0.hasPrefix(q) } }
-        let seen = Set(first.map(\.char))
-        let rest = all.filter { !seen.contains($0.char) && ($0.label.lowercased().contains(q) || $0.codes.contains { $0.contains(q) } || $0.tags.contains { $0.hasPrefix(q) }) }
-        return Array((first + rest).prefix(120))
-    }
+    /// How many times you've picked each emoji, for the search.
+    static var usage: [String: Int] { UserDefaults.standard.dictionary(forKey: "emoji.usage") as? [String: Int] ?? [:] }
 
     static var recent: [String] { UserDefaults.standard.stringArray(forKey: "emoji.recent") ?? [] }
 
     static func used(_ e: String) {
+        var counts = usage
+        counts[e, default: 0] += 1
+        UserDefaults.standard.set(counts, forKey: "emoji.usage")
         var list = recent.filter { $0 != e }
         list.insert(e, at: 0)
         UserDefaults.standard.set(Array(list.prefix(24)), forKey: "emoji.recent")

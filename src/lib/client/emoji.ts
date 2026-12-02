@@ -1,4 +1,6 @@
-// Emoji data, loaded on first use (it's ~600 KB).
+// Emoji data, loaded on first use (it's ~600 KB, and the meanings the search uses ~370 KB more).
+
+import { EmojiSearch, type Meaning } from './emoji-search.ts';
 
 export interface Emoji {
 	unicode: string;
@@ -21,6 +23,7 @@ export const GROUPS = [
 ];
 
 let data: Promise<Emoji[]> | undefined;
+let searcher: EmojiSearch<Emoji> | undefined;
 
 // Emoji newer than this device's font draw as an empty box, or a joined sequence falls apart into
 // its parts. Only the newest blocks and joined sequences can do that, so only those are drawn on
@@ -50,10 +53,17 @@ function drawable(u: string): boolean {
 }
 
 export function loadEmoji(): Promise<Emoji[]> {
-	data ??= Promise.all([import('emojibase-data/en/compact.json'), import('emojibase-data/en/shortcodes/github.json')]).then(
-		([compact, codes]) => {
+	data ??= Promise.all([
+		import('emojibase-data/en/compact.json'),
+		import('emojibase-data/en/shortcodes/github.json'),
+		// Without the meanings (offline, say) the search still matches names and keywords.
+		fetch('/emoji-meaning.json')
+			.then((r) => (r.ok ? (r.json() as Promise<Meaning>) : undefined))
+			.catch(() => undefined)
+	]).then(
+		([compact, codes, meaning]) => {
 			const shortcodes = codes.default as Record<string, string | string[]>;
-			return (compact.default as { hexcode: string; label: string; unicode: string; group?: number; tags?: string[] }[])
+			const all = (compact.default as { hexcode: string; label: string; unicode: string; group?: number; tags?: string[] }[])
 				.filter((e) => e.group !== undefined && e.group !== 2 && drawable(e.unicode))
 				.map((e) => {
 					const sc = shortcodes[e.hexcode];
@@ -65,22 +75,18 @@ export function loadEmoji(): Promise<Emoji[]> {
 						tags: e.tags ?? []
 					};
 				});
+			searcher = new EmojiSearch(all, meaning);
+			return all;
 		}
 	);
 	return data;
 }
 
+/** Best matches first (emoji-search.ts): by name, typo-forgiving, and by meaning; the ones you use most a little ahead. */
 export function searchEmoji(all: Emoji[], query: string, limit = 64): Emoji[] {
-	const q = query.toLowerCase().replace(/^:/, '');
-	if (!q) return [];
-	const starts: Emoji[] = [];
-	const contains: Emoji[] = [];
-	for (const e of all) {
-		if (e.shortcodes.some((s) => s.startsWith(q)) || e.label.toLowerCase().startsWith(q)) starts.push(e);
-		else if (e.shortcodes.some((s) => s.includes(q)) || e.label.toLowerCase().includes(q) || e.tags.some((t) => t.startsWith(q))) contains.push(e);
-		if (starts.length >= limit) break;
-	}
-	return [...starts, ...contains].slice(0, limit);
+	searcher ??= new EmojiSearch(all, undefined);
+	const counts = usage();
+	return searcher.search(query, (e) => counts[e.unicode] ?? 0, limit);
 }
 
 const RECENT_KEY = 'emoji.recent';
@@ -91,9 +97,21 @@ export function recentEmoji(): string[] {
 		return [];
 	}
 }
+const USAGE_KEY = 'emoji.usage';
+/** How many times you've picked each emoji, for the search. */
+function usage(): Record<string, number> {
+	try {
+		return JSON.parse(localStorage.getItem(USAGE_KEY) ?? '{}');
+	} catch {
+		return {};
+	}
+}
 export function useEmoji(e: string) {
 	const list = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 24);
+	const counts = usage();
+	counts[e] = (counts[e] ?? 0) + 1;
 	try {
 		localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+		localStorage.setItem(USAGE_KEY, JSON.stringify(counts));
 	} catch {}
 }
