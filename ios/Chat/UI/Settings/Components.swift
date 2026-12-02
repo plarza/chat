@@ -293,6 +293,11 @@ final class Toasts {
     struct Item: Equatable { let id = UUID(); let text: String; let danger: Bool }
     private(set) var current: Item?
     @ObservationIgnored private var hide: Task<Void, Never>?
+    /// The places that can show one, in the order they appeared: only the last (the sheet on top)
+    /// does, or a toast over a sheet showed twice, once on it and once on what's under it.
+    private(set) var hosts: [UUID] = []
+    func appeared(_ host: UUID) { hosts.removeAll { $0 == host }; hosts.append(host) }
+    func disappeared(_ host: UUID) { hosts.removeAll { $0 == host } }
 
     func show(_ text: String, danger: Bool = false) {
         current = Item(text: text, danger: danger)
@@ -340,9 +345,10 @@ func toast(_ text: String, danger: Bool = false) { Toasts.shared.show(text, dang
 struct ToastHost: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var id = UUID()
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
-            if let t = Toasts.shared.current {
+            if let t = Toasts.shared.current, Toasts.shared.hosts.last == id {
                 Text(t.text)
                     .font(.ui(size: 14, weight: .semibold))
                     .multilineTextAlignment(.center)
@@ -358,6 +364,8 @@ struct ToastHost: ViewModifier {
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0.3), value: Toasts.shared.current)
+        .onAppear { Toasts.shared.appeared(id) }
+        .onDisappear { Toasts.shared.disappeared(id) }
     }
 }
 

@@ -24,6 +24,9 @@ struct RoomScreen: View {
     @State private var showPinned = false
     @State private var viewing: Viewing?
     @State private var jump: String?
+    /// A window of history around a message too far back to be loaded, shown in place of the chat
+    /// until you go back to the present (as the web app does).
+    @State private var around: TimelineModel?
     @Namespace private var media
 
     struct Viewing: Identifiable { let items: [MediaItem]; let start: String; var id: String { start } }
@@ -34,15 +37,19 @@ struct RoomScreen: View {
         let room = rooms.summary(roomId)
         ZStack {
             if let timeline {
-                MessageList(timeline: timeline, room: room, inThread: threadRoot != nil,
+                let shown = around ?? timeline
+                MessageList(timeline: shown, room: room, inThread: threadRoot != nil,
                             root: threadRoot.flatMap { id in
                                 (model.openTimeline(room: roomId)?.items ?? []).lazy.compactMap(\.event).first { $0.eventId == id }
                                     ?? timeline.items.lazy.compactMap(\.event).first { $0.eventId == id }
                             },
                             media: media, jump: $jump,
-                            replying: $replying, editing: $editing, draft: $draft) { item in
-                    viewing = Viewing(items: timeline.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
+                            replying: $replying, editing: $editing, draft: $draft,
+                            onFar: { open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
+                    viewing = Viewing(items: shown.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
                 }
+                // A fresh list for the window, and again for the present: each opens on its own place.
+                .id(around.map { "around:\($0.focus ?? "")" } ?? "live")
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -52,7 +59,11 @@ struct RoomScreen: View {
             if let timeline, room?.isInvite != true {
                 Composer(timeline: timeline, placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread", replying: $replying, editing: $editing, draft: $draft, stash: $stash,
                          attachments: Binding(get: { model.attachments[draftKey] ?? [] }, set: { model.attachments[draftKey] = $0.isEmpty ? nil : $0 }),
-                         onSent: { if let room = rooms.summary(roomId) { Suggestions.sent(to: room) } }) { jump = $0 }
+                         onSent: {
+                             if let room = rooms.summary(roomId) { Suggestions.sent(to: room) }
+                             // Sending while reading old history goes back to the present, to what you sent.
+                             present()
+                         }) { jump = $0 }
             }
         }
         .background(theme.main)
@@ -82,11 +93,31 @@ struct RoomScreen: View {
             t?.markRead()
         }
         .onDisappear {
+            around?.close()
             let draft = stash ?? draft
             model.drafts[draftKey] = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
             timeline?.markRead()
             timeline?.typing(false)
         }
+    }
+
+    /// Opens the window around a message, then goes to it there.
+    private func open(around id: String) {
+        guard let room = rooms.room(roomId), let me = model.session.userId else { return }
+        let t = TimelineModel(room: room, me: me, focus: id)
+        Task {
+            await t.open()
+            guard !t.failed else { t.close(); toast("That message isn’t available", danger: true); return }
+            around?.close()
+            around = t
+            jump = id
+        }
+    }
+
+    private func present() {
+        guard let t = around else { return }
+        around = nil
+        t.close()
     }
 
     private func stopEditing() {
@@ -205,6 +236,10 @@ struct MessageList: View {
     @Binding var replying: TEvent?
     @Binding var editing: TEvent?
     @Binding var draft: String
+    /// A message that isn't loaded: the screen opens the history around it.
+    let onFar: (String) -> Void
+    /// Showing history around a message: back to the present.
+    let onPresent: (() -> Void)?
     let onView: (MediaItem) -> Void
 
     @Environment(AppModel.self) private var model
@@ -323,6 +358,8 @@ struct MessageList: View {
         } action: { _, near in
             nearBottom = near
             if near { unseen = 0; timeline.markRead() }
+            // Around a message, the newer ones load as you reach them.
+            if near, onPresent != nil { Task { await timeline.paginateForwards() } }
         }
         .onChange(of: timeline.items.count) { old, new in
             if !nearBottom, new > old, timeline.items.last?.event?.isOwn == false { unseen += new - old }
@@ -335,6 +372,8 @@ struct MessageList: View {
             withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
+        // A window opened around a message arrives with it to go to: onChange only sees changes.
+        .task { if let id = jump { await Task.yield(); await go(to: id) } }
         // Pin is offered only where you're allowed to pin.
         .task(id: timeline.roomId) { canPin = (try? await rooms.room(timeline.roomId)?.getPowerLevels())?.canOwnUserPinUnpin() ?? false }
         .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
@@ -349,7 +388,19 @@ struct MessageList: View {
             EmojiPicker(roomId: timeline.roomId) { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
         }
         .overlay(alignment: .bottomTrailing) {
-            if !nearBottom {
+            if let onPresent {
+                // Reading old history: the way back to the chat as it is now.
+                Button { onPresent(); Haptics.tap() } label: {
+                    Label("Jump to present", icon: "arrow-down")
+                        .font(.ui(size: 15, weight: .medium))
+                        .padding(.leading, 14).padding(.trailing, 16)
+                        .frame(height: 44)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .padding(Spacing.margin)
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else if !nearBottom {
                 Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) }; Haptics.tap() } label: {
                     Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
@@ -391,21 +442,19 @@ struct MessageList: View {
     }
 
     /// Scroll to a message (paging back for it if need be) and flash it.
+    /// To a message: scrolled to where it's loaded; otherwise (as the web app does) the history
+    /// around it opens in the chat's place, however far back it is.
     private func go(to eventId: String) async {
         jump = nil
-        for _ in 0..<8 {
-            if let item = timeline.items.first(where: { $0.event?.eventId == eventId }) {
-                withAnimation(.snappy(duration: 0.35)) { position.scrollTo(id: item.id, anchor: .center) }
-                highlighted = eventId
-                Haptics.tap()
-                try? await Task.sleep(for: .seconds(1.4))
-                if highlighted == eventId { highlighted = nil }
-                return
-            }
-            guard !timeline.atStart else { break }
-            await timeline.paginate()
+        guard let item = timeline.items.first(where: { $0.event?.eventId == eventId }) else {
+            if inThread { toast("That message isn’t available", danger: true) } else { onFar(eventId) }
+            return
         }
-        toast("That message isn’t available", danger: true)
+        withAnimation(.snappy(duration: 0.35)) { position.scrollTo(id: item.id, anchor: .center) }
+        highlighted = eventId
+        Haptics.tap()
+        try? await Task.sleep(for: .seconds(1.4))
+        if highlighted == eventId { highlighted = nil }
     }
 
     static func name(of id: String, in timeline: TimelineModel) -> String {

@@ -84,21 +84,33 @@ final class TimelineModel {
 
     /// The room's pinned messages rather than its history.
     let pinned: Bool
+    /// A window of history around this message rather than the room's latest (a jump to a message
+    /// too far back to page to): it loads newer ones as you scroll down, and sends no receipts.
+    let focus: String?
+    /// The newest message is loaded (always, but for a window around one).
+    private(set) var atEnd = true
+    /// Couldn't open: the message to open around isn't there to load.
+    private(set) var failed = false
     /// What others may see: read receipts and typing (Settings → Security → Privacy).
     @ObservationIgnored var privacy: () -> (receipts: Bool, typing: Bool) = { (true, true) }
 
-    init(room: Room, me: String, threadRoot: String? = nil, pinned: Bool = false) {
+    init(room: Room, me: String, threadRoot: String? = nil, pinned: Bool = false, focus: String? = nil) {
         self.room = room
         roomId = room.id()
         self.me = me
         self.threadRoot = threadRoot
         self.pinned = pinned
+        self.focus = focus
+        atEnd = focus == nil
     }
 
     func open() async {
         guard timeline == nil else { return }
         do {
-            let focus: TimelineFocus = pinned ? .pinnedEvents : threadRoot.map { .thread(rootEventId: $0) } ?? .live(hideThreadedEvents: true)
+            // Around a message: as many on each side as the web app loads.
+            let focus: TimelineFocus = pinned ? .pinnedEvents
+                : self.focus.map { .event(eventId: $0, numContextEvents: 30, threadMode: .automatic(hideThreadedEvents: true)) }
+                ?? threadRoot.map { .thread(rootEventId: $0) } ?? .live(hideThreadedEvents: true)
             let timeline = try await room.timelineWithConfiguration(configuration: TimelineConfiguration(
                 focus: focus, filter: .all, internalIdPrefix: nil, dateDividerMode: .daily,
                 trackReadReceipts: .allEvents, reportUtds: false))
@@ -120,7 +132,7 @@ final class TimelineModel {
                     }
                 }
             })
-            if threadRoot == nil, !pinned {
+            if threadRoot == nil, !pinned, self.focus == nil {
                 let typing = TypingListener()
                 listeners.append(typing)
                 handles.append(room.subscribeToTypingNotifications(listener: typing))
@@ -143,8 +155,9 @@ final class TimelineModel {
                 items = items.map(named)
                 if threadRoot == nil, !pinned { await loadThreads() }
             }
-            if !pinned, items.filter({ $0.event != nil }).count < 20 { await paginate() }
+            if !pinned, self.focus == nil, items.filter({ $0.event != nil }).count < 20 { await paginate() }
         } catch {
+            failed = focus != nil
             ready = true
         }
     }
@@ -241,6 +254,15 @@ final class TimelineModel {
         defer { paginating = false }
         if let hit = try? await timeline.paginateBackwards(numEvents: 40) { atStart = hit }
     }
+
+    /// Newer messages, in a window around one, until the latest.
+    func paginateForwards() async {
+        guard let timeline, focus != nil, !atEnd, !paginatingForwards else { return }
+        paginatingForwards = true
+        defer { paginatingForwards = false }
+        if let end = try? await timeline.paginateForwards(numEvents: 40) { atEnd = end }
+    }
+    @ObservationIgnored private var paginatingForwards = false
 
     private func ref(_ e: TEvent) -> EventOrTransactionId? {
         if let id = e.eventId { return .eventId(eventId: id) }
@@ -347,7 +369,8 @@ final class TimelineModel {
     }
 
     func markRead() {
-        guard let timeline, !pinned else { return }
+        // Old history being read isn't the chat read.
+        guard let timeline, !pinned, focus == nil else { return }
         let type: ReceiptType = privacy().receipts ? .read : .readPrivate
         Task { try? await timeline.markAsRead(receiptType: type) }
     }
