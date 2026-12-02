@@ -267,39 +267,49 @@ struct SpaceStrip: View {
             .scrollIndicators(.hidden)
             Button { model.showSettings = true } label: {
                 Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 40, online: false)
+                    // Where your connection shows: green, red offline, and while it syncs the dot
+                    // itself turns, nothing round your picture.
                     .overlay(alignment: .bottomTrailing) {
-                        Circle().fill(session.offline ? theme.danger : theme.success)
-                            .frame(width: 11, height: 11)
-                            .overlay(Circle().stroke(theme.main, lineWidth: 2))
-                            .offset(x: 1, y: 1)
+                        ZStack {
+                            if session.syncing { SyncDot().transition(.opacity) }
+                            else { Circle().fill(session.offline ? theme.danger : theme.success).transition(.opacity) }
+                        }
+                        .frame(width: 11, height: 11)
+                        .overlay(Circle().stroke(theme.main, lineWidth: 2))
+                        .offset(x: 1, y: 1)
                     }
-                    .overlay { if session.syncing { SyncRing().transition(.opacity) } }
                     .animation(.easeOut(duration: 0.2), value: session.syncing)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
+            .accessibilityValue(session.syncing ? "Syncing" : session.offline ? "Offline" : "")
             .padding(.trailing, Spacing.margin)
         }
         .frame(height: 46)
     }
 }
 
-/// A quarter ring turning round your picture while the first sync runs (still, with Reduce Motion).
-private struct SyncRing: View {
+/// The status dot while the first sync runs: a small ring turning on a faint track (still, with
+/// Reduce Motion), on the page's colour.
+private struct SyncDot: View {
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var spin = false
 
     var body: some View {
-        Circle().trim(from: 0, to: reduceMotion ? 1 : 0.25)
-            .stroke(theme.subtle.opacity(reduceMotion ? 0.5 : 1), lineWidth: 2)
-            .padding(-3)
-            .rotationEffect(.degrees(spin ? 360 : 0))
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true }
-            }
-            .accessibilityHidden(true)
+        ZStack {
+            Circle().fill(theme.main)
+            Circle().stroke(theme.fg.opacity(0.12), lineWidth: 1.5).padding(1.5)
+            Circle().trim(from: 0, to: reduceMotion ? 1 : 0.28)
+                .stroke(theme.subtle, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .padding(1.5)
+                .rotationEffect(.degrees(spin ? 360 : 0))
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { spin = true }
+        }
+        .accessibilityHidden(true)
     }
 }
 
