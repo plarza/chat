@@ -88,13 +88,22 @@ nonisolated enum RichText {
         var bold = 0, italic = 0, mono = 0, strike = 0, underline = 0, quote = 0
         var links: [URL?] = []
         var lists: [(ordered: Bool, n: Int)] = []
-        var skip = 0
+        var skip = 0, pre = 0
         var i = html.startIndex
         var pendingBreak = false
 
-        func append(_ text: String, emote: String? = nil) {
-            guard skip == 0, !text.isEmpty else { return }
-            if pendingBreak, !out.characters.isEmpty { out.append(AttributedString("\n")) }
+        func append(_ raw: String, emote: String? = nil) {
+            guard skip == 0, !raw.isEmpty else { return }
+            var text = raw
+            // As a browser reads it: outside <pre>, any run of spaces and newlines is one space, and
+            // none at the start of a line. The newlines between tags were blank lines.
+            if pre == 0 {
+                text = text.replacing(/\s+/, with: " ")
+                let lineStart = pendingBreak || out.characters.isEmpty || out.characters.last == "\n" || out.characters.last == " "
+                if lineStart, text.hasPrefix(" ") { text.removeFirst() }
+                guard !text.isEmpty else { return }
+            }
+            if pendingBreak, !out.characters.isEmpty { newline() }
             pendingBreak = false
             var s = AttributedString(decode(text))
             var font = Font.body
@@ -119,6 +128,10 @@ nonisolated enum RichText {
             out.append(s)
         }
         func lineBreak() { pendingBreak = true }
+        func newline() {
+            while out.characters.last == " " { out.characters.removeLast() }
+            out.append(AttributedString("\n"))
+        }
 
         while i < html.endIndex {
             if html[i] == "<", let close = html[i...].firstIndex(of: ">") {
@@ -131,11 +144,15 @@ nonisolated enum RichText {
                 case "b", "strong": bold += closing ? -1 : 1
                 case "i", "em": italic += closing ? -1 : 1
                 case "code": mono += closing ? -1 : 1
-                case "pre": mono += closing ? -1 : 1; lineBreak()
+                case "pre":
+                    mono += closing ? -1 : 1; pre += closing ? -1 : 1
+                    // A browser shows no empty line for the newline before </pre>.
+                    if closing, out.characters.last == "\n" { out.characters.removeLast() }
+                    lineBreak()
                 case "del", "s", "strike": strike += closing ? -1 : 1
                 case "u": underline += closing ? -1 : 1
-                case "br": if skip == 0 { out.append(AttributedString("\n")) }
-                case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6": if !closing { lineBreak() } else { lineBreak() }
+                case "br": if skip == 0 { if pendingBreak, !out.characters.isEmpty { newline() }; pendingBreak = false; newline() }
+                case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6": lineBreak()
                 case "blockquote": quote += closing ? -1 : 1; lineBreak()
                 case "ul", "ol":
                     if closing { _ = lists.popLast() } else { lists.append((name == "ol", 0)) }
@@ -159,7 +176,7 @@ nonisolated enum RichText {
                 i = next
             }
         }
-        while out.characters.last == "\n" { out.characters.removeLast() }
+        while out.characters.last == "\n" || out.characters.last == " " { out.characters.removeLast() }
         return out
     }
 
