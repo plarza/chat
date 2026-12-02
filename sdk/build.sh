@@ -133,7 +133,7 @@ if command -v wasm-opt >/dev/null; then
   wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types "$WASM" -o "$WASM.tmp"
   mv "$WASM.tmp" "$WASM"
 else
-  echo "    wasm-opt not found (brew install binaryen); skipping"
+  echo "    wasm-opt not found (mise use -g conda:binaryen); skipping"
 fi
 
 log "Done: $(du -h "$WASM" | cut -f1) wasm, bindings in src/lib/sdk/generated"
