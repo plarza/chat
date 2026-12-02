@@ -334,11 +334,11 @@ struct EmptyState<Actions: View>: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            // On nothing, as a fitted sheet's is.
             Image(icon: icon)
-                .font(.system(size: 26, weight: .medium))
+                .font(.system(size: 34, weight: .regular))
                 .foregroundStyle(theme.subtle)
-                .frame(width: 64, height: 64)
-                .background(theme.sunken, in: .circle)
+                .frame(height: 40)
                 .padding(.bottom, 6)
             Text(title).font(.ui(size: 17, weight: .semibold))
             Text(detail).font(.ui(size: 14.5)).foregroundStyle(theme.subtle).multilineTextAlignment(.center)
@@ -467,7 +467,8 @@ struct InviteRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(1)
                 Text(room.isSpace
-                     ? room.inviterName.map { "\($0) invited you to this space" } ?? "Invited you to this space"
+                     // What it is first: the end of a long line is what's cut.
+                     ? room.inviterName.map { "Space · \($0)" } ?? "Space"
                      : room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
             }
             Spacer(minLength: 0)

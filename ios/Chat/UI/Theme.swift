@@ -188,6 +188,10 @@ enum Spacing {
     /// From a sheet's top edge to the first thing on it, when it has no bar: the system's toolbar
     /// buttons' top (47 pixels at 3x).
     static let sheetTop: CGFloat = 47.0 / 3
+    /// From a sheet's top edge to content centred under its grabber (an icon and a title): the
+    /// grabber needs clear room above what's centred below it, which a corner button beside it
+    /// doesn't.
+    static let sheetHero: CGFloat = 32
     /// Between controls stacked or side by side.
     static let gap: CGFloat = 8
     /// From a group's edge to the text in its rows (and the headings over it): the system form's.

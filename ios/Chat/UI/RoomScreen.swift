@@ -51,7 +51,7 @@ struct RoomScreen: View {
                 // A fresh list for the window, and again for the present: each opens on its own place.
                 .id(around.map { "around:\($0.focus ?? "")" } ?? "live")
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                PatientSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) { header(room) }
@@ -298,7 +298,7 @@ struct MessageList: View {
                     switch row.item.kind {
                     case .event(let e):
                         MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
-                                   highlighted: highlighted == e.eventId,
+                                   highlighted: e.eventId != nil && highlighted == e.eventId,
                                    pinned: e.eventId.map { room?.pinned.contains($0) == true } ?? false, config: config, media: media,
                                    onReact: { timeline.react(e, $0) },
                                    onReply: { replying = e; editing = nil },
@@ -347,7 +347,7 @@ struct MessageList: View {
             }
         }
         // Until there's something to show: an empty chat right after launch is still loading, not empty.
-        .overlay { if !timeline.ready || (!timeline.atStart && !timeline.items.contains { $0.event != nil }) { ProgressView() } }
+        .overlay { if !timeline.ready || (!timeline.atStart && !timeline.items.contains { $0.event != nil }) { PatientSpinner() } }
         .animation(.easeOut(duration: 0.2), value: timeline.paginating)
         .scrollPosition($position)
         // Tapping the conversation puts the keyboard away.
@@ -856,7 +856,7 @@ struct PinnedView: View {
                         }
                         .accessibilityHint("Shows it in the chat")
                     }
-                    if timeline?.ready != true { ProgressView().padding(.top, 40) }
+                    if timeline?.ready != true { PatientSpinner().padding(.top, 40) }
                     else if events.isEmpty { EmptyState(icon: "pin", title: "Nothing pinned", detail: "Pinned messages show up here.") }
                 }
                 .padding(.horizontal, Spacing.margin)

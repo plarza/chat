@@ -47,7 +47,8 @@ struct SecuritySettings: View {
                 case .disabled:
                     ActionRow(title: "Set up recovery", icon: "circle-plus", busy: busy == "enable") { enable() }
                 case .incomplete:
-                    ActionRow(title: "Enter recovery key", icon: "key") { enterKey = true }
+                    // Offered once: with this device unverified it's already under This device.
+                    if session.verified != false { ActionRow(title: "Enter recovery key", icon: "key") { enterKey = true } }
                 case .enabled:
                     ActionRow(title: "Get a new recovery key", icon: "refresh-cw", busy: busy == "rotate") { confirmNewKey = true }
                 default: EmptyView()
@@ -232,150 +233,104 @@ struct RecoveryView: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        GeometryReader { g in
-            ScrollView {
-                form.frame(minHeight: g.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .background(theme.main)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onAppear { focused = true }
-    }
-
-    private var form: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Verify this device").font(.ui(size: 24, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-            Text("Enter your recovery key to read your encrypted messages here.").font(.ui(size: 15)).foregroundStyle(theme.muted)
-            // Dots as it's typed or pasted, never the key.
-            SecureField("Recovery key", text: $key)
-                .font(.ui(size: 16, design: .monospaced))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($focused)
-                .padding(16)
-                .background(theme.sunken, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
-            if let error { Text(error).font(.ui(size: 13)).foregroundStyle(theme.danger).transition(.opacity.combined(with: .offset(y: -4))) }
-            Spacer()
-            Button {
-                busy = true
-                error = nil
-                Task {
-                    do { try await session.recover(key: key); Haptics.success(); dismiss() } catch { self.error = "That key didn’t work"; Haptics.error() }
-                    busy = false
+        FittedSheet {
+            VStack(spacing: 0) {
+                SheetHeader(icon: "key", title: "Verify this device", detail: "Enter your recovery key to read your encrypted messages here.")
+                // Dots as it's typed or pasted, never the key.
+                SecureField("Recovery key", text: $key)
+                    .font(.ui(size: 16, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .padding(.horizontal, 16).frame(minHeight: 50)
+                    .background(theme.sunken, in: .capsule)
+                    .padding(.top, 24)
+                if let error {
+                    Text(error).font(.ui(size: 13.5)).foregroundStyle(theme.danger)
+                        .padding(.top, 8)
+                        .transition(.opacity.combined(with: .offset(y: -4)))
                 }
-            } label: {
-                ZStack { Text("Verify").opacity(busy ? 0 : 1); if busy { ProgressView().tint(theme.accentFg) } }.frame(maxWidth: .infinity)
+                Button {
+                    busy = true
+                    error = nil
+                    Task {
+                        do { try await session.recover(key: key); Haptics.success(); dismiss() } catch { self.error = "That key didn’t work"; Haptics.error() }
+                        busy = false
+                    }
+                } label: {
+                    ZStack { Text("Verify").opacity(busy ? 0 : 1); if busy { ProgressView().tint(theme.accentFg) } }.frame(maxWidth: .infinity)
+                }
+                .buttonStyle(PillButton(prominent: true))
+                .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 || busy)
+                .padding(.top, 28)
             }
-            .buttonStyle(PillButton(prominent: true))
-            .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 || busy)
+            .animation(.snappy(duration: 0.25), value: error)
         }
-        .padding(.horizontal, Spacing.margin)
-        .padding(.top, Spacing.sheetTop)
-        .padding(.bottom, Spacing.margin)
-        .animation(.snappy(duration: 0.25), value: error)
+        .scrollDismissesKeyboard(.interactively)
+        .onAppear { focused = true }
     }
 }
 
-/// Verifying with another device: wait for it, compare the emoji, done.
+/// Verifying with another device: wait for it, compare the emoji, done. Each step as tall as it is.
 struct VerificationSheet: View {
     @Environment(Verification.self) private var verification
     @Environment(\.theme) private var theme
 
     var body: some View {
-        // Scrolls only when big text leaves it no room.
-        GeometryReader { g in
-            ScrollView {
-                steps.frame(minHeight: g.size.height)
+        FittedSheet {
+            VStack(spacing: 0) {
+                step
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
-        .background(theme.main)
         .animation(.snappy(duration: 0.25), value: verification.step)
-        // The emoji need the room the other steps don't.
-        .presentationDetents(Self.tall(verification.step) ? [.large] : [.medium, .large])
-        .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(verification.step != .done && verification.step != .cancelled && verification.step != .failed)
     }
 
-    private var steps: some View {
-        VStack(spacing: 18) {
-            switch verification.step {
-            case .incoming(let name):
-                header("shield", "Verification request", "\(name) wants to verify this device.")
-                Spacer()
-                buttons(primary: ("Continue", verification.accept), secondary: ("Ignore", verification.cancel))
-            case .requesting:
-                header("monitor-smartphone", "Open Chat on another device", "Accept the request there to continue.")
-                Spacer()
-                ProgressView()
-                Spacer()
-                buttons(primary: nil, secondary: ("Cancel", verification.cancel))
-            case .ready:
-                header("smile", "Compare emoji", "Both devices will show the same emoji when it’s really you.")
-                Spacer()
-                buttons(primary: ("Show emoji", verification.startEmoji), secondary: ("Cancel", verification.cancel))
-            case .waiting, .idle:
-                header("hourglass", "Waiting for the other device", "")
-                Spacer()
-                ProgressView()
-                Spacer()
-                buttons(primary: nil, secondary: ("Cancel", verification.cancel))
-            case .emoji(let pairs):
-                header("shield-check", "Do these match?", "Check they show in the same order on your other device.")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
-                    ForEach(pairs, id: \.self) { p in
-                        VStack(spacing: 6) {
-                            Text(p.symbol).font(.system(size: 40))
-                            Text(p.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7)
+    @ViewBuilder private var step: some View {
+        switch verification.step {
+        case .incoming(let name):
+            SheetHeader(icon: "shield", title: "Verification request", detail: "\(name) is asking to be verified. Continue if it’s yours.")
+            SheetButtons(primary: ("Continue", verification.accept), secondary: ("Ignore", verification.cancel)).padding(.top, 28)
+        case .requesting:
+            SheetHeader(icon: "", title: "Open Chat on another device", detail: "Accept the request there to continue.", busy: true)
+            SheetButtons(secondary: ("Cancel", verification.cancel)).padding(.top, 28)
+        case .ready:
+            SheetHeader(icon: "smile", title: "Compare emoji", detail: "Both devices will show the same emoji when it’s really you.")
+            SheetButtons(primary: ("Show emoji", verification.startEmoji), secondary: ("Cancel", verification.cancel)).padding(.top, 28)
+        case .waiting, .idle:
+            SheetHeader(icon: "", title: "Waiting for the other device", busy: true)
+            SheetButtons(secondary: ("Cancel", verification.cancel)).padding(.top, 28)
+        case .emoji(let pairs):
+            SheetHeader(icon: "shield-check", title: "Do these match?", detail: "Check they show in the same order on your other device.")
+            // Rows of four, the last (of seven, three) centred under them.
+            VStack(spacing: 18) {
+                ForEach(Array(stride(from: 0, to: pairs.count, by: 4)), id: \.self) { start in
+                    HStack(spacing: 0) {
+                        ForEach(pairs[start..<min(start + 4, pairs.count)], id: \.self) { p in
+                            VStack(spacing: 6) {
+                                Text(p.symbol).font(.system(size: 40))
+                                Text(p.name).font(.ui(size: 12, weight: .medium)).foregroundStyle(theme.muted).lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                            .frame(width: 84)
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityElement(children: .combine)
                     }
                 }
-                .padding(.vertical, 8)
-                Spacer()
-                buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
-            case .decimals(let values):
-                header("hash", "Do these match?", "")
-                Text(values.map(String.init).joined(separator: "  ")).font(.ui(size: 34, weight: .semibold, design: .monospaced))
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                Spacer()
-                buttons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) }))
-            case .done:
-                header("badge-check", "Verified", "This device can read your encrypted messages.", tint: theme.success)
-                Spacer()
-                buttons(primary: ("Done", verification.cancel), secondary: nil)
-            case .cancelled, .failed:
-                header("octagon-x", verification.step == .failed ? "Verification failed" : "Verification cancelled", "Nothing changed. You can try again from Settings.", tint: theme.danger)
-                Spacer()
-                buttons(primary: ("Close", verification.cancel), secondary: nil)
             }
-        }
-        .padding(.horizontal, Spacing.margin)
-        .padding(.top, Spacing.sheetTop)
-        .padding(.bottom, Spacing.margin)
-        .frame(maxWidth: .infinity)
-    }
-
-    private static func tall(_ step: Verification.Step) -> Bool {
-        switch step { case .emoji, .decimals: true; default: false }
-    }
-
-    private func header(_ icon: String, _ title: String, _ detail: String, tint: Color? = nil) -> some View {
-        VStack(spacing: 10) {
-            Image(icon: icon).font(.system(size: 34, weight: .medium)).foregroundStyle(tint ?? theme.fg)
-                .frame(width: 72, height: 72).background(theme.sunken, in: .circle)
-            Text(title).font(.ui(size: 21, weight: .bold)).tracking(-0.3).multilineTextAlignment(.center)
-            if !detail.isEmpty { Text(detail).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center) }
-        }
-    }
-
-    private func buttons(primary: (String, () -> Void)?, secondary: (String, () -> Void)?) -> some View {
-        VStack(spacing: 8) {
-            if let primary { Button(action: primary.1) { Text(primary.0).frame(maxWidth: .infinity) }.buttonStyle(PillButton(prominent: true)) }
-            if let secondary { Button(action: secondary.1) { Text(secondary.0).frame(maxWidth: .infinity) }.buttonStyle(PillButton()) }
+            .padding(.top, 24)
+            SheetButtons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) })).padding(.top, 28)
+        case .decimals(let values):
+            SheetHeader(icon: "hash", title: "Do these match?", detail: "Check they show in the same order on your other device.")
+            Text(values.map(String.init).joined(separator: "  ")).font(.ui(size: 34, weight: .semibold, design: .monospaced))
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .padding(.top, 24)
+            SheetButtons(primary: ("They match", { verification.confirm(true) }), secondary: ("They don’t match", { verification.confirm(false) })).padding(.top, 28)
+        case .done:
+            SheetHeader(icon: "badge-check", title: "Verified", detail: verification.asker.map { "\($0) can now read your encrypted messages." } ?? "This device can read your encrypted messages.", tint: theme.success)
+            SheetButtons(primary: ("Done", verification.cancel)).padding(.top, 28)
+        case .cancelled, .failed:
+            SheetHeader(icon: "octagon-x", title: verification.step == .failed ? "Verification failed" : "Verification cancelled", detail: "Nothing changed. You can try again from Settings.", tint: theme.danger)
+            SheetButtons(primary: ("Close", verification.cancel)).padding(.top, 28)
         }
     }
 }

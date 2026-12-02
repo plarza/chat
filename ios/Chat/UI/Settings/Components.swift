@@ -359,9 +359,12 @@ final class Toasts {
         if let e = error as? ClientError {
             switch e {
             case .MatrixApi(let kind, _, let msg, _):
+                // The server's own words when it has some ("Wrong username or password"): for a
+                // sign-in, "no permission" was the wrong thing to say.
+                let said = plain(msg.replacing(/^M_[A-Z_]+:\s*/, with: ""))
                 switch kind {
-                case .forbidden: return "You don’t have permission to do that here"
-                case .limitExceeded: return "Too many requests. Try again in a moment"
+                case .forbidden: return said.isEmpty ? "You don’t have permission to do that here" : said
+                case .limitExceeded: return said.isEmpty ? "Too many requests. Try again in a moment" : said
                 case .notFound: return "That isn’t there any more"
                 case .tooLarge: return "That’s too big for your server"
                 default: return plain(msg)
@@ -419,4 +422,100 @@ struct ToastHost: ViewModifier {
 
 extension View {
     func toasts(top: CGFloat = 0) -> some View { modifier(ToastHost(top: top)) }
+}
+
+/// A sheet of one thing to read and decide (verifying, a recovery key): an icon, a title and a
+/// line, whatever it shows, then its buttons, and exactly as tall as that. It scrolls only when
+/// large text leaves it no room.
+struct FittedSheet<Content: View>: View {
+    @ViewBuilder var content: Content
+    /// Under its last button: clear of the home indicator (13pt up from the edge), not far beyond.
+    private static var bottom: CGFloat { 24 }
+    @State private var height: CGFloat = 320
+    @State private var inset: CGFloat = 0
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollView {
+            content
+                .padding(.horizontal, Spacing.margin)
+                .padding(.top, Spacing.sheetHero)
+                .padding(.bottom, Self.bottom)
+                .frame(maxWidth: .infinity)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Its own room at the foot rather than the home indicator's 34pt as well: that left the
+        // buttons three times as far from the bottom as from the sides. (The keyboard still counts.)
+        .ignoresSafeArea(.container, edges: .bottom)
+        // A height for the sheet counts from above the home indicator: the room it adds there is
+        // taken back out of the measured height, which already has its own room at the foot.
+        .background {
+            GeometryReader { g in
+                Color.clear.onChange(of: g.safeAreaInsets.bottom, initial: true) { _, b in inset = b }
+            }
+            .ignoresSafeArea(.keyboard)
+        }
+        .background(theme.main)
+        .presentationDetents([.height(max(160, height - inset))])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// The top of a fitted sheet: its icon (on nothing), title and a line under it.
+struct SheetHeader: View {
+    let icon: String
+    let title: String
+    var detail = ""
+    var tint: Color?
+    /// Something happening: a spinner where the icon would be.
+    var busy = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if busy { ProgressView().controlSize(.large) }
+                else { Image(icon: icon).font(.system(size: 40, weight: .regular)).foregroundStyle(tint ?? theme.accent) }
+            }
+            .frame(height: 44)
+            .padding(.bottom, 14)
+            Text(title).font(.ui(size: 22, weight: .bold)).tracking(-0.3).multilineTextAlignment(.center)
+            if !detail.isEmpty {
+                Text(detail).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A fitted sheet's buttons: the one to press, and the way out under it.
+struct SheetButtons: View {
+    var primary: (String, () -> Void)?
+    var secondary: (String, () -> Void)?
+    var primaryDisabled = false
+
+    var body: some View {
+        VStack(spacing: Spacing.gap) {
+            if let primary { Button(action: primary.1) { Text(primary.0).frame(maxWidth: .infinity) }.buttonStyle(PillButton(prominent: true)).disabled(primaryDisabled) }
+            if let secondary { Button(action: secondary.1) { Text(secondary.0).frame(maxWidth: .infinity) }.buttonStyle(PillButton()) }
+        }
+    }
+}
+
+/// A spinner for something that's usually quick: it shows only once a wait has gone on long enough
+/// to notice (0.4s), and fades in, rather than flashing for an instant before what it stood for.
+struct PatientSpinner: View {
+    @State private var shown = false
+
+    var body: some View {
+        ProgressView()
+            .opacity(shown ? 1 : 0)
+            .task {
+                try? await Task.sleep(for: .milliseconds(400))
+                withAnimation(.easeOut(duration: 0.2)) { shown = true }
+            }
+    }
 }

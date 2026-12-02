@@ -35,6 +35,8 @@ final class Verification {
     struct Pair: Equatable, Hashable { let symbol: String; let name: String }
 
     private(set) var step: Step = .idle
+    /// The other device, when it asked: it's the one this verifies, not this one.
+    private(set) var asker: String?
     private(set) var hasOtherDevices: Bool?
     var showing = false
 
@@ -82,6 +84,7 @@ final class Verification {
         case .request(let details):
             guard [.idle, .done, .cancelled, .failed].contains(step) else { return }
             incoming = details
+            asker = details.deviceDisplayName ?? details.deviceId
             step = .incoming(name: details.deviceDisplayName ?? details.deviceId)
             showing = true
             Haptics.tap()
@@ -99,6 +102,7 @@ final class Verification {
 
     func request() {
         guard let controller else { return toast("Still setting up encryption. Try again in a moment.", danger: true) }
+        asker = nil
         step = .requesting
         showing = true
         Task {

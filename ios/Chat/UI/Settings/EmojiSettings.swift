@@ -43,8 +43,10 @@ struct EmojiSettings: View {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
             } else if emotes.isEmpty {
                 EmptyState(icon: "smile", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images, then type :name: in any chat.") {
-                    Button { picking = true } label: { Label("Add images", icon: "image-plus") }
-                        .buttonStyle(PillButton(prominent: true)).disabled(busy)
+                    Button { picking = true } label: {
+                        if busy { ProgressView().tint(theme.accentFg).frame(minWidth: 110) } else { Label("Add images", icon: "image-plus") }
+                    }
+                    .buttonStyle(PillButton(prominent: true)).disabled(busy)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
@@ -208,7 +210,10 @@ struct EmojiSettings: View {
     }
 
     private func prepare(_ item: PhotosPickerItem) async {
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+        // Reading a photo can take seconds: the Add button turns while it does.
+        busy = true
+        defer { busy = false }
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return toast("Couldn’t read that image", danger: true) }
         // A GIF stays a GIF, so it keeps moving; small PNGs keep their transparency; anything else
         // becomes a small PNG.
         if let image = UIImage(data: data), data.starts(with: Array("GIF8".utf8)), data.count <= 1_000_000 {
@@ -217,6 +222,8 @@ struct EmojiSettings: View {
             upload = (data, image.size, "image/png")
         } else if let png = ImageData.png(data, maxSide: 256) {
             upload = (png.data, png.size, "image/png")
+        } else {
+            return toast("Couldn’t read that image", danger: true)
         }
         shortcode = ""
     }
@@ -342,75 +349,58 @@ private struct NewEmojiSheet: View {
 
     private var image: UIImage? { UIImage(data: data) }
 
+    /// As the other sheets of one decision are: the picture where their icon is, its name, then
+    /// Add with the way out under it, and only as tall as that (it scrolls for the keyboard).
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button(action: onCancel) {
-                    Image(icon: "x").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.fg)
-                        .frame(width: 44, height: 44).contentShape(.circle)
+        FittedSheet {
+            VStack(spacing: 0) {
+                if let image {
+                    Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        .frame(width: 88, height: 88)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Cancel")
-                Spacer()
-                Text("New emoji").font(.ui(size: 16.5, weight: .semibold))
-                Spacer()
-                Color.clear.frame(width: 44, height: 44)
-            }
-            .padding(.horizontal, Spacing.margin).padding(.top, Spacing.sheetTop)
-
-            // The picture on its own, then in a message the way people will see it.
-            if let image {
-                Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    .frame(width: 104, height: 104)
-                    .padding(18)
-                    .background(theme.sunken, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
-                    .padding(.top, 22)
-                HStack(spacing: 5) {
-                    Text("nice")
-                    Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: 22, height: 22)
+                Text("New emoji").font(.ui(size: 22, weight: .bold)).tracking(-0.3)
+                    .padding(.top, 14)
+                // How it'll sit in a message.
+                if let image {
+                    HStack(spacing: 5) {
+                        Text("nice")
+                        Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(width: 22, height: 22)
+                    }
+                    .font(.ui(size: 16))
+                    .foregroundStyle(theme.mineFg)
+                    .padding(.horizontal, 14).frame(height: 38)
+                    .background(theme.mine, in: .rect(cornerRadius: 19, style: .continuous))
+                    .padding(.top, 12)
+                    .accessibilityHidden(true)
                 }
-                .font(.ui(size: 16))
-                .foregroundStyle(theme.mineFg)
-                .padding(.horizontal, 14).frame(height: 38)
-                .background(theme.mine, in: .rect(cornerRadius: 19, style: .continuous))
-                .padding(.top, 14)
-                .accessibilityHidden(true)
+
+                // Its name, between the colons you'll type it with.
+                HStack(spacing: 2) {
+                    Text(":").foregroundStyle(theme.subtle)
+                    TextField("name", text: $shortcode)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($focused)
+                        .submitLabel(.done)
+                        .onSubmit { if !code.isEmpty && !taken { onAdd() } }
+                        .fixedSize()
+                    Text(":").foregroundStyle(theme.subtle)
+                }
+                .font(.ui(size: 20, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(theme.sunken, in: .capsule)
+                .padding(.top, 24)
+
+                Text(taken ? "You already have :\(code):. Adding replaces it." : code.isEmpty ? "Letters, numbers, - and _." : "Type :\(code): in any chat to use it.")
+                    .font(.ui(size: 13)).foregroundStyle(taken ? theme.warning : theme.subtle)
+                    .padding(.top, 8)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.15), value: taken)
+
+                SheetButtons(primary: (taken ? "Replace" : "Add", onAdd), secondary: ("Cancel", onCancel), primaryDisabled: code.isEmpty)
+                    .padding(.top, 28)
             }
-
-            // Its name, between the colons you'll type it with.
-            HStack(spacing: 2) {
-                Text(":").foregroundStyle(theme.subtle)
-                TextField("name", text: $shortcode)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .focused($focused)
-                    .submitLabel(.done)
-                    .onSubmit { if !code.isEmpty && !taken { onAdd() } }
-                    .fixedSize()
-                Text(":").foregroundStyle(theme.subtle)
-            }
-            .font(.ui(size: 20, weight: .semibold))
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(theme.sunken, in: .capsule)
-            .padding(.horizontal, Spacing.margin).padding(.top, 24)
-
-            Text(taken ? "You already have :\(code):. Adding replaces it." : code.isEmpty ? "Letters, numbers, - and _." : "Type :\(code): in any chat to use it.")
-                .font(.ui(size: 13)).foregroundStyle(taken ? theme.warning : theme.subtle)
-                .padding(.top, 8)
-                .contentTransition(.opacity)
-                .animation(.easeOut(duration: 0.15), value: taken)
-
-            Spacer(minLength: 16)
-
-            Button(action: onAdd) { Text(taken ? "Replace" : "Add").frame(maxWidth: .infinity) }
-                .buttonStyle(PillButton(prominent: true))
-                .disabled(code.isEmpty)
-                .padding(.horizontal, Spacing.margin).padding(.bottom, Spacing.margin)
         }
-        .frame(maxWidth: .infinity)
-        .background(theme.main)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.hidden)
         .onAppear { focused = true }
     }
 }
