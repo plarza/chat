@@ -349,7 +349,8 @@
 										<button class="icon-btn size-7" aria-label="Done" onclick={() => (shownKey = undefined)}><span class="icon-[lucide--x] size-3.5"></span></button>
 									</span>
 								</div>
-								<p class="mt-2 font-mono text-[13px] leading-relaxed break-all select-all">{shownKey}</p>
+								<!-- Never on screen: dots in the key's groups. Copy (or saving it) gives the key itself. -->
+								<p class="mt-2 font-mono text-[13px] leading-relaxed break-all select-none" aria-label="Recovery key, hidden">{shownKey.replace(/\S/g, '•')}</p>
 							</div>
 						{/if}
 					</div>

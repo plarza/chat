@@ -123,7 +123,10 @@ struct SecuritySettings: View {
                 Button { shownKey = nil } label: { Text("Done").font(.ui(size: 14, weight: .semibold)).frame(minWidth: 44, minHeight: 36) }
                     .buttonStyle(.plain)
             }
-            Text(key).font(.ui(size: 16, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            // Never on screen: dots in the key's groups. Copy and Save give the key itself.
+            Text(String(key.map { $0.isWhitespace ? $0 : "•" })).font(.ui(size: 16, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Recovery key, hidden")
             HStack(spacing: 8) {
                 Button { UIPasteboard.general.string = key; Haptics.tap(); toast("Copied") } label: { Label("Copy", icon: "copy") }
                     .buttonStyle(PillButton())
@@ -246,11 +249,11 @@ struct RecoveryView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Verify this device").font(.ui(size: 24, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
             Text("Enter your recovery key to read your encrypted messages here.").font(.ui(size: 15)).foregroundStyle(theme.muted)
-            TextField("Recovery key", text: $key, axis: .vertical)
+            // Dots as it's typed or pasted, never the key.
+            SecureField("Recovery key", text: $key)
                 .font(.ui(size: 16, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .lineLimit(2...4)
                 .focused($focused)
                 .padding(16)
                 .background(theme.sunken, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
