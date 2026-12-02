@@ -1,14 +1,14 @@
 import Foundation
 import MatrixRustSDK
 
-/// Your six reactions, in your order: the ones offered first wherever you react. The first is
-/// what a double tap adds. Kept in account data, so the web app offers the same six
-/// (client/reactions.svelte.ts there).
+/// Your four reactions, in your order: the ones offered first wherever you react, then a + for
+/// any other. The first is what a double tap adds. Kept in account data, so the web app offers
+/// the same four (client/reactions.svelte.ts there).
 @Observable
 final class Reactions {
     static let type = "network.aza.chat.reactions"
-    nonisolated static let defaults = ["❤️", "👍", "😂", "😮", "😢", "🙏"]
-    nonisolated static let count = 6
+    nonisolated static let defaults = ["❤️", "👍", "😂", "😮"]
+    nonisolated static let count = 4
 
     private(set) var list = Reactions.defaults
     var first: String { list[0] }
@@ -27,7 +27,8 @@ final class Reactions {
         list = Self.normalised(obj["reactions"] as? [Any] ?? [])
     }
 
-    /// Six distinct keys: what was saved, topped up from the defaults if it's short.
+    /// Four distinct keys: what was saved (its first four, if it's from when there were six),
+    /// topped up from the defaults if it's short.
     static func normalised(_ saved: [Any]) -> [String] {
         var out: [String] = []
         for case let k as String in saved where !k.isEmpty && !out.contains(k) && out.count < count { out.append(k) }

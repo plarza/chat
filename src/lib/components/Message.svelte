@@ -273,7 +273,7 @@
 		<div class="floating animate-toolbar z-10 flex items-center gap-px rounded-full p-1 {cls}" role="toolbar">
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
-				{#each reactions.list.slice(0, 3) as q (q)}
+				{#each reactions.list as q (q)}
 					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" use:tip={`React ${q.startsWith('mxc://') ? '' : q}`} aria-label={`React ${q}`} onclick={() => react(q)}>
 						{#if q.startsWith('mxc://')}<MxcImage mxc={q} size={48} class="size-5 object-contain" />{:else}{q}{/if}
 					</button>

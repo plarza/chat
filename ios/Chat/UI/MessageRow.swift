@@ -9,7 +9,7 @@ nonisolated struct RowConfig: Equatable {
     var swipeToReply = true
     var replyDirection: Prefs.ReplyDirection = .left
     var doubleTap = true
-    /// Your six reactions (Reactions), in order: the first is what a double tap adds.
+    /// Your four reactions (Reactions), in order: the first is what a double tap adds.
     var reactions = Reactions.defaults
     var quickReaction: String { reactions[0] }
     var linkPreviews = true
@@ -573,12 +573,13 @@ struct MessageRow: View, Equatable {
                     Button { reactFromMenu(e) } label: { Text(e) }
                         .accessibilityLabel(event.reactions.contains { $0.key == e && $0.mine } ? "Remove \(e)" : "React \(e)")
                 }
+                // Then a + for any other, in the same row, as on the web.
+                Button(action: onMoreReactions) { Image(icon: "smile-plus") }
+                    .accessibilityLabel("More reactions")
             }
             .controlGroupStyle(.palette)
             // A palette's buttons leave the menu open unless told otherwise: it hid what you'd done.
             .menuActionDismissBehavior(.enabled)
-            // A palette shows six at most: the picker for any other goes just under them.
-            Button("More reactions", icon: "smile", action: onMoreReactions)
         }
         if event.canReply { Button("Reply", icon: "reply", action: onReply) }
         if !inThread, event.eventId != nil { Button("Reply in thread", icon: "messages-square", action: onThread) }

@@ -1,6 +1,6 @@
 <script lang="ts">
-	// Your six reactions, in one row: tap one to swap it for another emoji, drag it to move it. The
-	// first is what a double tap adds; the hover bar offers the first three.
+	// Your four reactions, in one row: tap one to swap it for another emoji, drag it to move it. The
+	// first is what a double tap adds; the hover bar and the menu offer all four, then a + for any other.
 	import { haptic } from '#lib/client/device.ts';
 	import { reactions } from '#lib/client/reactions.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';

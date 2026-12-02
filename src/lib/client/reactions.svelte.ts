@@ -1,13 +1,14 @@
-// Your reactions: the six offered first wherever you react, in your order. The first is what a
-// double tap adds. Kept in account data, so the iPhone app offers the same six.
+// Your reactions: the four offered first wherever you react, in your order, then a + for any
+// other. The first is what a double tap adds. Kept in account data, so the iPhone app offers the
+// same four.
 
 import { sdk } from './bridge.ts';
 
 export const REACTIONS_KEY = 'network.aza.chat.reactions';
-export const DEFAULT_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
-export const REACTION_COUNT = 6;
+export const DEFAULT_REACTIONS = ['❤️', '👍', '😂', '😮'];
+export const REACTION_COUNT = 4;
 
-/** Six distinct keys: what was saved, topped up from the defaults if it's short. */
+/** Four distinct keys: what was saved (its first four, if it's from when there were six), topped up from the defaults if it's short. */
 function normalise(list: unknown): string[] {
 	const saved = Array.isArray(list) ? list.filter((k): k is string => typeof k === 'string' && k.length > 0) : [];
 	const out = [...new Set(saved)].slice(0, REACTION_COUNT);

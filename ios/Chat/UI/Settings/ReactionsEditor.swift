@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Your six reactions, in one row: tap one to swap it for another emoji, drag it to move it. The
-/// first is what a double tap adds. The same six as the web app's, from your account.
+/// Your four reactions, in one row: tap one to swap it for another emoji, drag it to move it. The
+/// first is what a double tap adds. The same four as the web app's, from your account.
 struct ReactionsEditor: View {
     @Environment(Reactions.self) private var reactions
     @Environment(\.theme) private var theme
