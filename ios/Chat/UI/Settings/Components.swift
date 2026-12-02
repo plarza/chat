@@ -41,6 +41,16 @@ struct SettingsPage<Content: View, Pinned: View>: View {
     }
 }
 
+extension View {
+    /// A sheet's first page: nothing to go back to, so nothing in its bar, and the page runs up under
+    /// the bar to the sheet's top line. The bar stays rather than being hidden: from a hidden bar the
+    /// system lays each pushed page's bar out 16pt too high until the push ends, so its back button
+    /// slid in under the sheet's edge and then dropped.
+    func sheetRoot() -> some View {
+        ignoresSafeArea(.container, edges: .top)
+    }
+}
+
 extension SettingsPage where Pinned == EmptyView {
     init(title: String, @ViewBuilder content: () -> Content) {
         self.init(title: title, pinned: { EmptyView() }, content: content)

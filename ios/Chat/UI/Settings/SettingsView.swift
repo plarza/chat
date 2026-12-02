@@ -53,8 +53,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity)
                 }
             }
-            // The sheet's own top: nothing to go back to, so no bar.
-            .toolbar(.hidden, for: .navigationBar)
+            .sheetRoot()
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .account: AccountSettings()
