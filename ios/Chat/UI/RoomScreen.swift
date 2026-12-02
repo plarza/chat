@@ -47,8 +47,8 @@ struct RoomScreen: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { header(room) }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .top, spacing: 0) { header(room) }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             if let timeline, room?.isInvite != true {
                 Composer(timeline: timeline, placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread", replying: $replying, editing: $editing, draft: $draft, stash: $stash,
                          attachments: Binding(get: { model.attachments[draftKey] ?? [] }, set: { model.attachments[draftKey] = $0.isEmpty ? nil : $0 }),
@@ -105,16 +105,20 @@ struct RoomScreen: View {
     }
 
     private func header(_ room: RoomSummary?) -> some View {
-        HStack(spacing: 2) {
+        // Floating glass over the conversation, not a bar across it: the back button, the chat's
+        // name and its pins each a piece of glass, merging as they move.
+        GlassEffectContainer(spacing: 8) {
+        HStack(spacing: 8) {
             Button { dismiss() } label: {
-                Image(icon: "chevron-left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44).contentShape(.rect)
+                Image(icon: "chevron-left").font(.system(size: 19, weight: .semibold)).frame(width: 44, height: 44).contentShape(.circle)
             }
             .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("Back")
             Button { if threadRoot == nil { showInfo = true } } label: {
                 HStack(spacing: 10) {
                     if let room {
-                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 36, presenceOf: room.isDM && threadRoot == nil ? room.dmUserId : nil)
+                        Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 34, presenceOf: room.isDM && threadRoot == nil ? room.dmUserId : nil)
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
@@ -135,35 +139,40 @@ struct RoomScreen: View {
                             .animation(.easeOut(duration: 0.2), value: typing)
                         }
                     }
-                    Spacer(minLength: 0)
                 }
+                .padding(.leading, 4).padding(.trailing, 16)
                 .frame(minHeight: 44)
-                .contentShape(.rect)
+                .contentShape(.capsule)
             }
             .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityHint(threadRoot == nil ? "Shows the chat’s details" : "")
+            Spacer(minLength: 0)
             if threadRoot == nil, let room, !room.pinned.isEmpty {
                 Button { showPinned = true } label: {
                     Image(icon: "pin").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
-                        .frame(width: 44, height: 44).contentShape(.rect)
+                        .frame(width: 44, height: 44).contentShape(.circle)
                         .overlay(alignment: .topTrailing) {
                             if room.pinned.count > 1 {
                                 Text("\(room.pinned.count)").font(.ui(size: 9.5, weight: .bold).monospacedDigit())
                                     .padding(.horizontal, 4).frame(minWidth: 15, minHeight: 15)
-                                    .background(theme.raised, in: .capsule).offset(x: -6, y: 6)
+                                    .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg)
+                                    .offset(x: 4, y: -4)
                             }
                         }
                 }
                 .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Pinned messages")
+                .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.bottom, 4)
-        // The theme's own background, frosted, so messages blur beneath it in the theme's colour
-        // rather than the system's grey.
-        .background { theme.main.opacity(0.78).background(.ultraThinMaterial).ignoresSafeArea(edges: .top) }
-        .overlay(alignment: .bottom) { theme.line.frame(height: 0.5) }
+        }
+        .padding(.horizontal, Spacing.margin)
+        .padding(.bottom, 6)
+        // The conversation fades out under the status bar and the glass, in the theme's colour,
+        // so they float over calm ground instead of over half a message.
+        .background { Fade(color: theme.main, toward: .top).ignoresSafeArea(edges: .top).padding(.bottom, -Fade.tail) }
     }
 
     private func subtitle(_ room: RoomSummary?) -> String? {
@@ -279,7 +288,7 @@ struct MessageList: View {
                             Rectangle().fill(theme.accent.opacity(0.5)).frame(height: 1)
                             Text("New").font(.ui(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .padding(.horizontal, Spacing.margin).padding(.vertical, 8)
                         .id(row.id)
                     case .start:
                         EmptyView().id(row.id)
@@ -294,8 +303,7 @@ struct MessageList: View {
         // Who's typing is said in the header, so nothing here moves when someone starts or stops.
         .overlay(alignment: .top) {
             if timeline.paginating {
-                ProgressView().controlSize(.small).padding(8).background(theme.float, in: .circle)
-                    .shadow(color: .black.opacity(0.12), radius: 8, y: 2).padding(.top, 8)
+                ProgressView().controlSize(.small).padding(10).glassEffect(.regular, in: .circle).padding(.top, 8)
                     .transition(.opacity)
             }
         }
@@ -345,9 +353,7 @@ struct MessageList: View {
                 Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) }; Haptics.tap() } label: {
                     Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
-                        .background(theme.float, in: .circle)
-                        .overlay(Circle().stroke(theme.line, lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+                        .glassEffect(.regular.interactive(), in: .circle)
                         .overlay(alignment: .top) {
                             if unseen > 0 {
                                 Text(unseen > 99 ? "99+" : "\(unseen)").font(.ui(size: 11, weight: .bold).monospacedDigit())
@@ -359,8 +365,8 @@ struct MessageList: View {
                             }
                         }
                 }
-                .buttonStyle(PressScale())
-                .padding(16)
+                .buttonStyle(.plain)
+                .padding(Spacing.margin)
                 .accessibilityLabel(unseen > 0 ? "\(unseen) new messages" : "Jump to the latest")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
@@ -380,7 +386,7 @@ struct MessageList: View {
                 Text(e.threadCount == 0 ? "No replies yet" : e.threadCount == 1 ? "1 reply" : "\(e.threadCount) replies").font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.subtle).fixedSize()
                 Rectangle().fill(theme.line).frame(height: 1)
             }
-            .padding(.horizontal, 16).padding(.top, 14)
+            .padding(.horizontal, Spacing.margin).padding(.top, 14)
         }
     }
 
@@ -479,6 +485,10 @@ struct TypingDots: View {
 
 /// Writing a message: a floating pill with photos on the left, and emoji and send on the right.
 struct Composer: View {
+    /// The card's two columns: the + (and the bar beside what you're replying to) centred on the
+    /// first, words starting on the second.
+    static let iconColumn: CGFloat = 22
+    static let textColumn: CGFloat = 44 + 4
     let timeline: TimelineModel
     let placeholder: String
     @Binding var replying: TEvent?
@@ -514,7 +524,7 @@ struct Composer: View {
         // One card: what you're replying to or editing on top, then the field.
         VStack(spacing: 0) {
             if let e = replying ?? editing {
-                HStack(spacing: 10) {
+                HStack(spacing: Self.textColumn - Self.iconColumn - 1.5) {
                     Capsule().fill(theme.accent).frame(width: 3, height: 30)
                     Button { if let id = e.eventId { onJump(id) } } label: {
                         VStack(alignment: .leading, spacing: 1) {
@@ -535,14 +545,15 @@ struct Composer: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(editing != nil ? "Stop editing" : "Cancel reply")
                 }
-                .padding(.leading, 16).padding(.trailing, 0).padding(.top, 2)
-                .overlay(alignment: .bottom) { theme.line.frame(height: 0.5).padding(.horizontal, 14) }
+                .padding(.leading, Self.iconColumn - 1.5).padding(.top, 2)
+                // As the system's separators: from the words to the edge.
+                .overlay(alignment: .bottom) { theme.line.frame(height: 0.5).padding(.leading, Self.textColumn) }
                 // Slides up out of the field, as if the message behind it were lifted in.
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if editing == nil, !attachments.isEmpty || loading > 0 { tray.transition(.move(edge: .bottom).combined(with: .opacity)) }
-            HStack(alignment: .bottom, spacing: 4) {
-                let (sunken, muted) = (theme.sunken, theme.muted)
+            HStack(alignment: .bottom, spacing: Self.textColumn - 44) {
+                let muted = theme.muted
                 Menu {
                     Group {
                         Button("Photos", icon: "images") { pickingPhotos = true }
@@ -552,7 +563,6 @@ struct Composer: View {
                 } label: {
                     Image(icon: "plus").font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
-                        .background(sunken, in: .circle)
                         .foregroundStyle(muted)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
@@ -581,26 +591,24 @@ struct Composer: View {
                             .font(.system(size: 16, weight: .bold))
                             .contentTransition(.symbolEffect(.replace))
                             .frame(width: 36, height: 36)
-                            .background(theme.accent, in: .circle)
                             .foregroundStyle(theme.accentFg)
+                            .glassEffect(.regular.tint(theme.accent).interactive(), in: .circle)
                             .frame(width: 44, height: 44)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(PressScale())
+                    .buttonStyle(.plain)
                     .accessibilityLabel(editing != nil ? "Save" : "Send")
                     .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
             }
         }
-        .background(theme.float, in: .rect(cornerRadius: 22, style: .continuous))
         .clipShape(.rect(cornerRadius: 22, style: .continuous))
-        // The edge firms up while you're writing.
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(focused ? theme.lineStrong : theme.line, lineWidth: focused ? 1 : 0.5))
-        .animation(.easeOut(duration: 0.2), value: focused)
-        .shadow(color: .black.opacity(theme.dark ? 0.4 : 0.08), radius: 14, y: 4)
-        .padding(.horizontal, 10)
-        // Room to breathe above the keyboard, as its shadow needs.
+        // Glass the conversation scrolls beneath; it gives a little under your finger.
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(.horizontal, Spacing.margin)
+        // Room to breathe above the keyboard.
         .padding(.bottom, 8)
+        .background { Fade(color: theme.main, toward: .bottom).ignoresSafeArea(edges: .bottom).padding(.top, -Fade.tail) }
         .padding(.top, 4)
         .animation(.snappy(duration: 0.2), value: canSend)
         .animation(.snappy(duration: 0.2), value: replying?.eventId)
@@ -669,7 +677,8 @@ struct Composer: View {
                         .background(theme.sunken, in: .rect(cornerRadius: 14, style: .continuous))
                 }
             }
-            .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 2)
+            // Concentric with the card: its corners (22) less the tiles' (14).
+            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -778,11 +787,11 @@ struct PinnedView: View {
                                 }
                             }
                             .padding(14)
-                            .background(theme.sunken, in: .rect(cornerRadius: 20, style: .continuous))
+                            .background(theme.sunken, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
                             .contentShape(.rect)
                         }
                         .buttonStyle(PressScale())
-                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
+                        .contentShape(.contextMenuPreview, .rect(cornerRadius: Spacing.corner, style: .continuous))
                         .contextMenu {
                             Group {
                                 Button("Show in chat", icon: "message-square-text") { if let id = e.eventId { onPick(id) } }
@@ -795,13 +804,12 @@ struct PinnedView: View {
                     if timeline?.ready != true { ProgressView().padding(.top, 40) }
                     else if events.isEmpty { EmptyState(icon: "pin", title: "Nothing pinned", detail: "Pinned messages show up here.") }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, Spacing.margin)
                 .padding(.bottom, 24)
             }
             .background(theme.main)
             .navigationTitle(events.count > 1 ? "\(events.count) pinned messages" : "Pinned")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(theme.main, for: .navigationBar)
         }
         .toasts()
         .presentationDetents([.medium, .large])
@@ -934,7 +942,7 @@ struct NoticeRun: View {
                 }
                 .font(.ui(size: 12.5))
                 .foregroundStyle(theme.subtle)
-                .padding(.leading, rows ? 64 : 40).padding(.trailing, rows ? 14 : 40)
+                .padding(.leading, rows ? MessageRow.rowsText : 40).padding(.trailing, rows ? Spacing.margin : 40)
                 .frame(maxWidth: .infinity, minHeight: 32, alignment: rows ? .leading : .center)
                 .contentShape(.rect)
             }
@@ -952,11 +960,30 @@ struct NoticeRun: View {
                 .foregroundStyle(theme.subtle)
                 .multilineTextAlignment(rows ? .leading : .center)
                 .frame(maxWidth: .infinity, alignment: rows ? .leading : .center)
-                .padding(.leading, rows ? 64 : 40).padding(.trailing, rows ? 14 : 40)
+                .padding(.leading, rows ? MessageRow.rowsText : 40).padding(.trailing, rows ? Spacing.margin : 40)
                 .padding(.bottom, 8)
                 .transition(.opacity)
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// The theme's background behind a bar of glass, solid all the way down it so nothing reads through
+/// the glass half-hidden, then fading out over `tail` past its edge.
+private struct Fade: View {
+    let color: Color
+    let toward: VerticalEdge
+    static let tail: CGFloat = 24
+
+    var body: some View {
+        let edge = LinearGradient(colors: [color, color.opacity(0)], startPoint: toward == .top ? .top : .bottom, endPoint: toward == .top ? .bottom : .top)
+            .frame(height: Self.tail)
+        VStack(spacing: 0) {
+            if toward == .bottom { edge }
+            color
+            if toward == .top { edge }
+        }
+        .allowsHitTesting(false)
     }
 }

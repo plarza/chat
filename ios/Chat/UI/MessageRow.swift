@@ -96,7 +96,7 @@ struct MessageRow: View, Equatable {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(armed ? theme.accentFg : theme.muted)
             .frame(width: 34, height: 34)
-            .background(armed ? theme.accent : theme.sunken, in: .circle)
+            .glassEffect(armed ? .regular.tint(theme.accent) : .regular, in: .circle)
             .scaleEffect(0.4 + 0.6 * p)
             .opacity(Double(p))
             .padding(.horizontal, 16)
@@ -132,7 +132,7 @@ struct MessageRow: View, Equatable {
         // In rows a room change starts where the messages' text does, like the typing dots.
         .multilineTextAlignment(rows ? .leading : .center)
         .frame(maxWidth: .infinity, alignment: rows ? .leading : .center)
-        .padding(.leading, rows ? 64 : 40).padding(.trailing, rows ? 14 : 40)
+        .padding(.leading, rows ? Self.rowsText : 40).padding(.trailing, rows ? Spacing.margin : 40)
         .padding(.vertical, 6)
     }
 
@@ -180,11 +180,14 @@ struct MessageRow: View, Equatable {
             }
             if !event.isOwn { Spacer(minLength: 40) }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Spacing.margin)
         .padding(.top, grouped ? 2 : 10)
     }
 
     private var footerHeight: CGFloat { 18 }
+
+    /// Where a message's text starts in rows: past the margin, the picture and the gap after it.
+    static let rowsText: CGFloat = Spacing.margin + 38 + 12
 
     private var rowLayout: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -226,7 +229,7 @@ struct MessageRow: View, Equatable {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Spacing.margin)
         .padding(.top, grouped ? 3 : 12)
     }
 

@@ -21,37 +21,32 @@ struct NotificationSettingsPage: View {
 
     var body: some View {
         SettingsPage(title: "Notifications") {
-            SectionLabel("By default")
-            SettingsGroup {
-                SettingsRow("Groups") { Segmented(options: Self.modes, selection: bind($groups) { set(.groups($0)) }) }
-                SettingsRow("DMs") { Segmented(options: Self.modes, selection: bind($dms) { set(.dms($0)) }) }
+            SettingsGroup("By default") {
+                ChoiceRow(title: "Groups", options: Self.modes, selection: bind($groups) { set(.groups($0)) })
+                ChoiceRow(title: "DMs", options: Self.modes, selection: bind($dms) { set(.dms($0)) })
             }
 
-            SectionLabel("Notify me about")
-            SettingsGroup {
+            SettingsGroup("Notify me about") {
                 ToggleRow(title: "Mentions of me", isOn: bind($userMention) { set(.userMention($0)) })
                 ToggleRow(title: "@room", isOn: bind($roomMention) { set(.roomMention($0)) })
                 ToggleRow(title: "Invites", isOn: bind($invites) { set(.invites($0)) })
                 ToggleRow(title: "Calls", isOn: bind($calls) { set(.calls($0)) })
             }
 
-            SectionLabel("Keywords")
-            SettingsGroup {
+            SettingsGroup("Keywords") {
+                // Swipe one away to remove it, as in any list.
                 ForEach(keywords, id: \.self) { k in
-                    SettingsRow(k, icon: "text-search") {
-                        Button { Task { await removeKeyword(k) } } label: {
-                            Image(icon: "circle-minus").font(.system(size: 20)).foregroundStyle(theme.danger)
-                                .frame(width: 44, height: 44).contentShape(.rect)
+                    SettingsRow(k, icon: "text-search")
+                        .swipeActions {
+                            Button("Remove", icon: "trash", role: .destructive) { Task { await removeKeyword(k) } }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Remove \(k)")
-                    }
                 }
                 HStack(spacing: 12) {
                     // Lines up with the keywords above it, icon over icon and text over text.
                     Image(icon: "plus").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.subtle)
                         .accessibilityHidden(true)
                     TextField("Add a word that notifies you", text: $keyword)
+                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                         .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -62,11 +57,9 @@ struct NotificationSettingsPage: View {
                             .font(.ui(size: 15, weight: .semibold))
                             .foregroundStyle(theme.accent)
                             .frame(minWidth: 44, minHeight: 44)
+                            .buttonStyle(.borderless)
                     }
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 52)
-                .rowTextInset(icon: true)
             }
         }
         .opacity(loaded ? 1 : 0.5)

@@ -23,8 +23,7 @@ struct SecuritySettings: View {
     var body: some View {
         @Bindable var prefs = prefs
         SettingsPage(title: "Security") {
-            SectionLabel("This device")
-            SettingsGroup {
+            SettingsGroup("This device") {
                 SettingsRow("Verification", icon: "shield-check") {
                     switch session.verified {
                     case true?: Text("Verified").foregroundStyle(theme.success)
@@ -40,8 +39,7 @@ struct SecuritySettings: View {
                 }
             }
 
-            SectionLabel("Recovery")
-            SettingsGroup {
+            SettingsGroup("Recovery", footer: shownKey == nil ? "Unlocks your old messages on a new device. Keep it safe." : nil) {
                 SettingsRow("Key backup", icon: "cloud") {
                     Text(recoveryLabel.text).foregroundStyle(recoveryLabel.color)
                 }
@@ -55,11 +53,11 @@ struct SecuritySettings: View {
                 default: EmptyView()
                 }
             }
-            if let shownKey { keyCard(shownKey).padding(.top, 12).transition(.opacity.combined(with: .scale(scale: 0.96))) }
-            SectionFooter("Unlocks your old messages on a new device. Keep it safe.")
+            if let shownKey {
+                SettingsCard(footer: "Unlocks your old messages on a new device. Keep it safe.", surface: false) { keyCard(shownKey) }
+            }
 
-            SectionLabel("Privacy")
-            SettingsGroup {
+            SettingsGroup("Privacy") {
                 ToggleRow(title: "Send read receipts",
                           isOn: Binding(get: { session.sendReceipts }, set: { session.setPrivacy(receipts: $0) }))
                 ToggleRow(title: "Show when you’re typing",
@@ -74,25 +72,23 @@ struct SecuritySettings: View {
             .animation(.snappy(duration: 0.25), value: prefs.linkPreviews)
 
             if !ignored.isEmpty {
-                SectionLabel("Ignored")
-                SettingsGroup {
+                SettingsGroup("Ignored") {
                     ForEach(ignored, id: \.self) { id in
                         SettingsRow(id, icon: "user-x") {
                             Button("Unignore") { unignore(id) }
                                 .font(.ui(size: 14, weight: .semibold))
                                 .padding(.horizontal, 14).frame(minHeight: 34)
-                                .background(theme.active, in: .capsule)
+                                .foregroundStyle(theme.fg)
                                 .buttonStyle(.plain)
+                                .glassEffect(.regular.interactive(), in: .capsule)
                         }
                     }
                 }
             }
 
-            SectionLabel("Identity")
-            SettingsGroup {
+            SettingsGroup("Identity", footer: "Only if you’ve lost every device and your recovery key.") {
                 ActionRow(title: "Reset identity", icon: "rotate-ccw", danger: true, busy: busy == "reset") { confirmReset = true }
             }
-            SectionFooter("Only if you’ve lost every device and your recovery key.")
         }
         .animation(.snappy(duration: 0.25), value: shownKey)
         .task { ignored = (try? await session.client?.ignoredUsers()) ?? [] }
@@ -136,8 +132,8 @@ struct SecuritySettings: View {
             }
         }
         .padding(16)
-        .background(theme.warning.opacity(0.12), in: .rect(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.warning.opacity(0.4), lineWidth: 1))
+        .background(theme.warning.opacity(0.12), in: .rect(cornerRadius: Spacing.corner, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Spacing.corner, style: .continuous).stroke(theme.warning.opacity(0.4), lineWidth: 1))
     }
 
     private func enable() {
@@ -257,7 +253,7 @@ struct RecoveryView: View {
                 .lineLimit(2...4)
                 .focused($focused)
                 .padding(16)
-                .background(theme.sunken, in: .rect(cornerRadius: 20, style: .continuous))
+                .background(theme.sunken, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
             if let error { Text(error).font(.ui(size: 13)).foregroundStyle(theme.danger).transition(.opacity.combined(with: .offset(y: -4))) }
             Spacer()
             Button {
@@ -273,8 +269,9 @@ struct RecoveryView: View {
             .buttonStyle(PillButton(prominent: true))
             .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).count < 8 || busy)
         }
-        .padding(24)
-        .padding(.top, 8)
+        .padding(.horizontal, Spacing.margin)
+        .padding(.top, Spacing.sheetTop)
+        .padding(.bottom, Spacing.margin)
         .animation(.snappy(duration: 0.25), value: error)
     }
 }
@@ -353,8 +350,9 @@ struct VerificationSheet: View {
                 buttons(primary: ("Close", verification.cancel), secondary: nil)
             }
         }
-        .padding(24)
-        .padding(.top, 12)
+        .padding(.horizontal, Spacing.margin)
+        .padding(.top, Spacing.sheetTop)
+        .padding(.bottom, Spacing.margin)
         .frame(maxWidth: .infinity)
     }
 

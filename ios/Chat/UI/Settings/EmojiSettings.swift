@@ -38,16 +38,16 @@ struct EmojiSettings: View {
     var body: some View {
         SettingsPage(title: "Emoji") {
             ReactionsEditor()
-            SectionLabel("Your emoji")
+            SettingsCard("Your emoji") {
             if !loaded {
-                ProgressView().frame(maxWidth: .infinity).padding(.top, 80)
+                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
             } else if emotes.isEmpty {
                 EmptyState(icon: "smile", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images, then type :name: in any chat.") {
                     Button { picking = true } label: { Label("Add images", icon: "image-plus") }
                         .buttonStyle(PillButton(prominent: true)).disabled(busy)
                 }
                 .frame(maxWidth: .infinity)
-                .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+                .padding(.vertical, 24)
             } else {
                 VStack(spacing: 2) {
                     bar
@@ -59,19 +59,19 @@ struct EmojiSettings: View {
                     }
                 }
                 .padding(8)
-                .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+            }
             }
 
             if !roomPacks.isEmpty {
-                SectionLabel("From rooms, in every room")
-                SettingsGroup {
+                SettingsGroup("From rooms, in every room") {
                     ForEach(roomPacks) { p in
                         SettingsRow(p.name, subtitle: "\(rooms.summary(p.roomId)?.name ?? p.roomId) · \(p.count) \(p.count == 1 ? "image" : "images")") {
                             Button("Remove") { Task { await removeRoomPack(p) } }
                                 .font(.ui(size: 14, weight: .semibold))
+                                .foregroundStyle(theme.fg)
                                 .padding(.horizontal, 14).frame(minHeight: 34)
-                                .background(theme.active, in: .capsule)
                                 .buttonStyle(.plain)
+                                .glassEffect(.regular.interactive(), in: .capsule)
                         }
                     }
                 }
@@ -103,7 +103,7 @@ struct EmojiSettings: View {
                 }
                 .font(.ui(size: 15))
                 .padding(.horizontal, 12).frame(minHeight: 40)
-                .background(theme.main, in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule)
             } else {
                 Text("\(emotes.count) \(emotes.count == 1 ? "image" : "images")").font(.ui(size: 13)).foregroundStyle(theme.subtle).padding(.leading, 10)
                 Spacer()
@@ -113,10 +113,11 @@ struct EmojiSettings: View {
                     if busy { ProgressView().tint(theme.main).controlSize(.small) } else { Image(icon: "image-plus") }
                     Text("Add")
                 }
-                .font(.ui(size: 14, weight: .medium)).foregroundStyle(theme.main)
-                .padding(.horizontal, 14).frame(minHeight: 40).background(theme.fg, in: .capsule)
+                .font(.ui(size: 14, weight: .medium)).foregroundStyle(theme.accentFg)
+                .padding(.horizontal, 14).frame(minHeight: 40)
             }
-            .buttonStyle(PressScale()).disabled(busy)
+            .buttonStyle(.plain).disabled(busy)
+            .glassEffect(.regular.tint(theme.accent).interactive(), in: .capsule)
         }
         .padding(.bottom, 6)
     }
@@ -344,20 +345,26 @@ private struct NewEmojiSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("Cancel", action: onCancel).font(.ui(size: 16)).foregroundStyle(theme.muted)
+                Button(action: onCancel) {
+                    Image(icon: "x").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.fg)
+                        .frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Cancel")
                 Spacer()
                 Text("New emoji").font(.ui(size: 16.5, weight: .semibold))
                 Spacer()
-                Button("Cancel", action: {}).font(.ui(size: 16)).hidden()
+                Color.clear.frame(width: 44, height: 44)
             }
-            .padding(.horizontal, 20).padding(.top, 18)
+            .padding(.horizontal, Spacing.margin).padding(.top, Spacing.sheetTop)
 
             // The picture on its own, then in a message the way people will see it.
             if let image {
                 Image(uiImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                     .frame(width: 104, height: 104)
                     .padding(18)
-                    .background(theme.sunken, in: .rect(cornerRadius: 28, style: .continuous))
+                    .background(theme.sunken, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
                     .padding(.top, 22)
                 HStack(spacing: 5) {
                     Text("nice")
@@ -385,7 +392,7 @@ private struct NewEmojiSheet: View {
             .font(.ui(size: 20, weight: .semibold))
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(theme.sunken, in: .capsule)
-            .padding(.horizontal, 20).padding(.top, 24)
+            .padding(.horizontal, Spacing.margin).padding(.top, 24)
 
             Text(taken ? "You already have :\(code):. Adding replaces it." : code.isEmpty ? "Letters, numbers, - and _." : "Type :\(code): in any chat to use it.")
                 .font(.ui(size: 13)).foregroundStyle(taken ? theme.warning : theme.subtle)
@@ -398,7 +405,7 @@ private struct NewEmojiSheet: View {
             Button(action: onAdd) { Text(taken ? "Replace" : "Add").frame(maxWidth: .infinity) }
                 .buttonStyle(PillButton(prominent: true))
                 .disabled(code.isEmpty)
-                .padding(.horizontal, 20).padding(.bottom, 12)
+                .padding(.horizontal, Spacing.margin).padding(.bottom, Spacing.margin)
         }
         .frame(maxWidth: .infinity)
         .background(theme.main)

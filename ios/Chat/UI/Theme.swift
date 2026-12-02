@@ -181,6 +181,24 @@ extension View {
     }
 }
 
+/// The system's own measures, so every screen and sheet lines up with its toolbars.
+enum Spacing {
+    /// From the screen's or a sheet's edge to what's on it: where the system puts its toolbar buttons.
+    static let margin: CGFloat = 16
+    /// From a sheet's top edge to the first thing on it, when it has no bar: the system's toolbar
+    /// buttons' top (47 pixels at 3x).
+    static let sheetTop: CGFloat = 47.0 / 3
+    /// Between controls stacked or side by side.
+    static let gap: CGFloat = 8
+    /// From a group's edge to the text in its rows (and the headings over it): the system form's.
+    static let rowText: CGFloat = 20
+    /// A group's corners, as the system form draws them (measured against it): anything that sits
+    /// on a page as a group does takes these.
+    static let corner: CGFloat = 26
+    /// An app icon's corners at a size: Apple's icon shape.
+    static func iconCorner(_ size: CGFloat) -> CGFloat { size * 0.2237 }
+}
+
 extension Font {
     /// A system font at one of the design's sizes, following the system's text size.
     @MainActor static func ui(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {

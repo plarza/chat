@@ -27,6 +27,7 @@ struct RoomInfoView: View {
     /// Making someone an admin as one yourself can't be undone: asks first.
     @State private var promoting: Member?
     @State private var query = ""
+    @State private var path: [Page] = []
 
     enum Page: Hashable { case edit, access }
 
@@ -43,7 +44,7 @@ struct RoomInfoView: View {
 
     var body: some View {
         let room = rooms.summary(roomId)
-        NavigationStack {
+        NavigationStack(path: $path) {
             SettingsPage(title: "") {
                 // The chat as a card, like you at the top of your settings: its picture, name and
                 // topic, which it opens to change when you can.
@@ -57,79 +58,74 @@ struct RoomInfoView: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    if canEdit { Image(icon: "chevron-right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle) }
                 }
-                .padding(16)
-                .background(theme.sunken, in: .rect(cornerRadius: 26, style: .continuous))
                 .foregroundStyle(theme.fg)
                 .contentShape(.rect)
-                if canEdit {
-                    NavigationLink(value: Page.edit) { card }.buttonStyle(PressScale()).padding(.top, 8)
-                } else {
-                    card.padding(.top, 8)
-                }
-                // The chat's address, or in a DM who it's with: tap to copy.
-                if let (address, icon) = room?.isDM == true ? room?.dmUserId.map({ ($0, "user") })
-                    : room.flatMap({ rooms.room($0.id)?.canonicalAlias() }).map({ ($0, "hash") }) {
-                    Button { UIPasteboard.general.string = address; Haptics.tap(); toast("Copied") } label: {
-                        HStack(spacing: 6) {
-                            Text(address).lineLimit(1).truncationMode(.middle)
-                            Image(icon: "copy").font(.system(size: 12))
+                let address = room?.isDM == true ? room?.dmUserId : room.flatMap({ rooms.room($0.id)?.canonicalAlias() })
+                // Under it, the chat's address, or in a DM who it's with: tap to copy.
+                Section {
+                    // A row of the form's own: its insets, and its chevron where every row's is.
+                    Group {
+                        if canEdit {
+                            NavigationLink(value: Page.edit) { card }
+                        } else {
+                            card
                         }
-                        .font(.ui(size: 14)).foregroundStyle(theme.subtle)
-                        .padding(.horizontal, 16).frame(minHeight: 40).contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Copies it")
+                    .listRowInsets(EdgeInsets(top: 16, leading: Spacing.rowText, bottom: 16, trailing: Spacing.rowText))
+                    .listRowBackground(theme.sunken)
+                } footer: {
+                    if let address {
+                        Button { UIPasteboard.general.string = address; Haptics.tap(); toast("Copied") } label: {
+                            HStack(spacing: 6) {
+                                Text(address).lineLimit(1).truncationMode(.middle)
+                                Image(icon: "copy").font(.system(size: 12))
+                            }
+                            .font(.ui(size: 14)).foregroundStyle(theme.subtle)
+                            .frame(minHeight: 32).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Copies it")
+                    }
                 }
 
-                SectionLabel("Notifications")
-                SettingsGroup {
-                    mode("Default", nil, room)
-                    mode("All messages", .all, room)
-                    mode("Mentions only", .mentions, room)
-                    mode("Mute", .mute, room)
+                SettingsGroup("Notifications") {
+                    // The system's list of choices, the chosen one ticked.
+                    Picker("Notifications", selection: Binding(get: { room?.mode }, set: { rooms.setMode(roomId, $0, client: session.client); Haptics.selection() })) {
+                        Text("Default").tag(RoomSummary.Mode?.none)
+                        Text("All messages").tag(RoomSummary.Mode?.some(.all))
+                        Text("Mentions only").tag(RoomSummary.Mode?.some(.mentions))
+                        Text("Mute").tag(RoomSummary.Mode?.some(.mute))
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
 
                 if can.joinRules || can.history || can.encryption {
-                    SectionLabel("Settings")
-                    SettingsGroup {
+                    SettingsGroup("Settings") {
                         NavRow(title: "Access", icon: "lock", value: Page.access)
                     }
                 }
 
                 if room?.isDM != true {
-                    SectionLabel(members.isEmpty ? "Members" : "Members · \(members.count)")
-                    if members.count > 8 {
-                        HStack(spacing: 8) {
-                            Image(icon: "search").foregroundStyle(theme.subtle)
-                            TextField("Search members", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SettingsGroup(members.isEmpty ? "Members" : "Members · \(members.count)") {
+                        if members.count > 8 {
+                            Label { TextField("Search members", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled() } icon: { Image(icon: "search") }
+                                .labelStyle(RowLabel())
                         }
-                        .font(.ui(size: 15.5))
-                        .padding(.horizontal, 14).frame(minHeight: 42)
-                        .background(theme.sunken, in: .capsule)
-                        .padding(.bottom, 8)
-                    }
-                    LazyVStack(spacing: 0) {
-                        ForEach(shownMembers) { m in
-                            // Hairlines between people start where their names do, as in every group.
-                            if m.id != shownMembers.first?.id { theme.line.frame(height: 0.5).padding(.leading, 64) }
-                            memberRow(m)
-                        }
+                        ForEach(shownMembers) { m in memberRow(m) }
                         if shownMembers.isEmpty, !query.isEmpty {
                             Text("No one here matches “\(query.trimmingCharacters(in: .whitespaces))”")
                                 .font(.ui(size: 15)).foregroundStyle(theme.subtle)
                                 .multilineTextAlignment(.center)
-                                .frame(maxWidth: .infinity, minHeight: 58).padding(.horizontal, 16)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                         }
                     }
-                    .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
                 }
 
                 SettingsGroup {
                     ActionRow(title: room?.isDM == true ? "Leave conversation" : "Leave", icon: "log-out", danger: true) { confirmLeave = true }
                 }
-                .padding(.top, 24)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Page.self) { page in
@@ -183,6 +179,7 @@ struct RoomInfoView: View {
                 Avatar(url: m.avatarURL, name: m.name, id: m.id, size: 38, presenceOf: m.id)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(m.name).font(.ui(size: 16, weight: .medium)).lineLimit(1)
+                        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     if m.name != m.id { Text(m.id).font(.ui(size: 12.5)).foregroundStyle(theme.subtle).lineLimit(1) }
                 }
                 Spacer()
@@ -191,24 +188,10 @@ struct RoomInfoView: View {
                         .padding(.horizontal, 8).frame(minHeight: 22).background(theme.active, in: .capsule)
                 }
             }
-            .padding(.horizontal, 14).frame(minHeight: 58)
+            .frame(minHeight: 50)
             .contentShape(.rect)
         }
-        .buttonStyle(PressRowStyle())
         .foregroundStyle(theme.fg)
-    }
-
-    private func mode(_ title: String, _ m: RoomSummary.Mode?, _ room: RoomSummary?) -> some View {
-        Button { rooms.setMode(roomId, m, client: session.client); Haptics.selection() } label: {
-            SettingsRow(title) {
-                if room?.mode == m { Image(icon: "check").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
-                    .transition(.scale(scale: 0.4).combined(with: .opacity)) }
-            }
-            // The tick moves to the new choice on a quick spring.
-            .animation(.spring(duration: 0.28, bounce: 0.35), value: room?.mode == m)
-        }
-        .buttonStyle(PressRowStyle())
-        .accessibilityAddTraits(room?.mode == m ? .isSelected : [])
     }
 
     private func setPower(_ m: Member, _ level: Int64) {
@@ -261,14 +244,15 @@ private struct EditRoomPage: View {
     var body: some View {
         let room = rooms.summary(roomId)
         SettingsPage(title: "Edit") {
+            SettingsCard(surface: false) {
             Button { if can.avatar { pick = true } } label: {
                 Avatar(url: room?.avatarURL, name: room?.name ?? "", id: room?.dmUserId ?? roomId, size: 96, square: room?.isSpace == true)
                     .overlay { if busy { Circle().fill(.black.opacity(0.35)); ProgressView().tint(.white) } }
                     .overlay(alignment: .bottomTrailing) {
                         if can.avatar {
                             Image(icon: "camera").font(.system(size: 13, weight: .semibold))
-                                .frame(width: 32, height: 32).background(theme.fg, in: .circle).foregroundStyle(theme.main)
-                                .overlay(Circle().stroke(theme.main, lineWidth: 3))
+                                .frame(width: 32, height: 32).foregroundStyle(theme.fg)
+                                .glassEffect(.regular.interactive(), in: .circle)
                         }
                     }
             }
@@ -276,24 +260,26 @@ private struct EditRoomPage: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
             .accessibilityLabel("Change picture")
+            }
 
             if can.name {
-                SectionLabel("Name")
-                FieldBox(placeholder: "Name", text: $name)
+                SettingsGroup("Name") { FieldBox(placeholder: "Name", text: $name) }
             }
             if can.topic {
-                SectionLabel("Topic")
-                TextField("What it’s about", text: $topic, axis: .vertical)
-                    .font(.ui(size: 16)).lineLimit(2...6)
-                    .padding(16)
-                    .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
+                SettingsGroup("Topic") {
+                    TextField("What it’s about", text: $topic, axis: .vertical).lineLimit(2...6)
+                }
             }
-            Button(action: save) {
-                ZStack { Text("Save").opacity(busy ? 0 : 1); if busy { ProgressView().tint(theme.accentFg) } }.frame(maxWidth: .infinity)
+        }
+        // Save where the system puts it: the toolbar's confirm button.
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                let unchanged = name == (room?.name ?? "") && topic == (room?.topic ?? "")
+                Button(action: save) {
+                    if busy { ProgressView() } else { Text("Save").foregroundStyle(unchanged ? theme.subtle : theme.fg) }
+                }
+                .disabled(busy || unchanged)
             }
-            .buttonStyle(PillButton(prominent: true))
-            .disabled(busy || (name == (room?.name ?? "") && topic == (room?.topic ?? "")))
-            .padding(.top, 24)
         }
         .onAppear { name = room?.name ?? ""; topic = room?.topic ?? "" }
         .photosPicker(isPresented: $pick, selection: $item, matching: .images)
@@ -353,25 +339,40 @@ private struct AccessPage: View {
     var body: some View {
         SettingsPage(title: "Access") {
             if can.joinRules {
-                SectionLabel("Who can join")
-                SettingsGroup {
-                    choice("Only people invited", "mail", join == .invite) { setJoin(.invite) }
-                    choice("Anyone can ask to join", "hand", join == .knock) { setJoin(.knock) }
-                    choice("Anyone", "globe", join == .open) { if join != .open { opening = .join } }
+                SettingsGroup("Who can join") {
+                    // Anyone asks first, so the choice only moves once you've said yes.
+                    Picker("Who can join", selection: Binding(get: { join }, set: { j in
+                        guard let j else { return }
+                        Haptics.selection()
+                        if j == .open { opening = .join } else { setJoin(j) }
+                    })) {
+                        Label("Only people invited", icon: "mail").tag(Join?.some(.invite))
+                        Label("Anyone can ask to join", icon: "hand").tag(Join?.some(.knock))
+                        Label("Anyone", icon: "globe").tag(Join?.some(.open))
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    .labelStyle(RowLabel())
                 }
             }
             if can.history {
-                SectionLabel("Who can read the history")
-                SettingsGroup {
-                    choice("Members, since they joined", "user-round-check", history == .joined) { setHistory(.joined) }
-                    choice("Members, since they were invited", "mail-plus", history == .invited) { setHistory(.invited) }
-                    choice("All members", "users", history == .shared) { setHistory(.shared) }
-                    choice("Anyone", "eye", history == .world_readable) { if history != .world_readable { opening = .history } }
+                SettingsGroup("Who can read the history", footer: "A change applies to messages from now on.") {
+                    Picker("Who can read the history", selection: Binding(get: { history }, set: { h in
+                        guard let h else { return }
+                        Haptics.selection()
+                        if h == .world_readable { opening = .history } else { setHistory(h) }
+                    })) {
+                        Label("Members, since they joined", icon: "user-round-check").tag(History?.some(.joined))
+                        Label("Members, since they were invited", icon: "mail-plus").tag(History?.some(.invited))
+                        Label("All members", icon: "users").tag(History?.some(.shared))
+                        Label("Anyone", icon: "eye").tag(History?.some(.world_readable))
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    .labelStyle(RowLabel())
                 }
-                SectionFooter("A change applies to messages from now on.")
             }
-            SectionLabel("Encryption")
-            SettingsGroup {
+            SettingsGroup("Encryption", footer: "Once on, encryption can’t be turned off.") {
                 if rooms.summary(roomId)?.isEncrypted == true {
                     SettingsRow("End-to-end encrypted", icon: "lock") { Image(icon: "check").foregroundStyle(theme.success) }
                 } else if can.encryption {
@@ -380,7 +381,6 @@ private struct AccessPage: View {
                     SettingsRow("Not encrypted", icon: "lock-open")
                 }
             }
-            SectionFooter("Once on, encryption can’t be turned off.")
         }
         .task { await load() }
         .confirmationDialog(opening == .join ? "Let anyone join?" : "Let anyone read it?", isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } }), titleVisibility: .visible, presenting: opening) { o in
@@ -395,20 +395,6 @@ private struct AccessPage: View {
                 }
             }
         } message: { Text("It can’t be turned off again, and bridges and bots may stop working.") }
-    }
-
-    private func choice(_ title: String, _ icon: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
-        Button { action(); Haptics.selection() } label: {
-            SettingsRow(title, icon: icon) {
-                if on { Image(icon: "check").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.accent)
-                    .transition(.scale(scale: 0.4).combined(with: .opacity)) }
-            }
-            // The tick moves to the new choice on a quick spring.
-            .animation(.spring(duration: 0.28, bounce: 0.35), value: on)
-        }
-        .buttonStyle(PressRowStyle())
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .rowTextInset(icon: true)
     }
 
     private func load() async {

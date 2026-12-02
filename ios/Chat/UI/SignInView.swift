@@ -34,7 +34,7 @@ struct SignInView: View {
                 .resizable()
                 .frame(width: 88, height: 88)
                 .accessibilityHidden(true)
-                .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                .clipShape(.rect(cornerRadius: Spacing.iconCorner(88), style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
             Text("Chat")
                 .font(.ui(size: 30, weight: .bold))

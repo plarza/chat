@@ -8,28 +8,22 @@ struct GestureSettings: View {
     var body: some View {
         @Bindable var prefs = prefs
         SettingsPage(title: "Gestures") {
-            GesturePreview().padding(.top, 16).padding(.bottom, 20)
-            SettingsGroup {
+            SettingsCard { GesturePreview() }
+            SettingsGroup(footer: prefs.swipeToReply && prefs.replyDirection == .right ? "Swiping right replies, so go back from the screen’s left edge." : nil) {
                 ToggleRow(title: "Swipe to reply", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
-                    SettingsRow("Swipe direction", icon: "arrow-left-right") {
-                        Segmented(options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)
-                    }
+                    ChoiceRow(title: "Swipe direction", icon: "arrow-left-right", options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)
                 }
                 ToggleRow(title: "Double-tap to react", isOn: $prefs.doubleTapToReact)
                 ToggleRow(title: "Swipe anywhere to go back",
                           isOn: Binding(get: { prefs.backFromAnywhere }, set: { prefs.swipeBackAnywhere = $0 }),
                           disabled: prefs.swipeToReply && prefs.replyDirection == .right)
             }
-            .animation(.snappy(duration: 0.25), value: prefs.swipeToReply)
-            if prefs.swipeToReply && prefs.replyDirection == .right {
-                SectionFooter("Swiping right replies, so go back from the screen’s left edge.")
-            }
             SettingsGroup {
                 ToggleRow(title: "Haptics", isOn: $prefs.haptics)
             }
-            .padding(.top, 20)
         }
+        .animation(.snappy(duration: 0.25), value: prefs.swipeToReply)
     }
 }
 
@@ -50,7 +44,6 @@ private struct GesturePreview: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
         } animation: { step in
             switch step {
             case .rest: .smooth(duration: 0.6)
@@ -74,7 +67,7 @@ private struct GesturePreview: View {
                 .background(alignment: prefs.replyDirection == .left ? .trailing : .leading) {
                     Image(icon: "reply").font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(theme.muted)
-                        .frame(width: 30, height: 30).background(theme.active, in: .circle)
+                        .frame(width: 30, height: 30).glassEffect(.regular, in: .circle)
                         .scaleEffect(dx == 0 ? 0.3 : 1).opacity(dx == 0 ? 0 : 1)
                         .offset(x: prefs.replyDirection == .left ? -6 : 6)
                 }

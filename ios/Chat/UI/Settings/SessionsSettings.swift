@@ -29,23 +29,21 @@ struct SessionsSettings: View {
 
     var body: some View {
         SettingsPage(title: "Sessions") {
-            SectionLabel("This session")
-            SettingsGroup {
+            SettingsGroup("This session", footer: devices != nil && others.isEmpty ? "You’re not signed in anywhere else." : nil) {
                 if let current { row(current, isMe: true) } else { SettingsRow("Loading…") { ProgressView() } }
             }
 
             if !others.isEmpty {
-                SectionLabel("Other sessions · \(others.count)")
-                SettingsGroup {
-                    ForEach(others) { d in row(d, isMe: false) }
+                SettingsGroup("Other sessions · \(others.count)") {
+                    ForEach(others) { d in
+                        row(d, isMe: false)
+                            .swipeActions { Button("Sign out", icon: "log-out", role: .destructive) { confirm = [d.id] } }
+                    }
                 }
                 SettingsGroup {
                     ActionRow(title: others.count == 1 ? "Sign out the other session" : "Sign out all other sessions",
                               icon: "log-out", danger: true, busy: busy) { confirm = others.map(\.id) }
                 }
-                .padding(.top, 20)
-            } else if devices != nil {
-                SectionFooter("You’re not signed in anywhere else.").padding(.top, 8)
             }
         }
         .refreshable { await load() }
@@ -73,6 +71,7 @@ struct SessionsSettings: View {
                 .frame(width: 38, height: 38).background(theme.active, in: .rect(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text(d.name ?? d.id).font(.ui(size: 16)).lineLimit(1)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Group {
                     if isMe {
                         Text(session.verified == true ? "Verified" : "Not verified").foregroundStyle(session.verified == true ? theme.success : theme.warning)
@@ -92,10 +91,9 @@ struct SessionsSettings: View {
                     .frame(width: 44, height: 44).contentShape(.rect)
             }
             .accessibilityLabel("Options for \(d.name ?? d.id)")
+            .padding(.trailing, -10)
         }
-        .padding(.leading, 14).padding(.trailing, 6)
-        .frame(minHeight: 64)
-        .containerValue(\.rowTextInset, 64)
+        .frame(minHeight: 56)
     }
 
     private func detail(_ d: Device) -> String {

@@ -19,8 +19,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack(path: $path) {
             SettingsPage(title: "Settings") {
-                NavigationLink(value: Page.account) { profile }
-                    .buttonStyle(PressScale())
+                // You, as a row of the form's own: its insets, and its chevron where every row's is.
+                // Your banner is the row's own background, so your picture can sit over its foot.
+                Section {
+                    NavigationLink(value: Page.account) { profile }
+                        .listRowInsets(EdgeInsets(top: banner == nil ? 16 : Self.bannerHeight + 12, leading: Spacing.rowText, bottom: 16, trailing: Spacing.rowText))
+                        .listRowBackground(
+                            VStack(spacing: 0) {
+                                if let banner { RemoteImage(mxc: banner, size: 600) { theme.raised }.frame(height: Self.bannerHeight).frame(maxWidth: .infinity).clipped() }
+                                theme.sunken
+                            }
+                        )
+                }
 
                 // Every page in one block, in the web app's order.
                 SettingsGroup {
@@ -36,12 +46,15 @@ struct SettingsView: View {
                     NavRow(title: "App icon", icon: "app-window", value: Page.appIcon)
                     ActionRow(title: "Sign out", icon: "log-out", danger: true) { confirmSignOut = true }
                 }
-                .padding(.top, 20)
 
-                Text("Chat \(Bundle.main.version)")
-                    .font(.ui(size: 12.5)).foregroundStyle(theme.subtle)
-                    .frame(maxWidth: .infinity).padding(.top, 24)
+                SettingsCard(surface: false) {
+                    Text("Chat \(Bundle.main.version)")
+                        .font(.ui(size: 12.5)).foregroundStyle(theme.subtle)
+                        .frame(maxWidth: .infinity)
+                }
             }
+            // The sheet's own top: nothing to go back to, so no bar.
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .account: AccountSettings()
@@ -51,7 +64,7 @@ struct SettingsView: View {
                 case .security: SecuritySettings()
                 case .sessions: SessionsSettings()
                 case .gestures: GestureSettings()
-                case .appIcon: SettingsPage(title: "App icon") { AppIconPicker().padding(.top, 16) }
+                case .appIcon: SettingsPage(title: "App icon") { SettingsCard { AppIconPicker() } }
                 }
             }
         }
@@ -68,30 +81,24 @@ struct SettingsView: View {
         }
     }
 
-    /// You, as others see you: your banner if you've set one, picture and name. Opens Account.
+    private static let bannerHeight: CGFloat = 72
+
+    /// You, as others see you: your picture (over your banner's foot, if you've set one) and name. Opens Account.
     private var profile: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let banner {
-                RemoteImage(mxc: banner, size: 600) { theme.raised }.frame(height: 72).frame(maxWidth: .infinity).clipped()
+        HStack(spacing: 14) {
+            Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 60)
+                // Over a banner, a ring of the card's colour lifts it off the picture.
+                .padding(banner == nil ? 0 : 4)
+                .background(banner == nil ? .clear : theme.sunken, in: .circle)
+                .padding(.leading, banner == nil ? 0 : -4)
+                // Its top half over the banner's foot (the row's words start under the banner).
+                .padding(.top, banner == nil ? 0 : -(12 + 34))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(session.displayName ?? session.userId ?? "").font(.ui(size: 21, weight: .bold)).tracking(-0.5).lineLimit(1)
+                Text(session.userId ?? "").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
             }
-            HStack(spacing: 14) {
-                Avatar(url: session.avatarURL, name: session.displayName ?? session.userId ?? "?", id: session.userId ?? "", size: 60)
-                    .padding(banner == nil ? 0 : 4)
-                    .background(banner == nil ? .clear : theme.sunken, in: .circle)
-                    .padding(.top, banner == nil ? 0 : -32)
-                    .padding(.leading, banner == nil ? 0 : -4)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(session.displayName ?? session.userId ?? "").font(.ui(size: 21, weight: .bold)).tracking(-0.5).lineLimit(1)
-                    Text(session.userId ?? "").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                Image(icon: "chevron-right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
-            }
-            .padding(16)
-            .padding(.top, banner == nil ? 0 : -16)
+            Spacer(minLength: 8)
         }
-        .background(theme.sunken)
-        .clipShape(.rect(cornerRadius: 26, style: .continuous))
         .contentShape(.rect)
         .foregroundStyle(theme.fg)
         .task(id: session.userId) {
@@ -136,27 +143,20 @@ struct AppearanceSettings: View {
             AppearancePreview()
         } content: {
             SettingsGroup {
-                SettingsRow("Mode") {
-                    Segmented(options: Appearance.Mode.allCases.map { ($0, $0.rawValue.capitalized) }, selection: $appearance.mode)
-                }
-                SettingsRow("Messages") {
-                    Segmented(options: [(Appearance.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
-                }
+                ChoiceRow(title: "Mode", options: Appearance.Mode.allCases.map { ($0, $0.rawValue.capitalized) }, selection: $appearance.mode)
+                ChoiceRow(title: "Messages", options: [(Appearance.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
             }
             ColorChoice(title: "Accent", value: choice(appearance.accent), fallback: base.accent) { appearance.accent = $0 ?? "theme" }
             if appearance.layout == .bubbles {
                 ColorChoice(title: "Your bubbles", value: choice(appearance.bubbleMine), fallback: base.mine) { appearance.bubbleMine = $0 ?? "theme" }
                 ColorChoice(title: "Everyone else’s", value: choice(appearance.bubbleTheirs), fallback: base.raised) { appearance.bubbleTheirs = $0 ?? "theme" }
             }
-            SectionLabel("Light")
-            ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme)
-            SectionLabel("Dark")
-            ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme)
+            SettingsCard("Light", surface: false) { ThemeGrid(themes: Theme.light, selected: $appearance.lightTheme) }
+            SettingsCard("Dark", surface: false) { ThemeGrid(themes: Theme.dark, selected: $appearance.darkTheme) }
             SettingsGroup {
                 ToggleRow(title: "Show deleted messages", isOn: $prefs.showDeleted)
                 ToggleRow(title: "Show chat updates", isOn: $prefs.showUpdates)
             }
-            .padding(.top, 26)
         }
         .animation(.snappy(duration: 0.25), value: appearance.layout)
     }
@@ -184,8 +184,10 @@ struct AppIconPicker: View {
                     // Pictures only, no names: the ring says which is yours.
                     Image(c.preview).resizable().aspectRatio(1, contentMode: .fit)
                         .frame(width: 62, height: 62)
+                        .clipShape(.rect(cornerRadius: Spacing.iconCorner(62), style: .continuous))
                         .padding(4)
-                        .overlay(RoundedRectangle(cornerRadius: 21, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
+                        // Concentric with the icon: its corners, 4 further out.
+                        .overlay(RoundedRectangle(cornerRadius: Spacing.iconCorner(62) + 4, style: .continuous).stroke(on ? theme.fg : .clear, lineWidth: 2.5))
                         .frame(maxWidth: .infinity)
                     .contentShape(.rect)
                 }
@@ -196,7 +198,6 @@ struct AppIconPicker: View {
         }
         // Room at the sides too, so the chosen icon's ring never meets the card's edge.
         .padding(.vertical, 16).padding(.horizontal, 12)
-        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
     }
 
     private func pick(_ id: String?) {

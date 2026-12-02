@@ -173,7 +173,7 @@ struct SwipeActions: ViewModifier {
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(armed ? .white : a.tint)
                         .frame(width: 44, height: 44)
-                        .background(armed ? a.tint : a.tint.opacity(0.15), in: .circle)
+                        .glassEffect(armed ? .regular.tint(a.tint) : .regular, in: .circle)
                         .scaleEffect(0.5 + 0.5 * p)
                         .opacity(Double(p))
                         .padding(.horizontal, 18)

@@ -15,8 +15,7 @@ struct ReactionsEditor: View {
     struct Slot: Identifiable { let id: Int }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel("Reactions")
+        SettingsCard("Reactions") {
             HStack(spacing: 0) {
                 ForEach(Array(reactions.list.enumerated()), id: \.element) { i, r in
                     slot(r, at: i).frame(maxWidth: .infinity)
@@ -24,7 +23,6 @@ struct ReactionsEditor: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 12)
-            .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
             .onGeometryChange(for: CGFloat.self) { ($0.size.width - 12) / CGFloat(Reactions.count) } action: { step = $0 }
         }
         .sheet(item: $choosing) { s in

@@ -21,7 +21,7 @@ struct SharePicker: View {
                                 Text(room.name).font(.ui(size: 16, weight: .medium)).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 9).frame(minHeight: 56).contentShape(.rect)
+                            .padding(.horizontal, Spacing.margin - ChatsView.rowInset).frame(minHeight: 56).contentShape(.rect)
                         }
                         .buttonStyle(RowStyle())
                     }
@@ -30,13 +30,13 @@ struct SharePicker: View {
                         else { ProgressView().padding(.top, 60) }
                     }
                 }
-                .padding(.horizontal, 12).padding(.bottom, 24)
+                .padding(.horizontal, ChatsView.rowInset).padding(.bottom, 24)
             }
             .background(theme.main)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always))
             .navigationTitle("Send to")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
         }
         .presentationDragIndicator(.visible)
     }

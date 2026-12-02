@@ -1,7 +1,8 @@
 import MatrixRustSDK
 import SwiftUI
 
-/// A settings page: soft rounded groups on the theme's surface, under an inline title.
+/// A settings page: the system's grouped form, in the theme's colours and type, under an inline
+/// title. Its groups are `SettingsGroup`s.
 struct SettingsPage<Content: View, Pinned: View>: View {
     let title: String
     /// Stays at the top while the page scrolls under it (Appearance's preview).
@@ -16,34 +17,27 @@ struct SettingsPage<Content: View, Pinned: View>: View {
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: Pinned.self == EmptyView.self ? [] : [.sectionHeaders]) {
-                Section {
-                    VStack(alignment: .leading, spacing: 0) { content }
-                        .padding(.horizontal, 16)
-                } header: {
-                    if Pinned.self != EmptyView.self {
-                        pinned
-                            .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 12)
-                            .background(theme.main)
-                            // Choices pass under it softly rather than being cut off at its edge.
-                            .overlay(alignment: .bottom) {
-                                LinearGradient(colors: [theme.main, theme.main.opacity(0)], startPoint: .top, endPoint: .bottom)
-                                    .frame(height: 14).offset(y: 14).allowsHitTesting(false)
-                            }
-                    }
+        Form { content }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(theme.main)
+            .font(.ui(size: 16))
+            .foregroundStyle(theme.fg)
+            .tint(theme.accent)
+            .listSectionSpacing(20)
+            // The first group on the system's toolbar line, where a page's back button sits.
+            .contentMargins(.top, Spacing.sheetTop, for: .scrollContent)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                if Pinned.self != EmptyView.self {
+                    // Where a page's first group would start, so a pinned preview sits as the others do.
+                    pinned.padding(.horizontal, Spacing.margin).padding(.top, Spacing.sheetTop).padding(.bottom, 12)
                 }
             }
-            .padding(.top, 4)
-            .padding(.bottom, 40)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .background(theme.main)
-        // Named for VoiceOver and the back menu, but not shown: each page opens on what it's about.
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
-        .toolbarBackground(theme.main, for: .navigationBar)
+            // Named for VoiceOver and the back menu, but not shown: each page opens on what it's about.
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
     }
 }
 
@@ -53,94 +47,117 @@ extension SettingsPage where Pinned == EmptyView {
     }
 }
 
-/// A heading over a group. `inset` lines it up with the text inside a group's rounded surface;
-/// without, with the edge of content that has none (a grid of tiles).
-struct SectionLabel: View {
-    let text: String
-    var inset = true
-    init(_ text: String, inset: Bool = true) { self.text = text; self.inset = inset }
-    @Environment(\.theme) private var theme
-    var body: some View {
-        Text(text).font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
-            .padding(.horizontal, inset ? 16 : 2).padding(.top, 26).padding(.bottom, 10)
-    }
-}
-
-/// A line of explanation under a group.
-struct SectionFooter: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    @Environment(\.theme) private var theme
-    var body: some View {
-        Text(text).font(.ui(size: 13)).foregroundStyle(theme.subtle)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16).padding(.top, 8)
-    }
-}
-
-extension ContainerValues {
-    /// Where a row's text starts, so the hairline above it starts there too (past its icon).
-    @Entry var rowTextInset: CGFloat = 16
-}
-
-extension View {
-    /// Lines the hairline above this row up with its text: past an icon when there is one.
-    func rowTextInset(icon: Bool) -> some View { containerValue(\.rowTextInset, icon ? 54 : 16) }
-}
-
-/// A group of rows on one soft surface, with hairlines between that start where the text does.
+/// A group of rows on the theme's sunken surface: the form's own section, its heading over it and
+/// a line of explanation under it.
 struct SettingsGroup<Content: View>: View {
+    var header: String?
+    var footer: String?
     @ViewBuilder var content: Content
     @Environment(\.theme) private var theme
+
+    init(_ header: String? = nil, footer: String? = nil, @ViewBuilder content: () -> Content) {
+        self.header = header
+        self.footer = footer
+        self.content = content()
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            Group(subviews: content) { subviews in
-                ForEach(Array(subviews.enumerated()), id: \.offset) { i, v in
-                    if i > 0 { theme.line.frame(height: 0.5).padding(.leading, v.containerValues.rowTextInset) }
-                    v
-                }
-            }
+        SettingsSection(header: header, footer: footer) {
+            content
+                .listRowBackground(theme.sunken)
+                .listRowSeparatorTint(theme.line)
         }
-        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
     }
 }
 
+/// Something of the page's own in a group (a preview, a grid of choices) rather than a row: the
+/// full width, on its own card or straight on the page.
+struct SettingsCard<Content: View>: View {
+    var header: String?
+    var footer: String?
+    /// On the sunken surface, as a row would be; off, straight on the page.
+    var surface = true
+    @ViewBuilder var content: Content
+    @Environment(\.theme) private var theme
+
+    init(_ header: String? = nil, footer: String? = nil, surface: Bool = true, @ViewBuilder content: () -> Content) {
+        self.header = header
+        self.footer = footer
+        self.surface = surface
+        self.content = content()
+    }
+
+    var body: some View {
+        SettingsSection(header: header, footer: footer) {
+            content
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(surface ? theme.sunken : Color.clear)
+        }
+    }
+}
+
+/// The form's section, given a heading or a footer only when there is one: an empty one still
+/// takes its height, and the groups without would sit lower than the ones with.
+private struct SettingsSection<Content: View>: View {
+    let header: String?
+    let footer: String?
+    @ViewBuilder var content: Content
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        switch (header, footer) {
+        case let (h?, f?): Section { content } header: { head(h) } footer: { foot(f) }
+        case let (h?, nil): Section { content } header: { head(h) }
+        case let (nil, f?): Section { content } footer: { foot(f) }
+        case (nil, nil): Section { content }
+        }
+    }
+
+    private func head(_ text: String) -> some View {
+        Text(text).font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.subtle).textCase(nil)
+    }
+
+    private func foot(_ text: String) -> some View {
+        Text(text).font(.ui(size: 13)).foregroundStyle(theme.subtle)
+    }
+}
+
+/// A row's icon and name: the icon muted in its column, the hairline under the row starting where
+/// the name does.
+struct RowLabel: LabelStyle {
+    var tint: Color?
+    @Environment(\.theme) private var theme
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            configuration.icon.font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(tint ?? theme.muted)
+            configuration.title
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+    }
+}
+
+/// A name with what's set on the right: the form's labelled content.
 struct SettingsRow<Trailing: View>: View {
     let title: String
     var subtitle: String?
     var icon: String?
-    /// The icon's colour, when it should match the title's (a destructive row's red).
-    var iconTint: Color?
     @ViewBuilder var trailing: Trailing
     @Environment(\.theme) private var theme
 
-    init(_ title: String, subtitle: String? = nil, icon: String? = nil, iconTint: Color? = nil, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: String, subtitle: String? = nil, icon: String? = nil, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
-        self.iconTint = iconTint
         self.trailing = trailing()
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            if let icon {
-                Image(icon: icon).font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(iconTint ?? theme.muted)
-            }
-            // The name keeps its line; a long value beside it truncates instead.
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.ui(size: 16)).lineLimit(1).minimumScaleFactor(0.85)
-                if let subtitle { Text(subtitle).font(.ui(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            trailing.font(.ui(size: 15))
+        LabeledContent {
+            trailing.font(.ui(size: 15)).foregroundStyle(theme.subtle)
+        } label: {
+            Label { RowTitle(title: title, subtitle: subtitle) } icon: { icon.map { Image(icon: $0) } }
+                .labelStyle(RowLabel())
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, subtitle == nil ? 0 : 10)
-        .frame(minHeight: 52)
-        .contentShape(.rect)
-        .rowTextInset(icon: icon != nil)
     }
 }
 
@@ -150,30 +167,37 @@ extension SettingsRow where Trailing == EmptyView {
     }
 }
 
-/// A row that opens a page, with what's set there on the right.
+/// A row's name, and a line under it when there's more to say.
+struct RowTitle: View {
+    let title: String
+    var subtitle: String?
+    @Environment(\.theme) private var theme
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.85)
+            if let subtitle { Text(subtitle).font(.ui(size: 13)).foregroundStyle(theme.subtle).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+}
+
+/// A row that opens a page, with what's set there on the right: the system's link and chevron.
 struct NavRow<Value: Hashable>: View {
     let title: String
     var icon: String?
     var detail: String?
     var detailColor: Color?
     let value: Value
-    @Environment(\.theme) private var theme
 
     var body: some View {
         NavigationLink(value: value) {
             SettingsRow(title, icon: icon) {
-                HStack(spacing: 8) {
-                    if let detail { Text(detail).foregroundStyle(detailColor ?? theme.subtle).lineLimit(1) }
-                    Image(icon: "chevron-right").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.subtle)
-                }
+                if let detail { Text(detail).foregroundStyle(detailColor ?? .secondary).lineLimit(1) }
             }
         }
-        .buttonStyle(PressRowStyle())
-        .rowTextInset(icon: icon != nil)
     }
 }
 
-/// A switch, the whole row tappable.
+/// The system's switch, in the accent.
 struct ToggleRow: View {
     let title: String
     var subtitle: String?
@@ -183,20 +207,35 @@ struct ToggleRow: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Button { isOn.toggle(); Haptics.selection() } label: {
-            SettingsRow(title, subtitle: subtitle, icon: icon) {
-                Toggle("", isOn: $isOn).labelsHidden().allowsHitTesting(false).tint(theme.accent)
-            }
+        Toggle(isOn: Binding(get: { isOn }, set: { isOn = $0; Haptics.selection() })) {
+            Label { RowTitle(title: title, subtitle: subtitle) } icon: { icon.map { Image(icon: $0) } }
+                .labelStyle(RowLabel())
         }
-        .buttonStyle(PressRowStyle())
+        .tint(theme.accent)
         .disabled(disabled)
-        .opacity(disabled ? 0.45 : 1)
-        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
-        .rowTextInset(icon: icon != nil)
     }
 }
 
-/// A row that does something: tinted for sign-out and the like.
+/// One of a few choices, as the system's pop-up menu on the right of the row.
+struct ChoiceRow<T: Hashable>: View {
+    let title: String
+    var icon: String?
+    let options: [(T, String)]
+    @Binding var selection: T
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Picker(selection: Binding(get: { selection }, set: { selection = $0; Haptics.selection() })) {
+            ForEach(options, id: \.0) { value, label in Text(label).tag(value) }
+        } label: {
+            Label { Text(title) } icon: { icon.map { Image(icon: $0) } }.labelStyle(RowLabel())
+        }
+        .pickerStyle(.menu)
+        .tint(theme.subtle)
+    }
+}
+
+/// A row that does something: red for sign-out and the like.
 struct ActionRow: View {
     let title: String
     var icon: String?
@@ -206,17 +245,19 @@ struct ActionRow: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Button(action: action) {
-            SettingsRow(title, icon: icon, iconTint: danger ? theme.danger : nil) { if busy { ProgressView() } }
-                .foregroundStyle(danger ? theme.danger : theme.fg)
+        Button(role: danger ? .destructive : nil, action: action) {
+            LabeledContent {
+                if busy { ProgressView() }
+            } label: {
+                Label { Text(title) } icon: { icon.map { Image(icon: $0) } }.labelStyle(RowLabel(tint: danger ? theme.danger : nil))
+            }
+            .foregroundStyle(danger ? theme.danger : theme.fg)
         }
-        .buttonStyle(PressRowStyle())
         .disabled(busy)
-        .rowTextInset(icon: icon != nil)
     }
 }
 
-/// Rows dim a little while pressed, as grouped lists do.
+/// Rows dim a little while pressed, as grouped lists do (for rows that aren't the form's own).
 struct PressRowStyle: ButtonStyle {
     @Environment(\.theme) private var theme
     func makeBody(configuration: Configuration) -> some View {
@@ -226,49 +267,12 @@ struct PressRowStyle: ButtonStyle {
     }
 }
 
-/// A few choices in one pill, the chosen one solid.
-struct Segmented<T: Hashable>: View {
-    let options: [(T, String)]
-    @Binding var selection: T
-    @Environment(\.theme) private var theme
-    @Namespace private var pill
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.0) { value, label in
-                Button {
-                    guard selection != value else { return }
-                    withAnimation(.spring(duration: 0.32, bounce: 0.18)) { selection = value }
-                    Haptics.selection()
-                } label: {
-                    Text(label).font(.ui(size: 14, weight: .medium))
-                        .lineLimit(1).fixedSize()
-                        .padding(.horizontal, 11).frame(minWidth: 44, minHeight: 34)
-                        // One pill that slides to the choice, rather than one fading out as another fades in.
-                        .background {
-                            if selection == value { Capsule().fill(theme.fg).matchedGeometryEffect(id: "pill", in: pill) }
-                        }
-                        .foregroundStyle(selection == value ? theme.main : theme.muted)
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == value ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(theme.active, in: .capsule)
-        // Never squeezed: the row's title gives way first.
-        .fixedSize()
-    }
-}
-
-/// A text field on the sunken surface.
+/// A text field as a row of its own.
 struct FieldBox: View {
     let placeholder: String
     @Binding var text: String
     var secure = false
     var mono = false
-    @Environment(\.theme) private var theme
 
     var body: some View {
         Group {
@@ -277,9 +281,6 @@ struct FieldBox: View {
         .font(.ui(size: 16, design: mono ? .monospaced : .default))
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
-        .padding(.horizontal, 16)
-        .frame(minHeight: 52)
-        .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
     }
 }
 
@@ -347,9 +348,8 @@ struct ToastHost: ViewModifier {
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                     .padding(.horizontal, 18).padding(.vertical, 11)
-                    .background(t.danger ? theme.danger : theme.fg, in: .capsule)
-                    .foregroundStyle(t.danger ? .white : theme.main)
-                    .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
+                    .foregroundStyle(t.danger ? .white : theme.fg)
+                    .glassEffect(t.danger ? .regular.tint(theme.danger) : .regular, in: .capsule)
                     .padding(.horizontal, 24).padding(.top, 8)
                     // Drops in from under the status bar and settles; leaves the way it came.
                     .transition(reduceMotion ? .opacity : .offset(y: -44).combined(with: .scale(scale: 0.88, anchor: .top)).combined(with: .opacity))

@@ -53,7 +53,7 @@ struct MediaViewer: View {
             if chrome, let caption = item?.caption, !caption.isEmpty {
                 Text(caption).font(.ui(size: 15)).foregroundStyle(.white).lineLimit(4)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
+                    .padding(.horizontal, Spacing.margin).padding(.top, 16).padding(.bottom, 12)
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
                     .transition(chromeTransition(edge: 1))
             }
@@ -92,7 +92,7 @@ struct MediaViewer: View {
             MediaActions(item: item)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Spacing.margin)
         .padding(.top, 4)
         .background(LinearGradient(colors: [.black.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea().padding(.bottom, -30))
     }

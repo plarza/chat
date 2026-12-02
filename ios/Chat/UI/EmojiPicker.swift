@@ -25,6 +25,8 @@ struct EmojiPicker: View {
     @State private var position = ScrollPosition()
     @State private var tapped: String?
     @State private var tab = Tab.emoji
+    /// The grid's width, so a section's name can start where its first emoji does.
+    @State private var gridWidth: CGFloat = 0
 
     private enum Tab: String, CaseIterable { case emoji = "Emoji", stickers = "Stickers" }
     private var stickers: Bool { tab == .stickers }
@@ -51,6 +53,15 @@ struct EmojiPicker: View {
             + packs.map { Part(id: "pack:\($0.id)", name: $0.name, pack: $0) }
             + EmojiCatalog.groups.map { g in Part(id: "g:\(g.id)", name: g.name, icon: g.icon, emoji: all.filter { $0.group == g.id }) }
     }
+    /// An emoji as drawn at the grid's size: it sits in the middle of its cell.
+    private static let glyphWidth = ("😀" as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 29)]).width
+
+    /// How far in from the grid's edge the first column's emoji (or sticker) starts.
+    private var headIndent: CGFloat {
+        guard gridWidth > 0 else { return 0 }
+        return max(0, (gridWidth / CGFloat(columns) - (stickers ? 76 : Self.glyphWidth)) / 2)
+    }
+
     private var words: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
     private func chunks<T>(_ a: [T]) -> [[T]] { stride(from: 0, to: a.count, by: columns).map { Array(a[$0..<min($0 + columns, a.count)]) } }
@@ -95,7 +106,8 @@ struct EmojiPicker: View {
                             switch line {
                             case .head(let p):
                                 Text(p.name).font(.ui(size: 13, weight: .semibold)).foregroundStyle(theme.subtle).lineLimit(1)
-                                    .padding(.horizontal, 6).padding(.bottom, 6)
+                                    .padding(.leading, headIndent)
+                                    .padding(.bottom, 6)
                                     .frame(maxWidth: .infinity, minHeight: Self.headHeight, maxHeight: Self.headHeight, alignment: .bottomLeading)
                                     .accessibilityAddTraits(.isHeader)
                             case .row(_, let emoji): row(emoji) { cell($0) }
@@ -103,7 +115,8 @@ struct EmojiPicker: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 10).padding(.bottom, 20)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+                    .padding(.horizontal, Spacing.margin).padding(.bottom, 20)
                 } else {
                     let custom = packs.flatMap(\.emotes).filter { $0.shortcode.lowercased().contains(words) }
                     let found = stickers ? [] : EmojiCatalog.search(all, words)
@@ -116,7 +129,7 @@ struct EmojiPicker: View {
                             EmptyState(icon: "search-x", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.")
                         }
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .padding(.horizontal, Spacing.margin).padding(.vertical, 8)
                 }
             }
             .scrollPosition($position)
@@ -185,7 +198,9 @@ struct EmojiPicker: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 12).padding(.top, 18)
+        .padding(.horizontal, 4)
+        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, Spacing.margin).padding(.top, Spacing.sheetTop)
     }
 
     private var search: some View {
@@ -198,9 +213,9 @@ struct EmojiPicker: View {
             }
         }
         .font(.ui(size: 16))
-        .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 4).frame(minHeight: 40)
-        .background(theme.sunken, in: .capsule)
-        .padding(.horizontal, 12).padding(.top, onSticker == nil ? 22 : 10).padding(.bottom, 4)
+        .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 4).frame(minHeight: 44)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.horizontal, Spacing.margin).padding(.top, onSticker == nil ? Spacing.sheetTop : Spacing.gap).padding(.bottom, 4)
     }
 
     private func sections(_ parts: [Part], _ current: String?, jump: @escaping (String) -> Void) -> some View {
@@ -227,7 +242,8 @@ struct EmojiPicker: View {
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, 10)
+                // The chosen one's circle (36 in its 38) at the margin.
+                .padding(.horizontal, Spacing.margin - 1)
             }
             .onChange(of: current) { _, id in if let id { withAnimation(.snappy(duration: 0.2)) { bar.scrollTo("bar:\(id)") } } }
         }

@@ -2,6 +2,9 @@ import SwiftUI
 
 /// The chat list: spaces across the top, search, then every chat (or a space's), latest first.
 struct ChatsView: View {
+    /// How far the list sits in from the screen: rows pad the rest of the margin, so their pressed
+    /// pill reaches past what's on them.
+    static let rowInset: CGFloat = 8
     @Environment(AppModel.self) private var model
     @Environment(Rooms.self) private var rooms
     @Environment(Session.self) private var session
@@ -33,7 +36,7 @@ struct ChatsView: View {
                         .buttonStyle(.plain)
                     }
                     // In line with the rows: pictures on the left, times on the right.
-                    .padding(.leading, 9).padding(.trailing, 14)
+                    .padding(.horizontal, Spacing.margin - Self.rowInset)
                     .transition(.opacity)
                 }
                 if query.isEmpty, model.place == nil, !rooms.invites.isEmpty {
@@ -66,13 +69,13 @@ struct ChatsView: View {
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Self.rowInset)
             .padding(.bottom, 90)
             // A chat with something new glides to the top rather than jumping there.
             .animation(.snappy(duration: 0.3), value: list.map(\.id))
         }
         .scrollDismissesKeyboard(.immediately)
-        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .safeAreaBar(edge: .top, spacing: 0) { header }
         .overlay(alignment: .bottom) { verifyPrompt }
         .background(theme.main)
         .toolbar(.hidden, for: .navigationBar)
@@ -123,7 +126,7 @@ struct ChatsView: View {
             .foregroundStyle(theme.subtle)
             .frame(maxWidth: .infinity, alignment: .leading)
             // In line with the pictures below it.
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Spacing.margin - Self.rowInset)
             .padding(.top, 14)
             .padding(.bottom, 4)
     }
@@ -131,6 +134,7 @@ struct ChatsView: View {
     private var header: some View {
         VStack(spacing: 8) {
             SpaceStrip()
+            GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
                 searchField
                 // While searching, a way out: clears it and puts the keyboard away.
@@ -138,17 +142,21 @@ struct ChatsView: View {
                     Button("Cancel") { query = ""; searching = false }
                         .font(.ui(size: 16))
                         .foregroundStyle(theme.fg)
+                        .padding(.horizontal, 16)
                         .frame(minHeight: 44)
+                        .contentShape(.capsule)
                         .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                        // Out of the search field's glass, as a drop leaves another.
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 12)
+            }
+            .padding(.horizontal, Spacing.margin)
             .animation(.snappy(duration: 0.25), value: searching)
         }
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(theme.main)
     }
 
     private var searchField: some View {
@@ -175,8 +183,8 @@ struct ChatsView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(minHeight: 40)
-        .background(theme.sunken, in: .capsule)
+        .frame(minHeight: 44)
+        .glassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .onTapGesture { searching = true }
     }
@@ -189,8 +197,7 @@ struct ChatsView: View {
                     .padding(.horizontal, 18)
                     .frame(minHeight: 46)
                     .foregroundStyle(theme.warning)
-                    .background(theme.float, in: .capsule)
-                    .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
+                    .glassEffect(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
             .padding(.bottom, 12)
@@ -254,7 +261,7 @@ struct SpaceStrip: View {
                         .accessibilityHint(on ? "Shows every chat" : "Shows this space’s chats")
                     }
                 }
-                .padding(.horizontal, 9)
+                .padding(.horizontal, Spacing.margin - 3)
                 .padding(.vertical, 2)
             }
             .scrollIndicators(.hidden)
@@ -271,7 +278,7 @@ struct SpaceStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
-            .padding(.trailing, 12)
+            .padding(.trailing, Spacing.margin)
         }
         .frame(height: 46)
     }
@@ -433,8 +440,7 @@ struct RoomRow: View {
                 .animation(.snappy(duration: 0.25), value: badge.count)
             }
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 14)
+        .padding(.horizontal, Spacing.margin - ChatsView.rowInset)
         .frame(minHeight: 68)
         .contentShape(.rect)
     }
@@ -475,10 +481,10 @@ struct InviteRow: View {
                 }
             } label: {
                 Image(icon: "x").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.muted)
-                    .frame(width: 32, height: 32).background(theme.sunken, in: .circle)
+                    .frame(width: 34, height: 34).glassEffect(.regular.interactive(), in: .circle)
                     .frame(width: 44, height: 44).contentShape(.rect)
             }
-            .buttonStyle(PressScale())
+            .buttonStyle(.plain)
             .disabled(busy)
             .accessibilityLabel("Decline")
             Button {
@@ -495,19 +501,20 @@ struct InviteRow: View {
             } label: {
                 ZStack {
                     Text("Join").opacity(busy ? 0 : 1)
-                    if busy { ProgressView().controlSize(.small).tint(theme.main) }
+                    if busy { ProgressView().controlSize(.small).tint(theme.accentFg) }
                 }
                 .font(.ui(size: 14, weight: .semibold))
-                .padding(.horizontal, 16).frame(minHeight: 32)
-                .background(theme.fg, in: .capsule).foregroundStyle(theme.main)
-                .padding(.vertical, 6).contentShape(.rect)
+                .padding(.horizontal, 16).frame(minHeight: 34)
+                .foregroundStyle(theme.accentFg)
+                .glassEffect(.regular.tint(theme.accent).interactive(), in: .capsule)
+                .padding(.vertical, 5).contentShape(.rect)
             }
-            .buttonStyle(PressScale())
+            .buttonStyle(.plain)
             .disabled(busy)
             .accessibilityLabel("Join \(room.name)")
             }
         }
-        .padding(.leading, 9).padding(.trailing, 14).frame(minHeight: 68)
+        .padding(.horizontal, Spacing.margin - ChatsView.rowInset).frame(minHeight: 68)
     }
 }
 

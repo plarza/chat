@@ -36,6 +36,8 @@ struct AccountSettings: View {
 
     var body: some View {
         SettingsPage(title: "Account") {
+            SettingsCard(surface: false) {
+            VStack(alignment: .leading, spacing: 0) {
             header
 
             // Your name, edited where it shows, in the colour it shows in.
@@ -68,7 +70,7 @@ struct AccountSettings: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, 16).padding(.top, 8)
+            .padding(.leading, Spacing.rowText).padding(.top, 8)
             .animation(.snappy(duration: 0.2), value: nameChanged)
 
             Button {
@@ -81,16 +83,17 @@ struct AccountSettings: View {
                     Image(icon: "copy").font(.system(size: 12))
                 }
                 .font(.ui(size: 15)).foregroundStyle(theme.subtle)
-                .padding(.horizontal, 16).frame(minHeight: 30)
+                .padding(.horizontal, Spacing.rowText).frame(minHeight: 30)
                 .contentShape(.rect)
             }
             .buttonStyle(PressScale())
+            }
+            }
 
             ColorChoice(title: "Name colour", value: chosenColor, fallback: theme.fg) { setColor($0.flatMap { Palette.resolve($0, in: theme) }) }
                 .opacity(busy == "color" ? 0.6 : 1)
 
-            SectionLabel("Signed in")
-            SettingsGroup {
+            SettingsGroup("Signed in") {
                 SettingsRow("Server") {
                     Text(session.client?.homeserver().replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingSuffix("/") ?? "")
                         .foregroundStyle(theme.subtle).lineLimit(1)
@@ -98,9 +101,8 @@ struct AccountSettings: View {
                 copyRow("Device", (try? session.client?.deviceId()) ?? "")
                 if let accountURL, let url = URL(string: accountURL) {
                     Button { openURL(url) } label: {
-                        SettingsRow("Manage account") { Image(icon: "arrow-up-right").foregroundStyle(theme.subtle) }
+                        SettingsRow("Manage account") { Image(icon: "arrow-up-right") }.foregroundStyle(theme.fg)
                     }
-                    .buttonStyle(PressRowStyle())
                 }
             }
         }
@@ -141,7 +143,7 @@ struct AccountSettings: View {
                         if busy == "banner" { Color.black.opacity(0.3); ProgressView().tint(.white) }
                     }
                     .frame(height: 156)
-                    .clipShape(.rect(cornerRadius: 28, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Spacing.corner, style: .continuous))
                     .contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
@@ -156,8 +158,8 @@ struct AccountSettings: View {
                 .frame(width: 96, height: 96)
                 .overlay(alignment: .bottomTrailing) {
                     Image(icon: "camera").font(.system(size: 13, weight: .semibold))
-                        .frame(width: 34, height: 34).background(theme.fg, in: .circle).foregroundStyle(theme.main)
-                        .overlay(Circle().stroke(theme.main, lineWidth: 4))
+                        .frame(width: 34, height: 34).foregroundStyle(theme.fg)
+                        .glassEffect(.regular.interactive(), in: .circle)
                         .offset(x: 2, y: 2)
                 }
                 .padding(6)
@@ -165,7 +167,8 @@ struct AccountSettings: View {
             }
             .buttonStyle(PressScale())
             .accessibilityLabel("Change profile picture")
-            .padding(.leading, 10)
+            // The picture on the rows' text line (its ring takes 6).
+            .padding(.leading, Spacing.rowText - 6)
             .padding(.top, banner != nil || busy == "banner" ? -56 : 4)
         }
     }
@@ -178,12 +181,12 @@ struct AccountSettings: View {
         } label: {
             SettingsRow(title) {
                 HStack(spacing: 8) {
-                    Text(value).font(.ui(size: 15)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
-                    Image(icon: "copy").font(.system(size: 13)).foregroundStyle(theme.subtle)
+                    Text(value).lineLimit(1).truncationMode(.middle)
+                    Image(icon: "copy").font(.system(size: 13))
                 }
             }
+            .foregroundStyle(theme.fg)
         }
-        .buttonStyle(PressRowStyle())
     }
 
     // MARK: Loading and saving

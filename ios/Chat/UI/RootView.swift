@@ -60,7 +60,7 @@ extension View {
     func themedSheet() -> some View { themed().presentationCornerRadius(28) }
 }
 
-/// The web app's buttons: full pills, a soft fill or the accent.
+/// The app's buttons: pills of glass, the prominent one tinted with the accent (or red).
 struct PillButton: ButtonStyle {
     var prominent = false
     var danger = false
@@ -73,11 +73,9 @@ struct PillButton: ButtonStyle {
             .font(.ui(size: 15, weight: .semibold))
             .padding(.horizontal, 20)
             .frame(minHeight: 44)
-            .background(prominent ? (danger ? theme.danger : theme.accent) : (danger ? theme.danger.opacity(0.12) : theme.sunken), in: .capsule)
             .foregroundStyle(prominent ? (danger ? .white : theme.accentFg) : (danger ? theme.danger : theme.fg))
-            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.75 : 1)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.snappy(duration: 0.15), value: configuration.isPressed)
+            .glassEffect(prominent ? .regular.tint(danger ? theme.danger : theme.accent).interactive() : danger ? .regular.tint(theme.danger.opacity(0.15)).interactive() : .regular.interactive(), in: .capsule)
+            .opacity(enabled ? 1 : 0.4)
             .animation(.easeOut(duration: 0.15), value: enabled)
     }
 }

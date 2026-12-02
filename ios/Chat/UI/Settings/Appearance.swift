@@ -15,8 +15,7 @@ struct ColorChoice: View {
     @State private var custom: Color = .blue
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SectionLabel(title)
+        SettingsCard(title) {
             let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
             LazyVGrid(columns: columns, spacing: 6) {
                 swatch(fallback, on: value == nil, name: "Default") { pick(nil) }
@@ -55,7 +54,6 @@ struct ColorChoice: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 10)
-            .background(theme.sunken, in: .rect(cornerRadius: 22, style: .continuous))
         }
     }
 
@@ -94,8 +92,8 @@ struct AppearancePreview: View {
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .background(theme.main, in: .rect(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(theme.line, lineWidth: 1))
+        .background(theme.main, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Spacing.corner, style: .continuous).stroke(theme.line, lineWidth: 1))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
