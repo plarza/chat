@@ -38,6 +38,10 @@ ask for event ids only, so no message passes through it.
 `cd bench && bun install`: most against the demo, and `tests/session.test.ts` against a Tuwunel
 homeserver it starts in Docker.
 
+`bun test tests/tour.test.ts` is the tour: every screen of both apps in every state, on a seeded
+Tuwunel in Docker, with layout and accessibility checks, and screenshots for `bun tests/tour/critic.ts`
+to review. `tests/.tour/index.html` shows them all. See [`AGENTS.md`](AGENTS.md).
+
 `bench/` measures the production build against a real homeserver over a simulated slow link
 (see [`bench/README.md`](bench/README.md)). The iPhone app is in [`ios/`](ios/README.md).
 

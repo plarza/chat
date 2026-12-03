@@ -139,8 +139,25 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.share
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
+  # The tour: every screen in every state, against a seeded homeserver (bun tests/tour.test.ts).
+  ChatUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Chat
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 schemes:
   Chat:
     build:
       targets:
         Chat: all
+        ChatUITests: [test]
+    test:
+      targets:
+        - ChatUITests

@@ -1,0 +1,202 @@
+// The web half of the tour: the same world, in Chrome, on a computer and on a phone, light and
+// dark. At each stop it checks that what should be there is, runs the layout checks below on the
+// page, and saves a screenshot and what it found, as the iPhone's tour does (ios/UITests).
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import type { Browser, Page } from '../../bench/node_modules/playwright-core';
+import type { Entry, Report } from './sheet.ts';
+
+interface Stop {
+	name: string;
+	kind?: 'page' | 'sheet' | 'menu' | 'dialog' | 'cover';
+	/** Computer, phone, or both. */
+	on?: 'desktop' | 'phone';
+	go: (p: Page) => Promise<void>;
+	expect?: string[];
+}
+
+const row = (p: Page, name: string) => p.locator('aside li button.row', { hasText: name }).first();
+async function open(p: Page, name: string) {
+	await row(p, name).click();
+	await p.locator(`section[aria-label^="${name.slice(0, 20)}"]`).first().waitFor({ timeout: 15_000 });
+	await p.waitForTimeout(900);
+}
+const header = (p: Page) => p.locator('section[aria-label] header').first();
+async function settings(p: Page) {
+	await p.getByRole('button', { name: /^Settings/ }).first().click();
+	await p.waitForTimeout(500);
+}
+async function section(p: Page, name: string) {
+	await settings(p);
+	await p.locator('nav[aria-label="Settings sections"] button', { hasText: name }).first().click();
+	await p.waitForTimeout(600);
+}
+
+const STOPS: Stop[] = [
+	{ name: 'chats', go: async () => {}, expect: ['paradoxes', 'category-theory-café', 'Bookshelf', 'Bartholomew Featherstonehaugh-Worthington III'] },
+	{ name: 'chats-search', go: async (p) => { await p.locator('aside [data-search] input').fill('par'); await p.waitForTimeout(400); }, expect: ['paradoxes'] },
+	{ name: 'chats-search-none', go: async (p) => { await p.locator('aside [data-search] input').fill('zzzz'); await p.waitForTimeout(400); }, expect: ['No chats match'] },
+	{ name: 'chats-space', go: async (p) => { await p.getByRole('button', { name: 'Agora' }).first().click(); await p.waitForTimeout(500); }, expect: ['reading-group'] },
+	{ name: 'chats-menu', kind: 'menu', on: 'desktop', go: async (p) => { await row(p, 'paradoxes').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Leave'] },
+	{ name: 'room-group', go: (p) => open(p, 'paradoxes'), expect: ['one box, final answer', 'Fine. One box.'] },
+	{ name: 'room-message-menu', kind: 'menu', on: 'desktop', go: async (p) => { await open(p, 'paradoxes'); await p.getByText('I’d rather be rich than right').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Reply'] },
+	{ name: 'room-writing', go: async (p) => { await open(p, 'paradoxes'); await p.locator('section[aria-label] [contenteditable], section[aria-label] textarea').first().fill('Sleeping Beauty is ⅓, and I can prove it'); }, expect: [] },
+	{ name: 'room-emoji', kind: 'sheet', go: async (p) => { await open(p, 'paradoxes'); await p.getByRole('button', { name: 'Emoji' }).first().click(); await p.waitForTimeout(500); }, expect: ['Stickers'] },
+	{ name: 'room-thread', go: async (p) => {
+		await open(p, 'paradoxes');
+		// The summary comes a moment after the chat opens. (Scrolling to look for it loaded older
+		// history, and a timeline still moving can't be clicked.)
+		const chip = p.locator('section[aria-label] button', { hasText: /\d+ repl(y|ies)/ }).first();
+		await chip.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {
+			// Seen on 2026-12-03: there on the first load after signing in, gone after any reload.
+			throw new Error('Val’s message shows no thread summary (“4 replies”) after the app reloads');
+		});
+		await chip.scrollIntoViewIfNeeded();
+		await chip.click();
+		await p.waitForTimeout(800);
+	}, expect: ['Gibbard and Harper'] },
+	{ name: 'room-pinned', on: 'desktop', go: async (p) => { await open(p, 'general'); await header(p).getByRole('button', { name: 'Pinned messages' }).click(); await p.waitForTimeout(800); }, expect: ['Hausdorff dimension'] },
+	{ name: 'room-members', on: 'desktop', go: async (p) => { await open(p, 'paradoxes'); await header(p).getByRole('button', { name: 'Members' }).click(); await p.waitForTimeout(800); }, expect: ['Mira'] },
+	{ name: 'room-settings', go: async (p) => { await open(p, 'paradoxes'); if (await header(p).getByRole('button', { name: 'Room settings' }).isVisible()) await header(p).getByRole('button', { name: 'Room settings' }).click(); else { await header(p).getByRole('button', { name: 'More' }).click(); await p.getByRole('menuitem', { name: 'Settings' }).click(); } await p.waitForTimeout(800); }, expect: ['Puzzles that break your intuitions'] },
+	{ name: 'room-search', on: 'desktop', go: async (p) => { await open(p, 'paradoxes'); await header(p).getByRole('button', { name: 'Search', exact: true }).click(); await p.getByPlaceholder('Search messages').fill('box'); await p.waitForTimeout(1200); }, expect: [] },
+	{ name: 'room-photos', go: (p) => open(p, 'general'), expect: ['Lorenz attractor'] },
+	{ name: 'media-viewer', kind: 'cover', go: async (p) => { await open(p, 'general'); await p.locator('section[aria-label] img[alt*="Lorenz"], section[aria-label] button:has(img)').last().click(); await p.waitForTimeout(800); } },
+	{ name: 'room-dm', go: (p) => open(p, 'Bartholomew'), expect: ['reading-notes.md', 'Still on. Bring the planks.'] },
+	{ name: 'room-empty', go: (p) => open(p, 'quiet-room'), expect: [] },
+	{ name: 'room-undecryptable', go: (p) => open(p, 'secrets'), expect: [] },
+	{ name: 'room-unread', go: (p) => open(p, 'The committee'), expect: [] },
+	{ name: 'settings', go: settings, expect: ['Notifications', 'Appearance', 'Sign out'] },
+	{ name: 'settings-account', go: async (p) => { await settings(p); await p.locator('aside').getByText('Jules').first().click(); await p.waitForTimeout(600); }, expect: [] },
+	...['Notifications', 'Appearance', 'Emoji', 'Security', 'Sessions'].map((s): Stop => ({ name: `settings-${s.toLowerCase()}`, go: (p) => section(p, s) })),
+	{ name: 'settings-keyboard', on: 'desktop', go: (p) => section(p, 'Keyboard') }
+];
+
+/** Layout checks on the page: what anyone would call broken, measured. */
+function lint() {
+	const out: { rule: string; message: string; element: string; frame: number[][] }[] = [];
+	const vw = innerWidth, vh = innerHeight;
+	const describe = (e: Element) => `${e.tagName.toLowerCase()} “${(e.getAttribute('aria-label') || (e as HTMLElement).innerText || '').trim().slice(0, 60)}”`;
+	const frame = (r: DOMRect) => [[Math.round(r.x), Math.round(r.y)], [Math.round(r.width), Math.round(r.height)]];
+	// On screen, and not under something else (a list a phone's open room slides over).
+	const visible = (e: Element) => {
+		const s = getComputedStyle(e);
+		const r = e.getBoundingClientRect();
+		if (s.visibility === 'hidden' || s.display === 'none' || Number(s.opacity) <= 0.05 || r.width <= 1 || r.height <= 1) return false;
+		if (r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) return false;
+		const x = Math.min(Math.max(r.left + r.width / 2, 1), vw - 1), y = Math.min(Math.max(r.top + r.height / 2, 1), vh - 1);
+		const top = document.elementFromPoint(x, y);
+		return !!top && (top === e || e.contains(top) || top.contains(e));
+	};
+	const scrollsX = (e: Element | null): boolean => {
+		for (let p = e?.parentElement; p; p = p.parentElement) if (/(auto|scroll)/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth) return true;
+		return false;
+	};
+	const leaves = [...document.querySelectorAll('button, a, input, textarea, img, [role=button], [role=menuitem], p, span, h1, h2, h3, h4, label, time')].filter(
+		(e) => visible(e) && (e.matches('button, a, input, textarea, img, [role=button], [role=menuitem]') || (e.children.length === 0 && (e as HTMLElement).innerText?.trim()))
+	);
+	for (const e of leaves) {
+		const r = e.getBoundingClientRect();
+		// Cut off by the window's edge, where nothing scrolls it back.
+		if ((r.left < -0.5 || r.right > vw + 0.5) && r.right > 0 && r.left < vw && !scrollsX(e)) out.push({ rule: 'layout.offscreen', message: 'runs past the window’s edge', element: describe(e), frame: frame(r) });
+		// Text cut off without an ellipsis to say so.
+		if (e.children.length === 0 && (e as HTMLElement).innerText?.trim()) {
+			const s = getComputedStyle(e);
+			const el = e as HTMLElement;
+			const clipX = el.scrollWidth > el.clientWidth + 1 && s.overflowX !== 'visible' && s.textOverflow !== 'ellipsis';
+			const clipY = el.scrollHeight > el.clientHeight + 2 && s.overflowY !== 'visible' && s.webkitLineClamp === 'none' && s.overflowY !== 'auto' && s.overflowY !== 'scroll';
+			if (clipX || clipY) out.push({ rule: 'layout.clipped', message: `text cut off ${clipX ? 'at the side' : 'at the bottom'} with no ellipsis`, element: describe(e), frame: frame(r) });
+		}
+		// Too small to hit with a finger (WCAG's 24px).
+		// Words that are links in a line of text (a name, a mention) are exempt, as WCAG has them.
+		const inline = e.children.length === 0 || [...e.children].every((c) => getComputedStyle(c).display === 'inline');
+		// A field's label takes its taps too: the label is what's hit.
+		const hit = (e.matches('input') && e.closest('label')?.getBoundingClientRect()) || r;
+		if (matchMedia('(pointer: coarse)').matches && e.matches('button, a, input, [role=button]') && !(inline && !e.matches('input')) && (hit.width < 24 || hit.height < 24)) out.push({ rule: 'layout.target', message: `${Math.round(r.width)}×${Math.round(r.height)}px, under 24px`, element: describe(e), frame: frame(r) });
+		if (e instanceof HTMLImageElement && e.complete && e.naturalWidth === 0 && e.src) out.push({ rule: 'content.image', message: 'image didn’t load', element: describe(e), frame: frame(r) });
+	}
+	// Siblings on top of each other, in the flow (overlays sit over things on purpose).
+	for (const parent of new Set(leaves.map((l) => l.parentElement!))) {
+		const kids = [...parent.children].filter((k) => leaves.includes(k) && !/absolute|fixed|sticky/.test(getComputedStyle(k).position));
+		for (let i = 0; i < kids.length; i++)
+			for (let j = i + 1; j < kids.length; j++) {
+				const a = kids[i].getBoundingClientRect(), b = kids[j].getBoundingClientRect();
+				const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+				if (w > 1 && h > 1) out.push({ rule: 'layout.overlap', message: `overlaps ${describe(kids[j])} by ${Math.round(w)}×${Math.round(h)}px`, element: describe(kids[i]), frame: frame(a) });
+			}
+	}
+	return out.filter((f) => vh > 0 && f);
+}
+
+/** `world` gives each pass (computer or phone, light or dark) a homeserver of its own. */
+export async function webTour(browser: Browser, app: string, world: () => Promise<string>, out: string) {
+	mkdirSync(`${out}/web`, { recursive: true });
+	const report: Report = { entries: [], failures: [] };
+	const expects: Record<string, string[]> = {};
+	const devices = { desktop: { viewport: { width: 1280, height: 820 }, deviceScaleFactor: 2 }, phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } };
+	for (const [device, opts] of Object.entries(devices) as [keyof typeof devices, (typeof devices)[keyof typeof devices]][]) {
+		for (const theme of ['light', 'dark'] as const) {
+			const hs = await world();
+			const ctx = await browser.newContext({ ...opts, colorScheme: theme });
+			const p = await ctx.newPage();
+			const errors: string[] = [];
+			p.on('pageerror', (e) => errors.push(e.message));
+			p.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+			// Signed in once per context: sign-in's own states, the first time.
+			await p.goto(app);
+			await p.evaluate((t) => localStorage.setItem('theme', t), theme);
+			const shot = async (name: string, kind: string, expect: string[]) => {
+				const tag = `${device}-${theme}`;
+				const entry: Entry = { name: `${name}`, theme: tag, kind, missing: [], findings: [], metrics: {} };
+				// Given a moment to arrive: a chat's messages come in after it opens.
+				for (const text of expect) if (!(await p.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false))) entry.missing.push(text);
+				// A phone has no pointer left hovering where it last tapped (Playwright's clicks are a mouse's).
+				if (device === 'phone') await p.mouse.move(0, 0);
+				// Settled: a screenshot or a check taken mid-slide sees what no one would.
+				await p.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity), undefined, { timeout: 3000 }).catch(() => {});
+				await p.screenshot({ path: `${out}/web/${name}-${tag}.png` });
+				entry.findings = (await p.evaluate(lint)) as Entry['findings'];
+				for (const e of errors.splice(0)) entry.findings.push({ rule: 'console.error', message: e.slice(0, 300), element: '' });
+				report.entries.push(entry);
+				expects[name] = expect;
+				// Written as it goes, so the critic can start on what's there.
+				writeFileSync(`${out}/web/report.json`, JSON.stringify(report, null, 2));
+				writeFileSync(`${out}/web/expect.json`, JSON.stringify(expects, null, 2));
+			};
+			await p.getByRole('button', { name: /Continue/ }).waitFor({ timeout: 30_000 });
+			await shot('sign-in', 'page', ['Continue']);
+			const server = p.locator('input').first();
+			await server.fill(hs);
+			await p.getByRole('button', { name: /Continue/ }).click();
+			await p.getByLabel('Username').waitFor({ timeout: 20_000 });
+			await p.getByLabel('Username').fill('jules');
+			await p.getByLabel('Password').fill('not-the-password');
+			await p.getByLabel('Password').press('Enter');
+			await p.waitForTimeout(2000);
+			await shot('sign-in-refused', 'page', []);
+			await p.getByLabel('Password').fill('bench-password');
+			await p.getByLabel('Password').press('Enter');
+			await row(p, 'Bartholomew').waitFor({ timeout: 90_000 });
+			await p.waitForTimeout(1500);
+			for (const stop of STOPS) {
+				if (stop.on && stop.on !== device) continue;
+				if (process.env.TOUR_ONLY && !stop.name.includes(process.env.TOUR_ONLY)) continue;
+				// Each stop from every chat, as the app opens: nothing carried over from the last stop.
+				await p.evaluate(() => ['ui.place', 'ui.lastRoom'].forEach((k) => localStorage.removeItem(k)));
+				await p.goto(app);
+				await row(p, 'paradoxes').waitFor({ timeout: 60_000 });
+				await p.waitForTimeout(500);
+				try {
+					await stop.go(p);
+					await p.waitForTimeout(500);
+				} catch (e) {
+					report.failures.push(`${stop.name}-${device}-${theme}: couldn’t get there: ${String(e).split('\n')[0]}`);
+				}
+				await shot(stop.name, stop.kind ?? 'page', stop.expect ?? []);
+			}
+			await ctx.close();
+		}
+	}
+	writeFileSync(`${out}/web/report.json`, JSON.stringify(report, null, 2));
+	writeFileSync(`${out}/web/expect.json`, JSON.stringify(expects, null, 2));
+	return report;
+}

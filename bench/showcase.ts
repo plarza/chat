@@ -194,6 +194,8 @@ const cafe = await asc.createAs(INVITE.from, {
 	initial_state: [{ type: 'm.room.avatar', state_key: '', content: { url: await upload(`${INVITE.avatar}.png`) } }]
 });
 await asc.as(INVITE.from, 'POST', `/_matrix/client/v3/rooms/${encodeURIComponent(cafe)}/invite`, { user_id: id(ME) });
-for (const [room, ev] of lastRead) await asc.as(ME, 'POST', `/_matrix/client/v3/rooms/${encodeURIComponent(room)}/receipt/m.read/${encodeURIComponent(ev)}`, {});
+// Read as a client reads: the receipt and the fully-read marker together (the marker is where a
+// chat's "new" line goes).
+for (const [room, ev] of lastRead) await asc.as(ME, 'POST', `/_matrix/client/v3/rooms/${encodeURIComponent(room)}/read_markers`, { 'm.fully_read': ev, 'm.read': ev });
 for (const w of ONLINE) await asc.as(w, 'PUT', `/_matrix/client/v3/presence/${encodeURIComponent(id(w))}/status`, { presence: 'online' }).catch(() => {});
 console.log(`seeded ${HS}: sign in as ${ME}`);

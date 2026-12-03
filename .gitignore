@@ -9,3 +9,4 @@ node_modules
 *.log
 /bench/.data
 /bench/node_modules
+/tests/.tour

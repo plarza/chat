@@ -56,8 +56,11 @@ struct RootView: View {
 }
 
 extension View {
-    /// A sheet gets the theme again (sheets don't inherit the environment's values reliably).
-    func themedSheet() -> some View { themed().presentationCornerRadius(28) }
+    /// A sheet gets the theme again (sheets don't inherit the environment's values reliably). It's
+    /// named for the tour, which measures every sheet against the others (UITests/Lint.swift).
+    func themedSheet() -> some View {
+        themed().presentationCornerRadius(28).accessibilityElement(children: .contain).accessibilityIdentifier("sheet")
+    }
 }
 
 /// The app's buttons: pills of glass, the prominent one tinted with the accent (or red).

@@ -162,6 +162,7 @@ struct RoomScreen: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityHint(threadRoot == nil ? "Shows the chat’s details" : "")
+            .accessibilityIdentifier("room-info")
             // The free width is the pill's to grow into (a spacer beside it cost the row's 8pt gap).
             .frame(maxWidth: .infinity, alignment: .leading)
             if threadRoot == nil, let room, !room.pinned.isEmpty {
@@ -625,6 +626,7 @@ struct Composer: View {
                 .menuOrder(.fixed)
                 .accessibilityLabel("Attach")
                 MessageField(placeholder: placeholder, text: $draft, focused: $focused, emotes: emotes, proxy: field)
+                    .accessibilityIdentifier("composer")
                     .padding(.vertical, 11)
                     .onChange(of: draft) { _, text in
                         guard !text.isEmpty, Date.now.timeIntervalSince(typingSent) > 4 else { return }

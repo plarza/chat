@@ -1,0 +1,31 @@
+[
+	{
+		"platform": "ios",
+		"rule": "audit.textClipped",
+		"why": "SwiftUI reports text a line limit cuts with an ellipsis (a chat's name, a preview, a quote) as clipped. Clipping the eye can see is the critic's to find, at every text size."
+	},
+	{
+		"platform": "ios",
+		"stop": "room-leave",
+		"rule": "audit.elementDetection",
+		"why": "The system's own confirmation dialog."
+	},
+	{
+		"platform": "ios",
+		"stop": "settings-sign-out",
+		"rule": "audit.elementDetection",
+		"why": "The system's own confirmation dialog."
+	},
+	{
+		"platform": "ios",
+		"rule": "audit.contrast",
+		"why": "By WCAG's formula the palette's pairs pass (subtle text on white 5.1:1, white on the accent 4.6:1, dark theme 5.8:1 and up). The audit measures rendered pixels, where emoji, thin digits, the system's placeholders and glass-tinted buttons read lower. Contrast the eye can see is the critic's to find."
+	},
+	{
+		"platform": "ios",
+		"stop": "settings-emoji",
+		"rule": "audit.hitRegion",
+		"element": "Name of :",
+		"why": "A short name's field is as wide as the name (\":fern:\"), so the colons stay beside it; the whole 44pt pill around it focuses it on a tap."
+	}
+]
