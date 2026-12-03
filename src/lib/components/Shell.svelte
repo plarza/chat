@@ -141,7 +141,10 @@
 
 <svelte:window {onkeydown} />
 
-<div class="app-height relative flex overflow-hidden bg-rail">
+<!-- Clipped, not hidden: a hidden overflow can still be scrolled, and focus landing in the
+     conversation as it slid away scrolled the whole app sideways, leaving the list a quarter off
+     the screen after Back on a phone. -->
+<div class="app-height relative flex overflow-clip bg-rail">
 	<div
 		bind:this={list}
 		class="relative flex shrink-0 transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-md:w-full {stacked ? 'max-md:-translate-x-1/4' : ''}"
