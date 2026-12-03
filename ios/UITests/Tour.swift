@@ -39,7 +39,7 @@ final class Tour: XCTestCase {
             theme = pass.theme
             launch(pass.args + ["-login.server", servers[i % servers.count]])
             signIn()
-            for stop in stops where (env["TOUR_ONLY"].map { stop.name.contains($0) } ?? true) && (pass.only?.contains(stop.name) ?? true) {
+            for stop in stops where (env["TOUR_ONLY"].map { only in only.split(separator: ",").contains { stop.name.contains($0) } } ?? true) && (pass.only?.contains(stop.name) ?? true) {
                 visit(stop)
             }
         }
@@ -58,6 +58,8 @@ final class Tour: XCTestCase {
         let go: (Tour) -> Void
         /// Labels that must be on screen: what the stop is for, proven there.
         var expect: [String] = []
+        /// A check a label can't make: what's wrong, or nil.
+        var verify: ((Tour) -> String?)? = nil
         enum Kind: String, Codable { case page, sheet, menu, dialog, cover }
     }
 
@@ -89,6 +91,20 @@ final class Tour: XCTestCase {
             Stop(name: "room-info-dm", kind: .sheet, go: { t in t.open("Bartholomew Featherstonehaugh-Worthington III"); t.info() }, expect: ["Bartholomew Featherstonehaugh-Worthington III"]),
             Stop(name: "room-info-long", kind: .sheet, go: { t in t.open("The committee for naming things"); t.info() }, expect: ["Minutes, motions, and what to call the minutes"]),
             Stop(name: "room-leave", kind: .dialog, go: { t in t.open("quiet-room"); t.info(); t.scrollTo(t.app.buttons["Leave"]); t.tap(t.app.buttons["Leave"]) }, expect: ["Leave quiet-room?"]),
+            // Search for an emoji with a custom one that matches too: the custom row once hid the best matches.
+            Stop(name: "room-emoji-search", kind: .sheet, go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Emoji"]); t.tap(t.app.textFields["Search emoji"]); t.type("fire") }, expect: ["fire engine"]),
+            // Reading a chat reads its threads too: #paradoxes is unread by a reply in a thread alone.
+            Stop(name: "chats-read", go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Back"]); t.settle(1) }, expect: ["paradoxes"], verify: { t in
+                for _ in 0..<16 {
+                    let label = t.room("paradoxes").label
+                    if !label.localizedCaseInsensitiveContains("unread"), !label.localizedCaseInsensitiveContains("mention") { return nil }
+                    t.settle(0.5)
+                }
+                return "paradoxes still says it's unread after it was read: \(t.room("paradoxes").label)"
+            }),
+            // Messages from every chat, from the phone's own index.
+            Stop(name: "chats-search-messages", go: { t in t.search("Newcomb") }, expect: ["Messages", "Newcomb"]),
+            Stop(name: "search-open", go: { t in t.search("Newcomb"); t.tap(t.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Newcomb'")).firstMatch) }, expect: ["Back", "Newcomb’s problem"]),
             Stop(name: "settings", kind: .sheet, go: { t in t.settings() }, expect: ["Notifications", "Appearance", "Security", "Sign out"]),
             Stop(name: "settings-account", go: { t in t.settings(); t.tap(t.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Jules'")).firstMatch) }, expect: ["Jules"]),
             Stop(name: "settings-notifications", go: { t in t.settings(); t.tap(t.app.buttons["Notifications"]) }, expect: []),
@@ -281,6 +297,7 @@ final class Tour: XCTestCase {
             let found = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR placeholderValue CONTAINS %@", label, label)).firstMatch.waitForExistence(timeout: 4)
             if !found { entry.missing.append(label) }
         }
+        if let wrong = stop.verify?(self) { entry.missing.append(wrong) }
         if env["TOUR_TREE"].map({ stop.name.contains($0) }) == true { print("TREE \(stop.name)", app.debugDescription) }
         let shot = XCUIScreen.main.screenshot()
         try? shot.pngRepresentation.write(to: out.appendingPathComponent("\(name).png"))

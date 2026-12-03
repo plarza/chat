@@ -13,6 +13,8 @@ interface Stop {
 	on?: 'desktop' | 'phone';
 	go: (p: Page) => Promise<void>;
 	expect?: string[];
+	/** A check a label can't make: what's wrong, or nothing. */
+	verify?: (p: Page) => Promise<string | undefined>;
 }
 
 const row = (p: Page, name: string) => p.locator('aside li button.row', { hasText: name }).first();
@@ -65,6 +67,29 @@ const STOPS: Stop[] = [
 	{ name: 'room-empty', go: (p) => open(p, 'quiet-room'), expect: [] },
 	{ name: 'room-undecryptable', go: (p) => open(p, 'secrets'), expect: [] },
 	{ name: 'room-unread', go: (p) => open(p, 'The committee'), expect: [] },
+	// Reading a chat reads its threads too: #paradoxes is unread by a reply in a thread alone.
+	{
+		name: 'chats-read',
+		go: async (p) => {
+			await open(p, 'paradoxes');
+			await p.waitForTimeout(1500);
+			// Away from it: to another chat on a computer, back to the list on a phone.
+			if (await header(p).getByRole('button', { name: 'Back', exact: true }).isVisible()) await header(p).getByRole('button', { name: 'Back', exact: true }).click();
+			else await open(p, 'quiet-room');
+			// The list slides back in on a phone.
+			await p.waitForTimeout(1000);
+		},
+		expect: ['paradoxes'],
+		verify: async (p) => {
+			// Its count sits at the end of its row.
+			for (let i = 0; i < 16; i++) {
+				const text = (await row(p, 'paradoxes').innerText()).trim();
+				if (!/\d$/.test(text)) return;
+				await p.waitForTimeout(500);
+			}
+			return `paradoxes still says it's unread after it was read: ${(await row(p, 'paradoxes').innerText()).replace(/\s+/g, ' ')}`;
+		}
+	},
 	{ name: 'settings', go: settings, expect: ['Notifications', 'Appearance', 'Sign out'] },
 	{ name: 'settings-account', go: async (p) => { await settings(p); await p.locator('aside').getByText('Jules').first().click(); await p.waitForTimeout(600); }, expect: [] },
 	...['Notifications', 'Appearance', 'Emoji', 'Security', 'Sessions'].map((s): Stop => ({ name: `settings-${s.toLowerCase()}`, go: (p) => section(p, s) })),
@@ -144,11 +169,13 @@ export async function webTour(browser: Browser, app: string, world: () => Promis
 			// Signed in once per context: sign-in's own states, the first time.
 			await p.goto(app);
 			await p.evaluate((t) => localStorage.setItem('theme', t), theme);
-			const shot = async (name: string, kind: string, expect: string[]) => {
+			const shot = async (name: string, kind: string, expect: string[], verify?: Stop['verify']) => {
 				const tag = `${device}-${theme}`;
 				const entry: Entry = { name: `${name}`, theme: tag, kind, missing: [], findings: [], metrics: {} };
 				// Given a moment to arrive: a chat's messages come in after it opens.
 				for (const text of expect) if (!(await p.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false))) entry.missing.push(text);
+				const wrong = await verify?.(p).catch((e) => String(e).split('\n')[0]);
+				if (wrong) entry.missing.push(wrong);
 				// A phone has no pointer left hovering where it last tapped (Playwright's clicks are a mouse's).
 				if (device === 'phone') await p.mouse.move(0, 0);
 				// Settled: a screenshot or a check taken mid-slide sees what no one would.
@@ -179,7 +206,7 @@ export async function webTour(browser: Browser, app: string, world: () => Promis
 			await p.waitForTimeout(1500);
 			for (const stop of STOPS) {
 				if (stop.on && stop.on !== device) continue;
-				if (process.env.TOUR_ONLY && !stop.name.includes(process.env.TOUR_ONLY)) continue;
+				if (process.env.TOUR_ONLY && !process.env.TOUR_ONLY.split(',').some((o) => stop.name.includes(o))) continue;
 				// Each stop from every chat, as the app opens: nothing carried over from the last stop.
 				await p.evaluate(() => ['ui.place', 'ui.lastRoom'].forEach((k) => localStorage.removeItem(k)));
 				await p.goto(app);
@@ -191,7 +218,7 @@ export async function webTour(browser: Browser, app: string, world: () => Promis
 				} catch (e) {
 					report.failures.push(`${stop.name}-${device}-${theme}: couldn’t get there: ${String(e).split('\n')[0]}`);
 				}
-				await shot(stop.name, stop.kind ?? 'page', stop.expect ?? []);
+				await shot(stop.name, stop.kind ?? 'page', stop.expect ?? [], stop.verify);
 			}
 			await ctx.close();
 		}

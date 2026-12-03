@@ -30,12 +30,12 @@ export interface Critique {
 }
 
 /** Findings people have looked at and accepted, each with why (tests/tour/accepted.json). */
-export function accepted(): { platform: string; stop?: string; rule: string; element?: string; why: string }[] {
+export function accepted(): { platform: string; stop?: string; rule: string; element?: string; message?: string; why: string }[] {
 	return JSON.parse(readFileSync(new URL('accepted.json', import.meta.url), 'utf8'));
 }
 
 export function isAccepted(platform: string, e: Entry, f: Finding) {
-	return accepted().some((a) => a.platform === platform && a.rule === f.rule && (!a.stop || e.name === a.stop) && (!a.element || f.element.includes(a.element)));
+	return accepted().some((a) => a.platform === platform && a.rule === f.rule && (!a.stop || e.name === a.stop) && (!a.element || f.element.includes(a.element)) && (!a.message || f.message.includes(a.message)));
 }
 
 /** Sibling screens measured apart: every sheet's content starts the same distance under its top. */

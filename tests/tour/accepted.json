@@ -27,5 +27,17 @@
 		"rule": "audit.hitRegion",
 		"element": "Name of :",
 		"why": "A short name's field is as wide as the name (\":fern:\"), so the colons stay beside it; the whole 44pt pill around it focuses it on a tap."
+	},
+	{
+		"platform": "ios",
+		"rule": "audit.description",
+		"message": "TUIPredictionViewCell",
+		"why": "The system keyboard's prediction bar: the system's, not the app's."
+	},
+	{
+		"platform": "ios",
+		"stop": "settings-gestures",
+		"rule": "audit.elementDetection",
+		"why": "The preview acts the gestures out on a loop: the audit's picture of it and its accessibility tree are taken at different moments, as the reaction fades in and out."
 	}
 ]

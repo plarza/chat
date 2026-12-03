@@ -124,10 +124,15 @@ async function edges(hs: string) {
 	for (const w of ['mira', 'tobi', 'val', 'nadia', 'dex', 'oskar', 'fern', 'kai']) await receipt(w, paradoxes, mine.event_id);
 
 	// Custom emoji: a pack of Jules's own, and one in #paradoxes, used in a message.
-	const emoji: Record<string, string> = { mandelbrot: await photo('mandelbrot.png'), lorenz: await photo('lorenz.png'), fern: await photo('fern.png') };
+	// "campfire" is found by a search for "fire", ahead of the built-in emoji.
+	const emoji: Record<string, string> = { mandelbrot: await photo('mandelbrot.png'), lorenz: await photo('lorenz.png'), fern: await photo('fern.png'), campfire: await photo('cosmology.png') };
 	await as(USER, 'PUT', `/_matrix/client/v3/user/${encodeURIComponent(id(USER))}/account_data/im.ponies.user_emotes`, { pack: { display_name: 'Mine' }, images: Object.fromEntries(Object.entries(emoji).map(([k, url]) => [k, { url }])) });
 	await state('nadia', paradoxes, 'im.ponies.room_emotes', { pack: { display_name: 'Paradoxes' }, images: { box: { url: await photo('category.png') } } });
 	await send('fern', paradoxes, { msgtype: 'm.text', body: ':box: one box, final answer', format: 'org.matrix.custom.html', formatted_body: `<img data-mx-emoticon src="${await photo('category.png')}" alt=":box:" title=":box:" height="32"> one box, final answer` });
+	// A reply in a thread, newer than anything Jules has read: the chat is unread by it alone, and
+	// reading the chat reads it.
+	const hinge = (await events(paradoxes)).find((e) => e.type === 'm.room.message' && String(e.content.body).startsWith('It all hinges'))!;
+	await send('val', paradoxes, { msgtype: 'm.text', body: 'and Lewis would say the simulation is you anyway', 'm.relates_to': { rel_type: 'm.thread', event_id: hinge.event_id, is_falling_back: true, 'm.in_reply_to': { event_id: hinge.event_id } } });
 
 	// A DM with someone whose name is too long for anything, with no picture, and every kind of message.
 	await register('bartholomew');

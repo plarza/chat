@@ -9,7 +9,7 @@
 // and tests/.tour/index.html is the contact sheet: every stop, light and dark, with what was found.
 //
 //   TOUR_SEEDED=1     use the world seeded last time (the chat-tour-world image) instead of seeding again
-//   TOUR_ONLY=<name>  only the stops whose names contain it
+//   TOUR_ONLY=<names> only the stops whose names contain one of these (comma-separated)
 //   TOUR_SKIP=ios|web leave one platform out
 //   TOUR_SIM=<udid>   one simulator for every pass (default: "Chat Tests" and "Chat Tests 2", made if
 //                     they aren't there, sharing the passes)
