@@ -61,11 +61,11 @@ struct ChatsView: View {
                     } else if !query.isEmpty {
                         EmptyState(icon: "search", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
                     } else if model.place != nil {
-                        EmptyState(icon: "layers-2", title: "Nothing here yet", detail: "Rooms added to this space show up here.") {
+                        EmptyState(icon: "layers-2", title: "Nothing here yet") {
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
                     } else if rooms.invites.isEmpty {
-                        EmptyState(icon: "messages-square", title: "No chats yet", detail: "When someone messages you or invites you to a chat, it shows up here.")
+                        EmptyState(icon: "messages-square", title: "No chats yet")
                     }
                 }
             }
@@ -338,7 +338,7 @@ struct SpaceBadge: View {
 struct EmptyState<Actions: View>: View {
     let icon: String
     let title: String
-    let detail: String
+    var detail: String? = nil
     @ViewBuilder var actions: Actions
     @Environment(\.theme) private var theme
 
@@ -351,8 +351,10 @@ struct EmptyState<Actions: View>: View {
                 .frame(height: 40)
                 .padding(.bottom, 6)
             Text(title).font(.ui(size: 17, weight: .semibold))
-            Text(detail).font(.ui(size: 14.5)).foregroundStyle(theme.subtle).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            if let detail {
+                Text(detail).font(.ui(size: 14.5)).foregroundStyle(theme.subtle).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             actions.padding(.top, 8)
         }
         .padding(.horizontal, 40)
@@ -363,7 +365,7 @@ struct EmptyState<Actions: View>: View {
 }
 
 extension EmptyState where Actions == EmptyView {
-    init(icon: String, title: String, detail: String) { self.init(icon: icon, title: title, detail: detail) { EmptyView() } }
+    init(icon: String, title: String, detail: String? = nil) { self.init(icon: icon, title: title, detail: detail) { EmptyView() } }
 }
 
 /// Rows highlight as a full pill when pressed.

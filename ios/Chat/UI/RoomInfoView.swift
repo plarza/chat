@@ -356,7 +356,7 @@ private struct AccessPage: View {
                 }
             }
             if can.history {
-                SettingsGroup("Who can read the history", footer: "A change applies to messages from now on.") {
+                SettingsGroup("Who can read the history") {
                     Picker("Who can read the history", selection: Binding(get: { history }, set: { h in
                         guard let h else { return }
                         Haptics.selection()
@@ -372,7 +372,7 @@ private struct AccessPage: View {
                     .labelStyle(RowLabel())
                 }
             }
-            SettingsGroup("Encryption", footer: "Once on, encryption can’t be turned off.") {
+            SettingsGroup("Encryption") {
                 if rooms.summary(roomId)?.isEncrypted == true {
                     SettingsRow("End-to-end encrypted", icon: "lock") { Image(icon: "check").foregroundStyle(theme.success) }
                 } else if can.encryption {

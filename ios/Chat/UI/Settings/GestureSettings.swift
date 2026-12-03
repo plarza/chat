@@ -16,7 +16,7 @@ struct GestureSettings: View {
                     .background(theme.main, in: .rect(cornerRadius: Spacing.corner, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Spacing.corner, style: .continuous).stroke(theme.line, lineWidth: 1))
             }
-            SettingsGroup(footer: prefs.swipeToReply && prefs.replyDirection == .right ? "Swiping right replies, so go back from the screen’s left edge." : nil) {
+            SettingsGroup {
                 ToggleRow(title: "Swipe to reply", isOn: $prefs.swipeToReply)
                 if prefs.swipeToReply {
                     ChoiceRow(title: "Swipe direction", options: [(Prefs.ReplyDirection.left, "Left"), (.right, "Right")], selection: $prefs.replyDirection)

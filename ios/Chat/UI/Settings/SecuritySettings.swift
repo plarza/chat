@@ -39,7 +39,7 @@ struct SecuritySettings: View {
                 }
             }
 
-            SettingsGroup("Recovery", footer: shownKey == nil ? "Unlocks your old messages on a new device. Keep it safe." : nil) {
+            SettingsGroup("Recovery") {
                 SettingsRow("Key backup", icon: "cloud") {
                     Text(recoveryLabel.text).foregroundStyle(recoveryLabel.color)
                 }
@@ -55,7 +55,7 @@ struct SecuritySettings: View {
                 }
             }
             if let shownKey {
-                SettingsCard(footer: "Unlocks your old messages on a new device. Keep it safe.", surface: false) { keyCard(shownKey) }
+                SettingsCard(surface: false) { keyCard(shownKey) }
             }
 
             SettingsGroup("Privacy") {
@@ -87,7 +87,7 @@ struct SecuritySettings: View {
                 }
             }
 
-            SettingsGroup("Identity", footer: "Only if you’ve lost every device and your recovery key.") {
+            SettingsGroup("Identity") {
                 ActionRow(title: "Reset identity", icon: "rotate-ccw", danger: true, busy: busy == "reset") { confirmReset = true }
             }
         }

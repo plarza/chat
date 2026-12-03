@@ -126,9 +126,9 @@ struct EmojiPicker: View {
                         ForEach(Array(chunks(custom).enumerated()), id: \.offset) { _, r in row(r) { customCell($0) } }
                         ForEach(Array(chunks(found).enumerated()), id: \.offset) { _, r in row(r) { cell($0) } }
                         if stickers, custom.isEmpty {
-                            EmptyState(icon: "search-x", title: "No stickers found", detail: "Try another word.")
+                            EmptyState(icon: "search-x", title: "No stickers found")
                         } else if custom.isEmpty, found.isEmpty, !all.isEmpty {
-                            EmptyState(icon: "search-x", title: "No emoji found", detail: "Try another word, like “heart” or “smile”.")
+                            EmptyState(icon: "search-x", title: "No emoji found")
                         }
                     }
                     .padding(.horizontal, Spacing.margin).padding(.vertical, 8)

@@ -857,7 +857,7 @@ struct PinnedView: View {
                         .accessibilityHint("Shows it in the chat")
                     }
                     if timeline?.ready != true { PatientSpinner().padding(.top, 40) }
-                    else if events.isEmpty { EmptyState(icon: "pin", title: "Nothing pinned", detail: "Pinned messages show up here.") }
+                    else if events.isEmpty { EmptyState(icon: "pin", title: "Nothing pinned") }
                 }
                 .padding(.horizontal, Spacing.margin)
                 .padding(.bottom, 24)
