@@ -40,7 +40,7 @@
 				<!-- You, as others see you: your banner if you've set one, picture and name. Opens Account. -->
 				<button class="profile" onclick={() => go('account')}>
 					{#if ext?.banner}<span class="strip"><MxcImage mxc={ext.banner} size={600} class="size-full object-cover" /></span>{/if}
-					<span class="flex items-center gap-3.5 p-4 {ext?.banner ? 'pt-0' : ''}">
+					<span class="flex items-center gap-3.5 p-4 {ext?.banner ? 'pt-3' : ''}">
 						<span class="pic {ext?.banner ? 'over' : ''}"><Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={60} /></span>
 						<span class="min-w-0 flex-1 text-left {ext?.banner ? 'self-end' : ''}">
 							<span class="block truncate text-[21px] leading-tight font-bold tracking-[-0.025em]">{me.displayName ?? me.userId}</span>
@@ -58,17 +58,20 @@
 </div>
 
 <style>
+	/* The card's colour, solid: the picture's ring is cut in the same, over the banner and under it. A
+	   see-through hover tint showed the banner through the ring's top half and not its bottom. */
 	.profile {
+		--card: var(--color-sunken);
 		display: block;
 		width: 100%;
 		overflow: hidden;
 		border-radius: 26px;
-		background: var(--color-sunken);
+		background: var(--card);
 		transition: background-color 100ms, transform 120ms var(--ease-snap);
 	}
 	@media (hover: hover) {
 		.profile:hover {
-			background: var(--color-active);
+			--card: color-mix(in oklab, var(--color-sunken), var(--color-fg) 7%);
 		}
 	}
 	.profile:active {
@@ -83,17 +86,13 @@
 		flex-shrink: 0;
 		border-radius: 999px;
 	}
-	/* Over the banner's edge, cut out by a ring of the card's own colour. */
+	/* Over the banner's edge, cut out by a ring of the card's own colour; the row starts a gap below
+	   the banner (so the name isn't wedged against it) and the picture reaches back up over it. */
 	.pic.over {
-		margin-top: -28px;
+		margin-top: calc(-28px - var(--spacing) * 3);
 		padding: 4px;
 		margin-left: -4px;
-		background: var(--color-sunken);
+		background: var(--card);
 		transition: background-color 100ms;
-	}
-	@media (hover: hover) {
-		.profile:hover .pic.over {
-			background: var(--color-active);
-		}
 	}
 </style>
