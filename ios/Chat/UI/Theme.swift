@@ -168,7 +168,8 @@ extension View {
 /// redraws when it changes, and keeps everything else it holds.
 @MainActor @Observable final class TextScale {
     private static let shared = TextScale()
-    private var category: UIContentSizeCategory = .large
+    /// The system's, from the start: the first screen is drawn at the right size.
+    private var category: UIContentSizeCategory = UIApplication.shared.preferredContentSizeCategory
     private static let metrics = UIFontMetrics(forTextStyle: .body)
     /// Every text asks on every redraw, from a handful of sizes: each is worked out once.
     @ObservationIgnored private var cache: [CGFloat: CGFloat] = [:]
@@ -226,7 +227,7 @@ struct FollowsTextSize: ViewModifier {
     @Environment(\.dynamicTypeSize) private var size
 
     func body(content: Content) -> some View {
-        TextScale.follow(UIContentSizeCategory(size))
-        return content
+        // After the update, not during it: a change made while views are being drawn redraws none.
+        content.onChange(of: size, initial: true) { _, size in TextScale.follow(UIContentSizeCategory(size)) }
     }
 }
