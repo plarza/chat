@@ -173,7 +173,8 @@ export async function metadata(file: Blob): Promise<Metadata> {
 		typeof raw.ExposureTime === 'number' ? (raw.ExposureTime >= 1 ? `${raw.ExposureTime} s` : `1/${Math.round(1 / raw.ExposureTime)} s`) : undefined,
 		typeof raw.FNumber === 'number' ? `ƒ/${raw.FNumber}` : undefined,
 		raw.ISO ? `ISO ${raw.ISO}` : undefined,
-		typeof raw.FocalLength === 'number' ? `${Math.round(raw.FocalLength)} mm` : undefined
+		// As a camera says it: the 35 mm equivalent (24 mm for an iPhone's main camera), not the sensor's own.
+		typeof raw.FocalLengthIn35mmFormat === 'number' && raw.FocalLengthIn35mmFormat > 0 ? `${raw.FocalLengthIn35mmFormat} mm` : typeof raw.FocalLength === 'number' ? `${Math.round(raw.FocalLength)} mm` : undefined
 	]
 		.filter(Boolean)
 		.join(' · ');

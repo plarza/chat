@@ -103,7 +103,7 @@
 			<div class="settings-group">
 				<button class="setting w-full text-[15px]" aria-expanded={all} onclick={() => (all = !all)}>
 					<span>All metadata</span>
-					<span class="flex items-center gap-1 text-subtle">{meta.all.length}<span class="icon-[lucide--chevron-down] size-4 transition-transform {all ? 'rotate-180' : ''}"></span></span>
+					<span class="flex items-center text-subtle"><span class="icon-[lucide--chevron-down] size-4 transition-transform {all ? 'rotate-180' : ''}"></span></span>
 				</button>
 				{#if all}
 					{#each meta.all as [k, v] (k)}

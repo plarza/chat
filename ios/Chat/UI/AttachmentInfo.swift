@@ -76,7 +76,7 @@ struct AttachmentInfo: View {
                                     .font(.system(size: 12.5, design: .monospaced))
                             }
                         } label: {
-                            SettingsRow("All metadata") { Text("\(all.count)") }
+                            SettingsRow("All metadata") { EmptyView() }
                         }
                         .tint(theme.subtle)
                     }

@@ -135,7 +135,9 @@ nonisolated enum ImageEncoding {
         if let t = exif[kCGImagePropertyExifExposureTime] as? Double { exposure.append(t >= 1 ? "\(t) s" : "1/\(Int((1 / t).rounded())) s") }
         if let f = exif[kCGImagePropertyExifFNumber] as? Double { exposure.append("ƒ/\(f.formatted(.number.precision(.fractionLength(0...2))))") }
         if let iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first { exposure.append("ISO \(iso)") }
-        if let fl = exif[kCGImagePropertyExifFocalLength] as? Double { exposure.append("\(Int(fl.rounded())) mm") }
+        // As a camera says it: the 35 mm equivalent (24 mm for an iPhone's main camera), not the sensor's own.
+        if let fl = exif[kCGImagePropertyExifFocalLenIn35mmFilm] as? Int, fl > 0 { exposure.append("\(fl) mm") }
+        else if let fl = exif[kCGImagePropertyExifFocalLength] as? Double { exposure.append("\(Int(fl.rounded())) mm") }
         if !exposure.isEmpty { m.exposure = exposure.joined(separator: " · ") }
         if let lat = gps[kCGImagePropertyGPSLatitude] as? Double, let lon = gps[kCGImagePropertyGPSLongitude] as? Double {
             let south = (gps[kCGImagePropertyGPSLatitudeRef] as? String) == "S", west = (gps[kCGImagePropertyGPSLongitudeRef] as? String) == "W"
