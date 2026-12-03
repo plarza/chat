@@ -61,7 +61,7 @@ private struct GesturePreview: View {
             case .hold: .smooth(duration: 1.2)
             }
         }
-        .accessibilityHidden(true)
+        // Its words are read as they're shown: hidden, they were text on screen with no way to reach it.
     }
 
     private func theirs(_ text: String, swipe step: Step) -> some View {
