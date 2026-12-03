@@ -26,7 +26,7 @@ struct SettingsView: View {
                         .listRowInsets(EdgeInsets(top: banner == nil ? 16 : Self.bannerHeight + 12, leading: Spacing.rowText, bottom: 16, trailing: Spacing.rowText))
                         .listRowBackground(
                             VStack(spacing: 0) {
-                                if let banner { RemoteImage(mxc: banner, size: 600) { theme.raised }.frame(height: Self.bannerHeight).frame(maxWidth: .infinity).clipped() }
+                                if let banner { RemoteImage(mxc: banner, size: 600) { theme.raised }.frame(height: Self.bannerHeight).frame(maxWidth: .infinity).clipped().accessibilityHidden(true) }
                                 theme.sunken
                             }
                         )

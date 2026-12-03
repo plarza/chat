@@ -24,6 +24,24 @@ async function open(p: Page, name: string) {
 	await p.waitForTimeout(900);
 }
 const header = (p: Page) => p.locator('section[aria-label] header').first();
+const photo = new URL('fixtures/photo.jpg', import.meta.url).pathname;
+/** The tour's photo, in quiet-room's composer. */
+async function attach(p: Page) {
+	await open(p, 'quiet-room');
+	await p.locator('section[aria-label] input[type=file]').first().setInputFiles(photo);
+	await p.getByRole('button', { name: 'About photo.jpg' }).waitFor({ timeout: 5000 });
+}
+/** Whether Remove metadata was on in the sheet before attachment-original sent. */
+const originalChoices = new WeakMap<Page, boolean>();
+
+async function send(p: Page) {
+	await p.locator('section[aria-label]').getByRole('button', { name: 'Send' }).click();
+	// Off the composer: the emoji button takes Send's place under the pointer, and its tooltip with it.
+	await p.mouse.move((p.viewportSize()?.width ?? 800) / 2, 1);
+	// Made small, uploaded and sent: it shows in the chat once it's on the server.
+	await p.locator('section[aria-label] img[alt]').last().waitFor({ timeout: 30_000 }).catch(() => {});
+	await p.waitForTimeout(4000);
+}
 async function settings(p: Page) {
 	await p.getByRole('button', { name: /^Settings/ }).first().click();
 	await p.waitForTimeout(500);
@@ -90,7 +108,34 @@ const STOPS: Stop[] = [
 			return `paradoxes still says it's unread after it was read: ${(await row(p, 'paradoxes').innerText()).replace(/\s+/g, ' ')}`;
 		}
 	},
+	// A photo waiting to be sent, opened: what it says about itself, and how it goes.
+	{ name: 'attachment-info', kind: 'sheet', go: async (p) => { await attach(p); await p.getByRole('button', { name: 'About photo.jpg' }).click(); await p.waitForTimeout(800); }, expect: ['Camera', 'iPhone 17 Pro', 'Original file', 'Remove metadata'] },
+	// Sent made small (checked on the server: AVIF, without its metadata).
+	{ name: 'attachment-sent', go: async (p) => { await attach(p); await send(p); }, expect: [] },
+	// Sent as the original, with its metadata taken out (checked on the server too).
+	{
+		name: 'attachment-original',
+		go: async (p) => {
+			await attach(p);
+			await p.getByRole('button', { name: 'About photo.jpg' }).click();
+			await p.getByRole('switch', { name: 'Original file' }).click();
+			await p.getByRole('switch', { name: 'Remove metadata' }).click();
+			await p.waitForTimeout(400);
+			originalChoices.set(p, await p.getByRole('switch', { name: 'Remove metadata' }).isChecked());
+			await p.keyboard.press('Escape');
+			await p.waitForTimeout(400);
+			await send(p);
+		},
+		expect: [],
+		// The switches were on when it went (the server check says what arrived).
+		verify: async (p) => (originalChoices.get(p) ? undefined : 'Remove metadata stayed off')
+	},
 	{ name: 'settings', go: settings, expect: ['Notifications', 'Appearance', 'Sign out'] },
+	// The profile card under the pointer: its picture's ring is cut in the card's colour, over the banner and under it.
+	{ name: 'settings-hover', on: 'desktop', go: async (p) => { await settings(p); await p.locator('button.profile').hover(); await p.waitForTimeout(400); }, expect: ['Notifications'], verify: async (p) => {
+		const [card, ring] = await p.evaluate(() => [getComputedStyle(document.querySelector('button.profile')!).backgroundColor, getComputedStyle(document.querySelector('button.profile .pic')!).backgroundColor]);
+		return card === ring && !/\/ 0\.\d|, 0\.\d+\)$/.test(card) ? undefined : `the picture's ring (${ring}) isn't the card's colour (${card}), or isn't solid`;
+	} },
 	{ name: 'settings-account', go: async (p) => { await settings(p); await p.locator('aside').getByText('Jules').first().click(); await p.waitForTimeout(600); }, expect: [] },
 	...['Notifications', 'Appearance', 'Emoji', 'Security', 'Sessions'].map((s): Stop => ({ name: `settings-${s.toLowerCase()}`, go: (p) => section(p, s) })),
 	{ name: 'settings-keyboard', on: 'desktop', go: (p) => section(p, 'Keyboard') }
@@ -153,14 +198,14 @@ function lint() {
 }
 
 /** `world` gives each pass (computer or phone, light or dark) a homeserver of its own. */
-export async function webTour(browser: Browser, app: string, world: () => Promise<string>, out: string) {
+export async function webTour(browser: Browser, app: string, world: (label: string) => Promise<string>, out: string) {
 	mkdirSync(`${out}/web`, { recursive: true });
 	const report: Report = { entries: [], failures: [] };
 	const expects: Record<string, string[]> = {};
 	const devices = { desktop: { viewport: { width: 1280, height: 820 }, deviceScaleFactor: 2 }, phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } };
 	for (const [device, opts] of Object.entries(devices) as [keyof typeof devices, (typeof devices)[keyof typeof devices]][]) {
 		for (const theme of ['light', 'dark'] as const) {
-			const hs = await world();
+			const hs = await world(`web ${device}-${theme}`);
 			const ctx = await browser.newContext({ ...opts, colorScheme: theme });
 			const p = await ctx.newPage();
 			const errors: string[] = [];

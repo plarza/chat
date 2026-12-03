@@ -1,6 +1,22 @@
 // Prepares files for upload: kind, dimensions, duration and a thumbnail, measured in the browser.
 
 import type { OutgoingAttachment } from '#lib/protocol.ts';
+import { roomState } from './api.ts';
+import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable } from './image.ts';
+
+const bridgedRooms = new Map<string, Promise<boolean>>();
+/** Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state. */
+export function bridged(roomId: string): Promise<boolean> {
+	let known = bridgedRooms.get(roomId);
+	if (!known) {
+		known = roomState(roomId).then(
+			(state) => state.some((e) => e.type === 'm.bridge' || e.type === 'uk.half-shot.bridge'),
+			() => false
+		);
+		bridgedRooms.set(roomId, known);
+	}
+	return known;
+}
 
 export interface Pending {
 	localId: string;
@@ -8,7 +24,16 @@ export interface Pending {
 	kind: OutgoingAttachment['kind'];
 	/** Object URL for the composer preview. */
 	preview?: string;
+	/** A photo goes as it is, not made small (AVIF, at most 2560 a side, without its metadata). */
+	original?: boolean;
+	/** The original goes without its metadata (EXIF, location, XMP): only the bytes about it change. */
+	strip?: boolean;
 }
+
+/** Whether a photo is made small when it's sent: one the browser can draw that isn't moving. */
+export const compresses = (p: Pending) => p.kind === 'image' && compressible(p.file.type);
+/** Whether the original's metadata can be taken out without drawing it again. */
+export const canStrip = (p: Pending) => p.kind === 'image' && strippable(p.file.type);
 
 export function pending(file: File): Pending {
 	const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'file';
@@ -47,7 +72,15 @@ function videoMeta(url: string): Promise<{ width: number; height: number; durati
 	});
 }
 
-export async function prepare(p: Pending, target: Pick<OutgoingAttachment, 'roomId' | 'threadRoot' | 'replyTo' | 'caption' | 'mentions' | 'emotes'>): Promise<OutgoingAttachment> {
+/**
+ * Ready to send. A photo is made small (AVIF; JPEG in a bridged chat, since WhatsApp and the like
+ * take nothing else), unless it goes as the original, which can go without its metadata.
+ */
+export async function prepare(
+	p: Pending,
+	target: Pick<OutgoingAttachment, 'roomId' | 'threadRoot' | 'replyTo' | 'caption' | 'mentions' | 'emotes'>,
+	opts: { bridged?: boolean } = {}
+): Promise<OutgoingAttachment> {
 	const base: OutgoingAttachment = {
 		...target,
 		localId: p.localId,
@@ -56,13 +89,33 @@ export async function prepare(p: Pending, target: Pick<OutgoingAttachment, 'room
 		kind: p.kind,
 		data: await p.file.arrayBuffer()
 	};
+	const type = opts.bridged ? 'jpeg' : 'avif';
+	if (compresses(p) && !p.original) {
+		try {
+			const small = await encode(p.file, { maxSide: PHOTO_SIDE, type });
+			// Never larger than what was picked: a small, already well-compressed picture stays as it is.
+			if (small.data.byteLength < base.data.byteLength || p.file.type === 'image/heic' || p.file.type === 'image/heif') {
+				base.data = small.data;
+				base.mimetype = small.mimetype;
+				base.filename = renamed(base.filename, type === 'jpeg' ? 'jpg' : 'avif');
+			}
+		} catch (e) {
+			console.warn('[attachments] could not compress', e);
+		}
+	} else if (p.original && p.strip && canStrip(p)) {
+		const clean = await strip(p.file);
+		if (clean) base.data = await clean.arrayBuffer();
+	}
 	try {
 		if (p.kind === 'image' && p.file.type !== 'image/svg+xml') {
-			const bmp = await createImageBitmap(p.file);
+			const bmp = await createImageBitmap(new Blob([base.data], { type: base.mimetype }), { imageOrientation: 'from-image' });
 			base.width = bmp.width;
 			base.height = bmp.height;
 			// Big images get a thumbnail so timelines don't download the original.
-			if (Math.max(bmp.width, bmp.height) > THUMB && p.file.type !== 'image/gif') base.thumbnail = await thumbnail(bmp, bmp.width, bmp.height);
+			if (Math.max(bmp.width, bmp.height) > THUMB && p.file.type !== 'image/gif') {
+				const small = await encode(new Blob([base.data], { type: base.mimetype }), { maxSide: THUMB, type }).catch(() => undefined);
+				base.thumbnail = small ?? (await thumbnail(bmp, bmp.width, bmp.height));
+			}
 			bmp.close();
 		} else if (p.kind === 'video' && p.preview) {
 			const meta = await videoMeta(p.preview);

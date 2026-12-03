@@ -20,6 +20,7 @@ import { chromium } from '../bench/node_modules/playwright-core';
 import { copyWorld, seedWorld, stopWorlds } from './tour/world.ts';
 import { contactSheet, problems, type Critique, type Report } from './tour/sheet.ts';
 import { webTour } from './tour/web.ts';
+import { checkSent } from './tour/sent.ts';
 
 const root = new URL('..', import.meta.url).pathname;
 const out = `${root}tests/.tour`;
@@ -49,6 +50,7 @@ async function simulator(name: string): Promise<string> {
 test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', async () => {
 	// Two simulators, each with its share of the passes: light and the largest text, and dark.
 	const sims = process.env.TOUR_SIM ? [process.env.TOUR_SIM] : [await simulator('Chat Tests'), await simulator('Chat Tests 2')];
+	const passServers: { hs: string; label: string }[] = [];
 	const shares = sims.length > 1 ? [['light', 'light-xxxl'], ['dark']] : [['light', 'dark', 'light-xxxl']];
 	const dir = `${out}/ios`;
 	// A run of some stops (TOUR_ONLY) replaces theirs in the last full run's report; a full run starts clean.
@@ -63,7 +65,8 @@ test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', asy
 	await Promise.all(
 		sims.map(async (sim, i) => {
 			const servers = await Promise.all(shares[i].map(() => copyWorld()));
-			const env = { ...process.env, TEST_RUNNER_TOUR_HS: servers.join(' '), TEST_RUNNER_TOUR_PASSES: shares[i].join(' '), TEST_RUNNER_TOUR_OUT: dir, TEST_RUNNER_TOUR_REPORT: `report-${i}.json`, ...(process.env.TOUR_ONLY ? { TEST_RUNNER_TOUR_ONLY: process.env.TOUR_ONLY } : {}) };
+			passServers.push(...servers.map((hs, j) => ({ hs, label: shares[i][j] })));
+			const env = { ...process.env, TEST_RUNNER_TOUR_FIXTURE: `${root}tests/tour/fixtures/photo.jpg`, TEST_RUNNER_TOUR_HS: servers.join(' '), TEST_RUNNER_TOUR_PASSES: shares[i].join(' '), TEST_RUNNER_TOUR_OUT: dir, TEST_RUNNER_TOUR_REPORT: `report-${i}.json`, ...(process.env.TOUR_ONLY ? { TEST_RUNNER_TOUR_ONLY: process.env.TOUR_ONLY } : {}) };
 			rmSync(`${out}/ios-${i}.xcresult`, { recursive: true, force: true });
 			await Bun.$`xcodebuild test-without-building -project Chat.xcodeproj -scheme Chat -destination ${`platform=iOS Simulator,id=${sim}`} -derivedDataPath build/dd -resultBundlePath ${out}/ios-${i}.xcresult`.cwd(ios).env(env).quiet().nothrow();
 		})
@@ -79,6 +82,9 @@ test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', asy
 	const report: Report = before
 		? { entries: [...before.entries.filter((e) => !redone.has(`${e.name}|${e.theme}`)), ...fresh.entries], failures: [...before.failures.filter((f) => !fresh.entries.some((e) => f.startsWith(`${e.name}-${e.theme}:`))), ...fresh.failures] }
 		: fresh;
+	writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2));
+	// What the photo stops sent, as the server has it.
+	for (const { hs, label } of passServers) report.failures.push(...(await checkSent(hs, label)));
 	writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2));
 	reports.push({ name: 'ios', report });
 	expect(problems('ios', report)).toEqual([]);
@@ -97,7 +103,14 @@ test.skipIf(process.env.TOUR_SKIP === 'web')('the web app, every screen', async 
 	const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 	try {
 		rmSync(`${out}/web`, { recursive: true, force: true });
-		const report = await webTour(browser, `http://localhost:${port}/`, copyWorld, out);
+		const made: { hs: string; label: string }[] = [];
+		const report = await webTour(browser, `http://localhost:${port}/`, async (label) => {
+			const hs = await copyWorld();
+			made.push({ hs, label });
+			return hs;
+		}, out);
+		for (const { hs, label } of made) report.failures.push(...(await checkSent(hs, label.replace(/^web /, ''))));
+		writeFileSync(`${out}/web/report.json`, JSON.stringify(report, null, 2));
 		reports.push({ name: 'web', report });
 		expect(problems('web', report)).toEqual([]);
 	} finally {

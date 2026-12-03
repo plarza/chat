@@ -114,6 +114,9 @@ async function edges(hs: string) {
 	// app to be still before every step.
 	await as('dex', 'PUT', `/_matrix/client/v3/rooms/${room(named.get('paradoxes')!)}/typing/${encodeURIComponent(id('dex'))}`, { typing: false });
 
+	// A banner on Jules's profile: their picture sits over its edge in Settings.
+	await as(USER, 'PUT', `/_matrix/client/v3/profile/${encodeURIComponent(id(USER))}/chat.commet.profile_banner`, { 'chat.commet.profile_banner': await photo('cosmology.png') });
+
 	// Pinned to the top, and kept to the bottom.
 	await tag(named.get('paradoxes')!, 'm.favourite');
 	await tag(named.get('cosmology')!, 'm.lowpriority');

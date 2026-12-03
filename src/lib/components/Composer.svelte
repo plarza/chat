@@ -22,7 +22,8 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
-	import { pending, prepare } from '#lib/client/attachments.ts';
+	import { bridged, pending, prepare } from '#lib/client/attachments.ts';
+	import AttachmentInfo from './AttachmentInfo.svelte';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
@@ -265,6 +266,9 @@
 		return { body: out, mentions: { userIds: [...userIds], room } };
 	}
 
+	/** The attachment opened to see what it is (AttachmentInfo). */
+	let info = $state<string>();
+
 	async function send() {
 		const body = cs.text.trim();
 		if ((!body && (cs.editing || !cs.files.length)) || sending) return;
@@ -313,11 +317,15 @@
 					const p = queued[0];
 					const withText = first && !isCommand && !!text;
 					await sdk.sendAttachment(
-						await prepare(p, {
-							...target,
-							replyTo: first && !isCommand ? replyTo : undefined,
-							...(withText ? { caption: text, mentions, emotes: used } : {})
-						})
+						await prepare(
+							p,
+							{
+								...target,
+								replyTo: first && !isCommand ? replyTo : undefined,
+								...(withText ? { caption: text, mentions, emotes: used } : {})
+							},
+							{ bridged: await bridged(target.roomId) }
+						)
 					);
 					unsent = '';
 					queued = queued.slice(1);
@@ -528,11 +536,20 @@
 		</div>
 	{/if}
 
+	{#if info}
+		{@const f = cs.files.find((x) => x.localId === info)}
+		{#if f}
+			<AttachmentInfo file={f} onchange={(next) => (cs.files = cs.files.map((x) => (x.localId === next.localId ? next : x)))} onclose={() => (info = undefined)} />
+		{/if}
+	{/if}
+
 	{#if cs.files.length && !cs.editing}
 		<!-- Each attachment floats on its own; nothing behind them. -->
 		<div class="-mx-1 mb-1 flex gap-2.5 overflow-x-auto px-1 pt-1.5 pb-2">
 			{#each cs.files as f (f.localId)}
 				<div class="group animate-pop relative shrink-0">
+					<!-- Opens what it is and how it goes (AttachmentInfo). -->
+					<button class="block rounded-[14px] text-left" aria-label="About {f.file.name}" onclick={() => (info = f.localId)}>
 					{#if f.preview && f.kind === 'image'}
 						<img src={f.preview} alt={f.file.name} class="size-[72px] rounded-[14px] object-cover shadow-[var(--shadow-float)]" />
 					{:else if f.preview && f.kind === 'video'}
@@ -547,6 +564,8 @@
 							</span>
 						</div>
 					{/if}
+					</button>
+					{#if f.original}<span class="pointer-events-none absolute bottom-1 left-1 rounded-full bg-black/60 px-1.5 text-[10.5px] leading-4 font-semibold text-white">Original</span>{/if}
 					<button
 						class="hit absolute -top-1.5 -right-1.5 grid size-5 place-items-center rounded-full bg-fg text-main shadow-[0_0_0_2px_var(--color-main)]"
 						aria-label="Remove {f.file.name}"

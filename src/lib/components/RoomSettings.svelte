@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import { AVATAR_SIDE, forProfile } from '#lib/client/image.ts';
 	import { rooms as roomStore, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	export type RoomSettingsTab = 'home' | 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
 	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'home' });
@@ -119,7 +120,7 @@
 
 	async function setAvatar(file: File) {
 		try {
-			const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
+			const url = await sdk.uploadMedia(await forProfile(file, AVATAR_SIDE));
 			await save('m.room.avatar', { url }, '', 'Avatar updated');
 		} catch (e) {
 			toast((e as Error).message, 'danger');

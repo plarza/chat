@@ -223,9 +223,9 @@ struct AccountSettings: View {
         guard let client = session.client else { return }
         busy = "avatar"
         defer { busy = nil }
-        guard let data = try? await item.loadTransferable(type: Data.self), let jpeg = ImageData.jpeg(data, maxSide: 800) else { return toast("Couldn't read that photo", danger: true) }
+        guard let data = try? await item.loadTransferable(type: Data.self), let small = ImageEncoding.encode(data, maxSide: ImageEncoding.avatarSide) else { return toast("Couldn't read that photo", danger: true) }
         do {
-            try await client.uploadAvatar(mimeType: "image/jpeg", data: jpeg.data)
+            try await client.uploadAvatar(mimeType: small.format.mimetype, data: small.data)
             session.avatarURL = try? await client.avatarUrl()
             Haptics.success()
         } catch { Toasts.shared.error(error) }
@@ -242,9 +242,9 @@ struct AccountSettings: View {
         guard let client = session.client else { return }
         busy = "banner"
         defer { busy = nil }
-        guard let data = try? await item.loadTransferable(type: Data.self), let jpeg = ImageData.jpeg(data, maxSide: 1500) else { return toast("Couldn't read that photo", danger: true) }
+        guard let data = try? await item.loadTransferable(type: Data.self), let small = ImageEncoding.encode(data, maxSide: ImageEncoding.bannerSide) else { return toast("Couldn't read that photo", danger: true) }
         do {
-            let mxc = try await client.uploadMedia(mimeType: "image/jpeg", data: jpeg.data, progressWatcher: nil)
+            let mxc = try await client.uploadMedia(mimeType: small.format.mimetype, data: small.data, progressWatcher: nil)
             await setField(ProfileField.banner, mxc)
             banner = mxc
         } catch { Toasts.shared.error(error) }

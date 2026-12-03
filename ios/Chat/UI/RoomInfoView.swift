@@ -308,13 +308,14 @@ private struct EditRoomPage: View {
 
     private func setAvatar(_ item: PhotosPickerItem) async {
         guard let room = rooms.room(roomId), let data = try? await item.loadTransferable(type: Data.self),
-              let jpeg = ImageData.jpeg(data, maxSide: 800) else { return }
+              let small = ImageEncoding.encode(data, maxSide: ImageEncoding.avatarSide) else { return }
         busy = true
         defer { busy = false }
         do {
-            let info = ImageInfo(height: UInt64(jpeg.size.height), width: UInt64(jpeg.size.width), mimetype: "image/jpeg", size: UInt64(jpeg.data.count),
+            let mime = small.format.mimetype
+            let info = ImageInfo(height: UInt64(small.size.height), width: UInt64(small.size.width), mimetype: mime, size: UInt64(small.data.count),
                                  thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil)
-            try await room.uploadAvatar(mimeType: "image/jpeg", data: jpeg.data, mediaInfo: info)
+            try await room.uploadAvatar(mimeType: mime, data: small.data, mediaInfo: info)
             rooms.refresh(roomId)
             Haptics.success()
         } catch { Toasts.shared.error(error) }

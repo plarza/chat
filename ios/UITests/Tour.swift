@@ -105,6 +105,27 @@ final class Tour: XCTestCase {
             // Messages from every chat, from the phone's own index.
             Stop(name: "chats-search-messages", go: { t in t.search("Newcomb") }, expect: ["Messages", "Newcomb"]),
             Stop(name: "search-open", go: { t in t.search("Newcomb"); t.tap(t.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Newcomb'")).firstMatch) }, expect: ["Back", "Newcomb’s problem"]),
+            // A photo waiting to be sent, opened: what it says about itself, and how it goes.
+            Stop(name: "attachment-info", kind: .sheet, go: { t in t.withPhoto(); t.open("quiet-room"); t.tap(t.app.buttons["Photo"]) },
+                 expect: ["Camera", "iPhone 17 Pro", "Original file", "Remove metadata"]),
+            // And sent: made small (the runner checks it reached the server as AVIF, without its metadata).
+            Stop(name: "attachment-sent", go: { t in t.withPhoto(); t.open("quiet-room"); t.tap(t.app.buttons["Send"]); t.settle(3) }, expect: ["Photo from"]),
+            // As the original, with its metadata taken out (checked on the server too).
+            Stop(name: "attachment-original", go: { t in
+                t.withPhoto(); t.open("quiet-room"); t.tap(t.app.buttons["Photo"])
+                t.flip(t.app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Original file'")).firstMatch)
+                t.flip(t.app.switches.matching(NSPredicate(format: "label BEGINSWITH 'Remove metadata'")).firstMatch)
+                t.capture(Stop(name: "attachment-original-choices", kind: .sheet, go: { _ in }, expect: ["Original file", "Remove metadata"]))
+                // The rest of what it says about itself, below the fold.
+                t.scrollTo(t.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All metadata'")).firstMatch)
+                t.capture(Stop(name: "attachment-info-more", kind: .sheet, go: { _ in }, expect: ["Location", "33.85680° S", "Software", "All metadata"]))
+                // Pulled down: the first pull may only scroll the page back to its top.
+                for _ in 0..<3 where !t.app.buttons["Send"].isHittable {
+                    t.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press(forDuration: 0.05, thenDragTo: t.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+                    t.settle(1)
+                }
+                t.tap(t.app.buttons["Send"]); t.settle(4)
+            }, expect: ["Photo from"]),
             Stop(name: "settings", kind: .sheet, go: { t in t.settings() }, expect: ["Notifications", "Appearance", "Security", "Sign out"]),
             Stop(name: "settings-account", go: { t in t.settings(); t.tap(t.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Jules'")).firstMatch) }, expect: ["Jules"]),
             Stop(name: "settings-notifications", go: { t in t.settings(); t.tap(t.app.buttons["Notifications"]) }, expect: []),
@@ -258,6 +279,15 @@ final class Tour: XCTestCase {
         settle()
     }
 
+    /// The app again, with the tour's photo waiting in quiet-room's composer (a debug build's
+    /// `-attach`): a test can't pick one from the system's picker.
+    func withPhoto() {
+        guard let photo = env["TOUR_FIXTURE"], !app.launchArguments.contains("-attach") else { return }
+        launch(app.launchArguments + ["-attach", photo, "-attachTo", "quiet-room"])
+        _ = app.buttons["Settings"].waitForExistence(timeout: 30)
+        settle(2)
+    }
+
     /// Touches and holds, if it's there: an action on nothing ends the whole pass.
     func hold(_ e: XCUIElement) {
         guard e.waitForExistence(timeout: 10) else {
@@ -276,6 +306,21 @@ final class Tour: XCTestCase {
         }
     }
 
+    /// A switch turned over: by its knob, as a person does. A row's label doesn't turn it (as in
+    /// the system's Settings), and a tap at the element's middle lands on the label.
+    func flip(_ e: XCUIElement) {
+        guard e.waitForExistence(timeout: 10) else {
+            report.fail(stop: current, "couldn’t find \(e.description)")
+            return
+        }
+        // Not while it's still changing from the switch before it.
+        settle(0.8)
+        let was = e.value as? String
+        e.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        settle(0.5)
+        if e.value as? String == was { report.fail(stop: current, "\(e.label) didn’t turn \(was == "1" ? "off" : "on")") }
+    }
+
     func scrollTo(_ e: XCUIElement) {
         for _ in 0..<6 where !(e.exists && e.isHittable) { app.swipeUp() }
     }
@@ -288,7 +333,7 @@ final class Tour: XCTestCase {
 
     private var current = ""
 
-    private func capture(_ stop: Stop) {
+    func capture(_ stop: Stop) {
         let name = "\(stop.name)-\(theme)"
         current = name
         var entry = Report.Entry(name: stop.name, theme: theme, kind: stop.kind.rawValue)

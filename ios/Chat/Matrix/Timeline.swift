@@ -287,6 +287,16 @@ final class TimelineModel {
 
     /// One message: the first photo or file carries the text (and the reply), any others follow it.
     /// Anything that can't be put on its way out is handed back.
+    /// Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state.
+    private static var bridgedRooms: [String: Bool] = [:]
+    static func bridged(_ roomId: String) async -> Bool {
+        if let known = bridgedRooms[roomId] { return known }
+        let state = (try? await API.call(Media.shared.client, "GET", "/_matrix/client/v3/rooms/\(API.path(roomId))/state")) as? [[String: Any]]
+        let bridged = state?.contains { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String ?? "") } ?? false
+        if state != nil { bridgedRooms[roomId] = bridged }
+        return bridged
+    }
+
     func send(_ text: String, emotes: [String: String] = [:], attachments: [Attachment] = [], replyTo: TEvent? = nil, failed: @escaping @MainActor (String, [Attachment]) -> Void) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let timeline, !body.isEmpty || !attachments.isEmpty else { return }
@@ -299,7 +309,9 @@ final class TimelineModel {
                     if let id = replyTo?.eventId { _ = try await timeline.sendReply(msg: content, eventId: id) }
                     else { _ = try await timeline.send(msg: content) }
                 }
-                for (i, a) in attachments.enumerated() {
+                let bridged = attachments.contains { $0.original != nil } ? await Self.bridged(room.id()) : false
+                for (i, picked) in attachments.enumerated() {
+                    let a = picked.ready(bridged: bridged)
                     // Each is queued before the next, so they arrive in order.
                     try await Self.queue(a, caption: body.isEmpty ? nil : body, formatted: Self.formatted(body, emotes), replyTo: i == 0 ? replyTo?.eventId : nil, on: timeline).join()
                     body = ""

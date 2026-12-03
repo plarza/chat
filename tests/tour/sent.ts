@@ -1,0 +1,48 @@
+// What the tour's photo stops sent, read back from the server: the first photo sent to quiet-room
+// made small (AVIF, at most 2560 a side, no metadata), and the second, if there is one, the
+// original with its metadata taken out (the same format, no camera, no place).
+
+const AS = 'showcase-as-token';
+const as = (hs: string, path: string) => `${hs}${path}${path.includes('?') ? '&' : '?'}user_id=${encodeURIComponent('@jules:example.org')}`;
+const get = async (hs: string, path: string) => (await fetch(as(hs, path), { headers: { Authorization: `Bearer ${AS}` } })).json();
+
+/**
+ * What's wrong with what was sent to `hs` in the pass `pass` (light, desktop-dark…), as lines named
+ * for the stop that sent it, so a rerun of that stop clears them; nothing if no photo was sent.
+ */
+export async function checkSent(hs: string, pass: string): Promise<string[]> {
+	const sent = `attachment-sent-${pass}`, orig = `attachment-original-${pass}`;
+	const joined: { joined_rooms: string[] } = await get(hs, '/_matrix/client/v3/joined_rooms');
+	let quiet: string | undefined;
+	for (const r of joined.joined_rooms) {
+		const n = await get(hs, `/_matrix/client/v3/rooms/${encodeURIComponent(r)}/state/m.room.name/`).catch(() => ({}));
+		if (n.name === 'quiet-room') quiet = r;
+	}
+	if (!quiet) return [`${sent}: no quiet-room`];
+	const page: { chunk: { type: string; content: Record<string, any> }[] } = await get(hs, `/_matrix/client/v3/rooms/${encodeURIComponent(quiet)}/messages?dir=f&limit=50`);
+	const photos = page.chunk.filter((e) => e.type === 'm.room.message' && e.content.msgtype === 'm.image');
+	const out: string[] = [];
+	const bytes = async (mxc: string) => {
+		const [server, id] = mxc.slice(6).split('/');
+		const res = await fetch(as(hs, `/_matrix/client/v1/media/download/${server}/${id}`), { headers: { Authorization: `Bearer ${AS}` } });
+		return new Uint8Array(await res.arrayBuffer());
+	};
+	const says = (b: Uint8Array, text: string) => Buffer.from(b).includes(Buffer.from(text));
+	const [small, original] = photos;
+	if (small) {
+		const info = small.content.info ?? {};
+		if (info.mimetype !== 'image/avif') out.push(`${sent}: the photo went as ${info.mimetype}, not AVIF`);
+		if (Math.max(info.w ?? 0, info.h ?? 0) > 2560) out.push(`${sent}: the photo went at ${info.w}×${info.h}, over 2560 a side`);
+		const b = await bytes(small.content.url);
+		if (says(b, 'iPhone 17 Pro') || says(b, 'Exif\0\0')) out.push(`${sent}: the photo went with its metadata`);
+	}
+	if (original) {
+		const info = original.content.info ?? {};
+		if (info.mimetype !== 'image/jpeg') out.push(`${orig}: the original went as ${info.mimetype}, not as it was (JPEG)`);
+		const b = await bytes(original.content.url);
+		if (says(b, 'iPhone 17 Pro') || says(b, 'Apple')) out.push(`${orig}: the original went with its camera in it, after Remove metadata`);
+		// 2400×1600, as picked: not made small.
+		if (info.w && info.w !== 2400) out.push(`${orig}: the original went at ${info.w}×${info.h}, not as picked (2400×1600)`);
+	}
+	return out;
+}

@@ -569,9 +569,12 @@ struct Composer: View {
     @State private var picked: [String: String] = [:]
     @State private var pickedStash: [String: String]?
     @Environment(Session.self) private var session
+    @Environment(Rooms.self) private var rooms
     @State private var typingSent = Date.distantPast
     /// Photos and files still being read: sending waits for them.
     @State private var loading = 0
+    /// The attachment opened to see what it is and how it goes (AttachmentInfo).
+    @State private var inspecting: UUID?
 
     private var canSend: Bool {
         let written = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -688,6 +691,18 @@ struct Composer: View {
         }
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
         .task(id: timeline.roomId) { await Emotes.shared.load(session.client, room: timeline.roomId) }
+        #if DEBUG
+        // The tour's photo, in one chat's composer (`-attach <path> -attachTo <room name>`): a
+        // test can't pick one from the system's picker.
+        .task(id: timeline.roomId) {
+            let d = UserDefaults.standard
+            guard let path = d.string(forKey: "attach"), let name = d.string(forKey: "attachTo"), attachments.isEmpty,
+                  rooms.summary(timeline.roomId)?.name == name,
+                  let data = FileManager.default.contents(atPath: path),
+                  let a = await Attachment.image(data, filename: (path as NSString).lastPathComponent) else { return }
+            attachments.append(a)
+        }
+        #endif
         .sheet(isPresented: $pickingEmoji, onDismiss: { focused = true }) {
             EmojiPicker(roomId: timeline.roomId,
                         // A message being edited can't become a sticker.
@@ -728,6 +743,15 @@ struct Composer: View {
 
     /// The photos and files that go with the message.
     private var tray: some View {
+        trayRow
+            .sheet(isPresented: Binding(get: { inspecting != nil }, set: { if !$0 { inspecting = nil } })) {
+                if let i = attachments.firstIndex(where: { $0.id == inspecting }) {
+                    AttachmentInfo(attachment: $attachments[i]).themedSheet().presentationDragIndicator(.visible)
+                }
+            }
+    }
+
+    private var trayRow: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(attachments) { a in tile(a) }
@@ -763,17 +787,32 @@ struct Composer: View {
             }
         }
         .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        // Sent as it was picked: said on it, as the web's tile does.
+        .overlay(alignment: .bottomLeading) {
+            if a.sendOriginal, a.original != nil {
+                Text("Original").font(.ui(size: 10.5, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 6).frame(height: 16).background(.black.opacity(0.6), in: .capsule).padding(4)
+            }
+        }
+        .contentShape(.rect)
+        .onTapGesture { inspecting = a.id }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(a.filename)
+        .accessibilityLabel(a.kind == .image ? "Photo" : a.kind == .video ? "Video" : a.filename)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Shows what it is and how it’s sent")
+        .accessibilityAction { inspecting = a.id }
         .overlay(alignment: .topTrailing) {
+            // Its 44pt reaches out past the tile's corner, not over its middle: inside, it covered
+            // the centre, and a tap meant to open the photo took it away.
             Button { attachments.removeAll { $0.id == a.id }; Haptics.tap() } label: {
                 Image(icon: "x").font(.system(size: 10, weight: .bold)).foregroundStyle(theme.main)
                     .frame(width: 22, height: 22).background(theme.fg, in: .circle)
-                    .padding(5)
+                    .padding(.top, 5 + 8).padding(.trailing, 5 + 12)
                     .frame(width: 44, height: 44, alignment: .topTrailing)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .offset(x: 12, y: -8)
             .accessibilityLabel("Remove \(a.filename)")
         }
         .transition(.scale(scale: 0.8).combined(with: .opacity))

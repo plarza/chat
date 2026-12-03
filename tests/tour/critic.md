@@ -39,6 +39,15 @@ The owner chose these. Don't report them, but do report anything wrong within th
   around the message isn't the app's.
 - The web app on a computer has no title bar over a chat: the chat's row is marked in the list,
   and the chat's buttons float in the corner over the pane they open.
+- A photo waiting to be sent can have Original file and Remove metadata both on: the owner asked
+  for both, and they don't contradict. The original is its full-size pixels, sent without the
+  bytes about it (camera, time, place). With Original file off, the smaller copy carries no
+  metadata at all, so Remove metadata shows on and can't be turned off.
+- The ring around your picture on the profile card, over the banner, is the card's own colour
+  (measured: the same pixels as the card below it). Against a dark or saturated banner it can
+  look lighter than it is; it isn't the sheet's colour.
+- settings-hover is the profile card under the pointer (the ring must stay the card's colour
+  while the card lightens), not a row of the list.
 
 ## Look for, in this order
 

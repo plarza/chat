@@ -21,6 +21,7 @@
 	import { verifyDevice } from './Verification.svelte';
 	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 	import ColorPicker from './ColorPicker.svelte';
+	import { AVATAR_SIDE, BANNER_SIDE, forProfile } from '#lib/client/image.ts';
 	import AppearancePreview from './AppearancePreview.svelte';
 	import ReactionsEditor from './ReactionsEditor.svelte';
 	import KeyboardSettings from './KeyboardSettings.svelte';
@@ -183,7 +184,7 @@
 						hidden
 						onchange={(e) => {
 							const file = e.currentTarget.files?.[0];
-							if (file) run('avatar', async () => sdk.setAvatar({ data: await file.arrayBuffer(), mimetype: file.type }), 'Picture updated');
+							if (file) run('avatar', async () => sdk.setAvatar(await forProfile(file, AVATAR_SIDE)), 'Picture updated');
 							e.currentTarget.value = '';
 						}}
 					/>
@@ -196,7 +197,7 @@
 							const file = e.currentTarget.files?.[0];
 							if (file)
 								run('banner', async () => {
-									const url = await sdk.uploadMedia({ data: await file.arrayBuffer(), mimetype: file.type });
+									const url = await sdk.uploadMedia(await forProfile(file, BANNER_SIDE));
 									await people.setExtended(me.userId!, BANNER_KEY, url);
 								}, 'Banner updated');
 							e.currentTarget.value = '';

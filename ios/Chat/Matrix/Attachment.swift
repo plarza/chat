@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
@@ -20,16 +21,59 @@ nonisolated struct Attachment: Identifiable, Sendable {
     /// What the composer shows.
     var preview: UIImage?
 
-    /// A picture: at most 2560 a side, as a JPEG. A GIF stays as it is, so it keeps moving.
+    /// A picture as it was picked, with what it says about itself, beside the small one above.
+    struct Original: Sendable {
+        var data: Data
+        var filename: String
+        var mimetype: String
+        var size: CGSize
+        var metadata: ImageEncoding.Metadata
+    }
+    var original: Original?
+    /// The picture goes as it was picked, not made small (AVIF, at most 2560 a side, without its metadata).
+    var sendOriginal = false
+    /// The original goes without its metadata (EXIF, location, XMP): only the bytes about it change.
+    var strip = false
+
+    /// A picture: at most 2560 a side, as AVIF, without its metadata; the original is kept to go
+    /// instead, if it's asked for. A GIF stays as it is, so it keeps moving.
     @concurrent static func image(_ data: Data, filename: String = "photo.jpg") async -> Attachment? {
         guard let image = UIImage(data: data) else { return nil }
         let preview = await image.byPreparingThumbnail(ofSize: fill(image.size))
-        if data.starts(with: Data("GIF8".utf8)) {
-            let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
-            return Attachment(kind: .image, data: data, filename: named(filename, "gif"), mimetype: "image/gif", size: pixels, preview: preview)
+        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let source = CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceGetType($0) as String? }.flatMap { UTType($0) }
+        let original = Original(data: data, filename: filename, mimetype: source?.preferredMIMEType ?? "image/jpeg", size: pixels, metadata: ImageEncoding.metadata(data))
+        guard ImageEncoding.compressible(data), let small = ImageEncoding.encode(data, maxSide: ImageEncoding.photoSide) else {
+            var out = Attachment(kind: .image, data: data, filename: filename, mimetype: original.mimetype, size: pixels, preview: preview)
+            out.original = original
+            out.sendOriginal = true
+            return out
         }
-        guard let jpeg = ImageData.jpeg(data, maxSide: 2560) else { return nil }
-        return Attachment(kind: .image, data: jpeg.data, filename: named(filename, "jpg"), mimetype: "image/jpeg", size: jpeg.size, preview: preview)
+        var out = Attachment(kind: .image, data: small.data, filename: named(filename, small.format.ext), mimetype: small.format.mimetype, size: small.size, preview: preview)
+        out.original = original
+        return out
+    }
+
+    /// Whether the original's metadata can be taken out without drawing it again.
+    var canStrip: Bool { original.map { ImageEncoding.strip($0.data) != nil } ?? false }
+
+    /// As it goes: the original (stripped, if asked), or the small one, as JPEG in a bridged chat
+    /// (WhatsApp and the like take nothing else).
+    func ready(bridged: Bool) -> Attachment {
+        guard kind == .image, let original else { return self }
+        var out = self
+        if sendOriginal {
+            out.data = strip ? ImageEncoding.strip(original.data) ?? original.data : original.data
+            out.filename = original.filename
+            out.mimetype = original.mimetype
+            out.size = original.size
+        } else if bridged, mimetype == ImageEncoding.Format.avif.mimetype, let jpeg = ImageEncoding.encode(original.data, maxSide: ImageEncoding.photoSide, format: .jpeg) {
+            out.data = jpeg.data
+            out.filename = Self.named(original.filename, jpeg.format.ext)
+            out.mimetype = jpeg.format.mimetype
+            out.size = jpeg.size
+        }
+        return out
     }
 
     /// A file, as the kind it is.
