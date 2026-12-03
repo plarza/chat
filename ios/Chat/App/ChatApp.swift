@@ -10,6 +10,37 @@ struct ChatApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "fieldPlayground") { dressed(FieldPlayground()) } else { app }
+            #else
+            app
+            #endif
+        }
+        .onChange(of: phase) { _, now in
+            model.presences.active = now == .active
+            model.session.setForeground(now != .background)
+            // In case the share sheet couldn't open the app itself.
+            if now == .active { model.takeShared() }
+        }
+    }
+
+    /// What every screen is shown with: the text size, the theme and the app's models.
+    private func dressed(_ view: some View) -> some View {
+        view
+            .modifier(FollowsTextSize())
+            .themed()
+            .environment(model)
+            .environment(model.session)
+            .environment(model.rooms)
+            .environment(model.appearance)
+            .environment(model.prefs)
+            .environment(model.verification)
+            .environment(model.presences)
+            .environment(model.nameColors)
+            .environment(model.reactions)
+    }
+
+    private var app: some View {
             RootView()
                 .modifier(FollowsTextSize())
                 .themed()
@@ -27,13 +58,6 @@ struct ChatApp: App {
                 .onContinueUserActivity("INSendMessageIntent") { activity in
                     if let room = (activity.interaction?.intent as? INSendMessageIntent)?.conversationIdentifier { model.open(room) }
                 }
-        }
-        .onChange(of: phase) { _, now in
-            model.presences.active = now == .active
-            model.session.setForeground(now != .background)
-            // In case the share sheet couldn't open the app itself.
-            if now == .active { model.takeShared() }
-        }
     }
 }
 
