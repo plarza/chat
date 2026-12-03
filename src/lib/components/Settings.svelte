@@ -236,7 +236,7 @@
 							<span class="icon-[lucide--pencil] pointer-events-none size-4 shrink-0 text-subtle"></span>
 						{/if}
 					</form>
-					<button class="handle" onclick={() => copy(me.userId ?? '')}>
+					<button class="handle pointer-coarse:min-h-[24px]" onclick={() => copy(me.userId ?? '')}>
 						<span class="truncate">{me.userId}</span><span class="icon-[lucide--copy] size-3.5 shrink-0"></span>
 					</button>
 

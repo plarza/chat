@@ -877,7 +877,9 @@ label.rounded-full:has(> input:focus-visible) {
 }
 @media (min-width: 768px) {
 	.room-shell {
-		--head-h: 0px;
+		/* Clear of the floating buttons (10px down, 40px tall): the conversation fades out above
+		   them (Timeline's mask) and starts below them, rather than running under them. */
+		--head-h: 58px;
 		--read-w: 760px;
 		/* The sidebar's width: the column is centred on the window, not on what's beside it. */
 		--side-w: 344px;

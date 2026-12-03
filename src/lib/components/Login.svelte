@@ -156,7 +156,7 @@
 			<div class="rise mark size-14" style="--i: 0" aria-hidden="true">{@html mark}</div>
 			<h1 class="rise mt-8 text-[36px] leading-[1.05] font-bold tracking-[-0.035em]" style="--i: 1">{details && !details.supportsOAuth ? 'Sign in' : 'Sign in to Chat'}</h1>
 			{#if details && !details.supportsOAuth}
-				<button class="rise mt-1.5 flex items-center gap-1.5 rounded-full text-[15px] text-muted transition-colors hover:text-fg" style="--i: 2" onclick={() => ((details = undefined), (error = undefined))}>
+				<button class="rise -my-1.5 mt-0 flex min-h-11 items-center gap-1.5 rounded-full text-[15px] text-muted transition-colors hover:text-fg" style="--i: 2" onclick={() => ((details = undefined), (error = undefined))}>
 					{details.homeserver.replace(/^https?:\/\/|\/$/g, '')}
 					<span class="icon-[lucide--pencil] size-3.5"></span>
 				</button>
@@ -196,14 +196,14 @@
 				</form>
 			{:else}
 				<form onsubmit={passwordLogin} class="rise mt-8 space-y-3" style="--i: 3">
-					<span class="pill-field">
+					<label class="pill-field">
 						<span class="icon-[lucide--at-sign] size-4 shrink-0"></span>
 						<input placeholder="Username" aria-label="Username" bind:value={username} autocomplete="username" autocapitalize="off" spellcheck="false" required use:autofocus />
-					</span>
-					<span class="pill-field">
+					</label>
+					<label class="pill-field">
 						<span class="icon-[lucide--lock] size-4 shrink-0"></span>
 						<input type="password" placeholder="Password" aria-label="Password" bind:value={password} autocomplete="current-password" required />
-					</span>
+					</label>
 					<button class="go btn-primary w-full" disabled={busy}>
 						{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>Signing in{:else}Sign in<span class="arrow icon-[lucide--arrow-right] size-4"></span>{/if}
 					</button>
@@ -211,7 +211,8 @@
 			{/if}
 
 			{#if error}
-				<p class="shake mt-4 flex items-start gap-2 rounded-2xl bg-danger/10 px-3.5 py-2.5 text-[13.5px] text-danger" role="alert">
+				<!-- In line with the fields above: their gap, their inset, their round ends. -->
+				<p class="shake mt-3 flex items-start gap-2.5 rounded-[24px] bg-danger/10 px-[18px] py-2.5 text-[13.5px] text-danger" role="alert">
 					<span class="icon-[lucide--circle-alert] mt-0.5 size-4 shrink-0"></span>{error}
 				</p>
 			{/if}
@@ -254,9 +255,11 @@
 		color: var(--color-fg);
 		box-shadow: 0 0 0 2px var(--color-accent);
 	}
+	/* The whole pill is the field (each is a label): the input fills its height too. */
 	.pill-field input {
 		min-width: 0;
 		flex: 1;
+		align-self: stretch;
 		background: transparent;
 		font-size: 16px;
 		color: var(--color-fg);

@@ -98,7 +98,7 @@
 	<div class="settings-group">
 		<form class="setting" onsubmit={addKeyword}>
 			<span class="row-icon"><span class="icon-[lucide--plus] size-[18px]"></span></span>
-			<input class="min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-subtle" placeholder="Add a keyword" bind:value={keyword} />
+			<input class="min-w-0 flex-1 self-stretch bg-transparent text-[16px] outline-none placeholder:text-subtle pointer-coarse:min-h-[24px]" placeholder="Add a keyword" bind:value={keyword} />
 			<button class="btn-soft" disabled={!keyword.trim()}>Add</button>
 		</form>
 		{#if s.keywords.length}

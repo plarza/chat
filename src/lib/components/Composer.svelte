@@ -569,7 +569,7 @@
 			bind:this={textarea}
 			bind:value={cs.text}
 			rows="1"
-			class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:text-subtle"
+			class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:truncate placeholder:text-subtle"
 			placeholder={disabled ? 'Read only' : placeholder}
 			enterkeyhint={touch ? 'enter' : 'send'}
 			autocapitalize="sentences"

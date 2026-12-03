@@ -232,7 +232,7 @@
 
 		{#each sections as section (section.id)}
 			{#if section.name}
-				<button class="label group mt-4 mb-1 flex h-6 w-full items-center gap-1 px-[12px] hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
+				<button class="label group mt-3.5 mb-0.5 flex h-7 w-full items-center gap-1 px-[12px] hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
 					{section.name}
 					<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {collapsed[section.id] ? '-rotate-90 opacity-100' : ''}"></span>
 				</button>
@@ -339,15 +339,20 @@
 	.search input::placeholder {
 		color: var(--color-subtle);
 	}
+	/* A 22px disc in a fingertip's 32px: the room around it is padding the disc's colour leaves out. */
 	.search .clear {
 		display: grid;
 		place-items: center;
-		width: 22px;
-		height: 22px;
+		width: 32px;
+		height: 32px;
+		margin: -5px;
+		padding: 5px;
+		background-clip: content-box;
 		border-radius: 999px;
 		color: var(--color-subtle);
 		flex: none;
 	}
+
 	@media (hover: hover) {
 		.search .clear:hover {
 			background: var(--color-active);

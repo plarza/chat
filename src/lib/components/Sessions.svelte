@@ -78,13 +78,14 @@
 					<!-- svelte-ignore a11y_autofocus -->
 					<input class="field h-8 w-full rounded-full text-sm" aria-label="Session name" bind:value={newName} autofocus onkeydown={(e) => (e.key === 'Enter' ? rename(d) : e.key === 'Escape' && (renaming = undefined))} onblur={() => rename(d)} />
 				{:else}
-					<span class="block truncate">{d.display_name || d.device_id}</span>
+					<!-- A session without a name is named as one: its ID is an identifier, not a title. -->
+					<span class="block truncate">{d.display_name || 'Unnamed session'}</span>
 				{/if}
 				<span class="block truncate text-sm text-muted">
 					{#if isMe}
 						<span class={crypto.value.verification === 'verified' ? 'text-success' : 'text-warning'}>{crypto.value.verification === 'verified' ? 'Verified' : 'Not verified'}</span> · {d.device_id}
 					{:else}
-						{seen(d) || d.device_id}
+						{[seen(d), d.display_name ? '' : d.device_id].filter(Boolean).join(' · ') || d.device_id}
 					{/if}
 				</span>
 			</span>

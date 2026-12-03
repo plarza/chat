@@ -417,7 +417,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={scroller}
-		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent,#000_28px)]"
+		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent_34px,#000_var(--head-h))]"
 		tabindex="-1"
 		data-timeline
 		aria-label="Messages"
@@ -442,7 +442,7 @@
 					{#if 'run' in row}
 						<div data-event="1">
 							<button
-								class="group relative flex min-h-6 w-full items-center gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] text-left text-sm text-muted hover:text-fg sm:pr-14"
+								class="group relative flex min-h-6 w-full items-center pointer-coarse:min-h-7 gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] text-left text-sm text-muted hover:text-fg sm:pr-14"
 								aria-expanded={!!expanded[row.id]}
 								onclick={() => (expanded[row.id] = !expanded[row.id])}
 							>

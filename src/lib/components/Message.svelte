@@ -343,7 +343,7 @@
 				{/if}
 				{#if item.replyTo}
 					<!-- At least a readable width, even over a short bubble: it overflows the bubble's box (towards the middle) without widening it. -->
-					<button class="flex w-0 min-w-[max(100%,min(260px,70vw))] items-center gap-1.5 overflow-hidden px-3 text-left text-[13px] text-muted hover:text-fg" onclick={() => jumpTo(item.replyTo!.eventId)}>
+					<button class="flex w-0 min-w-[max(100%,min(260px,70vw))] items-center gap-1.5 overflow-hidden px-3 text-left text-[13px] text-muted hover:text-fg pointer-coarse:min-h-[24px]" onclick={() => jumpTo(item.replyTo!.eventId)}>
 						<span class="icon-[lucide--reply] size-3 shrink-0 text-subtle"></span>
 						{#if item.replyTo.state === 'ready'}
 							<span class="shrink-0 font-medium text-fg/85" style:color={replyColor}>{item.replyTo.senderName ?? shortName(item.replyTo.senderId ?? '')}</span>
@@ -356,7 +356,8 @@
 				{/if}
 				{#if c.type === 'media'}
 					<div class="relative max-w-full">
-						<div class="overflow-hidden rounded-[18px] [&>*]:mt-0! [&>*]:rounded-none">
+						<!-- Pictures fill a rounded frame; a file or a recording keeps its own pill (the frame clipped its ends). -->
+						<div class={c.kind === 'image' || c.kind === 'video' || c.kind === 'sticker' ? 'overflow-hidden rounded-[18px] [&>*]:mt-0! [&>*]:rounded-none' : '[&>*]:mt-0!'}>
 							<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
 						</div>
 					</div>
