@@ -160,12 +160,14 @@ export class EmojiSearch<E extends Searchable> {
 		const known = new Set<string>(Object.keys(meaning?.near ?? {}));
 		for (const w of meaning?.words ?? []) known.add(w);
 		this.prepared = all.map((e) => {
-			const names = [e.label, ...e.shortcodes.map((s) => s.replaceAll('_', ' ')), ...e.tags];
+			// A flag by its country: "flag: Ireland" by its initials and the rest was "fire".
+			const label = e.label.startsWith('flag: ') ? e.label.slice(6) : e.label;
+			const names = [label, ...e.shortcodes.map((s) => s.replaceAll('_', ' ')), ...e.tags];
 			for (const n of names) for (const w of wordsOf(n)) known.add(w);
-			const words = [...new Set(wordsOf(`${e.label} ${e.tags.join(' ')}`).filter((w) => w.length >= 3))]
+			const words = [...new Set(wordsOf(`${label} ${e.tags.join(' ')}`).filter((w) => w.length >= 3))]
 				.map((w) => this.index.get(w))
 				.filter((i): i is number => i !== undefined);
-			const labelWords = Fuzzy.fold(e.label).split(' ');
+			const labelWords = Fuzzy.fold(label).split(' ');
 			const common = commonness(meaning?.rows?.[e.unicode.replaceAll('\ufe0f', '')]);
 			return { names: names.map(Fuzzy.name), lastWord: labelWords.at(-1) ?? '', labelWords, words, common };
 		});
@@ -179,13 +181,20 @@ export class EmojiSearch<E extends Searchable> {
 		const max = word.length >= 6 ? 2 : 1;
 		let best = word;
 		let bestEdits = max + 1;
+		let bestShared = -1;
+		// Of words as near, the one that starts most like it ("usa" is "us", not Ukraine's "ua").
+		const shared = (k: string) => {
+			let n = 0;
+			while (n < k.length && n < word.length && k[n] === word[n]) n++;
+			return n;
+		};
 		for (const k of this.knownList) {
 			if (k[0] !== word[0] && max === 1) continue;
-			const d = edits(word, k, Math.min(max, bestEdits - 1));
-			if (d < bestEdits) {
+			const d = edits(word, k, Math.min(max, bestEdits));
+			if (d < bestEdits || (d === bestEdits && d <= max && shared(k) > bestShared)) {
 				bestEdits = d;
 				best = k;
-				if (d === 1) break;
+				bestShared = shared(k);
 			}
 		}
 		return best;
@@ -215,8 +224,9 @@ export class EmojiSearch<E extends Searchable> {
 			let total = 0;
 			for (const row of rows) total += Math.min(2, ...p.words.map((w) => row.get(w) ?? 2));
 			const distance = total / rows.length;
-			// About 0.6 is a near synonym, 1.05 barely related.
-			if (distance < 1.05) out.set(i, 0.75 - Math.max(0, distance - 0.6) * 0.6);
+			// About 0.6 is a near synonym, 1.05 barely related: only the near ones count ("fire" was
+			// a jellyfish, by way of "burn", and a bomb, by "explosion").
+			if (distance < 0.9) out.set(i, 0.75 - Math.max(0, distance - 0.6) * 0.6);
 		});
 		return out;
 	}

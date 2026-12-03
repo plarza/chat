@@ -64,13 +64,15 @@ nonisolated final class EmojiSearch: Sendable {
         var known = Set(meaning?.near.keys.map { $0 } ?? [])
         known.formUnion(meaning?.words ?? [])
         prepared = all.map { e in
-            let names = [e.label] + e.codes.map { $0.replacingOccurrences(of: "_", with: " ") } + e.tags
+            // A flag by its country: "flag: Ireland" by its initials and the rest was "fire".
+            let label = e.label.hasPrefix("flag: ") ? String(e.label.dropFirst(6)) : e.label
+            let names = [label] + e.codes.map { $0.replacingOccurrences(of: "_", with: " ") } + e.tags
             for n in names { known.formUnion(Self.words(n)) }
             var seen = Set<String>()
-            let words = Self.words(e.label + " " + e.tags.joined(separator: " "))
+            let words = Self.words(label + " " + e.tags.joined(separator: " "))
                 .filter { $0.count >= 3 && seen.insert($0).inserted }
                 .compactMap { index[$0] }
-            let labelWords = Fuzzy.fold(e.label).split(separator: " ").map(String.init)
+            let labelWords = Fuzzy.fold(label).split(separator: " ").map(String.init)
             return Prepared(names: names.map(Fuzzy.Name.init), lastWord: labelWords.last ?? "", labelWords: labelWords, words: words,
                             common: Self.commonness(meaning?.rows?[e.char.replacingOccurrences(of: "\u{FE0F}", with: "")]))
         }
@@ -83,14 +85,21 @@ nonisolated final class EmojiSearch: Sendable {
         guard word.count >= 3, !known.contains(word) else { return word }
         let max = word.count >= 6 ? 2 : 1
         let w = Array(word)
-        var best = word, bestEdits = max + 1
+        var best = word, bestEdits = max + 1, bestShared = -1
+        // Of words as near, the one that starts most like it ("usa" is "us", not Ukraine's "ua").
+        func shared(_ k: [Character]) -> Int {
+            var n = 0
+            while n < k.count, n < w.count, k[n] == w[n] { n += 1 }
+            return n
+        }
         for k in knownList {
             if max == 1, k.first != w.first { continue }
-            let d = Self.edits(w, Array(k), Swift.min(max, bestEdits - 1))
-            if d < bestEdits {
+            let kc = Array(k)
+            let d = Self.edits(w, kc, Swift.min(max, bestEdits))
+            if d < bestEdits || (d == bestEdits && d <= max && shared(kc) > bestShared) {
                 bestEdits = d
                 best = k
-                if d == 1 { break }
+                bestShared = shared(kc)
             }
         }
         return best
@@ -136,8 +145,9 @@ nonisolated final class EmojiSearch: Sendable {
             var total = 0.0
             for row in rows { total += p.words.map { row[$0] ?? 2 }.min() ?? 2 }
             let distance = total / Double(rows.count)
-            // About 0.6 is a near synonym, 1.05 barely related.
-            if distance < 1.05 { out[i] = 0.75 - Swift.max(0, distance - 0.6) * 0.6 }
+            // About 0.6 is a near synonym, 1.05 barely related: only the near ones count ("fire" was
+            // a jellyfish, by way of "burn", and a bomb, by "explosion").
+            if distance < 0.9 { out[i] = 0.75 - Swift.max(0, distance - 0.6) * 0.6 }
         }
         return out
     }
