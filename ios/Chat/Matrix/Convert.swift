@@ -239,7 +239,7 @@ nonisolated enum Convert {
         case .withheldForUnverifiedOrInsecureDevice: "Withheld from unverified devices"
         case .withheldBySender: "Withheld by sender"
         case .historicalMessageAndDeviceIsUnverified: "Verify to decrypt"
-        case .malformed: "Malformed"
+        case .malformed: "Damaged in sending"
         default: "Unable to decrypt"
         }
     }
@@ -262,7 +262,8 @@ nonisolated enum Convert {
         case .roomThirdPartyInvite(let name): "\(who) invited \(name ?? "someone")"
         case .spaceChild: "\(who) changed the space's rooms"
         case .spaceParent: "\(who) changed which spaces this room is in"
-        case .custom(let type): "\(who) changed \(type)"
+        // Never the event's type: people read these, and "im.ponies.room_emotes" means nothing.
+        case .custom(let type): type == "im.ponies.room_emotes" ? "\(who) changed the chat’s emoji" : "\(who) changed the room settings"
         default: "\(who) changed the room settings"
         }
     }

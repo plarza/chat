@@ -234,7 +234,7 @@ const utdReasons: Record<number, string> = {
 	[UtdCause.WithheldForUnverifiedOrInsecureDevice]: 'Withheld from unverified devices',
 	[UtdCause.WithheldBySender]: 'Withheld by sender',
 	[UtdCause.HistoricalMessageAndDeviceIsUnverified]: 'Verify to decrypt',
-	[UtdCause.Malformed]: 'Malformed'
+	[UtdCause.Malformed]: 'Damaged in sending'
 };
 
 function utdCause(msg: EncryptedMessage): string {
@@ -277,7 +277,8 @@ function stateText(s: { tag: string; inner?: any }, who: string): string {
 		case OtherState_Tags.SpaceParent:
 			return `${who} changed which spaces this room is in`;
 		case OtherState_Tags.Custom:
-			return `${who} changed ${s.inner.eventType}`;
+			// Never the event's type: people read these, and "im.ponies.room_emotes" means nothing.
+			return s.inner.eventType === 'im.ponies.room_emotes' ? `${who} changed the chat’s emoji` : `${who} changed the room settings`;
 		default:
 			return `${who} changed the room settings`;
 	}
