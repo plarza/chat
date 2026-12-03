@@ -488,7 +488,8 @@
 	</div>
 
 	{#if markerAbove && !markerSeen}
-		<div out:vanish class="floating animate-pop absolute left-1/2 z-10 flex h-8 -translate-x-1/2 items-center rounded-full text-sm font-medium" style="top: calc(var(--head-h, 0px) + 12px)">
+		<!-- One line: placed from the middle, it had half the pane to fill, and wrapped in a pill one line tall. -->
+		<div out:vanish class="floating animate-pop absolute left-1/2 z-10 flex h-8 -translate-x-1/2 items-center whitespace-nowrap rounded-full text-sm font-medium" style="top: calc(var(--head-h, 0px) + 12px)">
 			<button class="flex h-full items-center gap-1.5 rounded-l-full pr-2.5 pl-3 text-accent hover:bg-hover" onclick={toMarker}>
 				<span class="icon-[lucide--arrow-up] size-4"></span>New messages
 			</button>
