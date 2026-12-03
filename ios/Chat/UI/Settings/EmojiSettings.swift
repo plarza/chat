@@ -299,13 +299,18 @@ private struct EmojiRow: View {
                 TextField("", text: $name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
                     .focused($editing)
-                    .fixedSize()
+                    // As wide as the name, and the row's full height to tap.
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(minHeight: 44)
                     .accessibilityLabel("Name of :\(emote.shortcode):")
                 Text(":").foregroundStyle(theme.subtle)
             }
             .font(.ui(size: 15))
+            .frame(height: 44)
             .padding(.horizontal, 8)
+            // The whole pill takes the tap: a short name's field is only as wide as the name.
+            .contentShape(.rect)
+            .onTapGesture { editing = true }
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
             .clipped()
             .background(editing ? theme.main : .clear, in: .rect(cornerRadius: 10, style: .continuous))
