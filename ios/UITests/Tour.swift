@@ -76,7 +76,7 @@ final class Tour: XCTestCase {
             Stop(name: "room-reply", go: { t in t.open("paradoxes"); t.hold(t.message("I’d rather be rich than right")); t.tap(t.menuItem(0)) }, expect: ["Cancel reply"]),
             Stop(name: "room-writing", go: { t in t.open("paradoxes"); t.tap(t.composer); t.type("Sleeping Beauty is ⅓, and I can prove it") }, expect: ["Send"]),
             Stop(name: "room-emoji", kind: .sheet, go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Emoji"]) }, expect: ["Emoji", "Stickers"]),
-            Stop(name: "room-thread", go: { t in t.open("paradoxes"); let chip = t.app.buttons.matching(NSPredicate(format: "label CONTAINS ' replies'")).firstMatch; t.reveal(chip); t.tap(chip) }, expect: ["Thread", "Gibbard and Harper"]),
+            Stop(name: "room-thread", go: { t in t.open("paradoxes"); let chip = t.app.buttons.matching(NSPredicate(format: "label CONTAINS ' repl'")).firstMatch; t.reveal(chip); t.tap(chip) }, expect: ["Thread", "Gibbard and Harper"]),
             Stop(name: "room-pinned", kind: .sheet, go: { t in t.open("general"); t.tap(t.app.buttons["3 pinned messages"]) }, expect: ["Photo", "Hausdorff dimension"]),
             Stop(name: "room-photos", go: { t in t.open("general") }, expect: ["Photo", "Lorenz attractor"]),
             Stop(name: "media-viewer", kind: .cover, go: { t in t.open("general"); t.tap(t.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Photo from'")).firstMatch) }, expect: []),
