@@ -164,19 +164,28 @@ extension View {
 
 /// The web app's type sizes, scaled with the system's text size (Dynamic Type), up to a cap
 /// where the layout still holds.
-@MainActor enum TextScale {
-    static var category: UIContentSizeCategory = .large {
-        didSet { if category != oldValue { cache = [:] } }
-    }
+/// The text size every font of the app's scales by. Observed: a view that drew text at one size
+/// redraws when it changes, and keeps everything else it holds.
+@MainActor @Observable final class TextScale {
+    private static let shared = TextScale()
+    private var category: UIContentSizeCategory = .large
     private static let metrics = UIFontMetrics(forTextStyle: .body)
     /// Every text asks on every redraw, from a handful of sizes: each is worked out once.
-    private static var cache: [CGFloat: CGFloat] = [:]
+    @ObservationIgnored private var cache: [CGFloat: CGFloat] = [:]
+
+    /// Follows the system's text size (FollowsTextSize sets it).
+    static func follow(_ category: UIContentSizeCategory) {
+        guard shared.category != category else { return }
+        shared.cache = [:]
+        shared.category = category
+    }
 
     static func scaled(_ size: CGFloat) -> CGFloat {
-        if let hit = cache[size] { return hit }
-        let capped = min(category, .accessibilityMedium)
+        let s = shared
+        let capped = min(s.category, .accessibilityMedium)
+        if let hit = s.cache[size] { return hit }
         let value = metrics.scaledValue(for: size, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
-        cache[size] = value
+        s.cache[size] = value
         return value
     }
 }
@@ -210,12 +219,14 @@ extension Font {
     }
 }
 
-/// Redraws everything when the system's text size changes, so every font picks it up.
+/// Passes the system's text size on to every font of the app's. Only what draws text redraws: a
+/// new identity for everything (as this once gave it) threw away whatever the screens held, such
+/// as a half-written message, an open sheet, or the sign-in's username.
 struct FollowsTextSize: ViewModifier {
     @Environment(\.dynamicTypeSize) private var size
 
     func body(content: Content) -> some View {
-        TextScale.category = UIContentSizeCategory(size)
-        return content.id(size)
+        TextScale.follow(UIContentSizeCategory(size))
+        return content
     }
 }
