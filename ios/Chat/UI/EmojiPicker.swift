@@ -65,6 +65,9 @@ struct EmojiPicker: View {
 
     private var words: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
+    /// A row of results, named by what's in it.
+    private struct Keyed<T>: Identifiable { let id: String; let items: [T] }
+
     private func chunks<T>(_ a: [T]) -> [[T]] { stride(from: 0, to: a.count, by: columns).map { Array(a[$0..<min($0 + columns, a.count)]) } }
 
     /// The list, row by row, and where each section starts in it.
@@ -123,8 +126,10 @@ struct EmojiPicker: View {
                     let usage = EmojiCatalog.usage
                     let found = stickers ? [] : searcher?.search(words, uses: { usage[$0.char] ?? 0 }) ?? []
                     LazyVStack(spacing: 0) {
-                        ForEach(Array(chunks(custom).enumerated()), id: \.offset) { _, r in row(r) { customCell($0) } }
-                        ForEach(Array(chunks(found).enumerated()), id: \.offset) { _, r in row(r) { cell($0) } }
+                        // Each row its own ID across both: a lazy stack keeps one row per ID, and with
+                        // both numbered from 0 the custom emoji's rows hid the best matches (no 🔥 for "fire").
+                        ForEach(chunks(custom).map { Keyed(id: "custom " + $0.map(\.shortcode).joined(separator: " "), items: $0) }) { r in row(r.items) { customCell($0) } }
+                        ForEach(chunks(found).map { Keyed(id: "emoji " + $0.map(\.char).joined(), items: $0) }) { r in row(r.items) { cell($0) } }
                         if stickers, custom.isEmpty {
                             EmptyState(icon: "search-x", title: "No stickers found")
                         } else if custom.isEmpty, found.isEmpty, !all.isEmpty {
