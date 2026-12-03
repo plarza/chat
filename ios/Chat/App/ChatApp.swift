@@ -210,9 +210,13 @@ final class AppModel {
     }
 
     /// Shows a chat, over whatever was showing.
-    func open(_ room: String) {
+    /// A message a chat should go to when it opens (a search result's), by chat.
+    var jumps: [String: String] = [:]
+
+    func open(_ room: String, at event: String? = nil) {
         showSettings = false
         showRecovery = false
+        if let event { jumps[room] = event }
         path = [.room(room)]
     }
 }

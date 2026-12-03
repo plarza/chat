@@ -143,12 +143,23 @@ final class Session {
             .backupDownloadStrategy(backupDownloadStrategy: .afterDecryptionFailure)
             .autoEnableBackups(autoEnableBackups: true)
             .threadsEnabled(enabled: true, threadSubscriptions: false)
+            // Message search (MessageSearch): an index of what's read here, encrypted with the
+            // store's key. In the app's own container, not the group's: only the app searches.
+            .withSearchIndexStore(path: Self.searchPath(store), key: passphrase)
+    }
+
+    nonisolated private static func searchPath(_ store: String) -> String {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let url = base.appending(path: "search/\(store)")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.path(percentEncoded: false)
     }
 
     nonisolated private func wipe(_ store: String) async {
         let (data, cache) = Store.paths(store)
         try? FileManager.default.removeItem(atPath: data)
         try? FileManager.default.removeItem(atPath: cache)
+        try? FileManager.default.removeItem(atPath: Self.searchPath(store))
     }
 
     // MARK: Sign-in
@@ -313,6 +324,7 @@ final class Session {
             }
             for fn in started { await fn(client, roomList) }
             await sync.start()
+            backfill(true)
             displayName = try? await client.displayName()
             avatarURL = try? await client.avatarUrl()
         } catch {
@@ -344,6 +356,7 @@ final class Session {
         Media.shared.client = nil
         Emotes.shared.clear()
         sync = nil
+        backfill(false)
         roomList = nil
         paused = false
         outgoing = []
@@ -406,6 +419,7 @@ final class Session {
                     paused = false
                     wakeWaiting()
                     await sync?.start()
+                    backfill(true)
                     Task { await updatePresence(active: true) }
                 } else {
                     await pause(client)
@@ -424,6 +438,7 @@ final class Session {
         // So does being away, unless the network is slow.
         _ = await first(of: away, within: .seconds(3))
         guard !foreground else { Task { await updatePresence(active: true) }; return }
+        backfill(false)
         await sync?.stop()
         // Set first: even a pause that fails partway has closed some of the store.
         paused = true
@@ -480,6 +495,14 @@ final class Session {
 
     /// You're using the app (online) or it's gone to the background (away); offline when you've
     /// chosen not to share it. The SDK sends this with each sync too, so it holds between updates.
+    /// History for the search index (three months of every chat), fetched while the app is in
+    /// front, a little at a time behind everything else it asks the server for.
+    @ObservationIgnored private var searchBackfill: TaskHandle?
+    private func backfill(_ on: Bool) {
+        searchBackfill?.cancel()
+        searchBackfill = on ? client?.runSearchBackfill(strategy: .foreground) : nil
+    }
+
     func updatePresence(active: Bool) async {
         guard let client else { return }
         let state: PresenceState = !sharePresence ? .offline : active ? .online : .unavailable

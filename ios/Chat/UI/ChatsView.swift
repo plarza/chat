@@ -12,6 +12,8 @@ struct ChatsView: View {
     @State private var query = ""
     @FocusState private var searching: Bool
     @State private var leaving: RoomSummary?
+    /// Messages that match what's typed, across every chat (or the space's).
+    @State private var messages = MessageSearch()
 
     private var list: [RoomSummary] {
         let base = rooms.rooms(in: model.place).filter { !$0.isInvite }
@@ -49,7 +51,15 @@ struct ChatsView: View {
                     if let name = part.name { label(name) }
                     ForEach(part.rooms) { r in row(r) }
                 }
-                if list.isEmpty {
+                // Then the messages that say it, in the chats searched.
+                let hits = messageHits
+                if !hits.isEmpty {
+                    label("Messages")
+                    ForEach(hits) { h in hitRow(h) }
+                }
+                if list.isEmpty, hits.isEmpty, !query.isEmpty, messages.loading {
+                    ProgressView().padding(.top, 60)
+                } else if list.isEmpty, hits.isEmpty {
                     if !rooms.loaded {
                         ProgressView().padding(.top, 100)
                     } else if !query.isEmpty, let place = model.place {
@@ -75,6 +85,7 @@ struct ChatsView: View {
             .animation(.snappy(duration: 0.3), value: list.map(\.id))
         }
         .scrollDismissesKeyboard(.immediately)
+        .onChange(of: query) { _, q in messages.search(q, client: session.client) }
         .safeAreaBar(edge: .top, spacing: 0) { header }
         .overlay(alignment: .bottom) { verifyPrompt }
         .background(theme.main)
@@ -118,6 +129,22 @@ struct ChatsView: View {
                 trailing: r.mode == .mute
                     ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil, client: session.client) }
                     : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
+    }
+
+    /// The message search's matches, in this space's chats when one's chosen.
+    private var messageHits: [MessageSearch.Hit] {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        guard let place = model.place else { return messages.hits }
+        let ids = Set(rooms.rooms(in: place).map(\.id))
+        return messages.hits.filter { ids.contains($0.roomId) }
+    }
+
+    private func hitRow(_ h: MessageSearch.Hit) -> some View {
+        Button { model.open(h.roomId, at: h.id) } label: {
+            MessageHitRow(hit: h, room: rooms.summary(h.roomId), match: query.trimmingCharacters(in: .whitespaces))
+        }
+        .buttonStyle(RowStyle())
+        .onAppear { if h.id == messages.hits.last?.id { messages.more() } }
     }
 
     private func label(_ text: String) -> some View {
@@ -463,6 +490,64 @@ struct RoomRow: View {
         if l.isOwn { return "You: \(l.text)" }
         if !room.isDM, let n = l.senderName { return "\(n): \(l.text)" }
         return l.text
+    }
+}
+
+/// A message the search found: who said it, in which chat and when, and the words, with what was
+/// searched for at full strength.
+struct MessageHitRow: View {
+    let hit: MessageSearch.Hit
+    let room: RoomSummary?
+    let match: String
+    @Environment(\.theme) private var theme
+
+    private var text: AttributedString {
+        let shown = Self.around(hit.text.replacingOccurrences(of: "\n", with: " "), match)
+        var out = AttributedString(shown)
+        out.foregroundColor = theme.subtle
+        for word in match.split(separator: " ") {
+            var from = out.startIndex
+            while from < out.endIndex, let r = out[from...].range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) {
+                out[r].foregroundColor = theme.fg
+                from = r.upperBound
+            }
+        }
+        return out
+    }
+
+    /// From a little before the first match, if it's far in, so it's on the line rather than cut off.
+    private static func around(_ text: String, _ match: String) -> String {
+        guard let r = text.range(of: match, options: [.caseInsensitive, .diacriticInsensitive]) else { return text }
+        guard text.distance(from: text.startIndex, to: r.lowerBound) > 40 else { return text }
+        let back = text.index(r.lowerBound, offsetBy: -24)
+        let start = text[..<back].lastIndex(of: " ").map { text.index(after: $0) } ?? back
+        return "…" + text[start...]
+    }
+
+    private var title: String {
+        guard let room else { return hit.senderName }
+        return room.isDM ? hit.senderName : "\(hit.senderName) in \(room.name)"
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Avatar(url: hit.avatar, name: hit.senderName, id: hit.sender, size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(title)
+                        .font(.ui(size: 16, weight: .medium)).tracking(-0.15).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(Format.listTime(hit.date))
+                        .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(theme.subtle)
+                }
+                Text(text).font(.ui(size: 14.5)).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, Spacing.margin - ChatsView.rowInset)
+        .frame(minHeight: 68)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 }
 
