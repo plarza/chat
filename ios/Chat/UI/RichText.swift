@@ -106,12 +106,14 @@ nonisolated enum RichText {
             if pendingBreak, !out.characters.isEmpty { newline() }
             pendingBreak = false
             var s = AttributedString(decode(text))
-            var font = Font.body
-            if mono > 0 { font = .system(.body, design: .monospaced) }
-            if bold > 0 { font = font.bold() }
-            if italic > 0 { font = font.italic() }
-            if bold > 0 || italic > 0 || mono > 0 { s.font = font }
-            if mono > 0 { s.backgroundColor = code }
+            // Intents, not fonts: they take the message's own font and size. A font set here was the
+            // system's body size, which outgrew the message at large text sizes.
+            var intent: InlinePresentationIntent = []
+            if mono > 0 { intent.insert(.code) }
+            if bold > 0 { intent.insert(.stronglyEmphasized) }
+            if italic > 0 { intent.insert(.emphasized) }
+            // Inline code on a tint; a block of it is the bubble's own (a tint behind each line was ragged).
+            if mono > 0, pre == 0 { s.backgroundColor = code }
             if strike > 0 { s.strikethroughStyle = .single }
             if underline > 0 { s.underlineStyle = .single }
             if quote > 0 { s.foregroundColor = quoteColor }
@@ -119,11 +121,12 @@ nonisolated enum RichText {
                 s.link = url
                 if url.host() == "matrix.to" {
                     s.foregroundColor = mention
-                    s.font = .body.weight(.semibold)
+                    intent.insert(.stronglyEmphasized)
                 } else {
                     s.underlineStyle = .single
                 }
             }
+            if !intent.isEmpty { s.inlinePresentationIntent = intent }
             if let emote { s[EmoteKey.self] = emote }
             out.append(s)
         }
