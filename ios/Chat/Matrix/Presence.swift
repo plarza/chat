@@ -17,7 +17,13 @@ final class Presences {
     @ObservationIgnored private weak var session: Session?
     @ObservationIgnored private var timer: Task<Void, Never>?
     /// The app is in front: polling stops in the background.
-    @ObservationIgnored var active = true { didSet { if active { refreshWatched(olderThan: 15) } } }
+    @ObservationIgnored var active = true {
+        didSet {
+            if active { refreshWatched(olderThan: 15) }
+            pace()
+        }
+    }
+    @ObservationIgnored private var started = false
 
     init(session: Session) {
         self.session = session
@@ -29,24 +35,39 @@ final class Presences {
         let n = watchers[userId, default: 0]
         watchers[userId] = n + 1
         if n == 0, Date.now.timeIntervalSince(fetchedAt[userId] ?? .distantPast) > 60 { refresh(userId) }
+        pace()
     }
 
     func unwatch(_ userId: String) {
         let left = watchers[userId, default: 1] - 1
         watchers[userId] = left > 0 ? left : nil
+        pace()
     }
 
     private func start() {
-        timer?.cancel()
-        timer = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(15))
-                self?.refreshWatched(olderThan: 60)
+        started = true
+        pace()
+    }
+
+    /// The fifteen-second check runs only while someone whose presence is on screen is watched and the app is in
+    /// front: with no dot to keep fresh, nothing wakes.
+    private func pace() {
+        let wanted = started && active && !watchers.isEmpty
+        if wanted, timer == nil {
+            timer = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(15))
+                    self?.refreshWatched(olderThan: 60)
+                }
             }
+        } else if !wanted, let running = timer {
+            running.cancel()
+            timer = nil
         }
     }
 
     private func stop() {
+        started = false
         timer?.cancel()
         timer = nil
         of = [:]
