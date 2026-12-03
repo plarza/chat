@@ -92,13 +92,15 @@ struct RoomScreen: View {
             let t = model.timeline(room: roomId, thread: threadRoot)
             timeline = t
             await t?.open()
-            t?.markRead()
+            t?.markRead(whole: true)
+            // Opened at a message (a search result): go to it, however far back.
+            if threadRoot == nil, let event = model.jumps.removeValue(forKey: roomId) { jump = event }
         }
         .onDisappear {
             around?.close()
             let draft = stash ?? draft
             model.drafts[draftKey] = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
-            timeline?.markRead()
+            timeline?.markRead(whole: true)
             timeline?.typing(false)
         }
     }

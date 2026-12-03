@@ -432,9 +432,17 @@ handle('retrySend', async (a: { roomId: string; threadRoot?: string; itemId: str
 
 // A read receipt says what you've seen. `fully` also moves your fully-read marker, which is
 // where the "New" divider sits: done when you mark a room read, or leave it having read it.
+// A chat's own receipt (its conversation hides thread replies) is for the main thread only, and
+// a server counts newer replies in threads as unread after it: a chat with new thread replies
+// stayed unread once you'd read it. The chat as a whole is marked with the room's receipt, which
+// is unthreaded, on its newest event.
 handle('markRead', async (a: { roomId: string; threadRoot?: string; fully?: boolean }) => {
-	const t = await timelineFor(a.roomId, a.threadRoot);
-	await t.markAsRead((await privacy()).readReceipts === false ? ReceiptType.ReadPrivate : ReceiptType.Read);
+	const type = (await privacy()).readReceipts === false ? ReceiptType.ReadPrivate : ReceiptType.Read;
+	// Both, for the chat: the conversation's own receipt is the one the SDK counts this client's
+	// unread from (it can't place the room's when that's on a thread reply), and the room's is the
+	// one the server counts from.
+	await (await timelineFor(a.roomId, a.threadRoot)).markAsRead(type);
+	if (!a.threadRoot) await getRoom(a.roomId).markAsRead(type);
 	if (a.fully && !a.threadRoot) {
 		// The SDK's markAsRead doesn't move the fully-read marker; set it on the newest event.
 		const o = open.get(keyOf(a.roomId));

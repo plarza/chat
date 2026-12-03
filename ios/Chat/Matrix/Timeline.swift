@@ -383,11 +383,23 @@ final class TimelineModel {
         Task { _ = try? await timeline.retrySend(itemId: ref, target: .event) }
     }
 
-    func markRead() {
+    /// `whole`: the whole chat, threads too (opening it, leaving it). The conversation hides thread
+    /// replies, so its own receipt is for the main thread only, and a server counts the replies in
+    /// threads as unread after it: a chat with new replies in a thread stayed unread once you'd
+    /// opened it and gone back. The room's receipt is unthreaded, on its newest event.
+    func markRead(whole: Bool = false) {
         // Old history being read isn't the chat read.
         guard let timeline, !pinned, focus == nil else { return }
         let type: ReceiptType = privacy().receipts ? .read : .readPrivate
-        Task { try? await timeline.markAsRead(receiptType: type) }
+        let room = room
+        let wholeRoom = whole && threadRoot == nil
+        Task {
+            // Both, for the whole chat: the conversation's own receipt is the one the SDK counts
+            // this phone's unread from (it can't place the room's when that's on a thread reply),
+            // and the room's is the one the server counts from.
+            _ = try? await timeline.markAsRead(receiptType: type)
+            if wholeRoom { try? await room.markAsRead(receiptType: type) }
+        }
     }
 
     func typing(_ on: Bool) {
