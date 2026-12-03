@@ -70,7 +70,8 @@ struct SessionsSettings: View {
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(theme.muted)
                 .frame(width: 38, height: 38).background(theme.active, in: .rect(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(d.name ?? d.id).font(.ui(size: 16)).lineLimit(1)
+                // A session without a name is named as one: its ID is an identifier, not a title.
+                Text(d.name ?? "Unnamed session").font(.ui(size: 16)).lineLimit(1)
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Group {
                     if isMe {
@@ -82,6 +83,8 @@ struct SessionsSettings: View {
                 }
                 .font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1)
             }
+            // One thing to hear: its name, then when and where it was used.
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             Menu {
                 Button("Rename", icon: "pencil") { newName = d.name ?? ""; renaming = d }
@@ -98,7 +101,7 @@ struct SessionsSettings: View {
 
     /// When it was last used and where from, short enough for the address to fit ("23 min. ago").
     private func detail(_ d: Device) -> String {
-        [d.lastSeen.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)).capitalizedFirst }, d.ip].compactMap { $0 }.joined(separator: " · ").ifEmpty(d.id)
+        [d.lastSeen.map { $0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)).capitalizedFirst }, d.ip, d.name == nil ? d.id : nil].compactMap { $0 }.joined(separator: " · ").ifEmpty(d.id)
     }
 
     private static func icon(_ name: String?) -> String {

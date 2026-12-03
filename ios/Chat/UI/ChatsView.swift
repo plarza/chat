@@ -475,7 +475,8 @@ struct InviteRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48, square: room.isSpace)
+            // Its name says what it is: the picture is the name's, not something to read.
+            Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48, square: room.isSpace).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(1)
                 Text(room.isSpace

@@ -292,12 +292,15 @@ private struct EmojiRow: View {
         HStack(spacing: 6) {
             RemoteImage(mxc: emote.url, size: 64, fit: true) { theme.active.clipShape(.rect(cornerRadius: 8)) }
                 .frame(width: 32, height: 32).frame(width: 40, height: 44)
+                // Its name, in the field beside it, says what it is.
+                .accessibilityHidden(true)
             HStack(spacing: 0) {
                 Text(":").foregroundStyle(theme.subtle)
                 TextField("", text: $name)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
                     .focused($editing)
                     .fixedSize()
+                    .frame(minHeight: 44)
                     .accessibilityLabel("Name of :\(emote.shortcode):")
                 Text(":").foregroundStyle(theme.subtle)
             }

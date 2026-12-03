@@ -85,7 +85,9 @@ struct RoomInfoView: View {
                             .frame(minHeight: 32).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Copies it")
+                        // Said as what it does; the ID itself is its value, not its name.
+                        .accessibilityLabel("Copy address")
+                        .accessibilityValue(address)
                     }
                 }
 

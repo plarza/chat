@@ -259,9 +259,11 @@ struct MessageRow: View, Equatable {
             // A hairline edge, so a photo as dark (or as light) as the chat behind it keeps its shape.
             .overlay((rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners)).stroke(theme.line, lineWidth: 0.5))
             .opacity(event.sending ? 0.6 : 1)
-        case .sticker(let media, _):
+        case .sticker(let media, let body):
             RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12, style: .continuous)) }
                 .frame(width: 160, height: 160)
+                .accessibilityElement()
+                .accessibilityLabel("Sticker: \(body)")
         case .text(_, _, _) where event.jumbo:
             Text(Convert.preview(event.content)).font(.ui(size: 44)).padding(.vertical, 2)
         default:
@@ -577,8 +579,10 @@ struct MessageRow: View, Equatable {
                         .accessibilityLabel(event.reactions.contains { $0.key == e && $0.mine } ? "Remove \(e)" : "React \(e)")
                 }
                 // Then a + for any other, in the same row, as on the web.
-                Button(action: onMoreReactions) { Image(icon: "smile-plus") }
-                    .accessibilityLabel("More reactions")
+                // A titled label shown as its icon: a menu's palette drops an accessibility label
+                // set on the button, which left this one with no name at all.
+                Button(action: onMoreReactions) { SwiftUI.Label("More reactions", icon: "smile-plus") }
+                    .labelStyle(.iconOnly)
             }
             .controlGroupStyle(.palette)
             // A palette's buttons leave the menu open unless told otherwise: it hid what you'd done.

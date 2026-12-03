@@ -21,7 +21,8 @@ struct Avatar: View {
                 Self.tint(id).opacity(theme.dark ? 0.32 : 0.18)
                 Text(Self.initial(name))
                     .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Self.tint(id))
+                    // Darker than its disc in a light theme: a yellow letter on pale yellow read at 1.5:1.
+                    .foregroundStyle(theme.dark ? Self.tint(id) : Self.tint(id).mix(with: .black, by: 0.4))
             }
         }
         .frame(width: size, height: size)
@@ -35,6 +36,8 @@ struct Avatar: View {
                     .offset(x: 1, y: 1)
             }
         }
+        // A picture of a name shown beside it: the name is what's read.
+        .accessibilityHidden(true)
     }
 
     /// The web's rounded square: corners 30% of the side.

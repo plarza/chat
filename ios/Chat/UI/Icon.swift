@@ -7,20 +7,21 @@ extension Image {
     init(icon: String) { self.init(decorative: "Lucide/\(icon)") }
 }
 
-extension Label where Title == Text, Icon == Image? {
-    /// No icon when the name is empty.
+extension Label where Title == Text, Icon == Image {
+    /// No icon when the name is empty. The icon is always an image (an empty one for none): a
+    /// menu built from labels with an optional icon lost every item's title for VoiceOver.
     init(_ title: String, icon: String) {
-        self.init { Text(title) } icon: { icon.isEmpty ? nil : Image(icon: icon) }
+        self.init { Text(title) } icon: { icon.isEmpty ? Image(uiImage: UIImage()) : Image(icon: icon) }
     }
 }
 
-extension Button where Label == SwiftUI.Label<Text, Image?> {
+extension Button where Label == SwiftUI.Label<Text, Image> {
     init(_ title: String, icon: String, role: ButtonRole? = nil, action: @escaping () -> Void) {
         self.init(role: role, action: action) { SwiftUI.Label(title, icon: icon) }
     }
 }
 
-extension Menu where Label == SwiftUI.Label<Text, Image?> {
+extension Menu where Label == SwiftUI.Label<Text, Image> {
     init(_ title: String, icon: String, @ViewBuilder content: () -> Content) {
         self.init(content: content) { SwiftUI.Label(title, icon: icon) }
     }

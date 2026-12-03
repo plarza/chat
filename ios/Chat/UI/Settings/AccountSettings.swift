@@ -87,6 +87,9 @@ struct AccountSettings: View {
                 .contentShape(.rect)
             }
             .buttonStyle(PressScale())
+            // Said as what it does; the ID itself is its value, not its name.
+            .accessibilityLabel("Copy user ID")
+            .accessibilityValue(session.userId ?? "")
             }
             }
 

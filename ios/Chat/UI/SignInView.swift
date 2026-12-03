@@ -12,7 +12,7 @@ struct SignInView: View {
     @State private var user = ""
     @State private var password = ""
     @FocusState private var focus: Field?
-    private enum Field { case user, password }
+    private enum Field { case server, user, password }
 
     var body: some View {
         // Scrolls only when it doesn't fit (big text, the keyboard up); otherwise it's centred.
@@ -54,21 +54,28 @@ struct SignInView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                        .frame(minHeight: 44)
                         .submitLabel(.go)
                         .onSubmit(signIn)
                         .onChange(of: server) { needsPassword = false }
+                        .focused($focus, equals: .server)
                 }
                 .padding(.horizontal, 18)
                 .frame(minHeight: 50)
                 .background(theme.sunken, in: .capsule)
+                // The whole pill is the field: the text's own line was a 19pt target.
+                .contentShape(.capsule)
+                .onTapGesture { focus = .server }
 
                 if needsPassword {
                     field("user", "Username", $user, secure: false)
                         .focused($focus, equals: .user)
+                        .onTapGesture { focus = .user }
                         .submitLabel(.next)
                         .onSubmit { focus = .password }
                     field("key", "Password", $password, secure: true)
                         .focused($focus, equals: .password)
+                        .onTapGesture { focus = .password }
                         .submitLabel(.go)
                         .onSubmit(signIn)
                 }
@@ -103,10 +110,12 @@ struct SignInView: View {
             .font(.ui(size: 16))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .frame(minHeight: 44)
         }
         .padding(.horizontal, 18)
         .frame(minHeight: 50)
         .background(theme.sunken, in: .capsule)
+        .contentShape(.capsule)
     }
 
     private func signIn() {
