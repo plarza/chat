@@ -58,10 +58,10 @@ ${job.shots.map((s) => `- ${s}`).join('\n')}`;
 	return { platform: job.platform, stop: job.stop, hash: job.hash, verdict: 'fail' as const, issues: [{ severity: 'broken' as const, where: '', what: 'the critic gave no answer', fix: 'run it again' }] };
 }
 
-// A few at a time, saved as each finishes.
+// Twelve at a time, saved as each finishes.
 let next = 0;
 await Promise.all(
-	Array.from({ length: 6 }, async () => {
+	Array.from({ length: 12 }, async () => {
 		while (next < jobs.length) {
 			const job = jobs[next++];
 			const c = await review(job);

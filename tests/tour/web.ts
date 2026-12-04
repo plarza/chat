@@ -258,8 +258,14 @@ export async function webTour(browser: Browser, app: string, world: (label: stri
 	const report: Report = { entries: [], failures: [] };
 	const expects: Record<string, string[]> = {};
 	const devices = { desktop: { viewport: { width: 1280, height: 820 }, deviceScaleFactor: 2 }, phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } };
-	for (const [device, opts] of Object.entries(devices) as [keyof typeof devices, (typeof devices)[keyof typeof devices]][]) {
-		for (const theme of ['light', 'dark'] as const) {
+	// Two passes at a time, each its own world and browser context. All four at once, beside the
+	// iPhone's simulators, was more than the Mac's ten cores (load ~78) and chats timed out loading.
+	const passes = (Object.entries(devices) as [keyof typeof devices, (typeof devices)[keyof typeof devices]][]).flatMap(([device, opts]) => (['light', 'dark'] as const).map((theme) => ({ device, opts, theme })));
+	let nextPass = 0;
+	await Promise.all(
+		Array.from({ length: 2 }, async () => {
+		for (let k = nextPass++; k < passes.length; k = nextPass++) {
+			const { device, opts, theme } = passes[k];
 			const hs = await world(`web ${device}-${theme}`);
 			const ctx = await browser.newContext({ ...opts, colorScheme: theme });
 			const p = await ctx.newPage();
@@ -322,7 +328,8 @@ export async function webTour(browser: Browser, app: string, world: (label: stri
 			}
 			await ctx.close();
 		}
-	}
+		})
+	);
 	writeFileSync(`${out}/web/report.json`, JSON.stringify(report, null, 2));
 	writeFileSync(`${out}/web/expect.json`, JSON.stringify(expects, null, 2));
 	return report;

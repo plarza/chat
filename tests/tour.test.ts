@@ -12,8 +12,8 @@
 //   TOUR_SEEDED=1     use the world seeded last time (saved on azalab-1) instead of seeding again
 //   TOUR_ONLY=<names> only the stops whose names contain one of these (comma-separated)
 //   TOUR_SKIP=ios|web leave one platform out
-//   TOUR_SIM=<udid>   one simulator for every pass (default: "Chat Tests" and "Chat Tests 2", made if
-//                     they aren't there, sharing the passes)
+//   TOUR_SIM=<udid>   one simulator for every pass (default: "Chat Tests", "Chat Tests 2" and "Chat Tests 3",
+//                     made if they aren't there, a pass each)
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -48,17 +48,18 @@ async function simulator(name: string): Promise<string> {
 	return udid;
 }
 
-test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', async () => {
-	// Two simulators, each with its share of the passes: light and the largest text, and dark.
-	const sims = process.env.TOUR_SIM ? [process.env.TOUR_SIM] : [await simulator('Chat Tests'), await simulator('Chat Tests 2')];
+// The iPhone and the web at once: the tour takes as long as the slower of the two, not both.
+test.concurrent.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', async () => {
+	// A simulator a pass (light, the largest text, dark), all at once.
+	const sims = process.env.TOUR_SIM ? [process.env.TOUR_SIM] : await Promise.all(['Chat Tests', 'Chat Tests 2', 'Chat Tests 3'].map(simulator));
 	const passServers: { hs: string; label: string }[] = [];
-	const shares = sims.length > 1 ? [['light', 'light-xxxl'], ['dark']] : [['light', 'dark', 'light-xxxl']];
+	const shares = sims.length > 1 ? [['light'], ['light-xxxl'], ['dark']] : [['light', 'dark', 'light-xxxl']];
 	const dir = `${out}/ios`;
 	// A run of some stops (TOUR_ONLY) replaces theirs in the last full run's report; a full run starts clean.
 	const before: Report | undefined = process.env.TOUR_ONLY && existsSync(`${dir}/report.json`) ? JSON.parse(readFileSync(`${dir}/report.json`, 'utf8')) : undefined;
 	if (!before) rmSync(dir, { recursive: true, force: true });
 	mkdirSync(dir, { recursive: true });
-	for (const f of ['report-0.json', 'report-1.json']) rmSync(`${dir}/${f}`, { force: true });
+	for (const i of sims.keys()) rmSync(`${dir}/report-${i}.json`, { force: true });
 	const ios = `${root}ios`;
 	// The AV1 encoder the app links, built once (a few minutes).
 	if (!existsSync(`${ios}/build/SvtAv1Enc.xcframework`)) await Bun.$`scripts/svtav1.sh`.cwd(ios).quiet();
@@ -93,7 +94,7 @@ test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', asy
 	expect(problems('ios', report)).toEqual([]);
 }, 3_600_000);
 
-test.skipIf(process.env.TOUR_SKIP === 'web')('the web app, every screen', async () => {
+test.concurrent.skipIf(process.env.TOUR_SKIP === 'web')('the web app, every screen', async () => {
 	const port = 5401;
 	const server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], { cwd: root, env: process.env, stdout: 'pipe', stderr: 'pipe' });
 	mkdirSync(out, { recursive: true });
