@@ -4,6 +4,9 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 import CoreTransferable
+import os
+
+nonisolated private let log = Logger(subsystem: "network.aza.chat", category: "video")
 
 /// A photo, video or file in the message you're writing, ready to send.
 nonisolated struct Attachment: Identifiable, Sendable {
@@ -148,7 +151,7 @@ actor Videos {
         guard tasks[id] == nil else { return }
         tasks[id] = Task.detached(priority: .utility) {
             do { return try await VideoEncoding.av1(url) } catch {
-                print("[video] AV1 failed:", error)
+                log.error("AV1 failed: \(String(describing: error), privacy: .public)")
                 return nil
             }
         }

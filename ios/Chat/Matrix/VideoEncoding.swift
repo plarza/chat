@@ -2,9 +2,12 @@ import AVFoundation
 import CoreMedia
 import SvtAv1Enc
 
-/// A video made AV1 for sending: decoded upright and at most 1080p on its short side, encoded by
-/// SVT-AV1 (Apple's chips decode AV1 but none encodes it), and written as MP4 with its sound as it
-/// was. As the web app's video.ts.
+/// A video made AV1 for sending: decoded upright, SDR and at most 1080p on its short side, encoded
+/// by SVT-AV1 (Apple's chips decode AV1 but none encodes it) at 10 bits, and written as MP4 with its
+/// sound as it was. As the web app's video.ts.
+///
+/// 10 bits even for an 8-bit picture: at 8, a dark, smooth gradient (a wall at night) breaks into
+/// blocks at any bitrate worth sending.
 enum VideoEncoding {
     struct Made {
         let url: URL
@@ -32,6 +35,10 @@ enum VideoEncoding {
         // Decoded upright and to size by AVFoundation's own compositor.
         let composition = AVMutableVideoComposition()
         composition.renderSize = CGSize(width: width, height: height)
+        // An iPhone's HDR (HLG) brought to the SDR the stream says it is.
+        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         let rate = fps > 0 ? fps : 30
         composition.frameDuration = CMTime(value: 1000, timescale: CMTimeScale((rate * 1000).rounded()))
         let instruction = AVMutableVideoCompositionInstruction()
@@ -44,7 +51,7 @@ enum VideoEncoding {
         composition.instructions = [instruction]
 
         let reader = try AVAssetReader(asset: asset)
-        let frames = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+        let frames = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange])
         frames.videoComposition = composition
         frames.alwaysCopiesSampleData = false
         reader.add(frames)
@@ -158,23 +165,28 @@ enum VideoEncoding {
         private let width: Int, height: Int
         /// Times in, as the encoder's ticks (microseconds), back to CMTime out.
         private let scale: CMTimeScale = 1_000_000
-        private var y: [UInt8], u: [UInt8], v: [UInt8]
+        /// Planar 4:2:0, 10 bits in the low end of each 16.
+        private var y: [UInt16], u: [UInt16], v: [UInt16]
         private var described: CMFormatDescription?
 
         init(width: Int, height: Int, fps: Double) throws {
             self.width = width
             self.height = height
-            y = [UInt8](repeating: 0, count: width * height)
-            u = [UInt8](repeating: 0, count: width * height / 4)
+            y = [UInt16](repeating: 0, count: width * height)
+            u = [UInt16](repeating: 0, count: width * height / 4)
             v = u
             var config = EbSvtAv1EncConfiguration()
             var h: UnsafeMutablePointer<EbComponentType>?
             guard svt_av1_enc_init_handle(&h, &config) == EB_ErrorNone, let h else { throw Failure.encoder("init_handle") }
             handle = h
             let fpsNum = Int((fps * 1000).rounded())
-            // A phone's: quick (preset 10), good-looking (crf 35), a key picture every 2 seconds.
+            // A phone's: quick (preset 9: 10 and up are, SVT-AV1 says, for tools, with artefacts), tuned
+            // for the eye rather than PSNR, crf 35, a key picture every 2 seconds, BT.709 as the
+            // compositor made it.
             for (name, value) in [("width", "\(width)"), ("height", "\(height)"), ("fps-num", "\(fpsNum)"), ("fps-denom", "1000"),
-                                  ("preset", "10"), ("crf", "35"), ("keyint", "\(max(1, Int(fps * 2)))"), ("input-depth", "8")] {
+                                  ("preset", "9"), ("tune", "0"), ("crf", "35"),
+                                  ("keyint", "\(max(1, Int(fps * 2)))"), ("input-depth", "10"),
+                                  ("color-primaries", "bt709"), ("transfer-characteristics", "bt709"), ("matrix-coefficients", "bt709"), ("color-range", "studio")] {
                 guard svt_av1_enc_parse_parameter(&config, name, value) == EB_ErrorNone else { throw Failure.encoder("parameter \(name)") }
             }
             guard svt_av1_enc_set_parameter(h, &config) == EB_ErrorNone else { throw Failure.encoder("set_parameter") }
@@ -196,9 +208,14 @@ enum VideoEncoding {
             guard svt_av1_enc_stream_header(handle, &header) == EB_ErrorNone, let header else { throw Failure.encoder("stream_header") }
             defer { svt_av1_enc_stream_header_release(header) }
             let obus = Data(bytes: header.pointee.p_buffer, count: Int(header.pointee.n_filled_len))
-            let av1C = AV1Config.box(obus)
+            let av1C = AV1Config.box(obus, tenBit: true)
             var fd: CMFormatDescription?
-            let extensions: [CFString: Any] = [kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: ["av1C": av1C] as CFDictionary]
+            let extensions: [CFString: Any] = [
+                kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: ["av1C": av1C] as CFDictionary,
+                kCMFormatDescriptionExtension_ColorPrimaries: kCMFormatDescriptionColorPrimaries_ITU_R_709_2,
+                kCMFormatDescriptionExtension_TransferFunction: kCMFormatDescriptionTransferFunction_ITU_R_709_2,
+                kCMFormatDescriptionExtension_YCbCrMatrix: kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2,
+            ]
             guard CMVideoFormatDescriptionCreate(allocator: nil, codecType: kCMVideoCodecType_AV1, width: Int32(width), height: Int32(height), extensions: extensions as CFDictionary, formatDescriptionOut: &fd) == noErr, let fd else { throw Failure.encoder("format") }
             described = fd
             return fd
@@ -208,13 +225,16 @@ enum VideoEncoding {
             guard let handle else { throw Failure.encoder("closed") }
             CVPixelBufferLockBaseAddress(pixels, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
-            // NV12 to planar 4:2:0, as SVT-AV1 takes it.
-            let ys = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0), cs = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1)
+            // 10-bit NV12 (each sample in the high 10 of 16) to planar 4:2:0 in the low 10, as SVT-AV1 takes it.
+            let ys = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0) / 2, cs = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1) / 2
             let pw = min(width, CVPixelBufferGetWidthOfPlane(pixels, 0)), ph = min(height, CVPixelBufferGetHeightOfPlane(pixels, 0))
-            guard let yp = CVPixelBufferGetBaseAddressOfPlane(pixels, 0)?.assumingMemoryBound(to: UInt8.self),
-                  let cp = CVPixelBufferGetBaseAddressOfPlane(pixels, 1)?.assumingMemoryBound(to: UInt8.self) else { return }
+            guard let yp = CVPixelBufferGetBaseAddressOfPlane(pixels, 0)?.assumingMemoryBound(to: UInt16.self),
+                  let cp = CVPixelBufferGetBaseAddressOfPlane(pixels, 1)?.assumingMemoryBound(to: UInt16.self) else { return }
             y.withUnsafeMutableBufferPointer { dst in
-                for row in 0..<ph { (dst.baseAddress! + row * width).update(from: yp + row * ys, count: pw) }
+                for row in 0..<ph {
+                    let src = yp + row * ys, out = dst.baseAddress! + row * width
+                    for col in 0..<pw { out[col] = src[col] >> 6 }
+                }
             }
             let cw = pw / 2, ch = ph / 2
             u.withUnsafeMutableBufferPointer { ub in
@@ -222,8 +242,8 @@ enum VideoEncoding {
                     for row in 0..<ch {
                         let src = cp + row * cs
                         for col in 0..<cw {
-                            ub[row * (width / 2) + col] = src[col * 2]
-                            vb[row * (width / 2) + col] = src[col * 2 + 1]
+                            ub[row * (width / 2) + col] = src[col * 2] >> 6
+                            vb[row * (width / 2) + col] = src[col * 2 + 1] >> 6
                         }
                     }
                 }
@@ -231,13 +251,15 @@ enum VideoEncoding {
             try y.withUnsafeMutableBufferPointer { yb in
                 try u.withUnsafeMutableBufferPointer { ub in
                     try v.withUnsafeMutableBufferPointer { vb in
-                        var io = EbSvtIOFormat(luma: yb.baseAddress, cb: ub.baseAddress, cr: vb.baseAddress,
+                        var io = EbSvtIOFormat(luma: UnsafeMutableRawPointer(yb.baseAddress!).assumingMemoryBound(to: UInt8.self),
+                                               cb: UnsafeMutableRawPointer(ub.baseAddress!).assumingMemoryBound(to: UInt8.self),
+                                               cr: UnsafeMutableRawPointer(vb.baseAddress!).assumingMemoryBound(to: UInt8.self),
                                                y_stride: UInt32(width), cr_stride: UInt32(width / 2), cb_stride: UInt32(width / 2))
                         try withUnsafeMutablePointer(to: &io) { iop in
                             var buffer = EbBufferHeaderType()
                             buffer.size = UInt32(MemoryLayout<EbBufferHeaderType>.size)
                             buffer.p_buffer = UnsafeMutableRawPointer(iop).assumingMemoryBound(to: UInt8.self)
-                            buffer.n_filled_len = UInt32(width * height * 3 / 2)
+                            buffer.n_filled_len = UInt32(width * height * 3)
                             buffer.pts = pts.convertScale(scale, method: .roundHalfAwayFromZero).value
                             buffer.pic_type = EB_AV1_INVALID_PICTURE
                             let r = svt_av1_enc_send_picture(handle, &buffer)
@@ -284,7 +306,8 @@ enum VideoEncoding {
 
 /// The av1C box's contents (AV1 in ISOBMFF, section 2.3), from the stream's sequence header OBU.
 enum AV1Config {
-    static func box(_ obus: Data) -> Data {
+    /// `tenBit`: as the encoder was told, which is what the sequence header's colour config says.
+    static func box(_ obus: Data, tenBit: Bool) -> Data {
         var profile: UInt8 = 0, level: UInt8 = 0, tier: UInt8 = 0, high = false, twelve = false, mono = false
         var subX = true, subY = true, position: UInt8 = 0
         if let seq = sequenceHeader(obus) {
@@ -315,8 +338,8 @@ enum AV1Config {
                     if delayPresent == 1, r.read(1) == 1 { r.skip(4) }
                 }
             }
-            // Past frame sizes and tools to colour config isn't needed for 8-bit 4:2:0 main profile.
-            high = false; twelve = false; mono = false; subX = true; subY = true; position = 0
+            // Past frame sizes and tools to the colour config: main profile 4:2:0, so only the depth differs.
+            high = tenBit; twelve = false; mono = false; subX = true; subY = true; position = 0
         }
         var out = Data([0x81, (profile << 5) | (level & 0x1f)])
         out.append((tier << 7) | (high ? 0x40 : 0) | (twelve ? 0x20 : 0) | (mono ? 0x10 : 0) | (subX ? 0x08 : 0) | (subY ? 0x04 : 0) | (position & 0x03))
