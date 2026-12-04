@@ -56,6 +56,7 @@ struct SessionsSettings: View {
         .confirmationDialog(confirm?.count == 1 ? "Sign out this session?" : "Sign out \(confirm?.count ?? 0) sessions?",
                             isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { if let ids = confirm { Task { await signOut(ids) } } }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("They’ll need to sign in again, and verify to read encrypted messages.") }
         .alert("Confirm with your password", isPresented: Binding(get: { needsPassword != nil }, set: { if !$0 { needsPassword = nil } })) {
             SecureField("Password", text: $password)

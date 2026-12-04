@@ -39,6 +39,8 @@ The owner chose these. Don't report them, but do report anything wrong within th
 - On the iPhone, a switch's right edge sits about 2pt past the values in the rows below. Both are
   the system form's own layout, as in the Settings app.
 
+- On the iPhone, a held message's menu sits right under the lifted bubble, over what's below it
+  (its reactions): that's the system's context menu, not a layout of ours.
 - The three firefighters in a "fire" search (person, man, woman) are three emoji. Apple draws
   them nearly alike at small sizes; rendered large they differ.
 - paradoxes' thread reply reads "and Lewis would say the simulation is you anyway": that is the

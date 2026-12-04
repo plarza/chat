@@ -75,6 +75,7 @@ struct SettingsView: View {
         .presentationDragIndicator(.visible)
         .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { dismiss(); await session.signOut() } }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("Messages in encrypted rooms need your recovery key or another device to read again.")
         }

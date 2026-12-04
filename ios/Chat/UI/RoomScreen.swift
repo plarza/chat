@@ -401,6 +401,7 @@ struct MessageList: View {
                 if let e = deleting { timeline.delete(e); Haptics.success() }
                 deleting = nil
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text("It’s removed for everyone in the chat. This can’t be undone.")
         }
@@ -466,7 +467,14 @@ struct MessageList: View {
     /// around it opens in the chat's place, however far back it is.
     private func go(to eventId: String) async {
         jump = nil
-        guard let item = timeline.items.first(where: { $0.event?.eventId == eventId }) else {
+        // A window just opened around it fills a moment after it's shown: waited for, rather than
+        // taken for a message too far back (which opened the window again, and again).
+        var found = timeline.items.first(where: { $0.event?.eventId == eventId })
+        for _ in 0..<20 where found == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+            found = timeline.items.first(where: { $0.event?.eventId == eventId })
+        }
+        guard let item = found else {
             if inThread { toast("That message isn’t available", danger: true) } else { onFar(eventId) }
             return
         }

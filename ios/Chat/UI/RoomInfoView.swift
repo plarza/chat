@@ -143,6 +143,7 @@ struct RoomInfoView: View {
         .task { await load() }
         .confirmationDialog("Make \(promoting?.name ?? "them") an admin?", isPresented: Binding(get: { promoting != nil }, set: { if !$0 { promoting = nil } }), titleVisibility: .visible) {
             Button("Make admin") { if let m = promoting { setPower(m, 100) }; promoting = nil }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("They’ll have the same power as you, so you won’t be able to undo it.") }
         .confirmationDialog("Ignore \(ignoring?.name ?? "them")?", isPresented: Binding(get: { ignoring != nil }, set: { if !$0 { ignoring = nil } }), titleVisibility: .visible) {
             Button("Ignore", role: .destructive) {
@@ -151,6 +152,7 @@ struct RoomInfoView: View {
                 }
                 ignoring = nil
             }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("You won’t see their messages or invites. Undo it in Settings → Security.") }
         .confirmationDialog("Leave \(room?.name ?? "this chat")?", isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave", role: .destructive) {
@@ -160,6 +162,7 @@ struct RoomInfoView: View {
                     model.path = []
                 }
             }
+            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -388,6 +391,7 @@ private struct AccessPage: View {
         .task { await load() }
         .confirmationDialog(opening == .join ? "Let anyone join?" : "Let anyone read it?", isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } }), titleVisibility: .visible, presenting: opening) { o in
             Button(o == .join ? "Let anyone join" : "Let anyone read") { o == .join ? setJoin(.open) : setHistory(.world_readable) }
+            Button("Cancel", role: .cancel) {}
         } message: { o in
             Text(o == .join ? "Anyone with the address can join without an invite." : "Anyone can read what’s said from now on, without joining.")
         }
@@ -397,6 +401,7 @@ private struct AccessPage: View {
                     do { try await rooms.room(roomId)?.enableEncryption(); rooms.refresh(roomId); Haptics.success() } catch { Toasts.shared.error(error) }
                 }
             }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("It can’t be turned off again, and bridges and bots may stop working.") }
     }
 

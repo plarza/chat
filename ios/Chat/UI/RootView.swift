@@ -25,6 +25,7 @@ struct RootView: View {
                 .padding(32)
                 .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                     Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+                    Button("Cancel", role: .cancel) {}
                 }
             default:
                 NavigationStack(path: $model.path) {

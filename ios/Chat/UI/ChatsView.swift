@@ -96,6 +96,7 @@ struct ChatsView: View {
                 if let r = leaving { Task { do { try await rooms.leave(r.id); Haptics.success() } catch { Toasts.shared.error(error) } } }
                 leaving = nil
             }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text(leaving?.isDM == true ? "You won’t see new messages in this conversation." : "You’ll need an invite or the address to join again.")
         }

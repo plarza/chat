@@ -584,12 +584,15 @@
 			<span class="icon-[lucide--plus] size-5"></span>
 		</button>
 		<input bind:this={picker} type="file" multiple hidden onchange={(e) => (addFiles(e.currentTarget.files!), (e.currentTarget.value = ''))} />
+		<!-- The placeholder drawn over it: a textarea's own can't end in an ellipsis, so a long chat name was cut mid-letter. -->
+		<div class="relative flex min-w-0 flex-1">
+		{#if !cs.text}<span class="pointer-events-none absolute inset-x-1.5 top-1.5 truncate text-[15px] leading-6 text-subtle" aria-hidden="true">{disabled ? 'Read only' : placeholder}</span>{/if}
 		<textarea
 			bind:this={textarea}
 			bind:value={cs.text}
 			rows="1"
-			class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none placeholder:truncate placeholder:text-subtle"
-			placeholder={disabled ? 'Read only' : placeholder}
+			class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none"
+			aria-label={disabled ? 'Read only' : placeholder}
 			enterkeyhint={touch ? 'enter' : 'send'}
 			autocapitalize="sentences"
 			{disabled}
@@ -605,6 +608,7 @@
 				typing(false);
 			}}
 		></textarea>
+		</div>
 		<button
 			class="icon-btn rounded-full"
 			use:tip={'Emoji'}

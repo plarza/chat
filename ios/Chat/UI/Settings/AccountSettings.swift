@@ -129,10 +129,12 @@ struct AccountSettings: View {
         .confirmationDialog("Profile picture", isPresented: $avatarMenu) {
             Button("Choose a photo") { pickAvatar = true }
             if session.avatarURL != nil { Button("Remove photo", role: .destructive) { Task { await removeAvatar() } } }
+            Button("Cancel", role: .cancel) {}
         }
         .confirmationDialog("Banner", isPresented: $bannerMenu) {
             Button("Choose a photo") { pickBanner = true }
             if banner != nil { Button("Remove banner", role: .destructive) { Task { await setField(ProfileField.banner, nil, done: "Banner removed"); banner = nil } } }
+            Button("Cancel", role: .cancel) {}
         }
     }
 

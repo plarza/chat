@@ -84,6 +84,7 @@ struct EmojiSettings: View {
         .onChange(of: item) { _, i in if let i { item = nil; Task { await prepare(i) } } }
         .confirmationDialog("Delete :\(deleting?.shortcode ?? ""):?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete", role: .destructive) { if let e = deleting { Task { await remove(e) } }; deleting = nil }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("It stops showing in messages that use it.") }
         // The picture you chose, big, and how it'll sit in a message, while you name it.
         .sheet(isPresented: Binding(get: { upload != nil }, set: { if !$0 { upload = nil } })) {

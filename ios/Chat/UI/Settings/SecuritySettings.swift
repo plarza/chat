@@ -96,9 +96,11 @@ struct SecuritySettings: View {
         .sheet(isPresented: $enterKey) { RecoveryView().themedSheet() }
         .confirmationDialog("Get a new recovery key?", isPresented: $confirmNewKey, titleVisibility: .visible) {
             Button("New key") { rotate() }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("Your old key stops working.") }
         .confirmationDialog("Reset your identity?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { startReset() }
+            Button("Cancel", role: .cancel) {}
         } message: { Text("Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore.") }
         .alert("Confirm with your password", isPresented: Binding(get: { reset != nil && isPasswordReset }, set: { if !$0 { cancelReset() } })) {
             SecureField("Password", text: $resetPassword)
