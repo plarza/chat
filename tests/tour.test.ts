@@ -15,7 +15,7 @@
 //                     they aren't there, sharing the passes)
 
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { chromium } from '../bench/node_modules/playwright-core';
 import { copyWorld, seedWorld, stopWorlds } from './tour/world.ts';
 import { contactSheet, problems, type Critique, type Report } from './tour/sheet.ts';
@@ -92,24 +92,35 @@ test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', asy
 
 test.skipIf(process.env.TOUR_SKIP === 'web')('the web app, every screen', async () => {
 	const port = 5401;
-	const server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], { cwd: root, env: process.env, stdout: 'pipe', stderr: 'ignore' });
+	const server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], { cwd: root, env: process.env, stdout: 'pipe', stderr: 'pipe' });
+	mkdirSync(out, { recursive: true });
+	writeFileSync(`${out}/vite.log`, '');
+	void (async () => { for await (const t of server.stderr.pipeThrough(new TextDecoderStream())) appendFileSync(`${out}/vite.log`, t); })();
 	const lines = server.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
 	for (let s = ''; !s.includes(`localhost:${port}`); ) {
 		const next = await lines.next();
 		if (next.done) throw new Error(`Vite exited: ${s}`);
 		s += next.value;
 	}
-	void (async () => { while (!(await lines.next()).done); })();
+	// Vite's own account of a page it couldn't serve (a 500 shows only its title in a screenshot).
+	void (async () => { for (let n = await lines.next(); !n.done; n = await lines.next()) appendFileSync(`${out}/vite.log`, n.value); })();
 	const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 	try {
-		rmSync(`${out}/web`, { recursive: true, force: true });
+		// A run of some stops (TOUR_ONLY) replaces theirs in the last full run's report, and leaves the
+		// other stops' screenshots where they are; a full run starts clean. As the iPhone's.
+		const before: Report | undefined = process.env.TOUR_ONLY && existsSync(`${out}/web/report.json`) ? JSON.parse(readFileSync(`${out}/web/report.json`, 'utf8')) : undefined;
+		if (!before) rmSync(`${out}/web`, { recursive: true, force: true });
 		const made: { hs: string; label: string }[] = [];
-		const report = await webTour(browser, `http://localhost:${port}/`, async (label) => {
+		const fresh = await webTour(browser, `http://localhost:${port}/`, async (label) => {
 			const hs = await copyWorld();
 			made.push({ hs, label });
 			return hs;
 		}, out);
-		for (const { hs, label } of made) report.failures.push(...(await checkSent(hs, label.replace(/^web /, ''))));
+		for (const { hs, label } of made) fresh.failures.push(...(await checkSent(hs, label.replace(/^web /, ''))));
+		const redone = new Set(fresh.entries.map((e) => `${e.name}|${e.theme}`));
+		const report: Report = before
+			? { entries: [...before.entries.filter((e) => !redone.has(`${e.name}|${e.theme}`)), ...fresh.entries], failures: [...before.failures.filter((f) => !fresh.entries.some((e) => f.startsWith(`${e.name}-${e.theme}:`))), ...fresh.failures] }
+			: fresh;
 		writeFileSync(`${out}/web/report.json`, JSON.stringify(report, null, 2));
 		reports.push({ name: 'web', report });
 		expect(problems('web', report)).toEqual([]);
