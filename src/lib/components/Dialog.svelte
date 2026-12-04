@@ -70,7 +70,8 @@
 </dialog>
 
 <style>
-	.scroll[data-more] {
+	/* Set from script (moreBelow), so Svelte can't see it's used: global, or it's dropped. */
+	.scroll:global([data-more]) {
 		mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
 	}
 </style>

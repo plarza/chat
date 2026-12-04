@@ -160,7 +160,6 @@
 					{details.homeserver.replace(/^https?:\/\/|\/$/g, '')}
 					<span class="icon-[lucide--pencil] size-3.5"></span>
 				</button>
-			{:else}
 			{/if}
 
 			{#if !details || details.supportsOAuth}
