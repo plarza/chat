@@ -1,0 +1,146 @@
+// The homeserver the tests run against: matrix.aza.network's own vmhs, the same build with the same
+// patches, run on azalab-1 (aza/homelab's `vmhs-test`) where production's build already is. Each
+// one is a vmhs and a FoundationDB of its own in a directory on azalab-1, reached here through an
+// ssh tunnel; it stops when its ssh does. A stopped one's directory is a saved world: started
+// `from` it, each copy gets its own.
+//
+//   HOMELAB=<flake ref>   the homelab whose vmhs to run (default: its main branch on the forge)
+
+const HOMELAB = process.env.HOMELAB ?? 'git+https://git.aza.network/aza/homelab';
+const HOST = 'azalab-1';
+/** Where the homeservers' directories are on azalab-1. */
+const ROOT = '.cache/chat-tests';
+
+/** Runs `script` on azalab-1, able to fetch the forge's private repositories. */
+async function onHost(script: string) {
+	const token = (await Bun.$`security find-generic-password -s git.aza.network-api -w`.text()).trim();
+	const p = Bun.spawn(['ssh', HOST, `read -r t; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://claude:$t@git.aza.network/.insteadOf" GIT_CONFIG_VALUE_0=https://git.aza.network/; ${script}`], {
+		stdin: new Blob([`${token}\n`]),
+		stdout: 'pipe',
+		stderr: 'pipe'
+	});
+	const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+	if (code) throw new Error(`on ${HOST}: ${script}\n${err.slice(-3000)}`);
+	return out.trim();
+}
+
+let program: Promise<string> | undefined;
+/** vmhs-test on azalab-1, built there from the homelab if it isn't already. */
+const vmhsTest = () => (program ??= onHost(`nix build --refresh --no-link --print-out-paths '${HOMELAB}#vmhs-test'`).then((p) => `${p}/bin/vmhs-test`));
+
+/** A port nothing else is using here (other sessions run homeservers too). */
+export function freePort() {
+	const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+	const port = free.port;
+	free.stop(true);
+	return port;
+}
+
+export interface Homeserver {
+	serverName: string;
+	registrationToken: string;
+	/** An application service's registration (YAML), for seeding as anyone at any time. */
+	appservice?: string;
+}
+
+/** vmhs.toml, as matrix.aza.network has it (aza/homelab modules/apps/matrix.nix) where it applies. */
+function config(hs: Homeserver) {
+	return `server_name = "${hs.serverName}"
+
+[http]
+listen = "0.0.0.0:8008"
+max_upload_body_bytes = 104857600
+request_timeout_secs = 900
+
+[database]
+backend = "foundationdb"
+fdb_cluster_file = "fdb.cluster"
+
+[auth]
+registration = "token"
+registration_tokens = ["${hs.registrationToken}"]
+
+# Every request comes through one tunnel, as no one's does in production: a test signs in and
+# registers many people from one address.
+[auth.rate_limits]
+login_per_address = { burst = 100000, interval_ms = 1 }
+register_per_address = { burst = 100000, interval_ms = 1 }
+
+[media]
+backend = "fs"
+path = "media"
+${hs.appservice ? '\n[appservice]\nregistration_files = ["appservice.yaml"]\n' : ''}`;
+}
+
+const running = new Map<string, Bun.Subprocess<'pipe', 'ignore', 'pipe'>>();
+const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** Waits until the homeserver at `url` answers, or its ssh has ended. */
+async function ready(url: string, name: string, ssh: Bun.Subprocess<'pipe', 'ignore', 'pipe'>, ms = 120_000) {
+	const until = Date.now() + ms;
+	for (;;) {
+		if (await fetch(`${url}/_matrix/client/versions`).then((r) => r.ok, () => false)) return;
+		if (ssh.exitCode !== null || Date.now() > until) throw new Error(`${name} never answered: ${ssh.exitCode !== null ? await new Response(ssh.stderr).text() : 'timed out'}`);
+		await new Promise((r) => setTimeout(r, 250));
+	}
+}
+
+/**
+ * Starts a homeserver called `name` (replacing one left by a killed run), new or a copy of the saved
+ * world `from`; returns its URL here.
+ */
+export async function startHomeserver(name: string, hs: Homeserver | { from: string }): Promise<string> {
+	const program = await vmhsTest();
+	const dir = `${ROOT}/${name}`;
+	const prepare = 'from' in hs ? `rm -rf ${dir} && cp -a ${ROOT}/${hs.from} ${dir}` : `rm -rf ${dir} && mkdir -p ${ROOT}`;
+	const env = 'from' in hs ? '' : `VMHS_CONFIG=${sh(config(hs))} ${hs.appservice ? `VMHS_APPSERVICE=${sh(hs.appservice)}` : ''}`;
+	for (let attempt = 0; ; attempt++) {
+		const local = freePort();
+		// A port taken on azalab-1 ends the ssh (ExitOnForwardFailure only covers this side) or
+		// pasta: another is tried.
+		const remote = 20000 + Math.floor(Math.random() * 40000);
+		const ssh = Bun.spawn(['ssh', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, `${prepare} && ${env} exec ${program} ${dir} ${remote}`], {
+			stdin: 'pipe',
+			stdout: 'ignore',
+			stderr: 'pipe'
+		});
+		running.set(name, ssh);
+		const url = `http://localhost:${local}`;
+		try {
+			await ready(url, name, ssh);
+			return url;
+		} catch (e) {
+			await stopHomeserver(name);
+			if (attempt >= 2) throw e;
+		}
+	}
+}
+
+/** Stops it, with everything it wrote written out; its directory stays, for `saveWorld`. */
+export async function stopHomeserver(name: string) {
+	const ssh = running.get(name);
+	if (!ssh) return;
+	running.delete(name);
+	ssh.stdin.end();
+	await Promise.race([ssh.exited, new Promise((r) => setTimeout(r, 30_000))]);
+	ssh.kill();
+}
+
+/** Keeps a stopped homeserver's directory as the saved world `as`. */
+export async function saveWorld(name: string, as: string) {
+	await Bun.$`ssh ${HOST} ${`rm -rf ${ROOT}/${as} && mv ${ROOT}/${name} ${ROOT}/${as}`}`.quiet();
+}
+
+/** Stops homeservers and deletes their directories on azalab-1. */
+export async function removeHomeservers(names: string[]) {
+	await Promise.all(names.map(stopHomeserver));
+	if (names.length) await Bun.$`ssh ${HOST} ${`cd ${ROOT} 2>/dev/null && rm -rf ${names.join(' ')}`}`.quiet().nothrow();
+}
+
+// `bun tests/homeserver.ts <name> <server name> <registration token>`: one for the benchmark
+// (bench/README.md) or by hand. Prints its URL, and runs until interrupted.
+if (import.meta.main) {
+	const [name = 'chat-homeserver', serverName = 'bench.local', registrationToken = 'bench'] = process.argv.slice(2);
+	console.log(await startHomeserver(name, { serverName, registrationToken }));
+	process.on('SIGINT', () => void removeHomeservers([name]).then(() => process.exit(0)));
+}

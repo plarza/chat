@@ -5,6 +5,20 @@ export const SERVER = process.env.BENCH_SERVER_NAME ?? 'bench.local';
 export const TOKEN = process.env.BENCH_REGISTRATION_TOKEN ?? 'bench';
 export const PASSWORD = 'bench-password';
 
+/** The application service the seeding sends as: anyone on `server`, at any time. */
+export const AS_TOKEN = 'showcase-as-token';
+export const appservice = (server: string) => `id: showcase
+url: null
+as_token: ${AS_TOKEN}
+hs_token: showcase-hs-token
+sender_localpart: showcase
+rate_limited: false
+namespaces:
+  users:
+    - exclusive: false
+      regex: '@.*:${server.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'
+`;
+
 export class Client {
 	private txn = 0;
 	userId: string;

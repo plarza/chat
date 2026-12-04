@@ -35,11 +35,12 @@ Apple's): `nix build .#push`, with `APNS_KEY_FILE`, `APNS_KEY_ID` and `APNS_TEAM
 ask for event ids only, so no message passes through it.
 
 `bun test tests/` runs the end-to-end tests in Chrome (or Playwright's Chromium), after
-`cd bench && bun install`: most against the demo, and `tests/session.test.ts` against a Tuwunel
-homeserver it starts in Docker.
+`cd bench && bun install`: most against the demo, and `tests/session.test.ts` against a homeserver
+it starts: matrix.aza.network's own vmhs, run on azalab-1 (`tests/homeserver.ts`, and `vmhs-test`
+in aza/homelab).
 
 `bun test tests/tour.test.ts` is the tour: every screen of both apps in every state, on a seeded
-Tuwunel in Docker, with layout and accessibility checks, and screenshots for `bun tests/tour/critic.ts`
+vmhs, with layout and accessibility checks, and screenshots for `bun tests/tour/critic.ts`
 to review. `tests/.tour/index.html` shows them all. See [`AGENTS.md`](AGENTS.md).
 
 `bench/` measures the production build against a real homeserver over a simulated slow link

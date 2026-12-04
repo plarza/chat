@@ -1,22 +1,17 @@
 // Seeds a fresh homeserver with the demo's world (src/lib/demo/data.ts): its people, three spaces,
 // their rooms and conversations, DMs and an invite, for screenshots of the apps against a real server.
-// Messages are sent as an application service, the only way to give them their own timestamps.
+// Messages are sent as an application service, the only way to give them their own timestamps: the
+// homeserver must have `appservice(SERVER)` (matrix.ts) registered, as tests/homeserver.ts starts it.
 //
-//   docker run -d --name chat-showcase -p 8028:8028 -v chat-showcase-db:/var/lib/tuwunel \
-//     -e TUWUNEL_PORT=8028 -e TUWUNEL_ADDRESS=0.0.0.0 -e TUWUNEL_SERVER_NAME=example.org \
-//     -e TUWUNEL_ALLOW_REGISTRATION=true -e TUWUNEL_REGISTRATION_TOKEN=showcase \
-//     -e TUWUNEL_ALLOW_FEDERATION=false -e 'TUWUNEL_TRUSTED_SERVERS=[]' ghcr.io/matrix-construct/tuwunel:latest
-//   BENCH_HS=http://localhost:8028 BENCH_SERVER_NAME=example.org BENCH_REGISTRATION_TOKEN=showcase bun showcase.ts
+//   BENCH_HS=<url> BENCH_SERVER_NAME=example.org BENCH_REGISTRATION_TOKEN=showcase bun showcase.ts
 //
 // Then sign in as `jules` with the password in matrix.ts.
 import { readFileSync } from 'node:fs';
 import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
-import { account, Client, HS, SERVER } from './matrix.ts';
+import { account, AS_TOKEN, Client, HS, SERVER } from './matrix.ts';
 
 const img = new URL('../src/lib/demo/img/', import.meta.url).pathname;
-const AS_TOKEN = 'showcase-as-token';
 const id = (w: Who) => `@${w}:${SERVER}`;
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function at(hm: string, daysAgo = 0) {
 	const [h, m] = hm.split(':').map(Number);
@@ -50,31 +45,8 @@ class As extends Client {
 	}
 }
 
-// 1. An admin (the first account) registers the appservice in the admin room.
-const admin = await account('admin');
-const rooms = await admin.call<{ joined_rooms: string[] }>('GET', '/_matrix/client/v3/joined_rooms');
-const adminRoom = rooms.joined_rooms[0];
-const registration = `id: showcase
-url: null
-as_token: ${AS_TOKEN}
-hs_token: showcase-hs-token
-sender_localpart: showcase
-rate_limited: false
-namespaces:
-  users:
-    - exclusive: false
-      regex: '@.*:${esc(SERVER)}'`;
-await admin.send(adminRoom, { msgtype: 'm.text', body: `!admin appservices register\n\`\`\`yaml\n${registration}\n\`\`\`` });
+// 1. The appservice, which the homeserver knows from its registration.
 const asc = new As();
-for (let i = 0; ; i++) {
-	try {
-		await asc.call('GET', '/_matrix/client/v3/account/whoami');
-		break;
-	} catch (e) {
-		if (i > 40) throw e;
-		await new Promise((r) => setTimeout(r, 250));
-	}
-}
 
 // 2. People: `jules` with a password to sign in with, the rest through the appservice.
 const people = Object.keys(PEOPLE) as Who[];

@@ -7,14 +7,10 @@ memory are the browser's own; every SDK crash is counted. It plays a visitor 300
 7 Mbit/s, one 20 ms away, and (for the UI) a local link.
 
 ```sh
-# A homeserver to run against, with logins unthrottled (the run signs in each time).
-docker run -d --name chat-bench -p 8018:8018 -v chat-bench-db:/var/lib/tuwunel \
-  -e TUWUNEL_SERVER_NAME=bench.local -e TUWUNEL_PORT=8018 -e TUWUNEL_ADDRESS=0.0.0.0 \
-  -e TUWUNEL_DATABASE_PATH=/var/lib/tuwunel -e TUWUNEL_ALLOW_FEDERATION=false -e 'TUWUNEL_TRUSTED_SERVERS=[]' \
-  -e TUWUNEL_ALLOW_REGISTRATION=true -e TUWUNEL_REGISTRATION_TOKEN=bench \
-  -e TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__PER_SECOND=1000 -e TUWUNEL_RATE_LIMITING__LOGIN__ACCOUNT__BURST_COUNT=100000 \
-  -e TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__PER_SECOND=1000 -e TUWUNEL_RATE_LIMITING__LOGIN__ADDRESS__BURST_COUNT=100000 \
-  ghcr.io/matrix-construct/tuwunel:latest
+# A homeserver to run against, in another terminal: matrix.aza.network's vmhs, on azalab-1
+# (tests/homeserver.ts), with logins unthrottled (the run signs in each time). It prints its URL,
+# for BENCH_HS, and runs until interrupted.
+bun tests/homeserver.ts chat-bench bench.local bench
 
 cd bench && bun install && cd ..
 bun bench/seed.ts                     # once: ~200 rooms, a 3,000-message room, avatars, unreads

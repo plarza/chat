@@ -5,13 +5,16 @@ import { chromium, type Browser, type Page } from '../bench/node_modules/playwri
 export let browser: Browser;
 export let page: Page;
 
-/** Serves the app on `port` for the calling file's tests (the demo, unless `env` says otherwise). */
-export function serve(port: number, env: Record<string, string> = { VITE_DEMO: '1' }) {
+/**
+ * Serves the app on `port` for the calling file's tests (the demo, unless `env` says otherwise).
+ * `env` can be a function, for what's only known once an earlier `beforeAll` has run.
+ */
+export function serve(port: number, env: Record<string, string> | (() => Record<string, string>) = { VITE_DEMO: '1' }) {
 	let server: Bun.Subprocess<'ignore', 'pipe', 'ignore'>;
 	beforeAll(async () => {
 		server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
 			cwd: new URL('..', import.meta.url).pathname,
-			env: { ...process.env, ...env },
+			env: { ...process.env, ...(typeof env === 'function' ? env() : env) },
 			stdout: 'pipe',
 			stderr: 'ignore'
 		});

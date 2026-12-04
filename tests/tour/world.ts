@@ -1,78 +1,57 @@
-// The tour's world: a fresh Tuwunel in Docker, seeded with the demo's world (bench/showcase.ts) and
-// then with the states the demo's world doesn't reach: a name too long for its row, a hundred and
-// fifty unread, a photo and a sticker pinned, a file, a deleted message, a message no key opens,
-// eight kinds of reaction, a chat with nothing in it, a space you're invited to, a low-priority and
-// a pinned chat, custom emoji, and a message everyone has read.
+// The tour's world: a fresh homeserver (matrix.aza.network's own vmhs, on azalab-1:
+// tests/homeserver.ts), seeded with the demo's world (bench/showcase.ts) and then with the states
+// the demo's world doesn't reach: a name too long for its row, a hundred and fifty unread, a photo
+// and a sticker pinned, a file, a deleted message, a message no key opens, eight kinds of reaction,
+// a chat with nothing in it, a space you're invited to, a low-priority and a pinned chat, custom
+// emoji, and a message everyone has read.
 //
-// It's seeded once and kept as an image, and each pass of the tour gets a copy of its own: opening
-// a chat reads it, so a pass that came after another would find its unread counts gone.
+// It's seeded once and saved, and each pass of the tour gets a copy of its own: opening a chat
+// reads it, so a pass that came after another would find its unread counts gone.
 //
-//   bun tests/tour/world.ts     (leaves a copy running and prints where; `docker rm -f chat-tour-0`)
+//   bun tests/tour/world.ts     (seeds it and runs a copy, printing where, until interrupted)
 //
 // Sign in as `jules`, with the password in bench/matrix.ts.
 
 import { readFileSync } from 'node:fs';
+import { appservice, AS_TOKEN } from '../../bench/matrix.ts';
+import { removeHomeservers, saveWorld, startHomeserver, stopHomeserver } from '../homeserver.ts';
 
-export const CONTAINER = 'chat-tour';
-const IMAGE = 'chat-tour-world';
+const SEEDING = 'chat-tour-seeding';
+const WORLD = 'chat-tour-world';
 const copies: string[] = [];
 export const USER = 'jules';
 export const SERVER = 'example.org';
-const AS = 'showcase-as-token';
+const AS = AS_TOKEN;
 const root = new URL('../../', import.meta.url).pathname;
 const img = `${root}src/lib/demo/img/`;
 
-/** A port nothing else is using (other sessions run homeservers too). */
-function freePort() {
-	const free = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
-	const port = free.port;
-	free.stop(true);
-	return port;
-}
-
-async function listening(container: string) {
-	const logs = Bun.spawn(['sh', '-c', `docker logs -f ${container} 2>&1`], { stdout: 'pipe' });
-	let out = '';
-	for await (const chunk of logs.stdout.pipeThrough(new TextDecoderStream())) if ((out += chunk).includes('Listening on')) break;
-	logs.kill();
-}
-
-/** Seeds the world once, as an image to copy. */
+/** Seeds the world once, and saves it to copy. */
 export async function seedWorld() {
-	const port = 8008;
-	const host = freePort();
-	const hs = `http://localhost:${host}`;
-	const env = { SERVER_NAME: SERVER, PORT: String(port), ADDRESS: '0.0.0.0', DATABASE_PATH: '/tmp/db', ALLOW_FEDERATION: 'false', TRUSTED_SERVERS: '[]', ALLOW_REGISTRATION: 'true', REGISTRATION_TOKEN: 'showcase', ALLOW_LOCAL_PRESENCE: 'true' };
-	const flags = Object.entries(env).flatMap(([k, v]) => ['-e', `TUWUNEL_${k}=${v}`]);
-	await Bun.spawn(['docker', 'rm', '-f', CONTAINER], { stdout: 'ignore', stderr: 'ignore' }).exited;
-	if (await Bun.spawn(['docker', 'run', '-d', '--name', CONTAINER, '-p', `${host}:${port}`, ...flags, 'ghcr.io/matrix-construct/tuwunel:latest'], { stdout: 'ignore' }).exited) throw new Error('docker run failed');
-	await listening(CONTAINER);
-
-	const seedEnv = { ...process.env, BENCH_HS: hs, BENCH_SERVER_NAME: SERVER, BENCH_REGISTRATION_TOKEN: 'showcase' };
-	const showcase = Bun.spawn(['bun', `${root}bench/showcase.ts`], { env: seedEnv, stdout: 'pipe', stderr: 'pipe' });
-	if ((await showcase.exited) !== 0) throw new Error(`showcase seeding failed: ${await new Response(showcase.stderr).text()}`);
-	await edges(hs);
+	const hs = await startHomeserver(SEEDING, { serverName: SERVER, registrationToken: 'showcase', appservice: appservice(SERVER) });
+	try {
+		const seedEnv = { ...process.env, BENCH_HS: hs, BENCH_SERVER_NAME: SERVER, BENCH_REGISTRATION_TOKEN: 'showcase' };
+		const showcase = Bun.spawn(['bun', `${root}bench/showcase.ts`], { env: seedEnv, stdout: 'pipe', stderr: 'pipe' });
+		if ((await showcase.exited) !== 0) throw new Error(`showcase seeding failed: ${await new Response(showcase.stderr).text()}`);
+		await edges(hs);
+	} catch (e) {
+		await removeHomeservers([SEEDING]);
+		throw e;
+	}
 	// Stopped first, so the database is written out whole.
-	await Bun.$`docker stop ${CONTAINER}`.quiet();
-	await Bun.$`docker commit ${CONTAINER} ${IMAGE}`.quiet();
-	await Bun.$`docker rm -f ${CONTAINER}`.quiet();
+	await stopHomeserver(SEEDING);
+	await saveWorld(SEEDING, WORLD);
 }
 
 /** A copy of the seeded world of its own; returns its URL. */
 export async function copyWorld(): Promise<string> {
-	const name = `${CONTAINER}-${process.pid}-${copies.length}`;
+	const name = `chat-tour-${process.pid}-${copies.length}`;
 	copies.push(name);
-	const host = freePort();
-	await Bun.spawn(['docker', 'rm', '-f', name], { stdout: 'ignore', stderr: 'ignore' }).exited;
-	if (await Bun.spawn(['docker', 'run', '--rm', '-d', '--name', name, '--label', 'chat-tour', '-p', `${host}:8008`, IMAGE], { stdout: 'ignore' }).exited) throw new Error('docker run failed');
-	await listening(name);
-	return `http://localhost:${host}`;
+	return startHomeserver(name, { from: WORLD });
 }
 
-/** Stops the copies this process made. */
+/** Stops the copies this process made, and deletes them. */
 export async function stopWorlds() {
-	if (copies.length) await Bun.$`docker rm -f ${copies}`.quiet().nothrow();
-	copies.length = 0;
+	await removeHomeservers(copies.splice(0));
 }
 
 /** What the demo's world doesn't have. */
@@ -181,4 +160,5 @@ async function edges(hs: string) {
 if (import.meta.main) {
 	await seedWorld();
 	console.log(await copyWorld());
+	process.on('SIGINT', () => void stopWorlds().then(() => process.exit(0)));
 }

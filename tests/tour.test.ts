@@ -1,14 +1,15 @@
 // The tour, end to end: every screen of the iPhone app and the web app, in every state the tour's
-// world puts it in (tests/tour/world.ts), signed in to a real homeserver in Docker. At each stop it
-// proves the stop shows what it's for, runs the layout checks and (on the iPhone) the system's
-// accessibility audit, and saves a screenshot. Sibling screens are held to each other's measures.
+// world puts it in (tests/tour/world.ts), signed in to matrix.aza.network's homeserver (vmhs, run on
+// azalab-1). At each stop it proves the stop shows what it's for, runs the layout checks and (on
+// the iPhone) the system's accessibility audit, and saves a screenshot. Sibling screens are held to
+// each other's measures.
 //
-//   bun test tests/tour.test.ts        (needs Docker, Xcode with an iOS 27 simulator, and Chrome)
+//   bun test tests/tour.test.ts        (needs ssh to azalab-1, Xcode with an iOS 27 simulator, and Chrome)
 //
 // Then `bun tests/tour/critic.ts` has a reviewer that didn't build it look at every screenshot,
 // and tests/.tour/index.html is the contact sheet: every stop, light and dark, with what was found.
 //
-//   TOUR_SEEDED=1     use the world seeded last time (the chat-tour-world image) instead of seeding again
+//   TOUR_SEEDED=1     use the world seeded last time (saved on azalab-1) instead of seeding again
 //   TOUR_ONLY=<names> only the stops whose names contain one of these (comma-separated)
 //   TOUR_SKIP=ios|web leave one platform out
 //   TOUR_SIM=<udid>   one simulator for every pass (default: "Chat Tests" and "Chat Tests 2", made if
