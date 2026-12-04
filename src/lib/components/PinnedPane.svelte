@@ -43,7 +43,7 @@
 					<Message item={e} grouped={false} {roomId} threadRoot="pinned" />
 				</div>
 			{:else}
-				<Empty icon="icon-[lucide--pin]" title="Nothing pinned yet" hint="Pin a message from its menu to keep it here for everyone." />
+				<Empty icon="icon-[lucide--pin]" title="Nothing pinned yet" />
 			{/each}
 		{/if}
 	</div>

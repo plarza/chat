@@ -370,6 +370,18 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, value: copy }] });
 				return;
 			}
+			case 'searchMessages': {
+				const words = String(arg.term).toLowerCase().split(/\s+/).filter(Boolean);
+				if (!words.length) return [];
+				return [...byId.keys()]
+					.filter((id) => !arg.roomId || id === arg.roomId)
+					.flatMap((roomId) =>
+						timelineOf(roomId)
+							.filter((i): i is TEvent => i.kind === 'event' && !!i.eventId && i.content.type === 'text' && words.every((w) => (i.content as { body: string }).body.toLowerCase().includes(w)))
+							.map((e) => ({ roomId, eventId: e.eventId!, senderId: e.senderId, senderName: e.senderName, senderAvatar: e.senderAvatar, ts: e.ts, text: (e.content as { body: string }).body }))
+					)
+					.sort((a, b) => b.ts - a.ts);
+			}
 			case 'searchRoom': {
 				const term = String(arg.term).toLowerCase();
 				const results = timelineOf(arg.roomId)

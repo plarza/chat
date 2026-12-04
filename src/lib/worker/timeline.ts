@@ -13,6 +13,7 @@ import { getRoom, openRooms, rememberLatestAgain } from './rooms';
 import { cs } from './api';
 import { ctx, privacy, requireClient, whenReady, whenStopped } from './session';
 import { listOp, previewOf, thumbOf, timelineItem } from './convert';
+import { indexItems } from './search';
 import { marked } from 'marked';
 import {
 	DateDividerMode,
@@ -58,6 +59,9 @@ const opening = new Map<string, Promise<TimelineInterface>>();
 const spare = new Map<string, Promise<TimelineInterface>>();
 
 const keyOf = (roomId: string, threadRoot?: string) => (threadRoot ? `${roomId}|${threadRoot}` : roomId);
+
+/** A room's own timeline, apart from the one anyone's viewing (for reading its history). */
+export const historyTimeline = (roomId: string) => create(roomId);
 
 function create(roomId: string, threadRoot?: string): Promise<TimelineInterface> {
 	const room = getRoom(roomId);
@@ -144,6 +148,9 @@ topicStarter('timeline', async (topic, rest) => {
 				const ops = toOps(diffs, me);
 				// In place: what goes out is copied by postMessage.
 				o.items = applyOps(o.items, ops);
+				// What's shown is searchable: new messages, edits and removals alike.
+				const touched = ops.flatMap((op) => ('values' in op ? op.values : 'value' in op ? [op.value] : []));
+				if (touched.length) void indexItems(roomId, touched);
 				// Replies only know what they quote once asked: fetch any that aren't loaded.
 				for (const op of ops) {
 					const added = 'values' in op ? op.values : 'value' in op ? [op.value] : [];
@@ -262,6 +269,7 @@ handle('searchRoom', async (a: { id: string; roomId: string; term: string; maxEv
 		let complete = false;
 		while (!complete && searches.has(a.id) && items.length < max) {
 			complete = await timeline.paginateBackwards(100);
+			void indexItems(a.roomId, items);
 			report(false, complete);
 		}
 		report(true, complete);

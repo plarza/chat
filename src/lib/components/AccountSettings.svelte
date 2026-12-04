@@ -102,7 +102,7 @@
 				{/each}
 			</div>
 		{:else}
-			<Empty icon="icon-[lucide--search-x]" title="No settings match" hint="Try another word for it, like “theme”, “sound” or “privacy”." />
+			<Empty icon="icon-[lucide--search-x]" title="No results" />
 		{/if}
 	</div>
 {:else}

@@ -263,7 +263,7 @@
 					{#if emotes.user}
 						<PackEditor content={emotes.user.content} editable onsave={(c) => emotes.saveUser(c)} />
 					{:else if emojiFailed}
-						<Empty icon="icon-[lucide--circle-alert]" title="Couldn’t load your emoji" hint="Check your connection and try again.">
+						<Empty icon="icon-[lucide--circle-alert]" title="Couldn’t load your emoji">
 							<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={loadEmoji}>Try again</button>
 						</Empty>
 					{:else}

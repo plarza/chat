@@ -65,11 +65,11 @@ struct ChatsView: View {
                     } else if !query.isEmpty, let place = model.place {
                         // Nothing in this space: the same search across every chat is one tap away.
                         let name = rooms.spaces.first { $0.id == place }?.name ?? "this space"
-                        EmptyState(icon: "search", title: "No results", detail: "No chats in \(name) match “\(query.trimmingCharacters(in: .whitespaces))”.") {
+                        EmptyState(icon: "search", title: "No results") {
                             Button("Search every chat") { model.place = nil; Haptics.selection() }.buttonStyle(PillButton())
                         }
                     } else if !query.isEmpty {
-                        EmptyState(icon: "search", title: "No results", detail: "No chats match “\(query.trimmingCharacters(in: .whitespaces))”.")
+                        EmptyState(icon: "search", title: "No results")
                     } else if model.place != nil {
                         EmptyState(icon: "layers-2", title: "Nothing here yet") {
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
@@ -199,7 +199,8 @@ struct ChatsView: View {
                     guard !q.isEmpty, let best = list.first(where: { $0.name.lowercased().hasPrefix(q) }) ?? list.first else { return }
                     model.open(best.id)
                 }
-            if !query.isEmpty {
+            // One way out at a time: while typing, Cancel (beside it) clears it too.
+            if !query.isEmpty, !searching {
                 Button { query = "" } label: {
                     Image(icon: "circle-x").font(.system(size: 16)).foregroundStyle(theme.subtle)
                         .frame(width: 44, height: 40).contentShape(.rect)
@@ -512,6 +513,16 @@ struct MessageHitRow: View {
                 from = r.upperBound
             }
         }
+        // Its custom emoji drawn as themselves (MessageText), not their :shortcode:.
+        for (code, url) in hit.emotes {
+            var from = out.startIndex
+            while from < out.endIndex, let r = out[from...].range(of: ":\(code):") {
+                // One run, so it's drawn once: a match inside the shortcode would split it.
+                out[r].foregroundColor = theme.subtle
+                out[r][EmoteKey.self] = url
+                from = r.upperBound
+            }
+        }
         return out
     }
 
@@ -541,7 +552,7 @@ struct MessageHitRow: View {
                         .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(theme.subtle)
                 }
-                Text(text).font(.ui(size: 14.5)).lineLimit(2)
+                MessageText(text: text).font(.ui(size: 14.5)).lineLimit(2)
             }
         }
         .padding(.horizontal, Spacing.margin - ChatsView.rowInset)

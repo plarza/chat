@@ -2,9 +2,13 @@
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { flip } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
-	import type { RoomSummary } from '#lib/protocol.ts';
+	import type { MessageHit, RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { crypto, prefetchRoom, rooms, ui } from '#lib/client/state.svelte.ts';
+	import { api } from '#lib/client/api.ts';
+	import { crypto, prefetchRoom, rooms, shortName, ui } from '#lib/client/state.svelte.ts';
+	import { people } from '#lib/client/people.svelte.ts';
+	import MxcImage from './MxcImage.svelte';
+	import { emotesIn, pieces } from '#lib/client/snippet.ts';
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
@@ -68,6 +72,47 @@
 	let creating = $state<false | 'room' | 'dm' | 'space'>(false);
 	let footerH = $state(76);
 
+	// Then the messages that say it, in every chat (or this space's), from this device's index.
+	let messageHits = $state.raw<MessageHit[]>([]);
+	let asked = 0;
+	$effect(() => {
+		const q = filter.trim();
+		const place = ui.place;
+		const n = ++asked;
+		if (q.length < 2 || inSettings) return void (messageHits = []);
+		const t = setTimeout(async () => {
+			// This device's index (encrypted chats too, as far back as it's read) and the server's, for
+			// the chats it can read (their whole history), each message once, newest first.
+			const [mine, theirs] = await Promise.all([sdk.searchMessages({ term: q, limit: 50 }).catch(() => [] as MessageHit[]), serverSearch(q)]);
+			if (n !== asked) return;
+			const seen = new Map<string, MessageHit>();
+			for (const h of [...mine, ...theirs]) if (!seen.has(h.eventId)) seen.set(h.eventId, h);
+			const found = [...seen.values()].sort((a, b) => b.ts - a.ts).slice(0, 50);
+			const ids = place === 'chats' ? undefined : new Set(rooms.categories(place).flatMap((c) => c.rooms.map((r) => r.id)));
+			messageHits = ids ? found.filter((h) => ids.has(h.roomId)) : found;
+		}, 200);
+		return () => clearTimeout(t);
+	});
+	async function serverSearch(q: string): Promise<MessageHit[]> {
+		try {
+			const res = await api.post('/_matrix/client/v3/search', {
+				search_categories: { room_events: { search_term: q, keys: ['content.body'], order_by: 'recent', event_context: { before_limit: 0, after_limit: 0, include_profile: true } } }
+			});
+			return (res.search_categories.room_events.results ?? []).map((x: any) => ({
+				roomId: x.result.room_id,
+				eventId: x.result.event_id,
+				senderId: x.result.sender,
+				senderName: x.context?.profile_info?.[x.result.sender]?.displayname,
+				senderAvatar: x.context?.profile_info?.[x.result.sender]?.avatar_url,
+				ts: x.result.origin_server_ts,
+				text: x.result.content?.body ?? '',
+				emotes: emotesIn(x.result.content?.formatted_body)
+			}));
+		} catch {
+			return [];
+		}
+	}
+	/** The message, from a little before the first match when it's far in, with the matches marked. */
 	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
 
 	const sections = $derived.by(() => {
@@ -102,7 +147,8 @@
 			if (r.isSpace) return r.inviterName ? `Space · ${r.inviterName}` : 'Space';
 			return r.isDm || !r.inviterName ? 'Invited you to chat' : `Invited by ${r.inviterName}`;
 		}
-		return latestOf(r)?.text || r.topic || 'No messages yet';
+		// Nothing while its last message is still on its way (a slow link): "No messages yet" only once it's known.
+		return latestOf(r)?.text || r.topic || (r.empty ? 'No messages yet' : '');
 	}
 
 	// The + beside the search field: everything new, in one menu. In a space, a new room goes in it.
@@ -220,11 +266,11 @@
 			{/each}
 		{/if}
 
-		{#if rooms.loaded && filter && sections.length === 0}
-			<Empty icon="icon-[lucide--search-x]" title="No chats match" hint="Try part of a name." />
-		{:else if rooms.loaded && sections.length === 0}
+		{#if rooms.loaded && filter && sections.length === 0 && messageHits.length === 0}
+			<Empty icon="icon-[lucide--search-x]" title="No results" />
+		{:else if rooms.loaded && sections.length === 0 && !filter}
 			<!-- Nothing here yet: a new account, or an empty space. Show the way in. -->
-			<Empty icon="icon-[lucide--message-circle]" title={ui.place === 'chats' ? 'No chats yet' : 'Nothing here yet'} hint={ui.place === 'chats' ? 'Message someone, or find a room to join.' : 'Rooms added to this space show up here.'}>
+			<Empty icon="icon-[lucide--message-circle]" title={ui.place === 'chats' ? 'No chats yet' : 'Nothing here yet'}>
 				<button class="btn-primary h-9 px-4 text-[13.5px]" onclick={() => (creating = ui.place === 'chats' ? 'dm' : 'room')}>{ui.place === 'chats' ? 'New message' : 'New room'}</button>
 				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => openExplore(ui.place === 'chats' ? undefined : ui.place)}>Explore rooms</button>
 			</Empty>
@@ -289,6 +335,29 @@
 				</ul>
 			{/if}
 		{/each}
+
+		{#if filter.trim() && messageHits.length}
+			<div class="label mt-3.5 mb-0.5 flex h-7 items-center px-[12px]">Messages</div>
+			<ul class="space-y-0.5">
+				{#each messageHits as h (h.eventId)}
+					{@const room = rooms.get(h.roomId)}
+					<li>
+						<button class="row w-full gap-3 rounded-[22px] py-2 pr-4 pl-[9px]" onclick={() => { filter = ''; ui.jump(h.roomId, h.eventId); }}>
+							<Avatar mxc={h.senderAvatar ?? people.member(h.roomId, h.senderId)?.avatarUrl} name={h.senderName ?? people.member(h.roomId, h.senderId)?.displayName ?? shortName(h.senderId)} id={h.senderId} size={42} />
+							<span class="min-w-0 flex-1 text-left">
+								<span class="flex items-baseline gap-2">
+									<span class="min-w-0 flex-1 truncate text-[15px] leading-5 font-medium tracking-[-0.01em] text-fg">{h.senderName ?? people.member(h.roomId, h.senderId)?.displayName ?? shortName(h.senderId)}{#if room && !room.isDm}<span class="text-subtle">{` in ${room.name}`}</span>{/if}</span>
+									<span class="shrink-0 text-[12px] font-medium text-subtle">{short(h.ts)}</span>
+								</span>
+								<span class="mt-[3px] line-clamp-2 text-[13.5px] leading-[18px] break-words text-subtle">
+									{#each pieces(h.text, filter.trim(), h.emotes, true) as p, i (i)}{#if p.mxc}<MxcImage mxc={p.mxc} size={32} class="inline-block size-[18px] object-contain align-[-4px]" alt={p.text} />{:else if p.hit}<span class="text-fg">{p.text}</span>{:else}{p.text}{/if}{/each}
+								</span>
+							</span>
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
 	</div>
 
 	{/if}

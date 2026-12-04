@@ -116,7 +116,7 @@ test('arrows move through the results', async () => {
 test('nothing found says so', async () => {
 	await open();
 	await search().fill('zzqxv');
-	await sidebar().getByText('No settings match').waitFor({ timeout: 5000 });
+	await sidebar().getByText('No results').waitFor({ timeout: 5000 });
 }, 30_000);
 
 test('Escape clears the search, then puts settings away', async () => {

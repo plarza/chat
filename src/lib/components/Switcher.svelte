@@ -96,7 +96,7 @@
 				</button>
 			</li>
 		{:else}
-			<li><Empty icon="icon-[lucide--search-x]" title="No chats match" hint="Try part of a name, or explore rooms from the + menu." /></li>
+			<li><Empty icon="icon-[lucide--search-x]" title="No results" /></li>
 		{/each}
 	</ul>
 </dialog>

@@ -15,14 +15,30 @@ final class MessageSearch {
         let avatar: String?
         let text: String
         let date: Date
+        /// Its custom emoji, by shortcode (without colons) to mxc, as its HTML draws them.
+        var emotes: [String: String] = [:]
     }
 
-    private(set) var hits: [Hit] = []
+    /// The index's matches (best first), then the server's that it doesn't have (newest first).
+    var hits: [Hit] {
+        let mine = Set(indexHits.map(\.id))
+        return indexHits + serverHits.filter { !mine.contains($0.id) }
+    }
+    private var indexHits: [Hit] = []
+    /// The server's: every chat it can read (not encrypted ones), their whole history, at once. The
+    /// phone's own index reads history a little at a time, so just after signing in it has little.
+    private var serverHits: [Hit] = []
     private(set) var query = ""
-    /// A page is on its way.
-    private(set) var loading = false
+    /// A page is on its way, from the index or the server.
+    var loading: Bool { paging || asking }
+    private var paging = false
+    private var asking = false
     /// Every match for the query is in.
     private(set) var ended = false
+
+    /// One chat's messages only, when searching in it.
+    let roomId: String?
+    init(roomId: String? = nil) { self.roomId = roomId }
 
     @ObservationIgnored private var service: SearchService?
     @ObservationIgnored private var handles: [TaskHandle] = []
@@ -34,47 +50,80 @@ final class MessageSearch {
         guard q != query else { return }
         query = q
         asked?.cancel()
-        guard !q.isEmpty, let client else { hits = []; ended = true; return }
-        loading = true
+        serverHits = []
+        guard !q.isEmpty, let client else { indexHits = []; ended = true; asking = false; return }
+        paging = true
+        asking = true
         asked = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
             guard let self, !Task.isCancelled else { return }
             let service = await self.connect(client)
+            async let server = Self.server(q, roomId: self.roomId, client: client)
             do {
                 try await service.setQuery(query: q)
                 try await service.paginate()
             } catch {
-                if !Task.isCancelled { self.loading = false; self.ended = true }
+                if !Task.isCancelled { self.paging = false; self.ended = true }
             }
+            let found = await server
+            if !Task.isCancelled, self.query == q { self.serverHits = found; self.asking = false }
         }
     }
 
+    /// The server's search, newest first (nothing when it can't).
+    private static func server(_ q: String, roomId: String?, client: Client) async -> [Hit] {
+        var events: [String: Any] = ["search_term": q, "keys": ["content.body"], "order_by": "recent",
+                                     "event_context": ["before_limit": 0, "after_limit": 0, "include_profile": true]]
+        if let roomId { events["filter"] = ["rooms": [roomId]] }
+        guard let res = try? await API.call(client, "POST", "/_matrix/client/v3/search", ["search_categories": ["room_events": events]]) as? [String: Any],
+              let results = ((res["search_categories"] as? [String: Any])?["room_events"] as? [String: Any])?["results"] as? [[String: Any]] else { return [] }
+        return results.compactMap { r in
+            guard let e = r["result"] as? [String: Any], let id = e["event_id"] as? String, let room = e["room_id"] as? String,
+                  let sender = e["sender"] as? String, let content = e["content"] as? [String: Any], let body = content["body"] as? String else { return nil }
+            let profile = ((r["context"] as? [String: Any])?["profile_info"] as? [String: Any])?[sender] as? [String: Any]
+            let name = profile?["displayname"] as? String ?? String(sender.dropFirst().prefix { $0 != ":" })
+            let html = content["formatted_body"] as? String
+            return Hit(id: id, roomId: room, sender: sender, senderName: name, avatar: profile?["avatar_url"] as? String, text: body,
+                       date: Date(timeIntervalSince1970: (e["origin_server_ts"] as? Double ?? 0) / 1000), emotes: html.map(RichText.emotes) ?? [:])
+        }
+    }
+
+
     /// The next page, when the list reaches its end.
     func more() {
-        guard let service, !loading, !ended, !query.isEmpty else { return }
-        loading = true
+        guard let service, !paging, !ended, !query.isEmpty else { return }
+        paging = true
         Task { try? await service.paginate() }
     }
 
     func stop() {
         asked?.cancel()
+        disconnect()
+        indexHits = []
+        serverHits = []
+        query = ""
+    }
+
+    private func disconnect() {
         for h in handles { h.cancel() }
         handles = []
         service = nil
-        hits = []
-        query = ""
     }
 
     private func connect(_ client: Client) async -> SearchService {
         if let service { return service }
         let s = client.searchService()
         service = s
-        let results = Results { [weak self] items in self?.hits = items.compactMap(Self.hit) }
+        let only = roomId
+        let results = Results { [weak self] items in self?.indexHits = items.compactMap(Self.hit).filter { only == nil || $0.roomId == only } }
         let state = State { [weak self] state in
             guard let self else { return }
             switch state {
-            case .loading: self.loading = true
-            case .idle(let endReached): self.loading = false; self.ended = endReached
+            case .loading: self.paging = true
+            case .idle(let endReached):
+                self.paging = false; self.ended = endReached
+                // In one chat, the index's pages are mostly other chats': read on until a screenful.
+                if self.roomId != nil, !endReached, self.indexHits.count < 20, !self.query.isEmpty { self.more() }
             }
         }
         handles.append(s.subscribeToPaginationStateUpdates(listener: state))
@@ -85,9 +134,10 @@ final class MessageSearch {
     nonisolated private static func hit(_ r: SearchServiceResult) -> Hit? {
         guard case .message(let roomId, let m) = r else { return nil }
         let name = Convert.name(m.senderProfile) ?? m.sender
-        let text = Convert.preview(Convert.content(m.content, sender: name))
+        let content = Convert.content(m.content, sender: name)
+        let text = Convert.preview(content)
         return Hit(id: m.eventId, roomId: roomId, sender: m.sender, senderName: name, avatar: Convert.avatar(m.senderProfile),
-                   text: text, date: Convert.date(m.timestamp))
+                   text: text, date: Convert.date(m.timestamp), emotes: content.html.map(RichText.emotes) ?? [:])
     }
 
     /// The results as the SDK changes them, kept in order here and handed over whole.

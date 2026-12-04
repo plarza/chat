@@ -6,6 +6,16 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Browser, Page } from '../../bench/node_modules/playwright-core';
 import type { Entry, Report } from './sheet.ts';
 
+/** Types into the chat list's search until its Messages section shows (the index fills after sign-in). */
+async function searchMessages(p: Page, q: string) {
+	const input = p.locator('aside [data-search] input');
+	for (let i = 0; i < 20; i++) {
+		await input.fill('');
+		await input.fill(q);
+		if (await p.getByText('Messages', { exact: true }).waitFor({ timeout: 1000 }).then(() => true, () => false)) return;
+	}
+}
+
 interface Stop {
 	name: string;
 	kind?: 'page' | 'sheet' | 'menu' | 'dialog' | 'cover';
@@ -18,6 +28,29 @@ interface Stop {
 }
 
 const row = (p: Page, name: string) => p.locator('aside li button.row', { hasText: name }).first();
+/**
+ * The chat list loaded through: every row's last message is in (a row shows nothing while it's on its
+ * way) and every picture on screen has arrived. The test homeserver is behind a slow link, so a
+ * fixed wait photographed half-loaded lists. At most 20 s; what's still missing then is a finding.
+ */
+async function settled(p: Page) {
+	await p
+		.waitForFunction(
+			() => {
+				const rows = [...document.querySelectorAll('aside li button.row')];
+				if (!rows.length) return false;
+				const previews = rows.every((r) => {
+					const lines = r.querySelectorAll('.truncate');
+					return (lines[lines.length - 1]?.textContent ?? '').trim() !== '';
+				});
+				const pictures = [...document.images].filter((i) => i.getBoundingClientRect().width > 0).every((i) => i.complete && i.naturalWidth > 0);
+				return previews && pictures;
+			},
+			undefined,
+			{ timeout: 20_000, polling: 250 }
+		)
+		.catch(() => {});
+}
 async function open(p: Page, name: string) {
 	await row(p, name).click();
 	await p.locator(`section[aria-label^="${name.slice(0, 20)}"]`).first().waitFor({ timeout: 15_000 });
@@ -25,6 +58,7 @@ async function open(p: Page, name: string) {
 }
 const header = (p: Page) => p.locator('section[aria-label] header').first();
 const photo = new URL('fixtures/photo.jpg', import.meta.url).pathname;
+const video = new URL('fixtures/video.mov', import.meta.url).pathname;
 /** The tour's photo, in quiet-room's composer. */
 async function attach(p: Page) {
 	await open(p, 'quiet-room');
@@ -55,13 +89,21 @@ async function section(p: Page, name: string) {
 const STOPS: Stop[] = [
 	{ name: 'chats', go: async () => {}, expect: ['paradoxes', 'category-theory-café', 'Bookshelf', 'Bartholomew Featherstonehaugh-Worthington III'] },
 	{ name: 'chats-search', go: async (p) => { await p.locator('aside [data-search] input').fill('par'); await p.waitForTimeout(400); }, expect: ['paradoxes'] },
-	{ name: 'chats-search-none', go: async (p) => { await p.locator('aside [data-search] input').fill('zzzz'); await p.waitForTimeout(400); }, expect: ['No chats match'] },
+	{ name: 'chats-search-none', go: async (p) => { await p.locator('aside [data-search] input').fill('zzzz'); await p.waitForTimeout(400); }, expect: ['No results'] },
+	// Messages from every chat, from this device's own index (filled in the background after sign-in).
+	{ name: 'chats-search-messages', go: async (p) => { await searchMessages(p, 'Newcomb'); }, expect: ['Messages', 'Newcomb’s problem'] },
+	{ name: 'search-open', go: async (p) => { await searchMessages(p, 'Newcomb'); await p.locator('aside li button', { hasText: 'Newcomb’s problem' }).first().click(); await p.waitForTimeout(800); }, expect: ['Box A has £1,000'] },
 	{ name: 'chats-space', go: async (p) => { await p.getByRole('button', { name: 'Agora' }).first().click(); await p.waitForTimeout(500); }, expect: ['reading-group'] },
 	{ name: 'chats-menu', kind: 'menu', on: 'desktop', go: async (p) => { await row(p, 'paradoxes').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Leave'] },
 	{ name: 'room-group', go: (p) => open(p, 'paradoxes'), expect: ['one box, final answer', 'Fine. One box.'] },
 	{ name: 'room-message-menu', kind: 'menu', on: 'desktop', go: async (p) => { await open(p, 'paradoxes'); await p.getByText('I’d rather be rich than right').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Reply'] },
 	{ name: 'room-writing', go: async (p) => { await open(p, 'paradoxes'); await p.locator('section[aria-label] [contenteditable], section[aria-label] textarea').first().fill('Sleeping Beauty is ⅓, and I can prove it'); }, expect: [] },
 	{ name: 'room-emoji', kind: 'sheet', go: async (p) => { await open(p, 'paradoxes'); await p.getByRole('button', { name: 'Emoji' }).first().click(); await p.waitForTimeout(500); }, expect: ['Stickers'] },
+	// Spotlight's order: the emoji called what was typed comes first, ahead of ones that only mention it.
+	{ name: 'room-emoji-search', kind: 'sheet', go: async (p) => { await open(p, 'paradoxes'); await p.getByRole('button', { name: 'Emoji' }).first().click(); await p.getByPlaceholder('Search emoji').fill('fire'); await p.waitForTimeout(500); }, expect: [], verify: async (p) => {
+		const first = await p.locator('[role=dialog] button.cell, [aria-label=Emoji] button.cell').evaluateAll((bs) => bs.filter((b) => b.textContent?.trim() && !b.getAttribute('aria-label')?.startsWith(':')).map((b) => b.getAttribute('aria-label'))[0]);
+		return first === 'fire' ? undefined : `the first emoji for “fire” is ${first ?? 'nothing'}, not 🔥`;
+	} },
 	{ name: 'room-thread', go: async (p) => {
 		await open(p, 'paradoxes');
 		// The summary comes a moment after the chat opens. (Scrolling to look for it loaded older
@@ -109,8 +151,17 @@ const STOPS: Stop[] = [
 		}
 	},
 	// A photo waiting to be sent, opened: what it says about itself, and how it goes.
-	{ name: 'attachment-info', kind: 'sheet', go: async (p) => { await attach(p); await p.getByRole('button', { name: 'About photo.jpg' }).click(); await p.waitForTimeout(800); }, expect: ['Camera', 'iPhone 17 Pro', 'Original file', 'Remove metadata'] },
+	{ name: 'attachment-info', kind: 'sheet', go: async (p) => { await attach(p); await p.getByRole('button', { name: 'About photo.jpg' }).click(); await p.waitForTimeout(800); }, expect: ['Camera', 'iPhone 17 Pro', 'Original file', 'Remove metadata', 'Sent as'] },
 	// Sent made small (checked on the server: AVIF, without its metadata).
+	// A video, sent: made AV1 in the browser (the runner checks what reached the server).
+	{ name: 'video-sent', go: async (p) => {
+		await open(p, 'quiet-room');
+		await p.locator('section[aria-label] input[type=file]').first().setInputFiles(video);
+		await p.locator('section[aria-label]').getByRole('button', { name: 'Send' }).click();
+		await p.mouse.move((p.viewportSize()?.width ?? 800) / 2, 1);
+		await p.locator('section[aria-label] video').last().waitFor({ timeout: 60_000 }).catch(() => {});
+		await p.waitForTimeout(3000);
+	}, expect: [] },
 	{ name: 'attachment-sent', go: async (p) => { await attach(p); await send(p); }, expect: [] },
 	// Sent as the original, with its metadata taken out (checked on the server too).
 	{
@@ -132,7 +183,9 @@ const STOPS: Stop[] = [
 	},
 	{ name: 'settings', go: settings, expect: ['Notifications', 'Appearance', 'Sign out'] },
 	// The profile card under the pointer: its picture's ring is cut in the card's colour, over the banner and under it.
-	{ name: 'settings-hover', on: 'desktop', go: async (p) => { await settings(p); await p.locator('button.profile').hover(); await p.waitForTimeout(400); }, expect: ['Notifications'], verify: async (p) => {
+	{ name: 'settings-hover', on: 'desktop', go: async (p) => { await settings(p); await p.locator('button.profile .pic.over').waitFor({ timeout: 15_000 }).catch(() => {}); await p.locator('button.profile').hover(); await p.waitForTimeout(400); }, expect: ['Notifications'], verify: async (p) => {
+		// The ring is over the banner: without one there's nothing to measure, and Jules has one.
+		if (!(await p.locator('button.profile .pic.over').count())) return 'Jules’s banner never loaded on the profile card';
 		const [card, ring] = await p.evaluate(() => [getComputedStyle(document.querySelector('button.profile')!).backgroundColor, getComputedStyle(document.querySelector('button.profile .pic')!).backgroundColor]);
 		return card === ring && !/\/ 0\.\d|, 0\.\d+\)$/.test(card) ? undefined : `the picture's ring (${ring}) isn't the card's colour (${card}), or isn't solid`;
 	} },
@@ -186,7 +239,9 @@ function lint() {
 	}
 	// Siblings on top of each other, in the flow (overlays sit over things on purpose).
 	for (const parent of new Set(leaves.map((l) => l.parentElement!))) {
-		const kids = [...parent.children].filter((k) => leaves.includes(k) && !/absolute|fixed|sticky/.test(getComputedStyle(k).position));
+		// One pulled over its neighbour by a negative margin is stacked on purpose (who's read it, faces overlapping).
+		const stacked = (k: Element) => ['marginLeft', 'marginRight', 'marginTop'].some((m) => parseFloat(getComputedStyle(k)[m as 'marginLeft']) < 0);
+		const kids = [...parent.children].filter((k) => leaves.includes(k) && !/absolute|fixed|sticky/.test(getComputedStyle(k).position) && !stacked(k));
 		for (let i = 0; i < kids.length; i++)
 			for (let j = i + 1; j < kids.length; j++) {
 				const a = kids[i].getBoundingClientRect(), b = kids[j].getBoundingClientRect();
@@ -248,7 +303,7 @@ export async function webTour(browser: Browser, app: string, world: (label: stri
 			await p.getByLabel('Password').fill('bench-password');
 			await p.getByLabel('Password').press('Enter');
 			await row(p, 'Bartholomew').waitFor({ timeout: 90_000 });
-			await p.waitForTimeout(1500);
+			await settled(p);
 			for (const stop of STOPS) {
 				if (stop.on && stop.on !== device) continue;
 				if (process.env.TOUR_ONLY && !process.env.TOUR_ONLY.split(',').some((o) => stop.name.includes(o))) continue;
@@ -256,7 +311,7 @@ export async function webTour(browser: Browser, app: string, world: (label: stri
 				await p.evaluate(() => ['ui.place', 'ui.lastRoom'].forEach((k) => localStorage.removeItem(k)));
 				await p.goto(app);
 				await row(p, 'paradoxes').waitFor({ timeout: 60_000 });
-				await p.waitForTimeout(500);
+				await settled(p);
 				try {
 					await stop.go(p);
 					await p.waitForTimeout(500);

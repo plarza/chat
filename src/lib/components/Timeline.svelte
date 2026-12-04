@@ -414,10 +414,11 @@
 
 
 <div class="timeline-in relative min-h-0 flex-1">
+	<!-- Scrolled under the header, a message is gone by the floating buttons' bottom: none of it shows behind them. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={scroller}
-		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent_34px,#000_var(--head-h))]"
+		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent_46px,#000_calc(var(--head-h)+4px))]"
 		tabindex="-1"
 		data-timeline
 		aria-label="Messages"

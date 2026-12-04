@@ -49,6 +49,14 @@ function serially(fn: () => unknown) {
 	queue = queue.then(fn).catch((e) => console.warn('[rooms] update failed', e));
 }
 
+const watchers: ((s: RoomSummary) => void)[] = [];
+/** Run with each room's summary as it changes (a new message, a rename). */
+export function watchSummaries(fn: (s: RoomSummary) => void) {
+	watchers.push(fn);
+}
+/** Every room the list knows, as summaries. */
+export const knownRooms = () => [...summaries.values()];
+
 export function getRoom(roomId: string): RoomInterface {
 	const room = rooms.get(roomId) ?? requireClient().getRoom(roomId);
 	if (!room) throw new Error(`Unknown room ${roomId}`);
@@ -168,6 +176,7 @@ function apply(updates: RoomListEntriesUpdate[]) {
 		for (const s of updated) {
 			summaries.set(s.id, s);
 			noticeSummary(s, loaded);
+			for (const fn of watchers) fn(s);
 		}
 		emitDelta('rooms', { kind: 'delta', ops, rooms: updated, loaded } satisfies RoomsEvent);
 		snapshot();
@@ -221,7 +230,18 @@ async function lookUp() {
 		while (lookups.length) {
 			const id = lookups.shift()!;
 			const found = await lastMessage(id).catch(() => undefined);
-			if (!found) continue;
+			if (!found) {
+				// Looked for and none there: only now does it say "No messages yet".
+				serially(() => {
+					const s = summaries.get(id);
+					if (!s || s.latest || s.empty) return;
+					const next = { ...s, empty: true };
+					summaries.set(id, next);
+					emitDelta('rooms', { kind: 'delta', ops: [], rooms: [next], loaded } satisfies RoomsEvent);
+					snapshot();
+				});
+				continue;
+			}
 			serially(() => {
 				const s = summaries.get(id);
 				if (!s) return;

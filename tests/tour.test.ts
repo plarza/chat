@@ -60,6 +60,8 @@ test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', asy
 	mkdirSync(dir, { recursive: true });
 	for (const f of ['report-0.json', 'report-1.json']) rmSync(`${dir}/${f}`, { force: true });
 	const ios = `${root}ios`;
+	// The AV1 encoder the app links, built once (a few minutes).
+	if (!existsSync(`${ios}/build/SvtAv1Enc.xcframework`)) await Bun.$`scripts/svtav1.sh`.cwd(ios).quiet();
 	await Bun.$`xcodegen generate`.cwd(ios).quiet();
 	const build = await Bun.$`xcodebuild build-for-testing -project Chat.xcodeproj -scheme Chat -destination ${`platform=iOS Simulator,id=${sims[0]}`} ARCHS=arm64 -derivedDataPath build/dd`.cwd(ios).quiet().nothrow();
 	if (build.exitCode) throw new Error(`build failed:\n${build.stdout.toString().split('\n').filter((l) => l.includes('error:')).join('\n')}`);
@@ -67,7 +69,7 @@ test.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every screen', asy
 		sims.map(async (sim, i) => {
 			const servers = await Promise.all(shares[i].map(() => copyWorld()));
 			passServers.push(...servers.map((hs, j) => ({ hs, label: shares[i][j] })));
-			const env = { ...process.env, TEST_RUNNER_TOUR_FIXTURE: `${root}tests/tour/fixtures/photo.jpg`, TEST_RUNNER_TOUR_HS: servers.join(' '), TEST_RUNNER_TOUR_PASSES: shares[i].join(' '), TEST_RUNNER_TOUR_OUT: dir, TEST_RUNNER_TOUR_REPORT: `report-${i}.json`, ...(process.env.TOUR_ONLY ? { TEST_RUNNER_TOUR_ONLY: process.env.TOUR_ONLY } : {}) };
+			const env = { ...process.env, TEST_RUNNER_TOUR_FIXTURE: `${root}tests/tour/fixtures/photo.jpg`, TEST_RUNNER_TOUR_VIDEO: `${root}tests/tour/fixtures/video.mov`, TEST_RUNNER_TOUR_HS: servers.join(' '), TEST_RUNNER_TOUR_PASSES: shares[i].join(' '), TEST_RUNNER_TOUR_OUT: dir, TEST_RUNNER_TOUR_REPORT: `report-${i}.json`, ...(process.env.TOUR_ONLY ? { TEST_RUNNER_TOUR_ONLY: process.env.TOUR_ONLY } : {}) };
 			rmSync(`${out}/ios-${i}.xcresult`, { recursive: true, force: true });
 			await Bun.$`xcodebuild test-without-building -project Chat.xcodeproj -scheme Chat -destination ${`platform=iOS Simulator,id=${sim}`} -derivedDataPath build/dd -resultBundlePath ${out}/ios-${i}.xcresult`.cwd(ios).env(env).quiet().nothrow();
 		})

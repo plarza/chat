@@ -42,7 +42,7 @@ struct EmojiSettings: View {
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
             } else if emotes.isEmpty {
-                EmptyState(icon: "smile", title: "No custom emoji yet", detail: "Add PNG, GIF or WebP images, then type :name: in any chat.") {
+                EmptyState(icon: "smile", title: "No custom emoji yet") {
                     Button { picking = true } label: {
                         if busy { ProgressView().tint(theme.accentFg).frame(minWidth: 110) } else { Label("Add images", icon: "image-plus") }
                     }

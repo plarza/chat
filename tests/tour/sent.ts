@@ -1,4 +1,4 @@
-// What the tour's photo stops sent, read back from the server: the first photo sent to quiet-room
+// What the tour's photo and video stops sent, read back from the server: the first photo sent to quiet-room
 // made small (AVIF, at most 2560 a side, no metadata), and the second, if there is one, the
 // original with its metadata taken out (the same format, no camera, no place).
 
@@ -43,6 +43,16 @@ export async function checkSent(hs: string, pass: string): Promise<string[]> {
 		if (says(b, 'iPhone 17 Pro') || says(b, 'Apple')) out.push(`${orig}: the original went with its camera in it, after Remove metadata`);
 		// 2400×1600, as picked: not made small.
 		if (info.w && info.w !== 2400) out.push(`${orig}: the original went at ${info.w}×${info.h}, not as picked (2400×1600)`);
+	}
+	// A video: made AV1, in MP4.
+	const video = page.chunk.find((e) => e.type === 'm.room.message' && e.content.msgtype === 'm.video');
+	if (video) {
+		const name = `video-sent-${pass}`;
+		const info = video.content.info ?? {};
+		if (info.mimetype !== 'video/mp4') out.push(`${name}: the video went as ${info.mimetype}, not MP4`);
+		const b = await bytes(video.content.url);
+		if (!says(b, 'av01')) out.push(`${name}: the video isn’t AV1`);
+		if (Math.min(info.w ?? 0, info.h ?? 0) > 1080) out.push(`${name}: the video went at ${info.w}×${info.h}, over 1080p`);
 	}
 	return out;
 }

@@ -102,7 +102,7 @@ struct EmojiPicker: View {
             }
             ScrollView {
                 if stickers, words.isEmpty, parts.isEmpty {
-                    if Emotes.shared.loaded(roomId) { EmptyState(icon: "smile", title: "No stickers yet", detail: "Add some in Settings › Emoji.") }
+                    if Emotes.shared.loaded(roomId) { EmptyState(icon: "smile", title: "No stickers yet") }
                     else { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
                 } else if words.isEmpty {
                     LazyVStack(alignment: .leading, spacing: 0) {

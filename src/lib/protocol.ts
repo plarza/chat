@@ -146,6 +146,8 @@ export interface RoomSummary {
 	unread: { messages: number; notifications: number; mentions: number; marked: boolean };
 	notificationMode?: NotificationMode;
 	latest?: MessagePreview;
+	/** Its history was read and has no message: until then, an unknown latest is still loading. */
+	empty?: boolean;
 	/** When `latest` is a chat update, the latest message before it, for Show chat updates off. */
 	lastMessage?: MessagePreview;
 	call: { active: boolean; participants: string[] };
@@ -280,6 +282,19 @@ export type SendState =
 	| { state: 'sending'; progress?: { current: number; total: number } }
 	| { state: 'failed'; error: string; recoverable: boolean }
 	| { state: 'sent' };
+
+/** A message the search found. */
+export interface MessageHit {
+	roomId: string;
+	eventId: string;
+	senderId: string;
+	senderName?: string;
+	senderAvatar?: string;
+	ts: number;
+	text: string;
+	/** Its custom emoji, by shortcode (":box:") to mxc, as its HTML draws them. */
+	emotes?: Record<string, string>;
+}
 
 export interface TEvent {
 	kind: 'event';
@@ -495,6 +510,8 @@ export interface Api {
 	/** For timelines around an event: load newer history. Resolves true at the live end. */
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
+	/** Every chat's messages (or one chat's), from this device's own index: the best matches first. */
+	searchMessages(args: { term: string; roomId?: string; limit?: number }): MessageHit[];
 	/** Search a room's history on this device (for encrypted rooms). Progress on `search:<id>`. */
 	searchRoom(args: { id: string; roomId: string; term: string; maxEvents?: number }): void;
 	cancelSearch(id: string): void;

@@ -92,7 +92,12 @@ final class Tour: XCTestCase {
             Stop(name: "room-info-long", kind: .sheet, go: { t in t.open("The committee for naming things"); t.info() }, expect: ["Minutes, motions, and what to call the minutes"]),
             Stop(name: "room-leave", kind: .dialog, go: { t in t.open("quiet-room"); t.info(); t.scrollTo(t.app.buttons["Leave"]); t.tap(t.app.buttons["Leave"]) }, expect: ["Leave quiet-room?"]),
             // Search for an emoji with a custom one that matches too: the custom row once hid the best matches.
-            Stop(name: "room-emoji-search", kind: .sheet, go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Emoji"]); t.tap(t.app.textFields["Search emoji"]); t.type("fire") }, expect: ["fire engine"]),
+            Stop(name: "room-emoji-search", kind: .sheet, go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Emoji"]); t.tap(t.app.textFields["Search emoji"]); t.type("fire") }, expect: ["fire engine"], verify: { t in t.firstEmoji(is: "fire") }),
+            // The same search from a message's More reactions, where it was first found wanting: fire is first.
+            Stop(name: "room-react-search", kind: .sheet, go: { t in
+                t.open("paradoxes"); t.hold(t.message("I’d rather be rich than right")); t.settle()
+                t.tap(t.app.buttons["More reactions"]); t.tap(t.app.textFields["Search emoji"]); t.type("fire")
+            }, expect: ["fire", "fire engine"], verify: { t in t.firstEmoji(is: "fire") }),
             // Reading a chat reads its threads too: #paradoxes is unread by a reply in a thread alone.
             Stop(name: "chats-read", go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Back"]); t.settle(1) }, expect: ["paradoxes"], verify: { t in
                 for _ in 0..<16 {
@@ -103,12 +108,21 @@ final class Tour: XCTestCase {
                 return "paradoxes still says it's unread after it was read: \(t.room("paradoxes").label)"
             }),
             // Messages from every chat, from the phone's own index.
-            Stop(name: "chats-search-messages", go: { t in t.search("Newcomb") }, expect: ["Messages", "Newcomb"]),
-            Stop(name: "search-open", go: { t in t.search("Newcomb"); t.tap(t.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Newcomb'")).firstMatch) }, expect: ["Back", "Newcomb’s problem"]),
+            // Just after signing in the phone's index is still reading history: as long as someone would wait.
+            Stop(name: "chats-search-messages", go: { t in t.search("Newcomb"); _ = t.app.staticTexts["Messages"].waitForExistence(timeout: 30) }, expect: ["Messages", "Newcomb"]),
+            // One chat's messages, from the search in its header; picking one shows it there.
+            Stop(name: "room-search", kind: .sheet, go: { t in t.open("paradoxes"); t.tap(t.app.buttons["Search"]); t.type("box") }, expect: ["Search messages", "one box, final answer"]),
+            Stop(name: "room-search-open", go: { t in
+                t.open("paradoxes"); t.tap(t.app.buttons["Search"]); t.type("rich than right")
+                t.tap(t.app.buttons.matching(NSPredicate(format: "label CONTAINS 'rich than right'")).firstMatch)
+            }, expect: ["Back", "Fine. One box. I’d rather be rich than right."]),
+            Stop(name: "search-open", go: { t in t.search("Newcomb"); _ = t.app.staticTexts["Messages"].waitForExistence(timeout: 30); t.tap(t.app.buttons.matching(NSPredicate(format: "label CONTAINS 'Newcomb'")).firstMatch) }, expect: ["Back", "Newcomb’s problem"]),
             // A photo waiting to be sent, opened: what it says about itself, and how it goes.
             Stop(name: "attachment-info", kind: .sheet, go: { t in t.withPhoto(); t.open("quiet-room"); t.tap(t.app.buttons["Photo"]) },
-                 expect: ["Camera", "iPhone 17 Pro", "Original file", "Remove metadata"]),
+                 expect: ["Camera", "iPhone 17 Pro", "Original file", "Remove metadata", "Sent as"]),
             // And sent: made small (the runner checks it reached the server as AVIF, without its metadata).
+            // A video, sent: made AV1 (the runner checks what reached the server).
+            Stop(name: "video-sent", go: { t in t.withVideo(); t.open("quiet-room"); t.tap(t.app.buttons["Send"]); t.settle(10) }, expect: ["Video"]),
             Stop(name: "attachment-sent", go: { t in t.withPhoto(); t.open("quiet-room"); t.tap(t.app.buttons["Send"]); t.settle(3) }, expect: ["Photo from"]),
             // As the original, with its metadata taken out (checked on the server too).
             Stop(name: "attachment-original", go: { t in
@@ -118,7 +132,7 @@ final class Tour: XCTestCase {
                 t.capture(Stop(name: "attachment-original-choices", kind: .sheet, go: { _ in }, expect: ["Original file", "Remove metadata"]))
                 // The rest of what it says about itself, below the fold.
                 t.scrollTo(t.app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'All metadata'")).firstMatch)
-                t.capture(Stop(name: "attachment-info-more", kind: .sheet, go: { _ in }, expect: ["Location", "33.85680° S", "Software", "All metadata"]))
+                t.capture(Stop(name: "attachment-info-more", kind: .sheet, go: { _ in }, expect: ["Location", "Sydney", "Software", "All metadata"]))
                 // Pulled down: the first pull may only scroll the page back to its top.
                 for _ in 0..<3 where !t.app.buttons["Send"].isHittable {
                     t.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press(forDuration: 0.05, thenDragTo: t.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
@@ -253,6 +267,21 @@ final class Tour: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// Whether `name` leads the emoji results: no other emoji sits above it, or level with it and left
+    /// of it. (Custom emoji, named `:like-this:`, have their own row above.)
+    func firstEmoji(is name: String) -> String? {
+        let lead = app.buttons.matching(NSPredicate(format: "label == %@", name)).firstMatch
+        guard lead.waitForExistence(timeout: 3) else { return "no “\(name)” among the results" }
+        let top = lead.frame
+        let field = app.textFields["Search emoji"].frame
+        for b in app.buttons.allElementsBoundByIndex where b.exists && b.isHittable {
+            let f = b.frame, l = b.label
+            guard f.minY > field.maxY, f.width < 80, !l.hasPrefix(":"), l != name, !l.isEmpty else { continue }
+            if f.midY < top.minY || (abs(f.midY - top.midY) < 8 && f.midX < top.midX) { return "“\(l)” comes before “\(name)”" }
+        }
+        return nil
+    }
+
     func search(_ q: String) {
         let field = app.textFields["Search"]
         tap(field)
@@ -281,9 +310,15 @@ final class Tour: XCTestCase {
 
     /// The app again, with the tour's photo waiting in quiet-room's composer (a debug build's
     /// `-attach`): a test can't pick one from the system's picker.
-    func withPhoto() {
-        guard let photo = env["TOUR_FIXTURE"], !app.launchArguments.contains("-attach") else { return }
-        launch(app.launchArguments + ["-attach", photo, "-attachTo", "quiet-room"])
+    func withPhoto() { attaching(env["TOUR_FIXTURE"]) }
+    func withVideo() { attaching(env["TOUR_VIDEO"]) }
+
+    /// Relaunches with `file` waiting in quiet-room's composer, unless it's there already.
+    private func attaching(_ file: String?) {
+        guard let file, !app.launchArguments.contains(file) else { return }
+        var args = app.launchArguments
+        if let i = args.firstIndex(of: "-attach"), i + 3 < args.count { args.removeSubrange(i...(i + 3)) }
+        launch(args + ["-attach", file, "-attachTo", "quiet-room"])
         _ = app.buttons["Settings"].waitForExistence(timeout: 30)
         settle(2)
     }

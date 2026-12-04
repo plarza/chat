@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import UIKit
 import UniformTypeIdentifiers
+import CoreTransferable
 
 /// A photo, video or file in the message you're writing, ready to send.
 nonisolated struct Attachment: Identifiable, Sendable {
@@ -34,6 +35,8 @@ nonisolated struct Attachment: Identifiable, Sendable {
     var sendOriginal = false
     /// The original goes without its metadata (EXIF, location, XMP): only the bytes about it change.
     var strip = false
+    /// A video's file, which is made AV1 from the moment it's picked (VideoEncoding).
+    var source: URL?
 
     /// A picture: at most 2560 a side, as AVIF, without its metadata; the original is kept to go
     /// instead, if it's asked for. A GIF stays as it is, so it keeps moving.
@@ -76,6 +79,19 @@ nonisolated struct Attachment: Identifiable, Sendable {
         return out
     }
 
+    /// As it goes, for a video: made AV1, unless the original's asked for or the chat is bridged
+    /// (WhatsApp and the like can't play it). As it was picked if making it fails.
+    func readyVideo(bridged: Bool) async -> Attachment {
+        guard kind == .video, !sendOriginal, !bridged, let made = await Videos.shared.made(id),
+              let data = try? Data(contentsOf: made.url, options: .mappedIfSafe), data.count < self.data.count else { return self }
+        var out = self
+        out.data = data
+        out.mimetype = "video/mp4"
+        out.filename = Self.named(filename, "mp4")
+        out.size = CGSize(width: made.width, height: made.height)
+        return out
+    }
+
     /// A file, as the kind it is.
     @concurrent static func file(_ url: URL, filename: String? = nil) async -> Attachment? {
         let name = filename ?? url.lastPathComponent
@@ -90,7 +106,12 @@ nonisolated struct Attachment: Identifiable, Sendable {
             out.duration = try? await AVURLAsset(url: url).load(.duration).seconds
         } else if type?.conforms(to: .movie) == true {
             out.kind = .video
-            let asset = AVURLAsset(url: url)
+            // A copy of its own: a picker's file can be gone (or out of reach) by the time it's made AV1.
+            let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\((name as NSString).pathExtension)")
+            let own = (try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : url
+            out.source = own
+            Videos.shared.start(out.id, own)
+            let asset = AVURLAsset(url: own)
             out.duration = try? await asset.load(.duration).seconds
             let frames = AVAssetImageGenerator(asset: asset)
             frames.appliesPreferredTrackTransform = true
@@ -111,5 +132,41 @@ nonisolated struct Attachment: Identifiable, Sendable {
     private static func fill(_ size: CGSize) -> CGSize {
         let scale = min(1, 216 / max(1, min(size.width, size.height)))
         return CGSize(width: max(1, size.width * scale), height: max(1, size.height * scale))
+    }
+}
+
+/// Videos being made AV1, by the attachment they're for: started when picked, awaited when sent.
+actor Videos {
+    static let shared = Videos()
+    private var tasks: [UUID: Task<VideoEncoding.Made?, Never>] = [:]
+
+    nonisolated func start(_ id: UUID, _ url: URL) {
+        Task { await begin(id, url) }
+    }
+
+    private func begin(_ id: UUID, _ url: URL) {
+        guard tasks[id] == nil else { return }
+        tasks[id] = Task.detached(priority: .utility) {
+            do { return try await VideoEncoding.av1(url) } catch {
+                print("[video] AV1 failed:", error)
+                return nil
+            }
+        }
+    }
+
+    func made(_ id: UUID) async -> VideoEncoding.Made? {
+        await tasks[id]?.value
+    }
+}
+
+/// A video from the photo library, as a file of its own.
+struct Movie: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { received in
+            let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).\(received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return Movie(url: copy)
+        }
     }
 }

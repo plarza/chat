@@ -14,6 +14,7 @@ import './crypto';
 import './calls';
 import './api';
 import './notify';
+import './search';
 
 declare const self: SharedWorkerGlobalScope & DedicatedWorkerGlobalScope;
 

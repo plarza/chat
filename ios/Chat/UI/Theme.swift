@@ -195,9 +195,9 @@ extension View {
 enum Spacing {
     /// From the screen's or a sheet's edge to what's on it: where the system puts its toolbar buttons.
     static let margin: CGFloat = 16
-    /// From a sheet's top edge to the first thing on it, when it has no bar: the system's toolbar
-    /// buttons' top (47 pixels at 3x).
-    static let sheetTop: CGFloat = 47.0 / 3
+    /// From a sheet's top edge to the first thing on it, when it has no bar: the grabber's bottom
+    /// (about 10pt down) and the margin under it, so nothing presses against the grabber.
+    static let sheetTop: CGFloat = 26
     /// From a sheet's top edge to content centred under its grabber (an icon and a title): the
     /// grabber needs clear room above what's centred below it, which a corner button beside it
     /// doesn't.

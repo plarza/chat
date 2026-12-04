@@ -2,7 +2,8 @@
 
 import type { OutgoingAttachment } from '#lib/protocol.ts';
 import { roomState } from './api.ts';
-import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable } from './image.ts';
+import type { MadeVideo } from './video.ts';
+import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable, type Encoded } from './image.ts';
 
 const bridgedRooms = new Map<string, Promise<boolean>>();
 /** Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state. */
@@ -31,12 +32,40 @@ export interface Pending {
 }
 
 /** Whether a photo is made small when it's sent: one the browser can draw that isn't moving. */
+const made = new WeakMap<Blob, Map<string, Promise<Encoded>>>();
+/** The photo made small for sending, made once: its details ask first, and sending reuses it. */
+export function smaller(file: Blob, type: 'avif' | 'jpeg' = 'avif'): Promise<Encoded> {
+	let byType = made.get(file);
+	if (!byType) made.set(file, (byType = new Map()));
+	let p = byType.get(type);
+	if (!p) {
+		p = encode(file, { maxSide: PHOTO_SIDE, type });
+		p.catch(() => byType!.delete(type));
+		byType.set(type, p);
+	}
+	return p;
+}
+
+const videos = new WeakMap<Blob, Promise<MadeVideo | undefined>>();
+/** A video made AV1 for sending, made once: started when it's picked, awaited when it's sent. */
+export function av1Video(file: Blob): Promise<MadeVideo | undefined> {
+	let p = videos.get(file);
+	if (!p) {
+		// Loaded only for a video: the encoder's library stays out of everyone else's download.
+		p = import('./video.ts').then((m) => m.av1(file)).catch((e) => (console.warn('[attachments] AV1 failed', e), undefined));
+		videos.set(file, p);
+	}
+	return p;
+}
+
 export const compresses = (p: Pending) => p.kind === 'image' && compressible(p.file.type);
 /** Whether the original's metadata can be taken out without drawing it again. */
 export const canStrip = (p: Pending) => p.kind === 'image' && strippable(p.file.type);
 
 export function pending(file: File): Pending {
 	const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'file';
+	// Made AV1 from now, so it's usually ready by Send.
+	if (kind === 'video') void av1Video(file);
 	return {
 		localId: crypto.randomUUID(),
 		file,
@@ -90,9 +119,11 @@ export async function prepare(
 		data: await p.file.arrayBuffer()
 	};
 	const type = opts.bridged ? 'jpeg' : 'avif';
+	/** The video as it goes, when it was made AV1. */
+	let video: MadeVideo | undefined;
 	if (compresses(p) && !p.original) {
 		try {
-			const small = await encode(p.file, { maxSide: PHOTO_SIDE, type });
+			const small = await smaller(p.file, type);
 			// Never larger than what was picked: a small, already well-compressed picture stays as it is.
 			if (small.data.byteLength < base.data.byteLength || p.file.type === 'image/heic' || p.file.type === 'image/heif') {
 				base.data = small.data;
@@ -102,7 +133,16 @@ export async function prepare(
 		} catch (e) {
 			console.warn('[attachments] could not compress', e);
 		}
-	} else if (p.original && p.strip && canStrip(p)) {
+	} else if (p.kind === 'video' && !p.original && !opts.bridged) {
+		// AV1, unless the original's asked for or the chat is bridged (WhatsApp and the like can't play it).
+		const made = await av1Video(p.file);
+		if (made && made.data.byteLength < base.data.byteLength) {
+			video = made;
+			base.data = made.data;
+			base.mimetype = made.mimetype;
+			base.filename = renamed(base.filename, 'mp4');
+		}
+		} else if (p.original && p.strip && canStrip(p)) {
 		const clean = await strip(p.file);
 		if (clean) base.data = await clean.arrayBuffer();
 	}
@@ -119,8 +159,8 @@ export async function prepare(
 			bmp.close();
 		} else if (p.kind === 'video' && p.preview) {
 			const meta = await videoMeta(p.preview);
-			base.width = meta.width || undefined;
-			base.height = meta.height || undefined;
+			base.width = video?.width ?? (meta.width || undefined);
+			base.height = video?.height ?? (meta.height || undefined);
 			base.durationMs = meta.durationMs || undefined;
 			if (meta.frame && meta.width) base.thumbnail = await thumbnail(meta.frame, meta.width, meta.height);
 		} else if (p.kind === 'audio') {

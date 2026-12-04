@@ -41,10 +41,6 @@ struct SignInView: View {
                 .accessibilityAddTraits(.isHeader)
                 .tracking(-0.6)
                 .padding(.top, 20)
-            Text("Sign in with your Matrix account")
-                .font(.ui(size: 15))
-                .foregroundStyle(theme.muted)
-                .padding(.top, 6)
             Spacer()
             VStack(spacing: 10) {
                 HStack(spacing: 10) {

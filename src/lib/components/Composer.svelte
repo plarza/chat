@@ -539,7 +539,7 @@
 	{#if info}
 		{@const f = cs.files.find((x) => x.localId === info)}
 		{#if f}
-			<AttachmentInfo file={f} onchange={(next) => (cs.files = cs.files.map((x) => (x.localId === next.localId ? next : x)))} onclose={() => (info = undefined)} />
+			<AttachmentInfo file={f} {roomId} onchange={(next) => (cs.files = cs.files.map((x) => (x.localId === next.localId ? next : x)))} onclose={() => (info = undefined)} />
 		{/if}
 	{/if}
 

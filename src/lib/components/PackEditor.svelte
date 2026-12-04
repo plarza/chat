@@ -146,7 +146,7 @@
 
 {#if !editable && !entries.length}
 	<!-- Nothing here, and nothing you can add: say so plainly, without an empty frame. -->
-	<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji here" hint="People who can change this room’s settings can add some." />
+	<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji here" />
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
@@ -234,7 +234,7 @@
 				<p class="none">Nothing called “{query.trim()}”</p>
 			{/if}
 		{:else}
-			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet" hint="{touch ? 'Add' : 'Drop'} PNG, GIF or WebP images{touch ? '' : ' here'}, then type :name: in any chat.">
+			<Empty icon="icon-[lucide--smile-plus]" title="No custom emoji yet">
 				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => fileInput?.click()}><span class="icon-[lucide--image-plus] size-4"></span>Add images</button>
 			</Empty>
 		{/if}

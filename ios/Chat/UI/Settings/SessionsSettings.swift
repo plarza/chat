@@ -29,7 +29,7 @@ struct SessionsSettings: View {
 
     var body: some View {
         SettingsPage(title: "Sessions") {
-            SettingsGroup("This session", footer: devices != nil && others.isEmpty ? "You’re not signed in anywhere else." : nil) {
+            SettingsGroup("This session") {
                 if let current { row(current, isMe: true) } else { SettingsRow("Loading…") { ProgressView() } }
             }
 

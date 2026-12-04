@@ -343,7 +343,6 @@
 						{/if}
 						{@render choice('Anyone with the address', joinRule === 'public', !canJoinRule, () => setJoinRule('public'))}
 					</div>
-					{#if !canJoinRule}<p class="mt-2 px-1 text-[13px] text-subtle">Your role here can’t change who can join.</p>{/if}
 					{#if joinRule === 'public'}
 						<div class="settings-group mt-3">
 							<label class="setting {canJoinRule ? 'cursor-pointer' : ''}">
@@ -362,7 +361,6 @@
 							{@render choice('Members, since they joined', history === 'joined', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'joined' }))}
 							{@render choice('Anyone', history === 'world_readable', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'world_readable' }))}
 						</div>
-						{#if !canHistory}<p class="mt-2 px-1 text-[13px] text-subtle">Your role here can’t change who can read history.</p>{/if}
 
 						<p class="label mt-8 mb-2 px-1">Encryption</p>
 						<div class="settings-group">

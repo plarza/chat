@@ -897,7 +897,8 @@ label.rounded-full:has(> input:focus-visible) {
 		right: 12px !important;
 		width: 320px; /* the sidebar's 344px, less both gutters */
 		height: 40px !important;
-		gap: 8px !important;
+		/* No gap between the groups: a gap put the second group's buttons off the first's rhythm. */
+		gap: 0 !important;
 	}
 	.room-pill .tools {
 		display: flex;

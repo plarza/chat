@@ -3,6 +3,8 @@
 set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."
+# The AV1 encoder the app links, built once.
+[ -d build/SvtAv1Enc.xcframework ] || scripts/svtav1.sh
 xcodegen generate >/dev/null
 # Exporting, Xcode's rsync starts another from the PATH, and only Apple's understands it: any other
 # fails the export ("Copy failed"). So from here the system's tools come first.

@@ -56,7 +56,7 @@
 					<button class="btn-ghost shrink-0" disabled={busy === r.id} onclick={() => act(r, 'forget')}>Forget</button>
 				</li>
 			{:else}
-				<li><Empty icon="icon-[lucide--archive]" title="No left rooms" hint="Rooms you leave show up here, so you can rejoin or forget them." /></li>
+				<li><Empty icon="icon-[lucide--archive]" title="No left rooms" /></li>
 			{/each}
 		{/if}
 	</ul>

@@ -97,7 +97,6 @@
 	<Dialog title="Report message" onclose={close}>
 		<label class="label mb-1.5 block" for="report-reason">Reason</label>
 		<textarea id="report-reason" class="field h-24 resize-none py-2" placeholder="Optional" bind:value={reason}></textarea>
-		<p class="mt-2 text-sm text-muted">Sent to your homeserver’s admins.</p>
 		{#snippet footer()}
 			<button class="btn-soft" onclick={close}>Cancel</button>
 			<button class="btn-danger-solid" disabled={reporting} onclick={report}>Report</button>

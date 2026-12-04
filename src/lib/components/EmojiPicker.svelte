@@ -217,7 +217,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div bind:this={grid} class="scroll relative min-h-0 flex-1 px-4 pb-2" onscroll={spy} onpointerleave={() => (hovered = undefined)}>
 			{#if stickerMode && !packs.length}
-				<p class="px-6 py-16 text-center text-sm text-subtle">No stickers yet. Add some in Settings › Emoji.</p>
+				<p class="px-6 py-16 text-center text-sm text-subtle">No stickers yet</p>
 			{:else if query}
 				{#if customResults.length}
 					<div class="cells pt-2 {stickerMode ? 'stickers' : ''}">

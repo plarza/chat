@@ -1,4 +1,15 @@
 <script lang="ts">
+	/** Marks the scroll area while there's more of it below the fold. */
+	function moreBelow(el: HTMLElement) {
+		const check = () => el.toggleAttribute('data-more', el.scrollHeight - el.scrollTop - el.clientHeight > 1);
+		const ro = new ResizeObserver(check);
+		ro.observe(el);
+		for (const c of el.children) ro.observe(c);
+		el.addEventListener('scroll', check, { passive: true });
+		check();
+		return { destroy: () => (ro.disconnect(), el.removeEventListener('scroll', check)) };
+	}
+
 	import type { Snippet } from 'svelte';
 	import { dialogOut } from '#lib/client/motion.ts';
 
@@ -46,7 +57,8 @@
 				{/if}
 			</header>
 		{/if}
-		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? '' : 'pt-6'}">
+		<!-- More below: the last rows fade out rather than end on a hard cut. -->
+		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? '' : 'pt-6'}" use:moreBelow>
 			{@render children()}
 		</div>
 		{#if footer}
@@ -56,3 +68,9 @@
 		{/if}
 	</div>
 </dialog>
+
+<style>
+	.scroll[data-more] {
+		mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+	}
+</style>

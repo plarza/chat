@@ -21,6 +21,7 @@ struct RoomScreen: View {
     /// What you'd written before editing a message, back when the edit's done or cancelled.
     @State private var stash: String?
     @State private var showInfo = false
+    @State private var searching = false
     @State private var showPinned = false
     @State private var viewing: Viewing?
     @State private var jump: String?
@@ -72,6 +73,7 @@ struct RoomScreen: View {
         .toasts(top: 50)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showInfo) { RoomInfoView(roomId: roomId).themedSheet() }
+        .sheet(isPresented: $searching) { RoomSearch(roomId: roomId) { id in searching = false; jump = id }.themedSheet() }
         .sheet(isPresented: $showPinned) {
             PinnedView(roomId: roomId) { id in showPinned = false; jump = id }.themedSheet()
         }
@@ -167,6 +169,15 @@ struct RoomScreen: View {
             .accessibilityIdentifier("room-info")
             // The free width is the pill's to grow into (a spacer beside it cost the row's 8pt gap).
             .frame(maxWidth: .infinity, alignment: .leading)
+            if threadRoot == nil {
+                Button { searching = true } label: {
+                    Image(icon: "search").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
+                        .frame(width: 44, height: 44).contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Search")
+            }
             if threadRoot == nil, let room, !room.pinned.isEmpty {
                 Button { showPinned = true } label: {
                     Image(icon: "pin").font(.system(size: 16, weight: .medium)).foregroundStyle(theme.muted)
@@ -692,14 +703,13 @@ struct Composer: View {
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
         .task(id: timeline.roomId) { await Emotes.shared.load(session.client, room: timeline.roomId) }
         #if DEBUG
-        // The tour's photo, in one chat's composer (`-attach <path> -attachTo <room name>`): a
+        // The tour's photo or video, in one chat's composer (`-attach <path> -attachTo <room name>`): a
         // test can't pick one from the system's picker.
         .task(id: timeline.roomId) {
             let d = UserDefaults.standard
             guard let path = d.string(forKey: "attach"), let name = d.string(forKey: "attachTo"), attachments.isEmpty,
                   rooms.summary(timeline.roomId)?.name == name,
-                  let data = FileManager.default.contents(atPath: path),
-                  let a = await Attachment.image(data, filename: (path as NSString).lastPathComponent) else { return }
+                  let a = await Attachment.file(URL(fileURLWithPath: path)) else { return }
             attachments.append(a)
         }
         #endif
@@ -711,7 +721,7 @@ struct Composer: View {
                         onPick: { field.insert($0) })
                 .themedSheet()
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .images)
+        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             loading += urls.count
@@ -733,7 +743,10 @@ struct Composer: View {
             focused = true
             Task {
                 for item in items {
-                    if let data = try? await item.loadTransferable(type: Data.self), let a = await Attachment.image(data) { attachments.append(a) }
+                    if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                        if let movie = try? await item.loadTransferable(type: Movie.self), let a = await Attachment.file(movie.url) { attachments.append(a) }
+                        else { toast("Couldn’t read that video", danger: true) }
+                    } else if let data = try? await item.loadTransferable(type: Data.self), let a = await Attachment.image(data) { attachments.append(a) }
                     else { toast("Couldn’t read that photo", danger: true) }
                     loading -= 1
                 }

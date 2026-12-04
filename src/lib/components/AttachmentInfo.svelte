@@ -4,10 +4,23 @@
 	// with or without its metadata.
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
-	import { canStrip, compresses, type Pending } from '#lib/client/attachments.ts';
+	import { bridged, canStrip, compresses, smaller, type Pending } from '#lib/client/attachments.ts';
 	import { metadata, type Metadata } from '#lib/client/image.ts';
 
-	let { file: p, onchange, onclose }: { file: Pending; onchange: (p: Pending) => void; onclose: () => void } = $props();
+	let { file: p, roomId, onchange, onclose }: { file: Pending; roomId?: string; onchange: (p: Pending) => void; onclose: () => void } = $props();
+
+	/** What goes when it's made small: its size and type, once it's been made. */
+	let sent = $state<{ bytes: number; type: string }>();
+	$effect(() => {
+		const f = p.file;
+		if (!compresses(p)) return;
+		void (async () => {
+			const type = roomId && (await bridged(roomId)) ? 'jpeg' : 'avif';
+			const small = await smaller(f, type).catch(() => undefined);
+			// As sending does: never larger than what was picked.
+			if (small && (small.data.byteLength < f.size || /hei[cf]/.test(f.type))) sent = { bytes: small.data.byteLength, type: type.toUpperCase() };
+		})();
+	});
 
 	let meta = $state<Metadata>();
 	let size = $state<{ width: number; height: number }>();
@@ -26,8 +39,6 @@
 	const type = $derived((p.file.type.split('/')[1] ?? p.file.type).replace(/^x-/, '').toUpperCase() || 'File');
 	const small = $derived(compresses(p));
 	const strips = $derived(canStrip(p));
-	/** Whether the metadata stays behind: a smaller copy never has it; the original, if asked. */
-	const stripping = $derived((small && !p.original) || !!p.strip);
 	const place = (l: { latitude: number; longitude: number }) => `${Math.abs(l.latitude).toFixed(5)}° ${l.latitude < 0 ? 'S' : 'N'}, ${Math.abs(l.longitude).toFixed(5)}° ${l.longitude < 0 ? 'W' : 'E'}`;
 </script>
 
@@ -52,7 +63,6 @@
 					<label class="setting cursor-pointer">
 						<span class="min-w-0 flex-auto text-[15px]">
 							<span class="block">Original file</span>
-							<span class="block text-[13px] text-subtle">Send without compressing</span>
 						</span>
 						<Toggle label="Original file" checked={!!p.original} onchange={(on) => onchange({ ...p, original: on })} />
 					</label>
@@ -61,7 +71,6 @@
 				<label class="setting cursor-pointer">
 					<span class="min-w-0 flex-auto text-[15px]">
 						<span class="block {strips && (p.original || !small) ? '' : 'text-subtle'}">Remove metadata</span>
-						<span class="block text-[13px] text-subtle">{small && !p.original ? 'Always, for a smaller copy' : 'Camera, time and place'}</span>
 					</span>
 					<Toggle
 						label="Remove metadata"
@@ -76,13 +85,15 @@
 		<div class="settings-group">
 			{@render row('Type', type)}
 			{@render row('Size', bytes(p.file.size))}
+			{#if small && !p.original && sent}{@render row('Sent as', `${bytes(sent.bytes)} ${sent.type}`)}{/if}
 			{#if size}{@render row('Dimensions', `${size.width} × ${size.height}`)}{/if}
 		</div>
 
 		<!-- What it says about itself, apart: with Remove metadata on, none of it goes. -->
 		{#if meta && (meta.camera || meta.lens || meta.exposure || meta.taken || meta.location || meta.software)}
 			<div>
-				<div class="settings-group">
+				<!-- Not going with the photo: shown as what's left behind. -->
+				<div class="settings-group transition-opacity {(small && !p.original) || p.strip ? 'opacity-45' : ''}">
 					{#if meta?.camera}{@render row('Camera', meta.camera)}{/if}
 					{#if meta?.lens}{@render row('Lens', meta.lens)}{/if}
 					{#if meta?.exposure}{@render row('Exposure', meta.exposure)}{/if}
@@ -95,7 +106,6 @@
 					{/if}
 					{#if meta?.software}{@render row('Software', meta.software)}{/if}
 				</div>
-				{#if stripping}<p class="mt-2 px-4 text-[13px] text-subtle">Not sent with the photo</p>{/if}
 			</div>
 		{/if}
 

@@ -161,7 +161,6 @@
 					<span class="icon-[lucide--pencil] size-3.5"></span>
 				</button>
 			{:else}
-				<p class="rise mt-2.5 text-[16px] text-muted" style="--i: 2">With your Matrix account, from any homeserver.</p>
 			{/if}
 
 			{#if !details || details.supportsOAuth}

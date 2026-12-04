@@ -157,7 +157,7 @@
 						autofocus
 					/>
 					{#if !found.length && searched && searched === inviting.trim()}
-						<p class="animate-fade px-4 pt-2.5 text-[13px] leading-snug text-subtle">No one by that name. Try their full address: @name:server</p>
+						<p class="animate-fade px-4 pt-2.5 text-[13px] leading-snug text-subtle">No results</p>
 					{/if}
 					{#each found as u (u.userId)}
 						<button type="button" class="row mt-1 h-[52px] w-full gap-3 rounded-full pr-4 pl-[9px]" onclick={() => invite(u.userId)}>

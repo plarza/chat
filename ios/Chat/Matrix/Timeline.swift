@@ -309,9 +309,9 @@ final class TimelineModel {
                     if let id = replyTo?.eventId { _ = try await timeline.sendReply(msg: content, eventId: id) }
                     else { _ = try await timeline.send(msg: content) }
                 }
-                let bridged = attachments.contains { $0.original != nil } ? await Self.bridged(room.id()) : false
+                let bridged = attachments.contains { $0.original != nil || $0.kind == .video } ? await Self.bridged(room.id()) : false
                 for (i, picked) in attachments.enumerated() {
-                    let a = picked.ready(bridged: bridged)
+                    let a = await picked.ready(bridged: bridged).readyVideo(bridged: bridged)
                     // Each is queued before the next, so they arrive in order.
                     try await Self.queue(a, caption: body.isEmpty ? nil : body, formatted: Self.formatted(body, emotes), replyTo: i == 0 ? replyTo?.eventId : nil, on: timeline).join()
                     body = ""

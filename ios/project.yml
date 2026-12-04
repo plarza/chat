@@ -32,6 +32,9 @@ targets:
       # A dynamic framework: embedded, or Release (TestFlight) dies in dyld at launch.
       - package: MatrixRustSDK
         embed: true
+      # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.
+      - framework: build/SvtAv1Enc.xcframework
+        embed: false
       - target: Notifications
       - target: Share
     info:

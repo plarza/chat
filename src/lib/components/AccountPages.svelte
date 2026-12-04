@@ -42,11 +42,14 @@
 					{#if ext?.banner}<span class="strip"><MxcImage mxc={ext.banner} size={600} class="size-full object-cover" /></span>{/if}
 					<span class="flex items-center gap-3.5 p-4 {ext?.banner ? 'pt-3' : ''}">
 						<span class="pic {ext?.banner ? 'over' : ''}"><Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} size={60} /></span>
-						<span class="min-w-0 flex-1 text-left {ext?.banner ? 'self-end' : ''}">
-							<span class="block truncate text-[21px] leading-tight font-bold tracking-[-0.025em]">{me.displayName ?? me.userId}</span>
-							<span class="mt-0.5 block truncate text-[14.5px] text-subtle">{me.userId}</span>
+						<!-- The chevron centred on the name and address, as a row's is on its row. -->
+						<span class="flex min-w-0 flex-1 items-center gap-3.5 {ext?.banner ? 'self-end' : ''}">
+							<span class="min-w-0 flex-1 text-left">
+								<span class="block truncate text-[21px] leading-tight font-bold tracking-[-0.025em]">{me.displayName ?? me.userId}</span>
+								<span class="mt-0.5 block truncate text-[14.5px] text-subtle">{me.userId}</span>
+							</span>
+							<span class="icon-[lucide--chevron-right] size-5 shrink-0 text-subtle"></span>
 						</span>
-						<span class="icon-[lucide--chevron-right] size-5 shrink-0 text-subtle {ext?.banner ? 'self-end mb-1' : ''}"></span>
 					</span>
 				</button>
 				<div class="mt-5"><SettingsList {items} /></div>

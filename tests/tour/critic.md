@@ -33,6 +33,16 @@ These were all on screens the builder said were finished:
 
 The owner chose these. Don't report them, but do report anything wrong within them.
 
+- On the iPhone, a photo above grouped cards (a photo's details) has the cards' corner. Its curve
+  was measured row by row against the card's and they match to the pixel. Its continuous corner
+  only looks larger at a glance.
+- On the iPhone, a switch's right edge sits about 2pt past the values in the rows below. Both are
+  the system form's own layout, as in the Settings app.
+
+- The three firefighters in a "fire" search (person, man, woman) are three emoji. Apple draws
+  them nearly alike at small sizes; rendered large they differ.
+- paradoxes' thread reply reads "and Lewis would say the simulation is you anyway": that is the
+  whole message, not one with its first word cut.
 - Settings pages pushed in the iPhone's sheet show no title: each opens on what it's about, and
   the back button is alone in its bar.
 - A long-pressed message's menu is the system's own, placed by iOS: where it sits over what's
