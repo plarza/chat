@@ -110,6 +110,28 @@ handle('spaceChildren', async (spaceId: string): Promise<SpaceChild[]> => {
 	}));
 });
 
+/** Puts a room in a space; `move` takes it out of the other spaces it was in first. */
+handle('addToSpace', async (a: { roomId: string; spaceId: string; move?: boolean }) => {
+	if (!spaceService) throw new Error('Not ready');
+	if (a.move) {
+		for (const parent of await spaceService.joinedParentIdsOfChild(a.roomId)) {
+			if (parent !== a.spaceId) await spaceService.removeChildFromSpace(a.roomId, parent);
+		}
+	}
+	await spaceService.addChildToSpace(a.roomId, a.spaceId);
+});
+
+handle('removeFromSpace', async (a: { roomId: string; spaceId: string }) => {
+	if (!spaceService) throw new Error('Not ready');
+	await spaceService.removeChildFromSpace(a.roomId, a.spaceId);
+});
+
+/** The spaces you can put rooms in. */
+handle('editableSpaces', async () => {
+	if (!spaceService) throw new Error('Not ready');
+	return (await spaceService.editableSpaces()).map((r) => r.roomId);
+});
+
 // ---------------------------------------------------------------------------------------------
 // Typing
 // ---------------------------------------------------------------------------------------------

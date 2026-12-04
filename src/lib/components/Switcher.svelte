@@ -14,8 +14,9 @@
 		onclose,
 		onpick,
 		placeholder = 'Search',
-		only
-	}: { onclose: () => void; onpick?: (roomId: string) => void; placeholder?: string; only?: 'joined' } = $props();
+		only,
+		exclude
+	}: { onclose: () => void; onpick?: (roomId: string) => void; placeholder?: string; only?: 'joined'; exclude?: (roomId: string) => boolean } = $props();
 
 	let query = $state('');
 	let selected = $state(0);
@@ -29,7 +30,7 @@
 
 	const results = $derived.by(() => {
 		const q = query.toLowerCase().trim();
-		const all = only === 'joined' ? rooms.joined : rooms.all;
+		const all = (only === 'joined' ? rooms.joined : rooms.all).filter((r) => !exclude?.(r.id));
 		const list = q
 			? all.filter((r) => r.name.toLowerCase().includes(q) || r.alias?.toLowerCase().includes(q))
 					.sort((a, b) => Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q)))

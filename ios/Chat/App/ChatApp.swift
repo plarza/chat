@@ -92,6 +92,8 @@ final class AppModel {
     /// Shared to Chat itself: waiting for you to pick which chat.
     var unaddressed: [Arrival] = []
     var pickingChat = false
+    /// The space a room is being added to.
+    var addingTo: String?
     struct Arrival { var text: String; var attachments: [Attachment] }
 
     @ObservationIgnored private var taking = false

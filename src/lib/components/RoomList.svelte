@@ -12,6 +12,9 @@
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
+	import Switcher from './Switcher.svelte';
+	import MoveToSpace, { moving } from './MoveToSpace.svelte';
+	import { toast } from './Toast.svelte';
 	import { openRoomSettings } from './RoomSettings.svelte';
 	import { openExplore } from './Explore.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
@@ -71,6 +74,39 @@
 	let collapsed = $state<Record<string, boolean>>({});
 	let creating = $state<false | 'room' | 'dm' | 'space'>(false);
 	let footerH = $state(76);
+	/** The space a room is being added to. */
+	let adding = $state<string>();
+
+	// The spaces you can put rooms in: asked again as spaces change (a new one, a new role).
+	let editable = $state.raw(new Set<string>());
+	$effect(() => {
+		void rooms.spaces;
+		sdk.editableSpaces().then((ids) => (editable = new Set(ids)), () => {});
+	});
+
+	/** The space a room sits in directly: the deepest one holding it. */
+	function parentOf(roomId: string) {
+		return rooms.spaces.filter((s) => s.descendants.includes(roomId)).sort((a, b) => b.level - a.level)[0]?.id;
+	}
+
+	async function addTo(spaceId: string, roomId: string) {
+		const name = rooms.space(spaceId)?.name ?? 'the space';
+		try {
+			await sdk.addToSpace({ roomId, spaceId, move: true });
+			toast(`Added ${rooms.get(roomId)?.name ?? 'room'} to ${name}`);
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
+
+	async function removeFrom(spaceId: string, roomId: string) {
+		try {
+			await sdk.removeFromSpace({ roomId, spaceId });
+			toast(`Removed from ${rooms.space(spaceId)?.name ?? 'the space'}`);
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
 
 	// Then the messages that say it, in every chat (or this space's), from this device's index.
 	let messageHits = $state.raw<MessageHit[]>([]);
@@ -157,6 +193,7 @@
 		openMenu(e, [
 			{ label: 'New message', icon: 'icon-[lucide--message-circle]', action: () => (creating = 'dm') },
 			{ label: space ? `New room in ${title}` : 'New room', icon: 'icon-[lucide--hash]', action: () => (creating = 'room') },
+			...(space && editable.has(space) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => (adding = space) }] : []),
 			{ label: 'New space', icon: 'icon-[lucide--layers]', separator: true, action: () => (creating = 'space') },
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(space) },
 			{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
@@ -181,10 +218,17 @@
 			{ label: 'Mentions only', icon: 'icon-[lucide--at-sign]', checked: r.notificationMode === 'mentions', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mentions' }) },
 			{ label: 'Mute', icon: 'icon-[lucide--bell-off]', checked: r.notificationMode === 'mute', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mute' }) },
 			{ label: 'Default notifications', icon: 'icon-[lucide--bell]', checked: !r.notificationMode, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'default' }) },
-			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(r.id) },
+			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(r.id) }
+		];
+		if (r.membership !== 'invited' && editable.size) {
+			items.push({ label: 'Move to space', icon: 'icon-[lucide--folder-input]', action: () => (moving.roomId = r.id) });
+			const parent = parentOf(r.id);
+			if (parent && editable.has(parent)) items.push({ label: `Remove from ${rooms.space(parent)?.name ?? 'space'}`, icon: 'icon-[lucide--folder-minus]', action: () => removeFrom(parent, r.id) });
+		}
+		items.push(
 			{ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: r.id })) },
 			{ label: r.isDm ? 'Close conversation' : 'Leave room', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(r.id) }
-		];
+		);
 		openMenu(e, items);
 	}
 
@@ -192,7 +236,7 @@
 	function spaceMenu(e: MouseEvent, id: string = ui.place) {
 		openMenu(e, [
 			{ label: 'New room', icon: 'icon-[lucide--plus]', action: () => (ui.go(id), (creating = 'room')) },
-			{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => openRoomSettings(id, 'rooms') },
+			...(editable.has(id) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => (adding = id) }] : []),
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(id) },
 			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(id) },
 			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: id })) },
@@ -272,6 +316,9 @@
 			<!-- Nothing here yet: a new account, or an empty space. Show the way in. -->
 			<Empty icon="icon-[lucide--message-circle]" title={ui.place === 'chats' ? 'No chats yet' : 'Nothing here yet'}>
 				<button class="btn-primary h-9 px-4 text-[13.5px]" onclick={() => (creating = ui.place === 'chats' ? 'dm' : 'room')}>{ui.place === 'chats' ? 'New message' : 'New room'}</button>
+				{#if ui.place !== 'chats' && editable.has(ui.place)}
+					<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => (adding = ui.place)}>Add existing room</button>
+				{/if}
 				<button class="btn-soft h-9 px-4 text-[13.5px]" onclick={() => openExplore(ui.place === 'chats' ? undefined : ui.place)}>Explore rooms</button>
 			</Empty>
 		{/if}
@@ -377,6 +424,22 @@
 {#if creating}
 	<NewRoom kind={creating} onclose={() => (creating = false)} />
 {/if}
+
+{#if adding}
+	{@const spaceId = adding}
+	<Switcher
+		placeholder="Add a room to {rooms.space(spaceId)?.name ?? 'this space'}"
+		only="joined"
+		exclude={(id) => !!rooms.space(spaceId)?.descendants.includes(id)}
+		onclose={() => (adding = undefined)}
+		onpick={(id) => {
+			adding = undefined;
+			void addTo(spaceId, id);
+		}}
+	/>
+{/if}
+
+<MoveToSpace {editable} />
 
 <style>
 	/* Search: one line, everything centred on it. 14px in, a 16px icon, 10px to the text. */

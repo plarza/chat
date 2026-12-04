@@ -266,6 +266,7 @@ final class Rooms {
         pending = []
         byId = [:]
         spaces = []
+        editable = []
         spaceFilters = []
         spaceOrder = []
         client = nil
@@ -274,7 +275,42 @@ final class Rooms {
         loaded = false
     }
 
+    /// The spaces you can put rooms in.
+    private(set) var editable: Set<String> = []
+
+    /// The space a room sits in directly: the deepest one holding it.
+    func parent(of roomId: String) -> String? {
+        spaces.filter { $0.descendants.contains(roomId) }.max { $0.level < $1.level }?.id
+    }
+
+    /// Puts a room in a space, out of the other spaces it was in.
+    func moveToSpace(_ roomId: String, _ spaceId: String) {
+        guard let spaceService else { return }
+        let name = spaces.first { $0.id == spaceId }?.name ?? "the space"
+        Task {
+            do {
+                for p in try await spaceService.joinedParentIdsOfChild(childId: roomId) where p != spaceId {
+                    try await spaceService.removeChildFromSpace(childId: roomId, spaceId: p)
+                }
+                try await spaceService.addChildToSpace(childId: roomId, spaceId: spaceId)
+                Toasts.shared.show("Moved to \(name)")
+            } catch { Toasts.shared.error(error) }
+        }
+    }
+
+    func removeFromSpace(_ roomId: String, _ spaceId: String) {
+        guard let spaceService else { return }
+        let name = spaces.first { $0.id == spaceId }?.name ?? "the space"
+        Task {
+            do {
+                try await spaceService.removeChildFromSpace(childId: roomId, spaceId: spaceId)
+                Toasts.shared.show("Removed from \(name)")
+            } catch { Toasts.shared.error(error) }
+        }
+    }
+
     private func publishSpaces() {
+        if let spaceService { Task { editable = Set(await spaceService.editableSpaces().map(\.roomId)) } }
         let filters = spaceFilters
         let direct = Dictionary(filters.map { ($0.spaceRoom.roomId, $0.descendants) }, uniquingKeysWith: { a, _ in a })
         func closure(_ id: String, _ seen: inout Set<String>) {

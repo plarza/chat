@@ -208,6 +208,17 @@
 	// ---- rooms (spaces) ----
 	const children = $derived(events.filter((e) => e.type === 'm.space.child' && e.content.via?.length).map((e) => e.state_key));
 	let adding = $state(false);
+	async function child(id: string, add: boolean) {
+		const name = rooms.get(id)?.name ?? 'room';
+		try {
+			if (add) await sdk.addToSpace({ roomId: id, spaceId: roomId, move: true });
+			else await sdk.removeFromSpace({ roomId: id, spaceId: roomId });
+			await load();
+			toast(add ? `Added ${name}` : 'Removed from space');
+		} catch (e) {
+			toast((e as Error).message, 'danger');
+		}
+	}
 
 	// ---- banned ----
 	const banned = $derived(events.filter((e) => e.type === 'm.room.member' && e.content.membership === 'ban'));
@@ -398,7 +409,7 @@
 									</span>
 								</span>
 								{#if canSet('m.space.child')}
-									<button class="btn-ghost shrink-0" onclick={async () => (await confirmAction({ title: `Remove ${r?.name ?? 'this room'} from the space?`, body: 'The room stays; it just won’t be listed here.', action: 'Remove' })) && save('m.space.child', {}, id, 'Removed from space')}>Remove</button>
+									<button class="btn-ghost shrink-0" onclick={async () => (await confirmAction({ title: `Remove ${r?.name ?? 'this room'} from the space?`, body: 'The room stays; it just won’t be listed here.', action: 'Remove' })) && child(id, false)}>Remove</button>
 								{/if}
 							</div>
 						{:else}
@@ -508,11 +519,11 @@
 	<Switcher
 		placeholder="Add a room to this space"
 		only="joined"
+		exclude={(id) => children.includes(id)}
 		onclose={() => (adding = false)}
 		onpick={(id) => {
 			adding = false;
-			// Through your own server, which can reach it (a room's id needn't name a server).
-			void save('m.space.child', { via: [myServer] }, id, `Added ${rooms.get(id)?.name ?? 'room'}`);
+			void child(id, true);
 		}}
 	/>
 {/if}

@@ -70,8 +70,11 @@ struct ChatsView: View {
                         }
                     } else if !query.isEmpty {
                         EmptyState(icon: "search", title: "No results")
-                    } else if model.place != nil {
+                    } else if let place = model.place {
                         EmptyState(icon: "layers-2", title: "Nothing here yet") {
+                            if rooms.editable.contains(place) {
+                                Button("Add existing room") { model.addingTo = place }.buttonStyle(PillButton())
+                            }
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
                     } else if rooms.invites.isEmpty {
@@ -275,6 +278,9 @@ struct SpaceStrip: View {
                         .contextMenu {
                             Group {
                             Button(on ? "Show every chat" : "Show its chats", icon: on ? "layers" : "layers-2") { model.place = on ? nil : s.id }
+                            if rooms.editable.contains(s.id) {
+                                Button("Add existing room", icon: "list-plus") { model.addingTo = s.id }
+                            }
                             if badge.unread || badge.mentions > 0 {
                                 Button("Mark all as read", icon: "mail-open") {
                                     for r in rooms.rooms(in: s.id) where r.isUnread { rooms.markRead(r.id) }
@@ -648,6 +654,17 @@ struct RoomMenu: View {
             Button { rooms.setMode(room.id, .all, client: session.client) } label: { Label("All messages", icon: room.mode == .all ? "check" : "") }
             Button { rooms.setMode(room.id, .mentions, client: session.client) } label: { Label("Mentions only", icon: room.mode == .mentions ? "check" : "") }
             Button { rooms.setMode(room.id, .mute, client: session.client) } label: { Label("Mute", icon: room.mode == .mute ? "check" : "") }
+        }
+        if !room.isInvite, !rooms.editable.isEmpty {
+            let parent = rooms.parent(of: room.id)
+            Menu("Move to space", icon: "folder-input") {
+                ForEach(rooms.spaces.filter { rooms.editable.contains($0.id) }) { s in
+                    Button { if parent != s.id { rooms.moveToSpace(room.id, s.id) } } label: { Label(s.name, icon: parent == s.id ? "check" : "") }
+                }
+            }
+            if let parent, rooms.editable.contains(parent) {
+                Button("Remove from \(rooms.spaces.first { $0.id == parent }?.name ?? "space")", icon: "folder-minus") { rooms.removeFromSpace(room.id, parent) }
+            }
         }
         Button("Leave", icon: "log-out", role: .destructive, action: onLeave)
     }

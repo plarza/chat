@@ -501,6 +501,11 @@ export interface Api {
 	searchUsers(args: { term: string; limit: number }): { userId: string; displayName?: string; avatarUrl?: string }[];
 	profile(userId: string): { userId: string; displayName?: string; avatarUrl?: string };
 	spaceChildren(spaceId: string): SpaceChild[];
+	/** Puts a room in a space; `move` takes it out of the other spaces it was in first. */
+	addToSpace(args: { roomId: string; spaceId: string; move?: boolean }): void;
+	removeFromSpace(args: { roomId: string; spaceId: string }): void;
+	/** The ids of the spaces you can put rooms in. */
+	editableSpaces(): string[];
 	permalink(args: { roomId: string; eventId?: string }): string;
 	recentEmojis(): string[];
 

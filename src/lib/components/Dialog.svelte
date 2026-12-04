@@ -50,15 +50,16 @@
 	<!-- svelte-ignore a11y_autofocus -->
 	<div class="flex max-h-[inherit] flex-col outline-none" tabindex="-1" autofocus data-dialog-focus>
 		{#if title}
-			<header class="flex shrink-0 items-center gap-3 pt-4 pr-4 pb-3 pl-6">
+			<header class="flex shrink-0 items-center gap-3 pt-4 pr-4 pb-2 pl-6">
 				<h2 class="min-w-0 flex-1 truncate text-[22px] leading-tight font-bold tracking-[-0.025em]">{title}</h2>
 				{#if dismissable}
 					<button class="grid size-9 shrink-0 place-items-center rounded-full bg-sunken text-fg transition-[background-color,transform] duration-100 hover:bg-active active:scale-92" aria-label="Close" onclick={onclose}><span class="icon-[lucide--x] size-[18px]"></span></button>
 				{/if}
 			</header>
 		{/if}
-		<!-- More below: the last rows fade out rather than end on a hard cut. -->
-		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? '' : 'pt-6'}" use:moreBelow>
+		<!-- More below: the last rows fade out rather than end on a hard cut. A field at the top
+		     keeps its focus ring: the scroll area starts 4px above it, the header 4px shorter. -->
+		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? 'pt-1' : 'pt-6'}" use:moreBelow>
 			{@render children()}
 		</div>
 		{#if footer}

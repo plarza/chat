@@ -44,6 +44,9 @@ struct RootView: View {
                 }
                 .sheet(isPresented: $model.showSettings) { SettingsView().themedSheet() }
                 .sheet(isPresented: $model.pickingChat, onDismiss: { model.unaddressed = [] }) { SharePicker().themedSheet() }
+                .sheet(isPresented: Binding { model.addingTo != nil } set: { if !$0 { model.addingTo = nil } }) {
+                    if let id = model.addingTo { AddToSpace(spaceId: id).themedSheet() }
+                }
                 .sheet(isPresented: $model.showRecovery) { RecoveryView().themedSheet() }
                 // Over the chats; Settings shows its own while it's open.
                 .sheet(isPresented: Binding(get: { verification.showing && !model.showSettings }, set: { if !$0 { verification.cancel() } })) {
