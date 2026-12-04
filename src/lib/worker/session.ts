@@ -63,6 +63,8 @@ export function requireClient(): ClientInterface {
 // OAuth token). It's synchronous, so the current session lives in memory and is persisted
 // asynchronously.
 let current: Stored | undefined;
+/** The signed-in session's store: its name and passphrase, for the worker's other stores. */
+export const currentStore = () => (current ? { storeName: current.storeName, passphrase: current.passphrase } : undefined);
 const sessionDelegate = {
 	retrieveSessionFromKeychain(userId: string): Session {
 		if (current?.session.userId !== userId) throw new Error(`No session for ${userId}`);
@@ -97,17 +99,33 @@ function builder(storeName: string, passphrase: string) {
 /**
  * One client per store, whatever its version. A SharedWorker is shared per script URL, so after a
  * deploy an old tab's worker and a new tab's would both open the store, which corrupts it: the
- * newer one waits, and has the older one's tabs reload onto it.
+ * newer one waits, and the older one stops its client, lets go and has its tabs reload onto the
+ * newer one. It lets go at once rather than when its tabs have gone: one that's frozen in the
+ * background, or under someone's eyes (it reloads once it's hidden), would keep the new tab waiting
+ * on its remembered chats for as long as it stayed.
  */
+let handedOver = false;
 function holdStore(): Promise<void> {
 	const channel = new BroadcastChannel('matrix-store');
 	channel.postMessage(self.location.href);
 	return new Promise((held) =>
-		navigator.locks.request('matrix-store', () => {
-			channel.onmessage = (e) => e.data !== self.location.href && broadcast({ t: 'reload' });
-			held();
-			return new Promise(() => {});
-		})
+		navigator.locks.request(
+			'matrix-store',
+			() =>
+				new Promise<void>((letGo) => {
+					channel.onmessage = (e) => {
+						if (e.data === self.location.href || handedOver) return;
+						handedOver = true;
+						channel.close();
+						broadcast({ t: 'reload' });
+						void stopClient().finally(() => {
+							setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
+							letGo();
+						});
+					};
+					held();
+				})
+		)
 	);
 }
 
@@ -274,6 +292,8 @@ function keepSending(client: ClientInterface) {
 self.addEventListener('online', () => ctx.client?.enableAllSendQueues(true));
 
 async function start(client: ClientInterface) {
+	// Handed to a newer version while this one was restoring: it mustn't touch the store now.
+	if (handedOver) return destroy(client);
 	ctx.client = client;
 	ctx.userId = client.userId();
 	setState({
@@ -354,10 +374,15 @@ async function wipe(storeName: string) {
 	await Promise.all(dbs.filter((d) => d.name?.startsWith(storeName)).map((d) => deleteDatabase(d.name!)));
 }
 
-/** A soft logout keeps the store and its keys: the device still exists, only the token went. */
-async function signOut(callServer: boolean, soft = false) {
-	const client = ctx.client;
-	const stored = current;
+/** Drops an SDK object now, and with it what it holds open (the store), not when it's collected. */
+function destroy(o: unknown) {
+	try {
+		(o as { uniffiDestroy?(): void } | undefined)?.uniffiDestroy?.();
+	} catch {}
+}
+
+/** Stops the client: what's watching it, its sync, and (with `free`) its hold on the store. */
+async function stopClient(free = true) {
 	for (const fn of onStop) {
 		try {
 			fn();
@@ -367,15 +392,23 @@ async function signOut(callServer: boolean, soft = false) {
 	try {
 		await ctx.sync?.stop();
 	} catch {}
+	if (free) for (const o of [ctx.roomList, ctx.sync, ctx.client]) destroy(o);
+	ctx.client = ctx.sync = ctx.roomList = ctx.userId = undefined;
+	current = undefined;
+}
+
+/** A soft logout keeps the store and its keys: the device still exists, only the token went. */
+async function signOut(callServer: boolean, soft = false) {
+	const client = ctx.client;
+	const stored = current;
 	if (callServer && client) {
+		await stopClient(false);
 		try {
 			await client.logout();
 		} catch (e) {
 			console.warn('[session] server logout failed', e);
 		}
-	}
-	ctx.client = ctx.sync = ctx.roomList = ctx.userId = undefined;
-	current = undefined;
+	} else await stopClient(false);
 	if (soft) return setState({ status: 'error', error: 'Your server signed you out. Sign in again.' });
 	await kv.del('session');
 	if (stored) await wipe(stored.storeName);
@@ -406,17 +439,26 @@ export async function privacy(): Promise<{ readReceipts?: boolean; typing?: bool
 const AWAY_AFTER = 5 * 60_000;
 let lastActive = 0;
 let sentPresence: PresenceState | undefined;
+/**
+ * Not before then: a failed update (servers allow one every ten seconds, and your other devices
+ * send theirs too) waits that out, rather than going again with every click and being refused.
+ */
+let presenceRetryAt = 0;
 async function applyPresence() {
 	const client = ctx.client;
-	if (!client) return;
+	if (!client || Date.now() < presenceRetryAt) return;
 	const want = (await privacy()).presence === false ? PresenceState.Offline : Date.now() - lastActive < AWAY_AFTER ? PresenceState.Online : PresenceState.Unavailable;
 	if (want === sentPresence) return;
 	sentPresence = want;
-	await client.setPresence(want, true).catch(() => (sentPresence = undefined));
+	await client.setPresence(want, true).catch(() => {
+		sentPresence = undefined;
+		presenceRetryAt = Date.now() + 10_000;
+	});
 }
 setInterval(() => void applyPresence(), 30_000);
 whenStopped(() => {
 	sentPresence = undefined;
+	presenceRetryAt = 0;
 	lastActive = 0;
 });
 handle('presenceActive', async () => {
