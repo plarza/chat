@@ -433,8 +433,9 @@
 		exclude={(id) => !!rooms.space(spaceId)?.descendants.includes(id)}
 		onclose={() => (adding = undefined)}
 		onpick={(id) => {
-			adding = undefined;
+			// The space first: `spaceId` follows `adding`, which closing clears.
 			void addTo(spaceId, id);
+			adding = undefined;
 		}}
 	/>
 {/if}
