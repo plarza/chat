@@ -46,9 +46,10 @@ nonisolated final class Media: @unchecked Sendable {
                 guard let self, let client = self.client else { return nil }
                 guard let source = try? (mxc.map { try MediaSource.fromUrl(url: $0) } ?? json.map { try MediaSource.fromJson(json: $0) }) else { return nil }
                 await self.awake()
-                let data: Data?
-                if let px { data = try? await client.getMediaThumbnail(mediaSource: source, width: px, height: px, animated: false) }
-                else { data = try? await client.getMediaContent(mediaSource: source) }
+                let data = await Self.patiently {
+                    if let px { try await client.getMediaThumbnail(mediaSource: source, width: px, height: px, animated: false) }
+                    else { try await client.getMediaContent(mediaSource: source) }
+                }
                 guard let data, let image = UIImage(data: data) else { return nil }
                 let ready = await image.byPreparingForDisplay() ?? image
                 self.cache.setObject(ready, forKey: key as NSString, cost: Int(ready.size.width * ready.size.height * ready.scale * ready.scale * 4))
@@ -60,6 +61,22 @@ nonisolated final class Media: @unchecked Sendable {
         let image = await task.value
         lock.withLock { inflight[key] = nil }
         return image
+    }
+}
+
+extension Media {
+    /// A server sheds load rather than queue it: vmhs makes at most sixteen thumbnails at once and
+    /// answers the rest 503 (busy), as a screen of avatars asks for more. Those are asked again, a
+    /// little later each time, rather than left as initials.
+    static func patiently(_ get: @Sendable () async throws -> Data) async -> Data? {
+        for attempt in 0... {
+            do { return try await get() } catch {
+                let message = String(describing: error)
+                guard attempt < 5, message.range(of: #"busy|retry later|M_LIMIT_EXCEEDED|\b(429|503)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+                try? await Task.sleep(for: .milliseconds(300 * (1 << attempt) + Int.random(in: 0..<300)))
+            }
+        }
+        return nil
     }
 }
 

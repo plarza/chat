@@ -63,13 +63,30 @@ emit('verification', flow);
 whenReady(async (client) => {
 	encryption = client.encryption();
 	const e = encryption;
+	// Whether this device is verified isn't known until the SDK has its keys (the first sync, and
+	// more on a slow link): until then it says unverified, and "Verify this device" would show for
+	// a device that's verified. Unknown till then.
+	let settled = false;
+	let verifiedState = e.verificationState();
 	setState({
-		verification: verification[e.verificationState()] ?? 'unknown',
+		verification: 'unknown',
 		recovery: recovery[e.recoveryState()] ?? 'unknown',
 		backup: backup[e.backupState()] ?? 'unknown'
 	});
+	void e.waitForE2eeInitializationTasks().then(
+		() => {
+			settled = true;
+			if (encryption === e) setState({ verification: verification[verifiedState] ?? 'unknown' });
+		},
+		() => {}
+	);
 	handles.push(
-		e.verificationStateListener({ onUpdate: (s: VerificationState) => setState({ verification: verification[s] ?? 'unknown' }) }),
+		e.verificationStateListener({
+			onUpdate: (s: VerificationState) => {
+				verifiedState = s;
+				if (settled) setState({ verification: verification[s] ?? 'unknown' });
+			}
+		}),
 		e.recoveryStateListener({ onUpdate: (s: RecoveryState) => setState({ recovery: recovery[s] ?? 'unknown' }) }),
 		e.backupStateListener({ onUpdate: (s: BackupState) => setState({ backup: backup[s] ?? 'unknown' }) })
 	);

@@ -92,7 +92,9 @@ async function ready(url: string, name: string, ssh: Bun.Subprocess<'pipe', 'ign
 export async function startHomeserver(name: string, hs: Homeserver | { from: string }): Promise<string> {
 	const program = await vmhsTest();
 	const dir = `${ROOT}/${name}`;
-	const prepare = 'from' in hs ? `rm -rf ${dir} && cp -a ${ROOT}/${hs.from} ${dir}` : `rm -rf ${dir} && mkdir -p ${ROOT}`;
+	// What a killed run left (its servers stopped with its ssh; their directories stay) goes too.
+	const sweep = `find ${ROOT} -mindepth 1 -maxdepth 1 -mmin +360 ! -name 'chat-tour-world' -exec rm -rf {} + 2>/dev/null;`;
+	const prepare = `mkdir -p ${ROOT}; ${sweep} rm -rf ${dir} && ${'from' in hs ? `cp -a ${ROOT}/${hs.from} ${dir} && touch ${dir}` : 'true'}`;
 	const env = 'from' in hs ? '' : `VMHS_CONFIG=${sh(config(hs))} ${hs.appservice ? `VMHS_APPSERVICE=${sh(hs.appservice)}` : ''}`;
 	for (let attempt = 0; ; attempt++) {
 		const local = freePort();

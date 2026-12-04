@@ -1,7 +1,7 @@
 // Spaces, members, typing, people and media.
 
 import type { Member, RoomPermissions, Space, SpaceChild } from '#lib/protocol.ts';
-import { emit, handle, topicStarter } from './hub';
+import { emit, errorMessage, handle, topicStarter } from './hub';
 import { getRoom } from './rooms';
 import { ctx, requireClient, whenReady, whenStopped } from './session';
 import {
@@ -229,13 +229,30 @@ handle('createRoom', async (a: { name?: string; topic?: string; isPublic: boolea
 const asBuffer = (bytes: ArrayBuffer | Uint8Array): ArrayBuffer =>
 	bytes instanceof ArrayBuffer ? bytes : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
 
+/**
+ * A server sheds load rather than queue it: vmhs makes at most sixteen thumbnails at once and
+ * answers the rest 503 (busy), as a screen of avatars asks for more. Those are asked again, a
+ * little later each time, rather than left as initials.
+ */
+async function patiently<T>(get: () => Promise<T>): Promise<T> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await get();
+		} catch (e) {
+			if (attempt >= 5 || !/busy|retry later|M_LIMIT_EXCEEDED|\b(429|503)\b/i.test(errorMessage(e))) throw e;
+			await new Promise((r) => setTimeout(r, 300 * 2 ** attempt + Math.random() * 300));
+		}
+	}
+}
+
 handle('media', async (a: { source: string; width?: number; height?: number; animated?: boolean }) => {
 	const client = requireClient();
 	const source = MediaSource.fromJson(a.source);
-	const bytes =
+	const bytes = await patiently(() =>
 		a.width && a.height
-			? await client.getMediaThumbnail(source, BigInt(Math.round(a.width)), BigInt(Math.round(a.height)), a.animated ?? false)
-			: await client.getMediaContent(source);
+			? client.getMediaThumbnail(source, BigInt(Math.round(a.width)), BigInt(Math.round(a.height)), a.animated ?? false)
+			: client.getMediaContent(source)
+	);
 	return { data: asBuffer(bytes as never) };
 });
 
@@ -243,6 +260,6 @@ handle('mxcThumbnail', async (a: { mxc: string; size: number }) => {
 	const client = requireClient();
 	const source = MediaSource.fromUrl(a.mxc);
 	const s = BigInt(Math.round(a.size));
-	const bytes = await client.getMediaThumbnail(source, s, s, false);
+	const bytes = await patiently(() => client.getMediaThumbnail(source, s, s, false));
 	return { data: asBuffer(bytes as never) };
 });
