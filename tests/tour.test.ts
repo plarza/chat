@@ -88,7 +88,7 @@ test.concurrent.skipIf(process.env.TOUR_SKIP === 'ios')('the iPhone app, every s
 		: fresh;
 	writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2));
 	// What the photo stops sent, as the server has it.
-	for (const { hs, label } of passServers) report.failures.push(...(await checkSent(hs, label, 'iphone')));
+	for (const { hs, label } of passServers) report.failures.push(...(await checkSent(hs, label)));
 	writeFileSync(`${dir}/report.json`, JSON.stringify(report, null, 2));
 	reports.push({ name: 'ios', report });
 	expect(problems('ios', report)).toEqual([]);
@@ -120,7 +120,7 @@ test.concurrent.skipIf(process.env.TOUR_SKIP === 'web')('the web app, every scre
 			made.push({ hs, label });
 			return hs;
 		}, out);
-		for (const { hs, label } of made) fresh.failures.push(...(await checkSent(hs, label.replace(/^web /, ''), 'web')));
+		for (const { hs, label } of made) fresh.failures.push(...(await checkSent(hs, label.replace(/^web /, ''))));
 		const redone = new Set(fresh.entries.map((e) => `${e.name}|${e.theme}`));
 		const report: Report = before
 			? { entries: [...before.entries.filter((e) => !redone.has(`${e.name}|${e.theme}`)), ...fresh.entries], failures: [...before.failures.filter((f) => !fresh.entries.some((e) => f.startsWith(`${e.name}-${e.theme}:`))), ...fresh.failures] }

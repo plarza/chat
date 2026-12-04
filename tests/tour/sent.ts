@@ -13,7 +13,7 @@ const get = async (hs: string, path: string) => (await fetch(as(hs, path), { hea
  * What's wrong with what was sent to `hs` in the pass `pass` (light, desktop-dark…), as lines named
  * for the stop that sent it, so a rerun of that stop clears them; nothing if no photo was sent.
  */
-export async function checkSent(hs: string, pass: string, from: 'iphone' | 'web'): Promise<string[]> {
+export async function checkSent(hs: string, pass: string): Promise<string[]> {
 	const sent = `attachment-sent-${pass}`, orig = `attachment-original-${pass}`;
 	const joined: { joined_rooms: string[] } = await get(hs, '/_matrix/client/v3/joined_rooms');
 	let quiet: string | undefined;
@@ -56,7 +56,7 @@ export async function checkSent(hs: string, pass: string, from: 'iphone' | 'web'
 		const b = await bytes(video.content.url);
 		if (!says(b, 'av01')) out.push(`${name}: the video isn’t AV1`);
 		if (Math.min(info.w ?? 0, info.h ?? 0) > 1080) out.push(`${name}: the video went at ${info.w}×${info.h}, over 1080p`);
-		// Decodes whole, and from the iPhone at 10 bits in BT.709: at 8, a dark gradient goes to blocks.
+		// Decodes whole, at 10 bits in BT.709: at 8, a dark gradient goes to blocks.
 		const file = `${tmpdir()}/tour-${name}-${process.pid}.mp4`;
 		writeFileSync(file, b);
 		const probe = await Bun.$`ffprobe -v error -select_streams v -show_entries stream=pix_fmt,color_primaries,color_transfer,color_space -of json ${file}`.quiet().nothrow();
@@ -64,10 +64,8 @@ export async function checkSent(hs: string, pass: string, from: 'iphone' | 'web'
 		const decode = await Bun.$`ffmpeg -v error -i ${file} -f null -`.quiet().nothrow();
 		rmSync(file, { force: true });
 		if (decode.exitCode || decode.stderr.toString().trim()) out.push(`${name}: the video doesn’t decode: ${decode.stderr.toString().trim().split('\n')[0]}`);
-		if (from === 'iphone') {
-			if (stream.pix_fmt !== 'yuv420p10le') out.push(`${name}: the video went as ${stream.pix_fmt}, not 10-bit`);
-			if (stream.color_primaries !== 'bt709' || stream.color_transfer !== 'bt709' || stream.color_space !== 'bt709') out.push(`${name}: the video’s colour isn’t BT.709 (${stream.color_primaries}/${stream.color_transfer}/${stream.color_space})`);
-		}
+		if (stream.pix_fmt !== 'yuv420p10le') out.push(`${name}: the video went as ${stream.pix_fmt}, not 10-bit`);
+		if (stream.color_primaries !== 'bt709' || stream.color_transfer !== 'bt709' || stream.color_space !== 'bt709') out.push(`${name}: the video’s colour isn’t BT.709 (${stream.color_primaries}/${stream.color_transfer}/${stream.color_space})`);
 	}
 	return out;
 }

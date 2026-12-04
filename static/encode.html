@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>encode</title>
+<!-- Where videos are made AV1 (src/lib/client/video.ts): served with Document-Isolation-Policy, so
+     it (and the worker it starts) has the SharedArrayBuffer SVT-AV1's threads need. -->
+<script>
+	addEventListener('message', (e) => {
+		if (e.origin !== location.origin || e.source !== parent || !e.data || !e.data.worker || !e.ports[0]) return;
+		const worker = new Worker(e.data.worker, { type: 'module' });
+		worker.postMessage({ port: e.ports[0] }, [e.ports[0]]);
+	});
+	parent.postMessage({ encode: self.crossOriginIsolated === true }, location.origin);
+</script>

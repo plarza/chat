@@ -10,3 +10,4 @@ node_modules
 /bench/.data
 /bench/node_modules
 /tests/.tour
+/.wasm

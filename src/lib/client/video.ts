@@ -1,48 +1,72 @@
-// A video made AV1 for sending, in the browser's own encoder (WebCodecs, through mediabunny):
-// upright, at most 1080p on its short side, as MP4 with its sound. As the iPhone's
-// VideoEncoding.swift. Where the browser can't encode AV1 (Safari), it goes as it was picked.
+// A video made AV1 for sending, through mediabunny: upright, at most 1080p on its short side, as
+// MP4 with its sound. As the iPhone's VideoEncoding.swift.
+//
+// 10-bit by SVT-AV1 (svtav1.ts) where the page can isolate static/encode.html (Chrome's
+// Document-Isolation-Policy); otherwise 8-bit by the browser's own encoder (WebCodecs), whose dark
+// gradients can go to blocks; where it has none (Safari), it goes as it was picked.
 
-import { ALL_FORMATS, BlobSource, BufferTarget, canEncodeVideo, Conversion, getFirstEncodableAudioCodec, Input, Mp4OutputFormat, Output, Quality } from 'mediabunny';
+import workerUrl from './video.worker.ts?worker&url';
+import { convert, type MadeVideo } from './video-convert.ts';
 
-export interface MadeVideo {
-	data: ArrayBuffer;
-	mimetype: 'video/mp4';
-	width: number;
-	height: number;
-	duration: number;
-}
-
-/** The short side, at most: 1080p either way up. */
-export const SHORT_SIDE = 1080;
-
-let able: Promise<boolean> | undefined;
-/** Whether this browser can encode AV1 at 1080p. */
-export const canAV1 = () => (able ??= canEncodeVideo('av1', { width: 1920, height: 1080 }).catch(() => false));
+export type { MadeVideo };
 
 export async function av1(file: Blob, onProgress?: (p: number) => void): Promise<MadeVideo | undefined> {
-	if (!(await canAV1())) return undefined;
-	const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
-	const track = await input.getPrimaryVideoTrack();
-	if (!track) return undefined;
-	const w = await track.getDisplayWidth();
-	const h = await track.getDisplayHeight();
-	const scale = Math.min(1, SHORT_SIDE / Math.min(w, h));
-	// Even sides, as 4:2:0 needs.
-	const width = Math.round((w * scale) / 2) * 2;
-	const height = Math.round((h * scale) / 2) * 2;
-	const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
-	const audio = await getFirstEncodableAudioCodec(['aac', 'opus']);
-	const conversion = await Conversion.init({
-		input,
-		output,
-		video: { codec: 'av1', width, height, fit: 'fill', quality: new Quality('medium'), forceTranscode: true },
-		// The sound as it is when MP4 can hold it; otherwise whichever this browser can encode.
-		audio: audio ? { codec: audio } : { discard: true }
+	const port = await isolated();
+	if (port) {
+		try {
+			return await inWorker(port, file, onProgress);
+		} catch (e) {
+			console.warn('[video] SVT-AV1 failed', e);
+		}
+	}
+	return convert(file, onProgress);
+}
+
+let frame: Promise<MessagePort | undefined> | undefined;
+/** The worker in static/encode.html, if the browser isolates it; started once. */
+function isolated(): Promise<MessagePort | undefined> {
+	return (frame ??= new Promise((resolve) => {
+		if (typeof document === 'undefined') return resolve(undefined);
+		const iframe = document.createElement('iframe');
+		iframe.hidden = true;
+		iframe.src = '/encode.html';
+		const done = (port: MessagePort | undefined) => {
+			removeEventListener('message', onMessage);
+			clearTimeout(timer);
+			if (!port) iframe.remove();
+			resolve(port);
+		};
+		const onMessage = (e: MessageEvent) => {
+			if (e.source !== iframe.contentWindow || e.origin !== location.origin) return;
+			if (!e.data?.encode) return done(undefined);
+			const channel = new MessageChannel();
+			channel.port1.onmessage = (m) => {
+				if (!m.data?.ready) return;
+				channel.port1.onmessage = null;
+				done(channel.port1);
+			};
+			iframe.contentWindow!.postMessage({ worker: workerUrl }, location.origin, [channel.port2]);
+		};
+		const timer = setTimeout(() => done(undefined), 10_000);
+		addEventListener('message', onMessage);
+		document.body.append(iframe);
+	}));
+}
+
+let asked = 0;
+const waiting = new Map<number, { resolve: (m: MadeVideo | undefined) => void; reject: (e: Error) => void; onProgress?: (p: number) => void }>();
+function inWorker(port: MessagePort, file: Blob, onProgress?: (p: number) => void): Promise<MadeVideo | undefined> {
+	port.onmessage ??= ({ data }) => {
+		const w = waiting.get(data.id);
+		if (!w) return;
+		if ('progress' in data) return w.onProgress?.(data.progress);
+		waiting.delete(data.id);
+		if (data.error) w.reject(new Error(data.error));
+		else w.resolve(data.made);
+	};
+	const id = ++asked;
+	return new Promise((resolve, reject) => {
+		waiting.set(id, { resolve, reject, onProgress });
+		port.postMessage({ id, file });
 	});
-	if (!conversion.isValid) return undefined;
-	if (onProgress) conversion.onProgress = onProgress;
-	await conversion.execute();
-	const data = output.target.buffer;
-	if (!data) return undefined;
-	return { data, mimetype: 'video/mp4', width, height, duration: await input.computeDuration() };
 }
