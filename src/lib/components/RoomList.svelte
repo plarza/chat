@@ -370,7 +370,7 @@
 										{:else}
 											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'font-medium text-fg/85' : 'text-subtle'}">
 												{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
-												<span class="truncate">{preview(room)}</span>
+												<span class="truncate">{#if latest?.emotes && latest.text === preview(room)}{#each pieces(latest.text, '', latest.emotes, false) as p, i (i)}{#if p.mxc}<MxcImage mxc={p.mxc} size={32} class="inline-block size-[16px] object-contain align-[-3px]" alt={p.text} />{:else}{p.text}{/if}{/each}{:else}{preview(room)}{/if}</span>
 											</span>
 										{/if}
 										{@render indicator(room, unread)}

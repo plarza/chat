@@ -74,7 +74,13 @@ async function send(p: Page) {
 	await p.mouse.move((p.viewportSize()?.width ?? 800) / 2, 1);
 	// Made small, uploaded and sent: it shows in the chat once it's on the server.
 	await p.locator('section[aria-label] img[alt]').last().waitFor({ timeout: 30_000 }).catch(() => {});
-	await p.waitForTimeout(4000);
+	// Sent: nothing left drawn as still going.
+	await p.waitForFunction(() => !document.querySelector('section[aria-label] .opacity-55'), undefined, { timeout: 30_000 }).catch(() => {});
+	await p.waitForTimeout(1000);
+}
+/** What's still drawn as sending, a while after it was sent. */
+async function unsent(p: Page) {
+	return (await p.locator('section[aria-label] .opacity-55').count()) ? 'still sending 30 s after Send' : undefined;
 }
 async function settings(p: Page) {
 	await p.getByRole('button', { name: /^Settings/ }).first().click();
@@ -96,7 +102,7 @@ const STOPS: Stop[] = [
 	{ name: 'chats-space', go: async (p) => { await p.getByRole('button', { name: 'Agora' }).first().click(); await p.waitForTimeout(500); }, expect: ['reading-group'] },
 	{ name: 'chats-menu', kind: 'menu', on: 'desktop', go: async (p) => { await row(p, 'paradoxes').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Leave'] },
 	{ name: 'room-group', go: (p) => open(p, 'paradoxes'), expect: ['one box, final answer', 'Fine. One box.'] },
-	{ name: 'room-message-menu', kind: 'menu', on: 'desktop', go: async (p) => { await open(p, 'paradoxes'); await p.getByText('I’d rather be rich than right').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Reply'] },
+	{ name: 'room-message-menu', kind: 'menu', on: 'desktop', go: async (p) => { await open(p, 'paradoxes'); await p.locator('section[aria-label]').getByText('I’d rather be rich than right').click({ button: 'right' }); await p.waitForTimeout(400); }, expect: ['Reply'] },
 	{ name: 'room-writing', go: async (p) => { await open(p, 'paradoxes'); await p.locator('section[aria-label] [contenteditable], section[aria-label] textarea').first().fill('Sleeping Beauty is ⅓, and I can prove it'); }, expect: [] },
 	{ name: 'room-emoji', kind: 'sheet', go: async (p) => { await open(p, 'paradoxes'); await p.getByRole('button', { name: 'Emoji' }).first().click(); await p.waitForTimeout(500); }, expect: ['Stickers'] },
 	// Spotlight's order: the emoji called what was typed comes first, ahead of ones that only mention it.
@@ -162,7 +168,7 @@ const STOPS: Stop[] = [
 		await p.locator('section[aria-label] video').last().waitFor({ timeout: 60_000 }).catch(() => {});
 		await p.waitForTimeout(3000);
 	}, expect: [] },
-	{ name: 'attachment-sent', go: async (p) => { await attach(p); await send(p); }, expect: [] },
+	{ name: 'attachment-sent', go: async (p) => { await attach(p); await send(p); }, expect: [], verify: unsent },
 	// Sent as the original, with its metadata taken out (checked on the server too).
 	{
 		name: 'attachment-original',
@@ -179,7 +185,7 @@ const STOPS: Stop[] = [
 		},
 		expect: [],
 		// The switches were on when it went (the server check says what arrived).
-		verify: async (p) => (originalChoices.get(p) ? undefined : 'Remove metadata stayed off')
+		verify: async (p) => (originalChoices.get(p) ? await unsent(p) : 'Remove metadata stayed off')
 	},
 	{ name: 'settings', go: settings, expect: ['Notifications', 'Appearance', 'Sign out'] },
 	// The profile card under the pointer: its picture's ring is cut in the card's colour, over the banner and under it.

@@ -40,13 +40,6 @@ export default defineConfig({
 			configurePreviewServer: (server) => void server.middlewares.use(isolate)
 		}
 	],
-	resolve: {
-		alias: {
-			// The generated bindings import the uniffi runtime as @ubjs/core. sdk/build.sh vendors
-			// the build that matches them (uniffi 0.32).
-			'@ubjs/core': fileURLToPath(new URL('./src/lib/sdk/generated/ubjs-core/index.js', import.meta.url))
-		}
-	},
 	worker: { format: 'es' },
 	build: { target: 'es2024' },
 	server: { port: 5280, strictPort: true },

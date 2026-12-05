@@ -1,52 +1,47 @@
-// The signed-in client: sign-in (OAuth 2.0 with dynamic client registration, password as a
-// fallback), restoring the session, syncing (simplified sliding sync only) and signing out.
+// The signed-in account: sign-in (OAuth 2.0 with dynamic client registration, password as a
+// fallback), restoring the session, and signing out. The engine (sdk/) does the rest: it
+// syncs, keeps the store, and tells the UI what changed through `route` below.
 
 import type { LoginDetails, SessionState } from '#lib/protocol.ts';
 import { broadcast, emit, errorMessage, handle } from './hub';
 import { deleteDatabase, kv } from './kv';
-import {
-	BackupDownloadStrategy,
-	ClientBuilder,
-	IndexedDbStoreBuilder,
-	loadSdk,
-	PresenceState,
-	RoomListServiceSyncIndicator,
-	SlidingSyncVersion,
-	SlidingSyncVersionBuilder,
-	SyncServiceState,
-	type ClientInterface,
-	type OAuthAuthorizationDataInterface,
-	type RoomListServiceInterface,
-	type Session,
-	type SyncServiceInterface,
-	type TaskHandleInterface
-} from './sdk';
+import { adoptSession, Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
 
+/** What the worker keeps of an account: its store, and the key that opens it. */
 interface Stored {
-	session: Session;
+	v: 2;
+	storeName: string;
+	/** The store's key, base64 (32 bytes). */
+	key: string;
+	/** A session taken over from the previous engine: its crypto store's passphrase. */
+	passphrase?: string;
+}
+/** How the previous engine (matrix-rust-sdk) kept it. */
+interface Legacy {
+	session: Record<string, unknown>;
 	storeName: string;
 	passphrase: string;
 }
 
-export const ctx: {
-	client?: ClientInterface;
-	sync?: SyncServiceInterface;
-	roomList?: RoomListServiceInterface;
-	userId?: string;
-} = {};
+export const ctx: { client?: Client; userId?: string } = {};
 
 let state: SessionState = { status: 'booting', sync: 'idle', syncing: false };
-const onReady: ((client: ClientInterface) => void | Promise<void>)[] = [];
+const onReady: ((client: Client) => void | Promise<void>)[] = [];
 const onStop: (() => void)[] = [];
-const handles: TaskHandleInterface[] = [];
+/** Topics the engine speaks on, and who listens: (topic prefix) → handler. */
+const routes = new Map<string, (topic: string, kind: string, data: any) => void>();
 
 /** Run when a client is signed in and syncing (after restore or sign-in). */
-export function whenReady(fn: (client: ClientInterface) => void | Promise<void>) {
+export function whenReady(fn: (client: Client) => void | Promise<void>) {
 	onReady.push(fn);
 }
 /** Run when the client stops (sign-out). */
 export function whenStopped(fn: () => void) {
 	onStop.push(fn);
+}
+/** Handle what the engine says on topics starting `prefix:` (or named `prefix`). */
+export function route(prefix: string, fn: (topic: string, kind: string, data: any) => void) {
+	routes.set(prefix, fn);
 }
 
 function setState(patch: Partial<SessionState>) {
@@ -54,47 +49,40 @@ function setState(patch: Partial<SessionState>) {
 	emit('session', state);
 }
 
-export function requireClient(): ClientInterface {
+export function requireClient(): Client {
 	if (!ctx.client) throw new Error('Not signed in');
 	return ctx.client;
 }
 
-// The SDK reads and writes the session through this delegate (e.g. after refreshing an
-// OAuth token). It's synchronous, so the current session lives in memory and is persisted
-// asynchronously.
+/** A request to the engine, by the protocol's name for it. */
+export async function call<T = unknown>(method: string, arg?: unknown): Promise<T> {
+	const out = await requireClient().call(method, arg === undefined ? '' : JSON.stringify(arg));
+	return out ? (JSON.parse(out) as T) : (undefined as T);
+}
+
 let current: Stored | undefined;
-/** The signed-in session's store: its name and passphrase, for the worker's other stores. */
-export const currentStore = () => (current ? { storeName: current.storeName, passphrase: current.passphrase } : undefined);
-const sessionDelegate = {
-	retrieveSessionFromKeychain(userId: string): Session {
-		if (current?.session.userId !== userId) throw new Error(`No session for ${userId}`);
-		return current.session;
-	},
-	saveSessionInKeychain(session: Session) {
-		if (!current) return;
-		current = { ...current, session };
-		void kv.set('session', current);
+/** The signed-in account's store, for the worker's other stores. */
+export const currentStore = () => (current ? { storeName: current.storeName, key: current.key } : undefined);
+
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function sha256(s: string) {
+	return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+}
+
+/** What the engine says: every topic goes to its module, or straight to the UI. */
+function onEngine(topic: string, kind: string, json: string) {
+	const data = JSON.parse(json);
+	if (topic === 'session') {
+		const { status, error, ...rest } = data as SessionState;
+		return setState({ ...rest, status: status === 'error' ? 'error' : 'ready', error: error ?? undefined });
 	}
-};
-
-function randomSecret(): string {
-	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	return btoa(String.fromCharCode(...bytes));
+	if (topic === 'signedOut') return void signOut(false, !!data.soft);
+	const prefix = topic.split(':')[0];
+	const r = routes.get(prefix);
+	if (r) return r(topic, kind, data);
+	emit(topic, data, { snapshot: kind === 'snapshot' });
 }
-
-function builder(storeName: string, passphrase: string) {
-	return new ClientBuilder()
-		.indexeddbStore(new IndexedDbStoreBuilder(storeName).passphrase(passphrase))
-		.setSessionDelegate(sessionDelegate)
-		.autoEnableCrossSigning(true)
-		.backupDownloadStrategy(BackupDownloadStrategy.AfterDecryptionFailure)
-		.autoEnableBackups(true)
-		.threadsEnabled(true, false);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Boot: restore a saved session, if any.
-// ---------------------------------------------------------------------------------------------
 
 /**
  * One client per store, whatever its version. A SharedWorker is shared per script URL, so after a
@@ -105,53 +93,89 @@ function builder(storeName: string, passphrase: string) {
  * on its remembered chats for as long as it stayed.
  */
 let handedOver = false;
+/** Waited this long for the store, its holder is stuck (frozen, or its SDK hung): it's taken. */
+const TAKE_AFTER = 10_000;
 function holdStore(): Promise<void> {
 	const channel = new BroadcastChannel('matrix-store');
 	channel.postMessage(self.location.href);
-	return new Promise((held) =>
-		navigator.locks.request(
-			'matrix-store',
-			() =>
-				new Promise<void>((letGo) => {
-					channel.onmessage = (e) => {
-						if (e.data === self.location.href || handedOver) return;
-						handedOver = true;
-						channel.close();
-						broadcast({ t: 'reload' });
-						void stopClient().finally(() => {
-							setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
-							letGo();
-						});
-					};
-					held();
+	return new Promise((held) => {
+		let got = false;
+		const waiting = new AbortController();
+		const take = (opts: LockOptions) =>
+			navigator.locks
+				.request('matrix-store', opts, () => {
+					got = true;
+					return hold();
 				})
-		)
-	);
+				.catch(() => {
+					// Taken from this worker by a newer one that found it stuck: it mustn't touch
+					// the store again, so it goes, and its tabs start over on the one that has it.
+					if (!got || handedOver) return;
+					handedOver = true;
+					channel.close();
+					console.warn('[session] another worker took the store');
+					broadcast({ t: 'reload' });
+					setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
+					setTimeout(() => self.close(), 100);
+				});
+		void take({ signal: waiting.signal });
+		setTimeout(() => {
+			if (got) return;
+			console.warn('[session] the store is still held by a worker that doesn’t let go: taking it');
+			waiting.abort();
+			void take({ steal: true });
+		}, TAKE_AFTER);
+		const hold = () =>
+			new Promise<void>((letGo) => {
+				channel.onmessage = (e) => {
+					if (e.data === self.location.href || handedOver) return;
+					handedOver = true;
+					channel.close();
+					broadcast({ t: 'reload' });
+					// Not for longer than a moment: a stop that hangs mustn't keep the newer one waiting.
+					void Promise.race([stopClient(), new Promise((r) => setTimeout(r, 3000))]).finally(() => {
+						setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
+						letGo();
+					});
+				};
+				held();
+			});
+	});
 }
 
 export async function boot() {
 	emit('session', state);
 	await holdStore();
-	// The SDK is most of what a first visit downloads. Someone signed out can read the sign-in
+	// The engine is most of what a first visit downloads. Someone signed out can read the sign-in
 	// screen while it arrives (signing in waits for it), so only a stored session waits here.
-	const sdk = loadSdk();
-	sdk.catch(() => {});
-	const stored = await kv.get<Stored>('session');
+	const engine = loadEngine();
+	engine.catch(() => {});
+	const stored = await kv.get<Stored | Legacy>('session');
 	if (!stored) return setState({ status: 'signedOut' });
-
-	setState({ status: 'restoring', userId: stored.session.userId, homeserver: stored.session.homeserverUrl });
-	// Apart from the restore: an SDK that didn't load says nothing about the stored session.
+	const legacy = 'session' in stored ? stored : undefined;
+	setState({
+		status: 'restoring',
+		userId: legacy ? String(legacy.session.userId) : undefined,
+		homeserver: legacy ? String(legacy.session.homeserverUrl) : undefined
+	});
 	try {
-		await sdk;
+		await engine;
 	} catch (e) {
 		return setState({ status: 'error', error: errorMessage(e) });
 	}
 	try {
-		current = stored;
-		const client = await builder(stored.storeName, stored.passphrase)
-			.homeserverUrl(stored.session.homeserverUrl)
-			.build();
-		await client.restoreSession(stored.session);
+		let s: Stored;
+		if (legacy) {
+			// The previous engine's session: the same device, its keys in the same crypto store.
+			await adoptSession(JSON.stringify(legacy.session));
+			s = { v: 2, storeName: legacy.storeName, key: b64(await sha256(legacy.passphrase)), passphrase: legacy.passphrase };
+		} else s = stored as Stored;
+		const client = await open(s);
+		if (legacy) {
+			await kv.set('session', s);
+			// Its other stores the engine doesn't read: rebuilt by sync.
+			for (const part of ['matrix-sdk-state', 'matrix-sdk-event-cache', 'matrix-sdk-media']) void deleteDatabase(`${s.storeName}::${part}`);
+		}
 		await start(client);
 	} catch (e) {
 		// The store holds the only copy of this device's keys: it stays, and the next start tries
@@ -162,215 +186,69 @@ export async function boot() {
 	}
 }
 
+async function open(s: Stored): Promise<Client> {
+	current = s;
+	return Client.open(s.storeName, unb64(s.key), s.passphrase, onEngine);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sign-in
 // ---------------------------------------------------------------------------------------------
 
-let pending: { client: ClientInterface; storeName: string; passphrase: string; oauth?: OAuthAuthorizationDataInterface } | undefined;
-
 handle('discover', async (server: string): Promise<LoginDetails> => {
-	await loadSdk();
-	if (pending) await discardPending();
-	const storeName = `chat-${crypto.randomUUID()}`;
-	const passphrase = randomSecret();
-	let client: ClientInterface;
+	await loadEngine();
 	try {
-		client = await builder(storeName, passphrase)
-			.serverNameOrHomeserverUrl(server.trim())
-			.slidingSyncVersionBuilder(SlidingSyncVersionBuilder.Discover)
-			.build();
+		return JSON.parse(await discover(server.trim()));
 	} catch (e) {
-		await wipe(storeName);
-		const message = errorMessage(e);
-		if (/sliding sync/i.test(message)) {
-			return { homeserver: server, supportsOAuth: false, supportsPassword: false, slidingSync: false };
-		}
-		throw new Error(`No Matrix server at ${server}`);
+		throw new Error(errorMessage(e) || `No Matrix server at ${server}`);
 	}
-	pending = { client, storeName, passphrase };
-	const details = await client.homeserverLoginDetails();
-	return {
-		homeserver: details.url(),
-		supportsOAuth: details.supportsOauthLogin(),
-		supportsPassword: details.supportsPasswordLogin(),
-		slidingSync: details.slidingSyncVersion() !== SlidingSyncVersion.None
-	};
 });
 
-handle('startOAuth', async (args: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }) => {
-	if (!pending) throw new Error('No server');
-	const oauth = await pending.client.urlForOauth(
-		{
-			clientName: args.clientName,
-			redirectUri: args.redirectUri,
-			clientUri: args.clientUri,
-			logoUri: args.logoUri,
-			tosUri: undefined,
-			policyUri: undefined,
-			staticRegistrations: new Map()
-		},
-		undefined,
-		undefined,
-		undefined,
-		undefined
-	);
-	pending.oauth = oauth;
-	return { url: oauth.loginUrl() };
-});
+handle('startOAuth', async (a: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }) => ({
+	url: await startOAuth(a.redirectUri, a.clientUri, a.clientName, a.logoUri)
+}));
 
 handle('finishOAuth', async (callbackUrl: string) => {
-	if (!pending) throw new Error('No sign-in in progress');
-	await pending.client.loginWithOauthCallback(callbackUrl);
+	await finishOAuth(callbackUrl);
 	await signedIn();
 });
 
-handle('abortOAuth', async () => {
-	if (pending?.oauth) await pending.client.abortOauthAuth(pending.oauth);
-	if (pending) pending.oauth = undefined;
-});
+handle('abortOAuth', () => abortOAuth());
 
-handle('loginPassword', async (args: { username: string; password: string; deviceName: string }) => {
-	if (!pending) throw new Error('Pick a server first');
-	await pending.client.login(args.username, args.password, args.deviceName, undefined);
+handle('loginPassword', async (a: { username: string; password: string; deviceName: string }) => {
+	await loginPassword(a.username, a.password, a.deviceName);
 	await signedIn();
 });
 
 async function signedIn() {
-	if (!pending) return;
-	const { client, storeName, passphrase } = pending;
-	pending = undefined;
-	if (client.slidingSyncVersion() === SlidingSyncVersion.None) {
-		throw new Error("This server doesn't support sliding sync");
-	}
-	const old = await kv.get<Stored>('session');
-	current = { session: client.session(), storeName, passphrase };
-	await kv.set('session', current);
+	const s: Stored = { v: 2, storeName: `chat-${crypto.randomUUID()}`, key: b64(crypto.getRandomValues(new Uint8Array(32))) };
+	const old = await kv.get<Stored | Legacy>('session');
+	if (ctx.client) await stopClient();
+	await kv.set('session', s);
 	if (old) await wipe(old.storeName);
-	await start(client);
-}
-
-async function discardPending() {
-	const p = pending;
-	pending = undefined;
-	if (!p) return;
-	await wipe(p.storeName);
+	await start(await open(s));
 }
 
 // ---------------------------------------------------------------------------------------------
 // Running
 // ---------------------------------------------------------------------------------------------
 
-/**
- * A send that fails on a blip (a dropped connection, a slow or restarting server) turns off that
- * room's send queue, and the SDK leaves it off: everything sent there afterwards sits pending for
- * ever. Turn it back on after a short wait, longer each time it fails again soon after, and send
- * whatever was waiting.
- */
-function keepSending(client: ClientInterface) {
-	const failures = new Map<string, { count: number; at: number; timer?: ReturnType<typeof setTimeout> }>();
-	handles.push(
-		client.subscribeToSendQueueStatus({
-			onError(roomId: string, error: unknown) {
-				console.warn('[send] the queue stopped in', roomId, error);
-				const now = Date.now();
-				const f = failures.get(roomId);
-				const count = f && now - f.at < 5 * 60_000 ? f.count + 1 : 1;
-				if (f?.timer) clearTimeout(f.timer);
-				const wait = Math.min(60_000, 1000 * 2 ** (count - 1));
-				const timer = setTimeout(() => {
-					try {
-						client.getRoom(roomId)?.enableSendQueue(true);
-					} catch (e) {
-						console.warn('[send] couldn’t restart the queue in', roomId, e);
-					}
-				}, wait);
-				failures.set(roomId, { count, at: now, timer });
-			}
-		})
-	);
-}
-self.addEventListener('online', () => {
-	ctx.client?.enableAllSendQueues(true);
-	resync();
-});
-
-// Asleep, a long-poll's connection dies without a word: start sync over at once on waking rather
-// than wait out its timeout. A timer that fires far later than asked is how a worker sees the sleep.
+// Back online, or awake after a sleep (a timer that fires far later than asked is how a worker
+// sees one): sync goes again at once rather than wait out a long-poll that died.
+self.addEventListener('online', () => ctx.client?.wake());
 let tick = Date.now();
 setInterval(() => {
 	const now = Date.now();
-	if (now - tick > 60_000) resync();
+	if (now - tick > 60_000) ctx.client?.wake();
 	tick = now;
 }, 10_000);
-async function resync() {
-	const sync = ctx.sync;
-	if (!sync || state.status !== 'ready') return;
-	try {
-		await sync.stop();
-		if (ctx.sync === sync) await sync.start();
-	} catch (e) {
-		console.warn('[session] couldn’t restart sync', e);
-	}
-}
 
-async function start(client: ClientInterface) {
+async function start(client: Client) {
 	// Handed to a newer version while this one was restoring: it mustn't touch the store now.
-	if (handedOver) return destroy(client);
+	if (handedOver) return client.close();
 	ctx.client = client;
 	ctx.userId = client.userId();
-	setState({
-		status: 'ready',
-		userId: ctx.userId,
-		deviceId: client.deviceId(),
-		homeserver: client.homeserver(),
-		error: undefined
-	});
-
-	const delegate = client.setDelegate({
-		didReceiveAuthError(isSoftLogout: boolean) {
-			console.warn('[session] auth error, soft logout:', isSoftLogout);
-			void signOut(false, isSoftLogout);
-		},
-		onBackgroundTaskErrorReport(task: string, error: unknown) {
-			console.error(`[session] background task ${task} failed`, error);
-		}
-	});
-	if (delegate) handles.push(delegate);
-
-	client.enableSendQueueUploadProgress(true);
-	client.enableAllSendQueues(true);
-	keepSending(client);
-
-	ctx.sync = await client.syncService().withOfflineMode().finish();
-	ctx.roomList = ctx.sync.roomListService();
-
-	handles.push(
-		ctx.sync.state({
-			onUpdate(s: SyncServiceState) {
-				const map: Record<number, SessionState['sync']> = {
-					[SyncServiceState.Idle]: 'idle',
-					[SyncServiceState.Running]: 'running',
-					[SyncServiceState.Terminated]: 'terminated',
-					[SyncServiceState.Error]: 'error',
-					[SyncServiceState.Offline]: 'offline'
-				};
-				setState({ sync: map[s] ?? 'idle' });
-				// Back online: anything that was waiting goes out now.
-				if (s === SyncServiceState.Running) client.enableAllSendQueues(true);
-			}
-		}),
-		ctx.roomList.syncIndicator(800, 300, {
-			onUpdate(i: RoomListServiceSyncIndicator) {
-				setState({ syncing: i === RoomListServiceSyncIndicator.Show });
-			}
-		}),
-		client.subscribeToOwnProfile({
-			onUpdate(profile: { displayName?: string; avatarUrl?: string }) {
-				setState({ displayName: profile.displayName, avatarUrl: profile.avatarUrl });
-			}
-		})
-	);
-
+	setState({ status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined });
 	for (const fn of onReady) {
 		try {
 			await fn(client);
@@ -378,44 +256,26 @@ async function start(client: ClientInterface) {
 			console.error('[session] ready hook failed', e);
 		}
 	}
-	await ctx.sync.start();
-
-	client
-		.displayName()
-		.then((displayName) => setState({ displayName }))
-		.catch(() => {});
-	client
-		.avatarUrl()
-		.then((avatarUrl) => setState({ avatarUrl }))
-		.catch(() => {});
 }
 
-/** Delete every IndexedDB database the SDK made for a store. */
+/** Every store an account had: the engine's, and the previous engine's. */
 async function wipe(storeName: string) {
+	await deleteStores(storeName).catch(() => {});
 	const dbs = (await indexedDB.databases?.()) ?? [];
 	await Promise.all(dbs.filter((d) => d.name?.startsWith(storeName)).map((d) => deleteDatabase(d.name!)));
 }
 
-/** Drops an SDK object now, and with it what it holds open (the store), not when it's collected. */
-function destroy(o: unknown) {
-	try {
-		(o as { uniffiDestroy?(): void } | undefined)?.uniffiDestroy?.();
-	} catch {}
-}
-
-/** Stops the client: what's watching it, its sync, and (with `free`) its hold on the store. */
-async function stopClient(free = true) {
+/** Stops the client, and lets go of its store. */
+async function stopClient() {
 	for (const fn of onStop) {
 		try {
 			fn();
 		} catch {}
 	}
-	for (const h of handles.splice(0)) h.cancel();
 	try {
-		await ctx.sync?.stop();
+		ctx.client?.close();
 	} catch {}
-	if (free) for (const o of [ctx.roomList, ctx.sync, ctx.client]) destroy(o);
-	ctx.client = ctx.sync = ctx.roomList = ctx.userId = undefined;
+	ctx.client = ctx.userId = undefined;
 	current = undefined;
 }
 
@@ -423,14 +283,20 @@ async function stopClient(free = true) {
 async function signOut(callServer: boolean, soft = false) {
 	const client = ctx.client;
 	const stored = current;
-	if (callServer && client) {
-		await stopClient(false);
+	if (callServer && client && stored) {
+		for (const fn of onStop) {
+			try {
+				fn();
+			} catch {}
+		}
 		try {
-			await client.logout();
+			await client.logout(stored.storeName);
 		} catch (e) {
 			console.warn('[session] server logout failed', e);
 		}
-	} else await stopClient(false);
+		ctx.client = ctx.userId = undefined;
+		current = undefined;
+	} else await stopClient();
 	if (soft) return setState({ status: 'error', error: 'Your server signed you out. Sign in again.' });
 	await kv.del('session');
 	if (stored) await wipe(stored.storeName);
@@ -440,39 +306,38 @@ async function signOut(callServer: boolean, soft = false) {
 
 handle('logout', () => signOut(true));
 
-handle('accountUrl', async () => (await requireClient().accountUrl(undefined)) ?? undefined);
-handle('setDisplayName', (name: string) => requireClient().setDisplayName(name));
-handle('setAvatar', async (args: { data: ArrayBuffer; mimetype: string }) => {
-	await requireClient().uploadAvatar(args.mimetype, new Uint8Array(args.data) as any);
+handle('accountUrl', () => call('accountUrl'));
+handle('setDisplayName', (name: string) => call('setDisplayName', name));
+handle('setAvatar', async (a: { data: ArrayBuffer; mimetype: string }) => {
+	const url = await requireClient().uploadMedia(new Uint8Array(a.data), a.mimetype);
+	await call('setAvatarUrl', { url });
 });
+
 // Privacy choices, in account data so every device follows them (Settings → Security).
 export async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }> {
 	try {
-		const raw = await requireClient().accountData('network.aza.chat.privacy');
-		return raw ? JSON.parse(raw) : {};
+		return ((await call('getAccountData', 'network.aza.chat.privacy')) as never) ?? {};
 	} catch {
 		return {};
 	}
 }
 
 // Your own presence. Any tab you're using says so (at most every half minute); you're online
-// while one has been used in the last five minutes, and away after. The SDK sends it with each
-// sync too, so it stays put between the updates sent here. Turned off in Privacy: offline.
+// while one has been used in the last five minutes, and away after. Turned off in Privacy: offline.
 const AWAY_AFTER = 5 * 60_000;
 let lastActive = 0;
-let sentPresence: PresenceState | undefined;
+let sentPresence: string | undefined;
 /**
  * Not before then: a failed update (servers allow one every ten seconds, and your other devices
  * send theirs too) waits that out, rather than going again with every click and being refused.
  */
 let presenceRetryAt = 0;
 async function applyPresence() {
-	const client = ctx.client;
-	if (!client || Date.now() < presenceRetryAt) return;
-	const want = (await privacy()).presence === false ? PresenceState.Offline : Date.now() - lastActive < AWAY_AFTER ? PresenceState.Online : PresenceState.Unavailable;
+	if (!ctx.client || Date.now() < presenceRetryAt) return;
+	const want = (await privacy()).presence === false ? 'offline' : Date.now() - lastActive < AWAY_AFTER ? 'online' : 'unavailable';
 	if (want === sentPresence) return;
 	sentPresence = want;
-	await client.setPresence(want, true).catch(() => {
+	await call('setPresence', want).catch(() => {
 		sentPresence = undefined;
 		presenceRetryAt = Date.now() + 10_000;
 	});
@@ -493,8 +358,5 @@ handle('presenceRefresh', async () => {
 	await applyPresence();
 });
 
-handle('getAccountData', async (type: string) => {
-	const raw = await requireClient().accountData(type);
-	return raw ? JSON.parse(raw) : undefined;
-});
-handle('setAccountData', (a: { type: string; content: unknown }) => requireClient().setAccountData(a.type, JSON.stringify(a.content)));
+handle('getAccountData', (type: string) => call('getAccountData', type));
+handle('setAccountData', (a: { type: string; content: unknown }) => call('setAccountData', a));

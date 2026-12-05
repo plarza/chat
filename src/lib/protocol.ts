@@ -103,6 +103,8 @@ export interface MessagePreview {
 	update?: boolean;
 	/** A photo, video or sticker: its thumbnail to show beside the preview. */
 	thumb?: MediaRef;
+	/** Its custom emoji, by shortcode (":box:") to mxc. */
+	emotes?: Record<string, string>;
 }
 
 export interface NotificationSettingsState {

@@ -44,7 +44,7 @@ ${job.expect.length ? `Should show: ${job.expect.join('; ')}` : ''}
 Read each of these screenshots with the Read tool, all of them, before answering:
 ${job.shots.map((s) => `- ${s}`).join('\n')}`;
 	for (let attempt = 0; attempt < 3; attempt++) {
-		const p = Bun.spawn(['claude', '-p', prompt, '--model', 'claude-opus-5-5', '--allowedTools', 'Read', '--output-format', 'json'], { stdout: 'pipe', stderr: 'pipe' });
+		const p = Bun.spawn(['claude', '-p', prompt, '--model', 'claude-opus-5-5', '--allowedTools', 'Read', '--settings', '{"disableAllHooks":true}', '--output-format', 'json'], { stdout: 'pipe', stderr: 'pipe' });
 		const out = await new Response(p.stdout).text();
 		await p.exited;
 		try {
@@ -52,7 +52,7 @@ ${job.shots.map((s) => `- ${s}`).join('\n')}`;
 			const json = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
 			return { platform: job.platform, stop: job.stop, hash: job.hash, verdict: json.verdict, issues: json.issues ?? [] };
 		} catch {
-			console.log(`${job.platform} ${job.stop}: unreadable answer, again`);
+			console.log(`${job.platform} ${job.stop}: unreadable answer, again: ${out.slice(0, 300)}`);
 		}
 	}
 	return { platform: job.platform, stop: job.stop, hash: job.hash, verdict: 'fail' as const, issues: [{ severity: 'broken' as const, where: '', what: 'the critic gave no answer', fix: 'run it again' }] };

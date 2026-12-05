@@ -34,7 +34,7 @@
                 ./package.json
                 ./bun.lock
                 ./scripts/precompress.mjs
-                ./src/lib/sdk/generated/wasm-bindgen
+                ./src/lib/engine
               ];
             };
             nativeBuildInputs = [
@@ -44,7 +44,7 @@
             inherit bunDeps;
             buildPhase = ''
               runHook preBuild
-              bun scripts/precompress.mjs --seed $out src/lib/sdk/generated/wasm-bindgen node_modules/@element-hq/element-call-embedded/dist
+              bun scripts/precompress.mjs --seed $out src/lib/engine node_modules/@element-hq/element-call-embedded/dist
               runHook postBuild
             '';
             dontInstall = true;
@@ -54,8 +54,8 @@
             pkgs.stdenv.mkDerivation {
               pname = "chat";
               version = self.shortRev or self.dirtyShortRev or "dev";
-              # The SDK's wasm and bindings are committed (src/lib/sdk/generated): building them
-              # takes a Rust toolchain and ~25 minutes (sdk/build.sh), so it isn't done here.
+              # The engine's wasm and bindings are committed (src/lib/engine): building them takes
+              # a Rust toolchain (sdk/build.sh), so it isn't done here.
               src = lib.fileset.toSource {
                 root = ./.;
                 fileset = lib.fileset.difference ./. (
@@ -63,7 +63,7 @@
                     (lib.fileset.maybeMissing ./node_modules)
                     (lib.fileset.maybeMissing ./build)
                     (lib.fileset.maybeMissing ./.svelte-kit)
-                    (lib.fileset.maybeMissing ./sdk/.build)
+                    ./sdk
                     (lib.fileset.maybeMissing ./static/element-call)
                     # The push gateway is its own package, below.
                     ./push

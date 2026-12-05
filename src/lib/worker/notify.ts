@@ -1,15 +1,11 @@
-// Desktop notifications. A room's notification count going up (the server's or the SDK's
-// push-rule evaluation) means a new message worth a notification. One tab shows it: the one
-// focused most recently, and not if it's looking at that room right now.
-//
-// Also the notification settings: default modes, mention, invite and call rules (the SDK's
-// NotificationSettings) and keywords (content push rules, through the API).
+// Desktop notifications. A room's notification count going up (the engine's push-rule
+// evaluation, or the server's) means a new message worth a notification. One tab shows it: the
+// one focused most recently, and not if it's looking at that room right now. The settings
+// themselves are the engine's (rooms.ts passes them on).
 
-import type { NotificationSettingsState, RoomSummary } from '#lib/protocol.ts';
+import type { RoomSummary } from '#lib/protocol.ts';
 import { emit, handle, type Peer } from './hub';
-import { cs } from './api';
-import { requireClient, whenStopped } from './session';
-import { RoomNotificationMode, type NotificationSettingsLike } from './sdk';
+import { whenStopped } from './session';
 
 const seen = new Map<string, { notifications: number; membership: string }>();
 let focus: { tabId: string; focused: boolean; roomId?: string; at: number } | undefined;
@@ -43,55 +39,3 @@ export function noticeSummary(s: RoomSummary, loaded: boolean) {
 }
 
 whenStopped(() => seen.clear());
-
-// ---- settings ----------------------------------------------------------------------------------
-
-let settings: NotificationSettingsLike | undefined;
-const get = async () => (settings ??= await requireClient().getNotificationSettings());
-whenStopped(() => (settings = undefined));
-
-const modes = { all: RoomNotificationMode.AllMessages, mentions: RoomNotificationMode.MentionsAndKeywordsOnly, mute: RoomNotificationMode.Mute } as const;
-const modeName = (m: RoomNotificationMode) => (m === RoomNotificationMode.AllMessages ? 'all' : m === RoomNotificationMode.Mute ? 'mute' : 'mentions');
-
-handle('notificationSettings', async (): Promise<NotificationSettingsState> => {
-	const n = await get();
-	const rules = await cs<{ global: { content?: { rule_id: string; pattern?: string; default?: boolean }[] } }>('GET', '/_matrix/client/v3/pushrules/');
-	return {
-		groups: modeName(await n.getDefaultRoomNotificationMode(false, false)),
-		dms: modeName(await n.getDefaultRoomNotificationMode(false, true)),
-		userMention: await n.isUserMentionEnabled(),
-		roomMention: await n.isRoomMentionEnabled(),
-		invites: await n.isInviteForMeEnabled(),
-		calls: await n.isCallEnabled(),
-		keywords: (rules.global.content ?? []).filter((r) => !r.default && r.pattern).map((r) => r.pattern!)
-	};
-});
-
-handle('setNotificationSetting', async (a: { key: keyof NotificationSettingsState; value: unknown }) => {
-	const n = await get();
-	switch (a.key) {
-		case 'groups':
-		case 'dms': {
-			const mode = modes[a.value as keyof typeof modes];
-			const oneToOne = a.key === 'dms';
-			// The same default for encrypted and unencrypted rooms.
-			await n.setDefaultRoomNotificationMode(false, oneToOne, mode);
-			await n.setDefaultRoomNotificationMode(true, oneToOne, mode);
-			break;
-		}
-		case 'userMention':
-			return n.setUserMentionEnabled(!!a.value);
-		case 'roomMention':
-			return n.setRoomMentionEnabled(!!a.value);
-		case 'invites':
-			return n.setInviteForMeEnabled(!!a.value);
-		case 'calls':
-			return n.setCallEnabled(!!a.value);
-	}
-});
-
-handle('setKeyword', async (a: { keyword: string; on: boolean }) => {
-	const path = `/_matrix/client/v3/pushrules/global/content/${encodeURIComponent(a.keyword)}`;
-	if (!a.on) return cs('DELETE', path);
-	await cs('PUT', path, { pattern: a.keyword, actions: ['notify', { set_tweak: 'sound', value: 'default' }, { set_tweak: 'highlight' }] });
-});

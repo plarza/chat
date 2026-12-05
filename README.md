@@ -2,7 +2,7 @@
 
 <h1 align="center">Chat</h1>
 
-<p align="center">A Matrix client for the web and iPhone, built on matrix-rust-sdk.</p>
+<p align="center">A Matrix client for the web and iPhone.</p>
 
 <p align="center"><img src="docs/showcase.webp" alt="Chat in a browser, and on iPhone: the chat list and a conversation"></p>
 
@@ -48,27 +48,31 @@ to review. `tests/.tour/index.html` shows them all. See [`AGENTS.md`](AGENTS.md)
 
 ## Architecture
 
-- matrix-rust-sdk runs as WebAssembly in a SharedWorker, which every tab shares. The worker owns
-  every SDK object and sends the UI plain snapshots and diffs (`src/lib/protocol.ts`).
+- The web app's Matrix engine is our own, in Rust (`sdk/`), compiled to WebAssembly. It runs in a
+  SharedWorker, which every tab shares, and sends the UI plain snapshots and diffs
+  (`src/lib/protocol.ts`): the room list and every open timeline are worked out in the engine,
+  and only their changes cross to the tabs.
+- Sync is simplified sliding sync (MSC4186) only: one long-poll at a time, each response applied
+  whole, its rooms, events and position committed to IndexedDB in one transaction (values
+  encrypted, XChaCha20-Poly1305). The store is the cache: a start shows the last list at once.
+- End-to-end encryption is matrix-sdk-crypto's OlmMachine with its IndexedDB store (the one
+  Element Web runs on). Late room keys decrypt exactly the events that waited for them; keys
+  missing from this device are fetched from the key backup.
 - Timelines are reference-counted across tabs: the first subscriber opens one, and the last one
   closes it.
 - Where SharedWorker isn't available (Chrome on Android), the tab holding a Web Lock runs the
   client in a dedicated worker.
 - The worker holds a Web Lock on the store, since two clients on one store corrupt it. After a
   deploy, the new version's worker waits for it and has the old version's tabs reload.
-- The SDK fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
-- The iPhone app is SwiftUI over the SDK's Swift bindings.
-- `src/lib/worker/` hosts the SDK, `src/lib/client/` holds the UI's state, and
+- The engine fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
+- Calls are Element Call in an iframe, answered over the widget API by `src/lib/worker/calls.ts`.
+- The iPhone app is SwiftUI over matrix-rust-sdk's Swift bindings.
+- `sdk/` is the engine, `src/lib/worker/` hosts it, `src/lib/client/` holds the UI's state, and
   `src/lib/components/` holds the UI.
 
-## Building the SDK
+## Building the engine
 
-The wasm build and its bindings are committed, so building the app needs only Bun. Run
-`bun run sdk` to bump or patch matrix-rust-sdk. It builds `bindings/matrix-sdk-ffi` for
-`wasm32-unknown-unknown`, with the patches in `sdk/patches/`:
-
-- uniffi-bindgen-react-native, ported to uniffi 0.32
-- QR code device verification in the FFI
-- wasm builds of the FFI exports that otherwise exist only on native platforms
-
-A cold build takes about 25 minutes, and a rebuild about 3.
+The wasm build and its bindings are committed (`src/lib/engine/`), so building the app needs only
+Bun. `bun run sdk` rebuilds them after a change in `sdk/` (Rust with the `wasm32-unknown-unknown`
+target, wasm-bindgen and binaryen's wasm-opt): about 4 minutes cold, a minute after a change.
+`bun run sdk --dev` is a quicker, unoptimized build.
