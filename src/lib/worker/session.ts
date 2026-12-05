@@ -289,7 +289,29 @@ function keepSending(client: ClientInterface) {
 		})
 	);
 }
-self.addEventListener('online', () => ctx.client?.enableAllSendQueues(true));
+self.addEventListener('online', () => {
+	ctx.client?.enableAllSendQueues(true);
+	resync();
+});
+
+// Asleep, a long-poll's connection dies without a word: start sync over at once on waking rather
+// than wait out its timeout. A timer that fires far later than asked is how a worker sees the sleep.
+let tick = Date.now();
+setInterval(() => {
+	const now = Date.now();
+	if (now - tick > 60_000) resync();
+	tick = now;
+}, 10_000);
+async function resync() {
+	const sync = ctx.sync;
+	if (!sync || state.status !== 'ready') return;
+	try {
+		await sync.stop();
+		if (ctx.sync === sync) await sync.start();
+	} catch (e) {
+		console.warn('[session] couldn’t restart sync', e);
+	}
+}
 
 async function start(client: ClientInterface) {
 	// Handed to a newer version while this one was restoring: it mustn't touch the store now.

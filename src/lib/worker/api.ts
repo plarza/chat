@@ -21,7 +21,9 @@ export async function cs<T = unknown>(method: string, path: string, body?: unkno
 		return fetch(client.homeserver().replace(/\/$/, '') + path, {
 			method,
 			headers: { Authorization: `Bearer ${client.session().accessToken}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-			body: body === undefined ? undefined : JSON.stringify(body)
+			body: body === undefined ? undefined : JSON.stringify(body),
+			// A connection that died under it (the machine slept) would otherwise never answer.
+			signal: AbortSignal.timeout(30_000)
 		});
 	};
 	let res = await send();
