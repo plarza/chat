@@ -34,6 +34,11 @@ class Topic {
 }
 
 const handlers = new Map<string, Handler>();
+let onRestart: (reason: string) => void = () => {};
+/** What a tab's `restart` does (index.ts: close, and have the tabs start another worker). */
+export function whenAskedToRestart(fn: (reason: string) => void) {
+	onRestart = fn;
+}
 const starters = new Map<string, TopicStarter>();
 /** Topics kept running for a while after their last subscriber leaves, by prefix. */
 const lingers = new Map<string, { ms: number; max: number; only?: (rest: string) => boolean }>();
@@ -242,6 +247,10 @@ export function connect(port: MessagePort | DedicatedWorkerGlobalScope) {
 				return subscribe(peer, msg.topic);
 			case 'unsub':
 				return unsubscribe(peer, msg.topic);
+			case 'ping':
+				return peer.post({ t: 'pong' });
+			case 'restart':
+				return onRestart(msg.reason);
 			case 'req': {
 				const fn = handlers.get(msg.method);
 				try {

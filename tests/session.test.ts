@@ -8,19 +8,22 @@
 // one store corrupt it.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { removeHomeservers, startHomeserver } from './homeserver';
-import { page, serve } from './support';
+import { browser, page, serve } from './support';
 
 const PORT = 5397;
 const APP = `http://localhost:${PORT}/`;
 const name = `chat-test-session-${process.pid}`;
 
 let HS = '';
+let tester: Awaited<ReturnType<typeof import('../bench/matrix.ts').account>>;
+let roomId = '';
 beforeAll(async () => {
 	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench' });
 	process.env.BENCH_HS = HS;
 	process.env.BENCH_SERVER_NAME = 'test.local';
 	const { account } = await import('../bench/matrix.ts');
-	await (await account('tester')).createRoom({ name: 'Hello' });
+	tester = await account('tester');
+	roomId = await tester.createRoom({ name: 'Hello' });
 }, 600_000);
 serve(PORT, () => ({ VITE_HOMESERVER: HS }));
 
@@ -71,6 +74,7 @@ test("another version's client waits for the store, and has this version's tabs 
 }, 120_000);
 
 let older: import('../bench/node_modules/playwright-core').Page;
+let newer: import('../bench/node_modules/playwright-core').Page;
 
 test("a newer version doesn't wait on a tab that won't reload", async () => {
 	// The last test's client, at ?v=2, is held by a page that never reloads (as a tab frozen in the
@@ -86,7 +90,7 @@ test("a newer version doesn't wait on a tab that won't reload", async () => {
 				w.port.postMessage({ t: 'sub', topic: 'session' });
 			})
 	);
-	const newer = await page.context().newPage();
+	newer = await page.context().newPage();
 	await newer.goto(`${APP}favicon.svg`);
 	await newer.evaluate(
 		() =>
@@ -101,3 +105,36 @@ test("a newer version doesn't wait on a tab that won't reload", async () => {
 	);
 	expect(await told).toContain('updated in another tab');
 }, 120_000);
+
+
+test('a worker that stops answering is started over, and the app carries on', async () => {
+	// The app, on the current version: it takes the store from the last test's.
+	const app = await page.context().newPage();
+	await app.goto(APP);
+	await hello(app);
+	await app.click('aside ul li:has-text("Hello")');
+	await tester.send(roomId, { msgtype: 'm.text', body: 'before' });
+	await app.getByText('before').first().waitFor({ timeout: 30_000 });
+
+	// Its worker's thread stops dead, as a hung SDK leaves it: it answers nothing, and keeps the
+	// store's lock.
+	const cdp = await browser.newBrowserCDPSession();
+	const { targetInfos } = await cdp.send('Target.getTargets');
+	const stuck = targetInfos.find((t) => t.type === 'shared_worker' && t.url.includes('/src/lib/worker/index.ts?worker_file'));
+	expect(stuck).toBeDefined();
+	const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: stuck!.targetId, flatten: false });
+	const toWorker = (id: number, method: string) => cdp.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method }) });
+	await toWorker(1, 'Debugger.enable');
+	await toWorker(2, 'Debugger.pause');
+
+	// Without a reload, a new worker takes over: what's sent now arrives.
+	await tester.send(roomId, { msgtype: 'm.text', body: 'after' });
+	await app.getByText('after').first().waitFor({ timeout: 90_000 });
+
+	// The stuck one, should it ever come back, finds the store taken and goes.
+	await toWorker(3, 'Debugger.resume');
+	const alive = async () => (await cdp.send('Target.getTargets')).targetInfos.some((t) => t.targetId === stuck!.targetId);
+	for (const until = Date.now() + 10_000; (await alive()) && Date.now() < until; ) await Bun.sleep(250);
+	expect(await alive()).toBe(false);
+	await app.close();
+}, 180_000);

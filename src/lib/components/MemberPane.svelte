@@ -30,19 +30,22 @@
 		loading = true;
 		let live = true;
 		membersOf(roomId).then((m) => {
-			if (!live) return;
+			// Empty is how a failed load comes back: the refresh below keeps asking.
+			if (!live || !m.length) return;
 			members = m;
 			loading = false;
 		});
-		// Refresh in the background: the cached list may be stale.
-		sdk
-			.members(roomId)
-			.then((m) => {
-				if (!live) return;
-				members = m;
-				loading = false;
-			})
-			.catch(() => {});
+		// Refresh in the background: the cached list may be stale. Failed, it's asked again.
+		const refresh = (wait: number) =>
+			sdk
+				.members(roomId)
+				.then((m) => {
+					if (!live) return;
+					members = m;
+					loading = false;
+				})
+				.catch(() => live && setTimeout(() => live && refresh(Math.min(wait * 2, 30_000)), wait));
+		refresh(1000);
 		sdk.permissions(roomId).then((p) => live && (perms = p)).catch(() => {});
 		return () => (live = false);
 	});

@@ -601,7 +601,11 @@ export type ToWorker =
 	| { t: 'bye' }
 	| { t: 'req'; id: number; method: ApiMethod; arg: unknown }
 	| { t: 'sub'; topic: string }
-	| { t: 'unsub'; topic: string };
+	| { t: 'unsub'; topic: string }
+	/** Are you there? Answered with `pong` by the worker's own JavaScript, not the SDK. */
+	| { t: 'ping' }
+	/** Something the worker should have answered never was: close, and have the tabs start another. */
+	| { t: 'restart'; reason: string };
 
 export type FromWorker =
 	| { t: 'res'; id: number; ok: true; value: unknown }
@@ -611,4 +615,5 @@ export type FromWorker =
 	/** The SDK broke beyond repair (a wasm trap or panic): the worker is closing; start another. */
 	| { t: 'fatal'; reason: string; generation: number }
 	/** A newer version's worker is waiting for the store: reload onto it. */
-	| { t: 'reload' };
+	| { t: 'reload' }
+	| { t: 'pong' };

@@ -5,7 +5,7 @@
 // Where SharedWorker is missing (Chrome on Android), the UI runs this as a dedicated Worker
 // behind a Web Lock, so still only one client exists per origin.
 
-import { broadcast, connect } from './hub';
+import { broadcast, connect, whenAskedToRestart } from './hub';
 import { boot } from './session';
 import './rooms';
 import './timeline';
@@ -44,6 +44,8 @@ console.error = (...args: unknown[]) => {
 	const first = typeof args[0] === 'string' ? args[0] : '';
 	if (first.startsWith('panicked at') || args.some(isTrap)) fatal(first.split('\n').slice(0, 2).join(' ') || String(args.find(isTrap)));
 };
+
+whenAskedToRestart((reason) => fatal(`a tab asked: ${reason}`));
 
 const booted = boot().catch((e) => console.error('[worker] boot failed', e));
 void booted;

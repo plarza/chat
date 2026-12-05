@@ -8,7 +8,7 @@ let port: Port | undefined;
 let connected: () => void;
 const whenConnected = new Promise<void>((r) => (connected = r));
 let nextId = 1;
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; method: ApiMethod; at: number }>();
 const listeners = new Map<string, Set<(data: any) => void>>();
 /** What a listener joining a topic late gets: its state as of the latest event. */
 const lastEvent = new Map<string, unknown>();
@@ -80,7 +80,12 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 			return;
 		}
 		case 'ev': {
-			if (msg.topic === 'session') setReady((msg.data as { status?: string }).status === 'ready');
+			if (msg.topic === 'session') {
+				const status = (msg.data as { status?: string }).status;
+				setReady(status === 'ready');
+				if (status !== 'restoring' && status !== 'booting') notReadySince = 0;
+				else notReadySince ||= Date.now();
+			}
 			const last = latest(msg.topic, msg.data, lastEvent.get(msg.topic));
 			if (last === undefined) lastEvent.delete(msg.topic);
 			else lastEvent.set(msg.topic, last);
@@ -92,6 +97,10 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 			return;
 		case 'fatal':
 			return restart(msg.generation, msg.reason);
+		case 'pong':
+			answered = Date.now();
+			heard = true;
+			return;
 		case 'reload':
 			// Not under someone's eyes: what they're writing isn't kept.
 			if (document.hidden) location.reload();
@@ -112,13 +121,21 @@ function generation(): number {
 }
 let dedicated: Worker | undefined;
 
+/** The generation of the worker this tab is on. */
+let current = 0;
+
 function createWorker(): Port {
 	const g = generation();
+	current = g;
+	answered = Date.now();
+	heard = false;
+	notReadySince = 0;
 	const name = g ? `matrix:${g}` : 'matrix';
 	if (typeof SharedWorker !== 'undefined') {
 		const w = new SharedWorker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name });
 		w.port.onmessage = onMessage;
 		w.port.start();
+		w.port.postMessage({ t: 'ping' });
 		w.onerror = (e) => console.error('[bridge] worker error', e);
 		return w.port;
 	}
@@ -126,6 +143,7 @@ function createWorker(): Port {
 	dedicated?.terminate();
 	dedicated = new Worker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name });
 	dedicated.onmessage = onMessage;
+	dedicated.postMessage({ t: 'ping' });
 	return dedicated;
 }
 
@@ -139,6 +157,7 @@ function restart(next: number, reason: string) {
 	restarts.push(now);
 	console.warn('[bridge] the worker broke; starting another:', reason);
 	try {
+		// Another tab may have started one already: join it rather than start one more.
 		if (next > generation()) localStorage.setItem(GENERATION, String(next));
 	} catch {}
 	for (const [id, p] of pending) {
@@ -149,6 +168,56 @@ function restart(next: number, reason: string) {
 	port = createWorker();
 	port.postMessage({ t: 'hello', tabId });
 	for (const topic of listeners.keys()) sendSub(topic);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Watchdog. Whatever stalls the worker (its SDK hung on a lock or a dead connection, its thread
+// stuck, a client that never finishes restoring), this tab would otherwise sit on what it
+// remembered, every request waiting, until it's reloaded. Instead the worker is started over.
+// ---------------------------------------------------------------------------------------------
+
+/** When the worker last answered a ping (or was started), and whether it has yet. */
+let answered = 0;
+let heard = false;
+/** Since when it has been restoring a session (0: it isn't). */
+let notReadySince = 0;
+/** Silent this long, the worker's thread is stuck. Its first answer can wait on the SDK's download. */
+const SILENT = 30_000;
+const FIRST = 120_000;
+/** Restoring this long (the SDK's download included, on a slow link), it never will. */
+const RESTORING = 120_000;
+/** Asked this long ago and not answered: these are always answered well before (they time out). */
+const UNANSWERED: Partial<Record<ApiMethod, number>> = { paginate: 120_000, members: 300_000 };
+
+function watch() {
+	let wasHidden = true;
+	setInterval(() => {
+		if (!port || document.hidden) return void (wasHidden = true);
+		const now = Date.now();
+		// A hidden tab's timers are slowed, and a sleeping machine's stop: time spent so doesn't count.
+		if (wasHidden) {
+			wasHidden = false;
+			answered = now;
+			if (notReadySince) notReadySince = now;
+			for (const p of pending.values()) p.at = Math.max(p.at, now);
+		}
+		port.postMessage({ t: 'ping' });
+		if (now - answered > (heard ? SILENT : FIRST)) return restart(Math.max(generation(), current + 1), 'it stopped answering');
+		if (notReadySince && now - notReadySince > RESTORING) return ask('its session never finished restoring');
+		for (const p of pending.values()) {
+			const limit = UNANSWERED[p.method];
+			if (limit && now - p.at > limit) return ask(`${p.method} was never answered`);
+		}
+	}, 5000);
+	document.addEventListener('visibilitychange', () => document.hidden && (wasHidden = true));
+}
+
+/** Have the worker close and every tab start another (it answers pings, so it can hear this). */
+function ask(reason: string) {
+	console.warn('[bridge] the worker is stuck:', reason);
+	notReadySince = 0;
+	for (const p of pending.values()) p.at = Infinity;
+	port?.postMessage({ t: 'restart', reason });
 }
 
 /** Connect to the worker. Resolves to false if another tab owns the client (no SharedWorker). */
@@ -174,6 +243,7 @@ export async function connect(): Promise<boolean> {
 		if (!got) return false;
 	}
 	port = createWorker();
+	watch();
 	// Hold a lock named after this tab; the worker waits on it to notice the tab closing.
 	navigator.locks?.request(`tab:${tabId}`, () => new Promise(() => {}));
 	port.postMessage({ t: 'hello', tabId });
@@ -217,7 +287,7 @@ async function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awa
 	if (!ready && !UNGATED.has(method)) await new Promise<void>((r) => waiting.push(r));
 	const id = nextId++;
 	return new Promise<Awaited<ReturnType<Api[M]>>>((resolve, reject) => {
-		pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+		pending.set(id, { resolve: resolve as (v: unknown) => void, reject, method, at: Date.now() });
 		port!.postMessage({ t: 'req', id, method, arg }, transferablesOf(arg));
 	});
 }
