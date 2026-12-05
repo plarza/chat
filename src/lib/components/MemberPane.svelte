@@ -35,7 +35,14 @@
 			loading = false;
 		});
 		// Refresh in the background: the cached list may be stale.
-		sdk.members(roomId).then((m) => live && (members = m)).catch(() => {});
+		sdk
+			.members(roomId)
+			.then((m) => {
+				if (!live) return;
+				members = m;
+				loading = false;
+			})
+			.catch(() => {});
 		sdk.permissions(roomId).then((p) => live && (perms = p)).catch(() => {});
 		return () => (live = false);
 	});

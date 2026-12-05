@@ -6,9 +6,11 @@
 	export function membersOf(roomId: string): Promise<Member[]> {
 		let p = memberCache.get(roomId);
 		if (!p) {
-			p = bridge.members(roomId).catch(() => []);
+			const drop = () => memberCache.get(roomId) === p && memberCache.delete(roomId);
+			// A failure isn't kept: the next ask tries again.
+			p = bridge.members(roomId).catch(() => (drop(), []));
 			memberCache.set(roomId, p);
-			setTimeout(() => memberCache.delete(roomId), 5 * 60_000);
+			setTimeout(drop, 5 * 60_000);
 		}
 		return p;
 	}
