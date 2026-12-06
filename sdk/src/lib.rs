@@ -249,10 +249,19 @@ pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: r
             }
         });
     }));
-    restore(&inner).await?;
     if sync {
+        restore(&inner).await?;
         start(&inner);
     } else {
+        // A quick look (the iPhone's notification extension, with little memory): no rooms
+        // loaded until one is asked for.
+        if let Some(pos) = inner.store.meta("sync").await? {
+            *inner.sync.borrow_mut() = pos;
+        }
+        if let Some(account) = inner.store.meta::<BTreeMap<String, Value>>("account").await? {
+            *inner.account.borrow_mut() = account;
+            inner.account_changed();
+        }
         inner.stopped.set(true);
     }
     Ok(inner)

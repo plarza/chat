@@ -115,6 +115,11 @@ async fn back_with(c: &Client, room: &str, limit: u32, shown: bool, low: bool) -
                 seq -= 1;
                 rec.seq = seq;
                 if let Some(ev) = Event::parse(rec.clone()) {
+                    // What it finds counts for where the room sorts: a room whose newest events
+                    // are reactions sorted as if nothing had been said in it.
+                    if crate::sync::bumps(&ev) {
+                        r.rec.activity = r.rec.activity.max(ev.ts);
+                    }
                     insert_sorted(events, Rc::new(ev));
                     fresh.push(rec);
                 }
@@ -186,6 +191,9 @@ async fn fill_gap(c: &Client, room: &str, gap: crate::model::Gap, limit: u32, sh
         let events = r.events.get_or_insert_with(Vec::new);
         for rec in &fresh {
             if let Some(ev) = Event::parse(rec.clone()) {
+                if crate::sync::bumps(&ev) {
+                    r.rec.activity = r.rec.activity.max(ev.ts);
+                }
                 insert_sorted(events, Rc::new(ev));
             }
         }

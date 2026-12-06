@@ -75,6 +75,14 @@ impl Store {
         }
     }
 
+    /// One room's record.
+    pub async fn room(&self, id: &str) -> Result<Option<RoomRecord>> {
+        match rt::db_get(&self.db, ROOMS, &Key::Str(id.to_owned())).await.map_err(store_err)? {
+            Some(b) => Ok(Some(self.open_value(&b)?)),
+            None => Ok(None),
+        }
+    }
+
     pub async fn rooms(&self) -> Result<Vec<RoomRecord>> {
         let all = rt::db_all(&self.db, ROOMS, None).await.map_err(store_err)?;
         let mut out = Vec::with_capacity(all.len());

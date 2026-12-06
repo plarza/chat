@@ -15,6 +15,8 @@ let HS = '';
 let roomId = '';
 let readId = '';
 let unreadId = '';
+let earlierId = '';
+let reactedId = '';
 const engines: Engine[] = [];
 const PASSWORD = 'bench-password';
 
@@ -43,6 +45,15 @@ beforeAll(async () => {
 	await ben.receipt(readId, last);
 	await ben.receipt(unreadId, await ana.send(unreadId, { msgtype: 'm.text', body: 'seen' }));
 	for (let i = 0; i < 3; i++) await ana.send(unreadId, { msgtype: 'm.text', body: `new ${i}` });
+
+	// A room said something in before another, whose newest events are reactions.
+	earlierId = await ana.createRoom({ name: 'Earlier', invite: [ben.userId] });
+	await ben.join(earlierId);
+	await ana.send(earlierId, { msgtype: 'm.text', body: 'said first' });
+	reactedId = await ana.createRoom({ name: 'Reacted', invite: [ben.userId] });
+	await ben.join(reactedId);
+	const said = await ana.send(reactedId, { msgtype: 'm.text', body: 'said second' });
+	for (const key of ['😂', '🪵', '⛵', '🤔', '👍', '❤️', '🎉', '👀']) await ana.send(reactedId, { 'm.relates_to': { rel_type: 'm.annotation', event_id: said, key } }, 'm.reaction');
 }, 900_000);
 
 afterAll(async () => {
@@ -75,6 +86,27 @@ test('signs in, syncs the chats, and an encrypted message reaches the other acco
 	expect(JSON.stringify(md.data)).toContain('<strong>Bold</strong> and <a href=\\"https://aza.network\\">https://aza.network</a>');
 }, 180_000);
 
+/** The room list's order, as the engine's updates leave it. */
+function list(e: Engine) {
+	let order: string[] = [];
+	for (const ev of e.events.filter((x) => x.ev === 'rooms')) {
+		for (const o of (ev.data as { ops?: { op: string; values?: string[]; value?: string; index?: number; length?: number }[] }).ops ?? []) {
+			if (o.op === 'reset') order = [...o.values!];
+			else if (o.op === 'append') order.push(...o.values!);
+			else if (o.op === 'set') order[o.index!] = o.value!;
+			else if (o.op === 'insert') order.splice(o.index!, 0, o.value!);
+			else if (o.op === 'remove') order.splice(o.index!, 1);
+			else if (o.op === 'pushBack') order.push(o.value!);
+			else if (o.op === 'pushFront') order.unshift(o.value!);
+			else if (o.op === 'popBack') order.pop();
+			else if (o.op === 'popFront') order.shift();
+			else if (o.op === 'truncate') order.length = o.length!;
+			else if (o.op === 'clear') order = [];
+		}
+	}
+	return order;
+}
+
 /** A room's summary as the engine last sent it. */
 function summary(e: Engine, id: string) {
 	for (let i = e.events.length - 1; i >= 0; i--) {
@@ -94,6 +126,10 @@ test('signed in afresh, what was read stays read', async () => {
 	await Bun.sleep(8_000);
 	expect(summary(ben, readId)?.unread.messages).toBe(0);
 	expect(summary(ben, unreadId)?.unread.messages).toBe(3);
+	// Its newest events reactions, a room sorts by its message all the same.
+	const order = list(ben);
+	expect(order.indexOf(reactedId)).toBeGreaterThanOrEqual(0);
+	expect(order.indexOf(reactedId)).toBeLessThan(order.indexOf(earlierId));
 }, 60_000);
 
 test('a reaction shows on its message at once, and never as a message of its own', async () => {
@@ -139,8 +175,56 @@ test('a reaction shows on its message at once, and never as a message of its own
 	expect(latest.filter((l) => l?.isOwn && l.text === '')).toEqual([]);
 }, 60_000);
 
+test("a closed app's notification reads a message whose key came while it was closed", async () => {
+	const [ana, ben] = engines;
+	await ben.run('close');
+	// A chat of its own, so its key is new: sent only once Ben's app had closed.
+	const { account } = await import('../bench/matrix.ts');
+	const [a, b] = [await account('ana'), await account('ben')];
+	const away = await a.createRoom({
+		name: 'Away',
+		invite: [b.userId],
+		initial_state: [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }]
+	});
+	await b.join(away);
+	await ana.until('rooms', `"id":"${away}"`);
+	for (let i = 0; i < 100; i++) {
+		try {
+			await ana.run('subscribe', `timeline:${away}`);
+			break;
+		} catch {
+			await Bun.sleep(100);
+		}
+	}
+	await ana.call('send', { roomId: away, body: 'While you were away' });
+	const sent = await ana.until(`timeline:${away}`, '"state":"sent"');
+	const eventId = JSON.stringify(sent.data).match(/"eventId":"(\$[^"]+)"/)?.[1];
+	expect(eventId).toBeTruthy();
+
+	// The notification extension: the same store, opened to look, not to sync.
+	const look = new Engine();
+	engines.push(look);
+	try {
+		await look.run('open', ben.dir, ben.key, null, false);
+		const n = await look.call('notification', { roomId: away, eventId, catchUp: true });
+		expect(n.decrypted).toBe(true);
+		expect(n.text).toBe('While you were away');
+		expect(n.senderId).toBe('@ana:test.local');
+	} finally {
+		await look.run('close');
+		// The app opens again where it was.
+		await ben.run('open', ben.dir, ben.key, null, true);
+	}
+	await ben.until('rooms', `"id":"${away}"`);
+	await ben.run('subscribe', `timeline:${away}`);
+	await ben.until(`timeline:${away}`, 'While you were away');
+}, 120_000);
+
 test('a file goes up encrypted, and the other account downloads and decrypts it', async () => {
 	const [ana, ben] = engines;
+	// Opened again by the test before: watching its chat again.
+	await ben.until('rooms', `"id":"${roomId}"`);
+	await ben.run('subscribe', `timeline:${roomId}`);
 	const bytes = new TextEncoder().encode('the native engine uploads this');
 	await ana.run('sendAttachment', { roomId, localId: 'up1', filename: 'note.txt', mimetype: 'text/plain', kind: 'file' }, Buffer.from(bytes).toString('hex'));
 	await ana.until('upload:up1', `"total":${bytes.length}`);
@@ -160,7 +244,9 @@ test('reopened, the store shows the chats before the network answers', async () 
 	expect(open).toEqual([]);
 	ana.events.length = 0;
 	const t = performance.now();
-	await ana.run('open', ana.dir, ana.key, null, false);
-	await ana.until('rooms', '"Native"', 5_000);
+	await ana.run('open', ana.dir, ana.key, null, true);
+	const first = await ana.until('rooms', '"Native"', 5_000);
 	expect(performance.now() - t).toBeLessThan(2_000);
+	// From the store: the first the engine sent, before sync's first answer.
+	expect(ana.events.find((e) => e.ev === 'rooms')).toBe(first);
 }, 30_000);

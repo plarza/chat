@@ -10,6 +10,12 @@ use crate::error::Result;
 use crate::{room, sync, timeline};
 
 pub async fn describe(c: &Client, room_id: &str, event_id: &str, catch_up: bool) -> Result<Value> {
+    // Only this room, from the store: an extension has little memory.
+    if c.with_room(room_id, |_| ()).is_none()
+        && let Some(rec) = c.store.room(room_id).await?
+    {
+        c.rooms.borrow_mut().insert(room_id.to_owned(), crate::client::RoomState::new(rec));
+    }
     let mut ev = timeline::relations::fetch_event(c, room_id, event_id).await?;
     if ev.encrypted && ev.rec.clear.is_none() && catch_up {
         if let Err(e) = sync::catch_up_keys(c).await {

@@ -23,6 +23,11 @@ pub const PATH: &str = "/_matrix/client/unstable/org.matrix.simplified_msc3575/s
 const ABORT_KEY: &str = "sync";
 /// Events the room list sorts by: what someone said, not who reacted.
 pub const BUMP_TYPES: &[&str] = &["m.room.message", "m.room.encrypted", "m.sticker", "m.call.invite", "m.poll.start", "m.room.create", "m.rtc.notification", "org.matrix.msc4075.rtc.notification"];
+/// Whether an event moves its room up the list: something said, not who reacted.
+pub fn bumps(ev: &crate::model::Event) -> bool {
+    BUMP_TYPES.contains(&ev.kind.as_str()) || ev.encrypted
+}
+
 /// Events a stored timeline starts a new run after, when the response skipped some.
 pub const GAP: i64 = 1 << 24;
 
@@ -530,7 +535,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
                     seq -= 1;
                     e.seq = seq;
                     let Some(ev) = Event::parse(e.clone()) else { continue };
-                    if crate::sync::BUMP_TYPES.contains(&ev.kind.as_str()) || ev.encrypted {
+                    if bumps(&ev) {
                         room.rec.activity = room.rec.activity.max(ev.ts);
                     }
                     crate::timeline::paginate::insert_sorted(events, Rc::new(ev));
@@ -583,7 +588,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
                     redactions.push((t, ev.event_id.clone()));
                 }
             }
-            if crate::sync::BUMP_TYPES.contains(&ev.kind.as_str()) || ev.encrypted {
+            if bumps(&ev) {
                 room.rec.activity = room.rec.activity.max(ev.ts);
             }
             // Our own send arriving: its echo is done.
