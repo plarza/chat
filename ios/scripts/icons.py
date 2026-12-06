@@ -3,17 +3,22 @@
 
     scripts/icons.py
 
-Writes the main icon (Chunky) to Chat/Resources/AppIcon.icon and the others to
-Chat/Resources/Icons/<Name>.icon, where Xcode builds them as alternate app icons, and renders each
-with Icon Composer's ictool into Assets.xcassets/Icons for the picker in Settings.
+This file is the one source of every Chat icon. It writes the main icon (Chunky) to
+Chat/Resources/AppIcon.icon and the others to Chat/Resources/Icons/<Name>.icon, where Xcode builds
+them as alternate app icons, and renders each with Icon Composer's ictool into Assets.xcassets/Icons
+for the picker in Settings. Chunky also goes to the README and the web app: its Home Screen icon, and
+its favicon, the pixels alone. Xcode runs this before each build, and a file is written only when it
+changes, so a build leaves git clean.
 """
 import json
 import os
 import shutil
 import subprocess
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RES = os.path.join(HERE, "../Chat/Resources")
+ROOT = os.path.join(HERE, "../..")
 ICTOOL = "/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
 
 
@@ -49,10 +54,10 @@ def pixels(rows, colour="#fff", width=620, height=620):
 
 # Each icon: its name in the app, the background, the pixels, and their colour in dark mode (where
 # the system's own tint of white pixels would be too dim).
+CHUNKY = dict(rows=[".XXX.", "XXXXX", "XXXXX", ".XXX.", "XX..."], top="#b07cff", bottom="#6a2ed8")
 ICONS = [
     # The main icon: a speech bubble in a few big pixels.
-    dict(name="Chunky", fill=gradient("#b07cff", "#6a2ed8"), dark="#e2d4ff",
-         layer=pixels([".XXX.", "XXXXX", "XXXXX", ".XXX.", "XX..."], width=560)),
+    dict(name="Chunky", fill=gradient(CHUNKY["top"], CHUNKY["bottom"]), dark="#e2d4ff", layer=pixels(CHUNKY["rows"], width=560)),
     # A matrix, the maths sense: brackets round four dots.
     dict(name="Lattice", fill=gradient("#34343a", "#16161a"), dark="#f2f2f7",
          layer=pixels(["XX.....XX", "X.......X", "X..X.X..X", "X.......X", "X..X.X..X", "X.......X", "XX.....XX"])),
@@ -63,10 +68,18 @@ ICONS = [
 ]
 
 
+def put(path, data):
+    """Writes the file only when it changes."""
+    data = data if isinstance(data, bytes) else data.encode()
+    if os.path.exists(path) and open(path, "rb").read() == data:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path + ".new", "wb").write(data)
+    os.replace(path + ".new", path)
+
+
 def write(icon, path):
-    shutil.rmtree(path, ignore_errors=True)
-    os.makedirs(os.path.join(path, "Assets"))
-    open(os.path.join(path, "Assets", "pixels.svg"), "w").write(icon["layer"])
+    put(os.path.join(path, "Assets", "pixels.svg"), icon["layer"])
     doc = {
         "fill": icon["fill"],
         "groups": [{
@@ -78,32 +91,60 @@ def write(icon, path):
         }],
         "supported-platforms": {"squares": "shared"},
     }
-    open(os.path.join(path, "icon.json"), "w").write(json.dumps(doc, indent=2))
+    put(os.path.join(path, "icon.json"), json.dumps(doc, indent=2))
 
 
-def render(path, out, rendition="Default", size=264):
-    subprocess.run([ICTOOL, path, "--export-image", "--output-file", out, "--platform", "iOS", "--rendition", rendition,
-                    "--width", str(size), "--height", str(size), "--scale", "1"], check=True, capture_output=True)
+def render(path, out, size=264, square=False):
+    """The icon as the Home Screen draws it; `square` runs its background out into the corners, for a
+    Home Screen that rounds it itself."""
+    with tempfile.TemporaryDirectory() as tmp:
+        big, small = os.path.join(tmp, "icon.png"), os.path.join(tmp, "out.png")
+        subprocess.run([ICTOOL, path, "--export-image", "--output-file", big, "--platform", "iOS", "--rendition", "Default",
+                        "--width", "1024", "--height", "1024", "--scale", "1"], check=True, capture_output=True)
+        if square:
+            top, bottom = (subprocess.run(["magick", big, "-format", f"%[hex:p{{512,{y}}}]", "info:"], check=True,
+                                          capture_output=True, text=True).stdout for y in (40, 984))
+            subprocess.run(["magick", "-size", "1024x1024", f"gradient:#{top}-#{bottom}", big, "-composite", "-alpha", "off", big], check=True)
+        # Stripped, ictool's renders come out the same every time.
+        subprocess.run(["magick", big, "-resize", f"{size}x{size}", "-strip", "-depth", "8", small], check=True)
+        put(out, open(small, "rb").read())
+
+
+def favicon(rows, top, bottom):
+    """The pixels alone, in the icon's gradient, on nothing."""
+    pitch = 100 / max(len(rows), len(rows[0]))
+    side = pitch * 0.826
+    rects = "".join(f'<rect x="{x * pitch + (pitch - side) / 2:.2f}" y="{y * pitch + (pitch - side) / 2:.2f}" width="{side:.2f}" '
+                    f'height="{side:.2f}" rx="{side * 0.26:.2f}"/>' for y, row in enumerate(rows) for x, ch in enumerate(row) if ch == "X")
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">'
+            f'<stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>'
+            f'<g fill="url(#g)">{rects}</g></svg>\n')
 
 
 def preview(name, path):
     """The icon in its own colours, for the picker and the sign-in screen (the same in dark mode:
     each icon is shown as it is, not as the dark Home Screen draws it). Sharp at 88pt @3x."""
     folder = os.path.join(RES, "Assets.xcassets", "Icons", f"{name}.imageset")
-    os.makedirs(folder, exist_ok=True)
     render(path, os.path.join(folder, "icon.png"))
-    json.dump({"images": [{"filename": "icon.png", "idiom": "universal"}], "info": {"author": "xcode", "version": 1}},
-              open(os.path.join(folder, "Contents.json"), "w"), indent=2)
+    put(os.path.join(folder, "Contents.json"),
+        json.dumps({"images": [{"filename": "icon.png", "idiom": "universal"}], "info": {"author": "xcode", "version": 1}}, indent=2))
 
 
 if __name__ == "__main__":
     group = os.path.join(RES, "Assets.xcassets", "Icons")
-    shutil.rmtree(group, ignore_errors=True)
-    shutil.rmtree(os.path.join(RES, "Icons"), ignore_errors=True)
-    os.makedirs(group)
-    json.dump({"info": {"author": "xcode", "version": 1}, "properties": {"provides-namespace": True}}, open(os.path.join(group, "Contents.json"), "w"), indent=2)
+    put(os.path.join(group, "Contents.json"),
+        json.dumps({"info": {"author": "xcode", "version": 1}, "properties": {"provides-namespace": True}}, indent=2))
+    names = [icon["name"] for icon in ICONS]
+    # An icon no longer listed goes, from the app and the picker.
+    for folder, suffix in ((os.path.join(RES, "Icons"), ".icon"), (group, ".imageset")):
+        for entry in os.listdir(folder) if os.path.isdir(folder) else []:
+            if entry.endswith(suffix) and entry[:-len(suffix)] not in names[1:] + ([names[0]] if suffix == ".imageset" else []):
+                shutil.rmtree(os.path.join(folder, entry))
     for i, icon in enumerate(ICONS):
         path = os.path.join(RES, "AppIcon.icon") if i == 0 else os.path.join(RES, "Icons", f"{icon['name']}.icon")
         write(icon, path)
         preview(icon["name"], path)
-        print(icon["name"], "→", os.path.relpath(path, RES))
+    main = os.path.join(RES, "AppIcon.icon")
+    render(main, os.path.join(ROOT, "docs/icon.png"), size=512)
+    render(main, os.path.join(ROOT, "static/apple-touch-icon.png"), size=180, square=True)
+    put(os.path.join(ROOT, "static/favicon.svg"), favicon(**CHUNKY))
