@@ -1,5 +1,6 @@
 // Desktop notifications. A room's notification count going up (the engine's push-rule
-// evaluation, or the server's) means a new message worth a notification. One tab shows it: the
+// evaluation, or the server's) with a message sent since this client came online means a new
+// message worth a notification. One tab shows it: the
 // one focused most recently, and not if it's looking at that room right now. The settings
 // themselves are the engine's (rooms.ts passes them on).
 
@@ -8,6 +9,10 @@ import { emit, handle, type Peer } from './hub';
 import { whenStopped } from './session';
 
 const seen = new Map<string, { notifications: number; membership: string }>();
+/** When the room list first loaded: messages from before it are catching up, not news. */
+let online = 0;
+/** How far a sender's clock may run behind ours. */
+const SKEW_MS = 10_000;
 let focus: { tabId: string; focused: boolean; roomId?: string; at: number } | undefined;
 
 handle('tabFocus', (a: { focused: boolean; roomId?: string }, peer: Peer) => {
@@ -18,9 +23,14 @@ handle('tabFocus', (a: { focused: boolean; roomId?: string }, peer: Peer) => {
 export function noticeSummary(s: RoomSummary, loaded: boolean) {
 	const before = seen.get(s.id);
 	seen.set(s.id, { notifications: s.unread.notifications, membership: s.membership });
-	if (!loaded || !before || s.isSpace) return;
+	if (!loaded || s.isSpace) return;
+	online ||= Date.now();
+	if (!before) return;
 	const invited = s.membership === 'invited' && before.membership !== 'invited';
-	const more = s.membership === 'joined' && s.unread.notifications > before.notifications && !s.latest?.isOwn;
+	// A count going up as history comes in behind a sign-in isn't a new message: only one sent
+	// since this client came online is.
+	const fresh = !!s.latest && s.latest.ts >= online - SKEW_MS;
+	const more = s.membership === 'joined' && s.unread.notifications > before.notifications && !s.latest?.isOwn && fresh;
 	if (!invited && !more) return;
 	if (focus?.focused && focus.roomId === s.id) return;
 	const sender = s.latest?.senderName ?? s.latest?.senderId?.replace(/^@/, '').split(':')[0];
@@ -38,4 +48,7 @@ export function noticeSummary(s: RoomSummary, loaded: boolean) {
 	);
 }
 
-whenStopped(() => seen.clear());
+whenStopped(() => {
+	seen.clear();
+	online = 0;
+});

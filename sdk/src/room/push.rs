@@ -91,7 +91,12 @@ pub fn unread(c: &Inner, r: &RoomState, events: &[crate::model::Ev]) -> Unread {
     let after: Vec<&crate::model::Ev> = match (from, receipt) {
         (Some(i), _) => events[i + 1..].iter().collect(),
         (None, Some(rc)) => events.iter().filter(|e| e.ts > rc.ts).collect(),
-        (None, None) => events.iter().collect(),
+        // Nothing here says where you read up to (no receipt yet, as on a new sign-in): the
+        // server's counts do, not every message this device happens to hold.
+        (None, None) => {
+            let n = r.rec.notification_count;
+            return Unread { messages: n, notifications: n, mentions: r.rec.highlight_count };
+        }
     };
     let derived = c.derived();
     let (ignored, rules) = (&derived.ignored, &derived.rules);
