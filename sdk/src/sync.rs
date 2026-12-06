@@ -678,3 +678,45 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
     changed
 }
 
+
+/// The keys sent to this device since sync last ran, without the rest of sync: for the iPhone's
+/// notification extension, opening a message the app (stopped in the background) hasn't the key
+/// to yet. Its own connection, so the app's position stays the app's; the to-device position
+/// moves for both, as the server drops what it has delivered.
+pub async fn catch_up_keys(c: &Client) -> Result<()> {
+    let stored: Option<crate::client::SyncPos> = c.store.meta("sync").await?;
+    let since = stored.as_ref().and_then(|p| p.to_device_since.clone()).or_else(|| c.sync.borrow().to_device_since.clone());
+    let body = json!({
+        "conn_id": "notifications",
+        "lists": {},
+        "extensions": {
+            "to_device": { "enabled": true, "since": since, "limit": 300 },
+            "e2ee": { "enabled": true },
+        }
+    });
+    let bytes = serde_json::to_vec(&body)?;
+    let res = c.api.send("POST", &format!("{PATH}?timeout=0"), Some(&bytes), Some("application/json"), 10_000).await?;
+    if !(200..300).contains(&res.status) {
+        return Err(crate::api::server_error(res.status, &res.body, None));
+    }
+    let r: Response = serde_json::from_slice(&res.body)?;
+    let next = r.extensions.to_device.as_ref().map(|t| t.next_batch.clone());
+    crypto::receive_sync(
+        c,
+        r.extensions.to_device.as_ref().map(|t| t.events.as_slice()).unwrap_or(&[]),
+        r.extensions.e2ee.as_ref().map(|e| (&e.device_lists.changed, &e.device_lists.left)),
+        r.extensions.e2ee.as_ref().map(|e| &e.device_one_time_keys_count),
+        r.extensions.e2ee.as_ref().and_then(|e| e.device_unused_fallback_key_types.as_ref()),
+        next.clone(),
+    )
+    .await?;
+    if let Some(n) = next {
+        let mut pos = stored.unwrap_or_default();
+        pos.to_device_since = Some(n.clone());
+        c.sync.borrow_mut().to_device_since = Some(n);
+        let mut b = Batch::default();
+        b.meta(&c.store, "sync", &pos)?;
+        c.store.commit(b, true).await?;
+    }
+    Ok(())
+}

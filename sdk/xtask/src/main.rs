@@ -3,7 +3,8 @@
 //!   cargo xtask web [--dev]   the browser: wasm, its JavaScript glue, then wasm-opt, into
 //!                             src/lib/engine (committed, so building the site needs no Rust)
 //!   cargo xtask ios [--dev]   the iPhone and its simulator: a Swift package the app links,
-//!                             ios/build/ChatEngine (ChatEngine.swift over ChatEngineFFI.xcframework)
+//!                             ios/build/ChatEngine (ChatEngine.swift over ChatEngineFFI.xcframework),
+//!                             then the Xcode project (xcodegen), which needs the package there
 //!
 //! wasm-bindgen and uniffi run here as libraries, at the versions Cargo.lock pins, so neither
 //! has a command-line tool to install or keep in step. `--dev` is the quicker build to work with.
@@ -141,11 +142,13 @@ fn ios(dev: bool) -> Result<()> {
         metadata_no_deps: false,
     })?;
 
-    // The C side, as a module Swift imports.
+    // The C side, as a module Swift imports: in a folder of its own name, as the app's other
+    // libraries' module maps go in the same include folder.
     let headers = generated.join("headers");
-    std::fs::create_dir_all(&headers)?;
-    std::fs::copy(generated.join("ChatEngineFFI.h"), headers.join("ChatEngineFFI.h"))?;
-    std::fs::copy(generated.join("ChatEngineFFI.modulemap"), headers.join("module.modulemap"))?;
+    let module = headers.join("ChatEngineFFI");
+    std::fs::create_dir_all(&module)?;
+    std::fs::copy(generated.join("ChatEngineFFI.h"), module.join("ChatEngineFFI.h"))?;
+    std::fs::copy(generated.join("ChatEngineFFI.modulemap"), module.join("module.modulemap"))?;
 
     eprintln!("==> xcframework");
     let _ = std::fs::remove_dir_all(&out);
@@ -178,5 +181,8 @@ let package = Package(
     )?;
     let size = std::fs::metadata(lib(IOS[0]))?.len();
     eprintln!("==> {:.0} MB engine library (device), into {}", size as f64 / 1048576.0, out.display());
+
+    eprintln!("==> xcodegen");
+    run(Command::new("xcodegen").arg("generate").current_dir(root.join("ios")).stdout(std::process::Stdio::null()))?;
     Ok(())
 }

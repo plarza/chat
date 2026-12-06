@@ -363,6 +363,14 @@ pub async fn crypto_store(prefix: &str, store_key: &[u8; 32], passphrase: Option
     Ok(matrix_sdk_crypto::store::IntoCryptoStore::into_crypto_store(s))
 }
 
+/// In the browser one worker holds the store (a Web Lock): no other process to take turns with.
+pub struct FileLock;
+
+#[allow(dead_code)]
+pub async fn lock_file(_path: &str) -> Result<FileLock, String> {
+    Ok(FileLock)
+}
+
 /// Deletes an account's stores: its own and the crypto store.
 pub async fn delete_account(prefix: &str) -> Result<(), String> {
     db_delete(&db_name(prefix)).await?;

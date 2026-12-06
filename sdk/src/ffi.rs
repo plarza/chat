@@ -139,6 +139,8 @@ impl Drop for Engine {
         on_engine_detached(move || {
             if let Some(c) = CLIENTS.with(|c| c.borrow_mut().remove(&id)) {
                 crate::close(&c);
+                drop(c);
+                crate::rt::abort_all();
             }
         });
     }
@@ -232,13 +234,19 @@ impl Engine {
         });
     }
 
-    /// Stops syncing and lets go of the store (the app went to the background). Answers once it has.
+    /// Stops syncing and lets go of the store (the app went to the background): everything the
+    /// account had going stops, and its stores close as the last of it lets go. Answers once
+    /// they have.
     pub async fn close(&self) {
         let id = self.id;
         on_engine(move || {
             Box::pin(async move {
                 if let Some(c) = CLIENTS.with(|c| c.borrow_mut().remove(&id)) {
                     crate::close(&c);
+                    drop(c);
+                    crate::rt::abort_all();
+                    // Aborted tasks drop what they held on the next turn.
+                    tokio::task::yield_now().await;
                 }
             })
         })

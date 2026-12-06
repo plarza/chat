@@ -20,6 +20,10 @@ pub use topics::{subscribe, unsubscribe};
 pub use widget::widget_json;
 
 pub async fn call(c: &Client, method: &str, a: Value) -> Result<Value> {
+    // The iPhone's notification extension: a push's message in words.
+    if method == "notification" {
+        return crate::notification::describe(c, s(&a, "roomId")?, s(&a, "eventId")?, a["catchUp"].as_bool().unwrap_or(false)).await;
+    }
     if let Some(v) = account::call(c, method, &a).await? {
         return Ok(v);
     }

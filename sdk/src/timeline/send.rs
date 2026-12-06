@@ -47,6 +47,13 @@ pub struct Echo {
     pub attempts: u32,
 }
 
+impl Echo {
+    /// A row of its own in the timeline, rather than something folded onto one.
+    pub fn is_message(&self) -> bool {
+        !crate::timeline::folded(&self.kind)
+    }
+}
+
 #[derive(Default)]
 pub struct Queue {
     pub echoes: Vec<Echo>,
@@ -78,8 +85,25 @@ impl Queue {
         }
     }
     /// When the room's newest waiting send was made (0: none).
+    /// When something was last said here: a reaction on its way doesn't move the chat up.
     pub fn newest_ts(&self, room: &str) -> u64 {
-        self.echoes.iter().filter(|e| e.room == room && e.thread.is_none()).map(|e| e.ts).max().unwrap_or(0)
+        self.echoes.iter().filter(|e| e.room == room && e.thread.is_none() && e.is_message()).map(|e| e.ts).max().unwrap_or(0)
+    }
+    /// The sends that are rows of their own: messages, not what folds onto one (a reaction, a
+    /// deletion, a poll vote).
+    pub fn messages(&self, room: &str, thread: Option<&str>) -> Vec<Echo> {
+        self.echoes.iter().filter(|e| e.room == room && e.thread.as_deref() == thread && e.is_message()).cloned().collect()
+    }
+    /// Reactions on their way out, as events to fold onto what they react to.
+    pub fn pending_reactions(&self, room: &str, me: &str) -> Vec<crate::model::Ev> {
+        self.echoes
+            .iter()
+            .filter(|e| e.room == room && e.kind == "m.reaction" && e.state == State::Sending)
+            .filter_map(|e| {
+                let raw = json!({ "type": e.kind, "content": e.content, "sender": me, "origin_server_ts": e.ts, "event_id": e.id }).to_string();
+                Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: Some(e.txn.clone()), redacted_by: None }).map(Rc::new)
+            })
+            .collect()
     }
     pub fn find(&self, id: &str) -> Option<&Echo> {
         self.echoes.iter().find(|e| e.id == id || e.txn == id)

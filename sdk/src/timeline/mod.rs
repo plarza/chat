@@ -21,7 +21,7 @@ use diff::Item;
 use crate::model::{Ev, Event, RoomRecord};
 
 /// Event types that never show as a row of their own.
-fn folded(kind: &str) -> bool {
+pub fn folded(kind: &str) -> bool {
     matches!(
         kind,
         "m.reaction"
@@ -700,7 +700,9 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
             evs
         }
     };
-    let fetched: Vec<Ev> = c.fetched.borrow().values().flatten().cloned().collect();
+    let mut fetched: Vec<Ev> = c.fetched.borrow().values().flatten().cloned().collect();
+    // Reactions on their way out show on their message at once, as yours.
+    fetched.extend(c.sends.borrow().pending_reactions(&view.room, &c.me));
     let agg = aggregate(&base, &fetched);
     let cx = Ctx { c, room, agg: &agg, ignored };
 
@@ -796,7 +798,7 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
         }
     }
     if view.special.is_none() || view.special.as_deref() != Some("pinned") {
-        let echoes = c.sends.borrow().echoes(&view.room, view.thread.as_deref());
+        let echoes = c.sends.borrow().messages(&view.room, view.thread.as_deref());
         for e in echoes {
             if out.iter().any(|i| i.id == e.id) {
                 continue;

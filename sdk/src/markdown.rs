@@ -242,7 +242,11 @@ pub fn content(body: &str, kind: Option<&str>, mention: Option<&Value>, plain: b
         c["format"] = "org.matrix.custom.html".into();
         c["formatted_body"] = h.into();
     }
-    c["m.mentions"] = mentions(mention);
+    // `null`: no list at all, so servers find mentions by name in the text (the iPhone's composer
+    // picks no one). Absent: an empty list, as the web's composer says when it picked no one.
+    if mention.is_none_or(|m| !m.is_null()) {
+        c["m.mentions"] = mentions(mention);
+    }
     c
 }
 

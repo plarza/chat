@@ -15,6 +15,7 @@ mod error;
 mod markdown;
 mod media;
 mod model;
+mod notification;
 mod ops;
 mod room;
 mod rt;
@@ -207,6 +208,36 @@ pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: r
         watched: RefCell::new(BTreeSet::new()),
         derived: RefCell::new(None),
     });
+    // Another process (the iPhone's notification extension) shares this store and session.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let weak = Rc::downgrade(&inner);
+        api.share(api::Shared {
+            lock: format!("{prefix}/session.lock"),
+            stored: Rc::new(move || {
+                let weak = weak.clone();
+                Box::pin(async move {
+                    let c = weak.upgrade()?;
+                    c.store.meta::<Session>("session").await.ok().flatten()
+                })
+            }),
+            save: {
+                let weak = Rc::downgrade(&inner);
+                Rc::new(move |s: Session| {
+                    let weak = weak.clone();
+                    Box::pin(async move {
+                        let Some(c) = weak.upgrade() else { return };
+                        let mut b = Batch::default();
+                        if b.meta(&c.store, "session", &s).is_ok()
+                            && let Err(e) = c.store.commit(b, true).await
+                        {
+                            rt::error(&format!("[session] couldn't store refreshed tokens: {e}"));
+                        }
+                    })
+                })
+            },
+        });
+    }
     // Tokens refreshed: kept at once (a refresh token is good once).
     let weak = Rc::downgrade(&inner);
     api.on_session(Rc::new(move |s: Session| {

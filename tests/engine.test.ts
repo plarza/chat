@@ -6,95 +6,10 @@
 //
 // sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { buildDriver, Engine, removeStores } from './engine-driver';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-engine-${process.pid}`;
-const sdk = new URL('../sdk/', import.meta.url).pathname;
-const target = `${(await Bun.$`rustc -vV`.text()).match(/host: (\S+)/)![1]}`;
-const dirs: string[] = [];
-
-interface Ev {
-	ev: string;
-	kind: string;
-	data: unknown;
-}
-
-/** One engine, in a process of its own. */
-class Engine {
-	private p = Bun.spawn([`${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
-	private next = 1;
-	private waiting = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>();
-	readonly events: Ev[] = [];
-	private watchers: (() => void)[] = [];
-	readonly dir = mkdtempSync(join(tmpdir(), 'chat-engine-'));
-	readonly key = crypto.getRandomValues(new Uint8Array(32)).toHex();
-
-	constructor() {
-		dirs.push(this.dir);
-		(async () => {
-			let rest = '';
-			for await (const chunk of this.p.stdout.pipeThrough(new TextDecoderStream())) {
-				rest += chunk;
-				let nl: number;
-				while ((nl = rest.indexOf('\n')) >= 0) {
-					const line = rest.slice(0, nl);
-					rest = rest.slice(nl + 1);
-					const m = JSON.parse(line);
-					if ('res' in m) {
-						const w = this.waiting.get(m.res);
-						this.waiting.delete(m.res);
-						m.ok ? w?.ok(m.value) : w?.fail(new Error(m.error.message));
-					} else {
-						this.events.push(m);
-						for (const w of this.watchers) w();
-					}
-				}
-			}
-		})();
-	}
-
-	run(fn: string, ...args: unknown[]): Promise<any> {
-		const id = this.next++;
-		this.p.stdin.write(`${JSON.stringify({ id, fn, args })}\n`);
-		this.p.stdin.flush();
-		return new Promise((ok, fail) => this.waiting.set(id, { ok, fail }));
-	}
-
-	call(method: string, arg?: unknown) {
-		return this.run('call', method, arg ?? null);
-	}
-
-	/** Waits until an event on `topic` (or a topic starting `topic:`) carries `text`. */
-	until(topic: string, text: string, ms = 60_000): Promise<Ev> {
-		const hit = () => this.events.find((e) => (e.ev === topic || e.ev.startsWith(`${topic}:`)) && JSON.stringify(e.data).includes(text));
-		return new Promise((ok, fail) => {
-			const found = hit();
-			if (found) return ok(found);
-			const timer = setTimeout(() => fail(new Error(`no ${topic} with ${text} in ${ms} ms`)), ms);
-			const w = () => {
-				const f = hit();
-				if (!f) return;
-				clearTimeout(timer);
-				this.watchers.splice(this.watchers.indexOf(w), 1);
-				ok(f);
-			};
-			this.watchers.push(w);
-		});
-	}
-
-	async signIn(hs: string, user: string, password: string) {
-		await this.run('discover', hs);
-		await this.run('loginPassword', user, password, 'Chat engine test');
-		return this.run('open', this.dir, this.key, null, true);
-	}
-
-	stop() {
-		this.p.kill();
-	}
-}
 
 let HS = '';
 let roomId = '';
@@ -104,9 +19,9 @@ const engines: Engine[] = [];
 const PASSWORD = 'bench-password';
 
 beforeAll(async () => {
-	const build = Bun.spawn(['cargo', 'build', '--target', target, '--example', 'driver'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
+	const built = buildDriver();
 	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench' });
-	if ((await build.exited) !== 0) throw new Error('the driver did not build');
+	await built;
 	process.env.BENCH_HS = HS;
 	process.env.BENCH_SERVER_NAME = 'test.local';
 	const { account } = await import('../bench/matrix.ts');
@@ -133,7 +48,7 @@ beforeAll(async () => {
 afterAll(async () => {
 	for (const e of engines) e.stop();
 	await removeHomeservers([name]);
-	for (const d of dirs) rmSync(d, { recursive: true, force: true });
+	removeStores();
 });
 
 test('signs in, syncs the chats, and an encrypted message reaches the other account', async () => {
@@ -181,6 +96,49 @@ test('signed in afresh, what was read stays read', async () => {
 	expect(summary(ben, unreadId)?.unread.messages).toBe(3);
 }, 60_000);
 
+test('a reaction shows on its message at once, and never as a message of its own', async () => {
+	const [ana] = engines;
+	const ev = await ana.until(`timeline:${roomId}`, 'Hello from the native engine');
+	/** The event in a timeline update whose text is `body`. */
+	const find = (v: unknown, body: string): { eventId?: string } | undefined => {
+		if (!v || typeof v !== 'object') return;
+		const o = v as { kind?: string; content?: { body?: string } };
+		if (o.kind === 'event' && o.content?.body === body) return o as { eventId?: string };
+		for (const x of Object.values(v)) {
+			const f = find(x, body);
+			if (f) return f;
+		}
+	};
+	const id = find(ev.data, 'Hello from the native engine')?.eventId;
+	expect(id).toStartWith('$');
+	const from = ana.events.length;
+	await ana.call('react', { roomId, itemId: id, key: '👍' });
+	/** The message's reactions, as the latest update on the timeline has them. */
+	const reactions = () => {
+		for (let i = ana.events.length - 1; i >= from; i--) {
+			const e = ana.events[i];
+			if (e.ev !== `timeline:${roomId}`) continue;
+			const found = find(e.data, 'Hello from the native engine') as { reactions?: { key: string; count: number; mine: boolean }[] } | undefined;
+			if (found) return found.reactions ?? [];
+		}
+		return [];
+	};
+	for (let i = 0; i < 100 && !reactions().some((r) => r.key === '👍'); i++) await Bun.sleep(50);
+	expect(reactions()).toContainEqual(expect.objectContaining({ key: '👍', count: 1, mine: true }));
+	// The server's copy replaces the one on its way; then everything sent since is looked through.
+	await Bun.sleep(3_000);
+	expect(reactions()).toContainEqual(expect.objectContaining({ key: '👍', count: 1, mine: true }));
+	const since = ana.events.slice(from);
+	expect(since.filter((e) => e.ev === `timeline:${roomId}` && JSON.stringify(e.data).includes('"type":"unsupported"'))).toEqual([]);
+	// Nor is it the chat's latest message.
+	const latest = since
+		.filter((e) => e.ev === 'rooms')
+		.flatMap((e) => (e.data as { rooms: { id: string; latest?: { text: string; isOwn: boolean } }[] }).rooms)
+		.filter((r) => r.id === roomId)
+		.map((r) => r.latest);
+	expect(latest.filter((l) => l?.isOwn && l.text === '')).toEqual([]);
+}, 60_000);
+
 test('a file goes up encrypted, and the other account downloads and decrypts it', async () => {
 	const [ana, ben] = engines;
 	const bytes = new TextEncoder().encode('the native engine uploads this');
@@ -196,6 +154,10 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 test('reopened, the store shows the chats before the network answers', async () => {
 	const ana = engines[0];
 	await ana.run('close');
+	// Closed, it holds nothing of the store open: iOS kills an app that's suspended holding a lock
+	// on a file it shares, and the app closes the engine when it goes to the background.
+	const open = (await Bun.$`lsof -p ${ana.pid}`.nothrow().text()).split('\n').filter((l) => l.includes(ana.dir));
+	expect(open).toEqual([]);
 	ana.events.length = 0;
 	const t = performance.now();
 	await ana.run('open', ana.dir, ana.key, null, false);

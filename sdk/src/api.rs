@@ -34,6 +34,15 @@ pub struct OAuthSession {
 /// Told each new session (a refreshed token), to store it.
 type OnSession = Rc<dyn Fn(Session)>;
 
+/// The session as another process last stored it (the iPhone app and its notification extension
+/// share one store), and the file both lock while refreshing.
+pub struct Shared {
+    pub lock: String,
+    pub stored: Rc<dyn Fn() -> futures_util::future::LocalBoxFuture<'static, Option<Session>>>,
+    /// Stores a refreshed session, before the lock is let go.
+    pub save: Rc<dyn Fn(Session) -> futures_util::future::LocalBoxFuture<'static, ()>>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub homeserver: String,
@@ -56,6 +65,7 @@ pub struct Api {
     /// Bumped by each refresh: a 401 from an older token just goes again.
     generation: Cell<u64>,
     on_session: RefCell<Option<OnSession>>,
+    shared: RefCell<Option<Rc<Shared>>>,
     versions: RefCell<SupportedVersions>,
     signed_out: Cell<bool>,
 }
@@ -90,6 +100,7 @@ impl Api {
             refreshing: async_lock::Mutex::new(()),
             generation: Cell::new(0),
             on_session: RefCell::new(None),
+            shared: RefCell::new(None),
             versions: RefCell::new(SupportedVersions::from_parts(&["v1.11".to_owned()], &Default::default())),
             signed_out: Cell::new(false),
         })
@@ -110,6 +121,11 @@ impl Api {
     /// Called with the session whenever its tokens change, to persist them.
     pub fn on_session(&self, f: Rc<dyn Fn(Session)>) {
         *self.on_session.borrow_mut() = Some(f);
+    }
+    /// Another process shares the session: refreshes take turns with it, and take its tokens
+    /// when it refreshed first (a refresh token is good once).
+    pub fn share(&self, shared: Shared) {
+        *self.shared.borrow_mut() = Some(Rc::new(shared));
     }
     pub fn set_versions(&self, versions: &[String], unstable: &std::collections::BTreeMap<String, bool>) {
         *self.versions.borrow_mut() = SupportedVersions::from_parts(versions, unstable);
@@ -229,6 +245,20 @@ impl Api {
         if self.generation.get() != seen {
             return Ok(());
         }
+        let shared = self.shared.borrow().clone();
+        let _turn = match &shared {
+            Some(s) => Some(rt::lock_file(&s.lock).await.map_err(Error::Store)?),
+            None => None,
+        };
+        if let Some(s) = &shared
+            && let Some(stored) = (s.stored)().await
+            && stored.access_token != self.token()
+            && stored.expires_at.is_none_or(|at| rt::now_ms() + 60_000 < at)
+        {
+            *self.session.borrow_mut() = stored;
+            self.generation.set(self.generation.get() + 1);
+            return Ok(());
+        }
         let session = self.session();
         let Some(refresh_token) = session.refresh_token.clone() else {
             return Err(Error::SignedOut { soft: true });
@@ -305,6 +335,10 @@ impl Api {
             s.clone()
         };
         self.generation.set(self.generation.get() + 1);
+        if let Some(s) = &shared {
+            (s.save)(next).await;
+            return Ok(());
+        }
         let persist = self.on_session.borrow().clone();
         if let Some(f) = persist {
             f(next);

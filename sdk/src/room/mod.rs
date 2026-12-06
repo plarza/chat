@@ -176,7 +176,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Value {
     // The newest events say what the list shows: no need to fold the whole history.
     let all = r.events();
     let events = &all[all.len().saturating_sub(crate::client::TAIL)..];
-    let echoes = c.sends.borrow().echoes(&rec.id, None);
+    let echoes = c.sends.borrow().messages(&rec.id, None);
     let visible = |e: &&Ev| previewable(e) && !ignored.contains(&e.sender) && e.thread_root().is_none();
     let latest_ev = events.iter().rev().find(visible);
     let mut latest = latest_ev.map(|e| preview(rec, e, latest_edit(events, e).as_ref(), me));
