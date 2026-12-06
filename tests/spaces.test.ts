@@ -5,6 +5,7 @@
 //
 // A room you're in is added to a space from the space, moved to another from the room's menu (out
 // of the first), and removed from it; the space's m.space.child and the room's m.space.parent say so.
+// Someone is invited to a space from its menu.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { removeHomeservers, startHomeserver } from './homeserver';
 import { page, serve } from './support';
@@ -18,6 +19,7 @@ let me: Awaited<ReturnType<typeof import('../bench/matrix.ts').account>>;
 let alpha = '';
 let beta = '';
 let lounge = '';
+let friend = '';
 beforeAll(async () => {
 	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench' });
 	process.env.BENCH_HS = HS;
@@ -27,6 +29,7 @@ beforeAll(async () => {
 	alpha = await me.createRoom({ name: 'Alpha', creation_content: { type: 'm.space' } });
 	beta = await me.createRoom({ name: 'Beta', creation_content: { type: 'm.space' } });
 	lounge = await me.createRoom({ name: 'Lounge' });
+	friend = (await account('friend')).userId;
 }, 600_000);
 serve(PORT, () => ({ VITE_HOMESERVER: HS }));
 
@@ -91,4 +94,13 @@ test("a room's menu removes it from its space", async () => {
 	await page.getByRole('menuitem', { name: 'Remove from Beta' }).click();
 	await expectToast('Removed from Beta');
 	expect(await until(async () => !(await lists(beta, lounge)))).toBe(true);
+}, 60_000);
+
+test("a space's menu invites someone to it", async () => {
+	await page.getByRole('button', { name: 'Alpha', exact: true }).click({ button: 'right' });
+	await page.getByRole('menuitem', { name: 'Invite people' }).click();
+	await page.locator('dialog input').fill(friend);
+	await page.locator('dialog li button', { hasText: friend }).first().click();
+	await page.locator('dialog').getByRole('button', { name: 'Invite', exact: true }).click();
+	expect(await until(async () => (await state(alpha, 'm.room.member', friend))?.membership === 'invite')).toBe(true);
 }, 60_000);

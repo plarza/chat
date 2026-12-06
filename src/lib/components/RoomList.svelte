@@ -76,6 +76,8 @@
 	let footerH = $state(76);
 	/** The space a room is being added to. */
 	let adding = $state<string>();
+	/** The space whose invite dialog is open. */
+	let inviting = $state<string>();
 
 	// The spaces you can put rooms in: asked again as spaces change (a new one, a new role).
 	let editable = $state.raw(new Set<string>());
@@ -235,7 +237,8 @@
 	/** A space's menu: from its icon (right-click, or a long press) or the header's button. */
 	function spaceMenu(e: MouseEvent, id: string = ui.place) {
 		openMenu(e, [
-			{ label: 'New room', icon: 'icon-[lucide--plus]', action: () => (ui.go(id), (creating = 'room')) },
+			{ label: 'Invite people', icon: 'icon-[lucide--user-plus]', action: () => (inviting = id) },
+			{ label: 'New room', icon: 'icon-[lucide--plus]', separator: true, action: () => (ui.go(id), (creating = 'room')) },
 			...(editable.has(id) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => (adding = id) }] : []),
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(id) },
 			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(id) },
@@ -412,7 +415,7 @@
 	<!-- Floats over the bottom of the list, which scrolls on beneath it. -->
 	<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
 		{#if crypto.value.verification === 'unverified' && !inSettings}
-			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning transition-colors hover:bg-hover" onclick={() => ui.openSettings('security')}>
+			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning" onclick={() => ui.openSettings('security')}>
 				<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>
 				<span class="flex-1">Verify this device</span>
 				<span class="icon-[lucide--chevron-right] size-4 opacity-60"></span>
@@ -423,6 +426,10 @@
 
 {#if creating}
 	<NewRoom kind={creating} onclose={() => (creating = false)} />
+{/if}
+
+{#if inviting}
+	<NewRoom kind="invite" roomId={inviting} onclose={() => (inviting = undefined)} />
 {/if}
 
 {#if adding}

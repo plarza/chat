@@ -445,6 +445,11 @@
 	/* Opaque, so nothing behind needs blurring (a blur costs the GPU on every frame). */
 	background: var(--color-material-menu);
 	box-shadow: var(--shadow-float);
+	/* A pressable one tints over its colour: the hover colour alone is see-through, and what's
+	   behind (the list scrolling under it) would show. */
+	&:is(button, a):hover {
+		background-image: linear-gradient(var(--color-hover), var(--color-hover));
+	}
 }
 
 /* The material: translucent, blurring and tinted by what passes beneath. */

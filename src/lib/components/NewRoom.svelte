@@ -5,7 +5,9 @@
 	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
 
-	let { kind, onclose }: { kind: 'room' | 'space' | 'dm'; onclose: () => void } = $props();
+	// `invite`: people into a room or space that already exists (`roomId`).
+	let { kind, roomId, onclose }: { kind: 'room' | 'space' | 'dm' | 'invite'; roomId?: string; onclose: () => void } = $props();
+	const people = $derived(kind === 'dm' || kind === 'invite');
 
 	let name = $state('');
 	let topic = $state('');
@@ -34,7 +36,7 @@
 						}
 		return out;
 	});
-	const shown = $derived(query.trim().length >= 2 ? results : kind === 'dm' ? suggested : []);
+	const shown = $derived(query.trim().length >= 2 ? results : people ? suggested : []);
 	function pick(u: Person) {
 		if (!picked.some((p) => p.userId === u.userId)) picked = [...picked, u];
 		query = '';
@@ -69,6 +71,10 @@
 		busy = true;
 		error = undefined;
 		try {
+			if (kind === 'invite' && roomId) {
+				for (const p of picked) await sdk.invite({ roomId, userId: p.userId });
+				return onclose();
+			}
 			if (kind === 'dm' && picked.length === 1) {
 				const existing = await sdk.dmRoom(picked[0].userId);
 				if (existing) {
@@ -111,9 +117,9 @@
 	}
 </script>
 
-<Dialog title={kind === 'dm' ? 'New message' : kind === 'space' ? 'New space' : 'New room'} {onclose} width={420}>
+<Dialog title={kind === 'dm' ? 'New message' : kind === 'invite' ? `Invite to ${rooms.get(roomId ?? '')?.name ?? rooms.space(roomId ?? '')?.name ?? 'this space'}` : kind === 'space' ? 'New space' : 'New room'} {onclose} width={420}>
 	<div class="space-y-4">
-		{#if kind !== 'dm'}
+		{#if !people}
 			<label class="block">
 				<span class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">Name</span>
 				<!-- svelte-ignore a11y_autofocus -->
@@ -124,13 +130,13 @@
 				<input class="field" bind:value={topic} placeholder="What it’s for" />
 			</label>
 			<label class="flex cursor-pointer items-center justify-between gap-3">
-				<span class="px-4 text-[13px] font-semibold text-muted">Public <span class="font-normal text-subtle">· anyone can find and join it</span></span>
+				<span class="px-4 text-[13px] font-semibold text-muted">Public</span>
 				<Toggle checked={isPublic} onchange={(on) => (isPublic = on)} label="Public" />
 			</label>
 		{/if}
 
 		<div>
-			<span class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">{kind === 'dm' ? 'To' : 'Invite'}</span>
+			<span class="mb-1.5 block px-4 text-[13px] font-semibold text-muted">{kind === 'dm' ? 'To' : kind === 'invite' ? 'People' : 'Invite'}</span>
 			<div class="flex min-h-10 flex-wrap items-center gap-1 rounded-[20px] bg-sunken px-2 py-2 transition-shadow focus-within:ring-2 focus-within:ring-accent">
 				{#each picked as p (p.userId)}
 					<span class="flex h-6 items-center gap-1.5 rounded-full bg-main pr-1 pl-0.5 text-[13px] shadow-[0_0_0_1px_var(--color-line)]">
@@ -142,11 +148,11 @@
 					</span>
 				{/each}
 				<!-- svelte-ignore a11y_autofocus -->
-				<input bind:this={input} class="h-6 min-w-32 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={kind === 'dm'}
+				<input bind:this={input} class="h-6 min-w-32 flex-1 bg-transparent px-2 text-[15px] outline-none placeholder:text-subtle" bind:value={query} placeholder={picked.length ? '' : 'Name or @user:server'} autofocus={people}
 					onkeydown={(e) => {
 						if (e.key === 'Enter' && query.trim().length >= 2 && results[0]) (e.preventDefault(), pick(results[0]));
 						// Everyone's in: Return starts the conversation.
-						else if (e.key === 'Enter' && !query.trim() && kind === 'dm' && picked.length && !busy) (e.preventDefault(), create());
+						else if (e.key === 'Enter' && !query.trim() && people && picked.length && !busy) (e.preventDefault(), create());
 						else if (e.key === 'Backspace' && !query && picked.length) picked = picked.slice(0, -1);
 					}} />
 			</div>
@@ -173,9 +179,9 @@
 
 		{#if error}<p class="flex items-start gap-1.5 text-[13px] text-danger"><span class="icon-[lucide--circle-alert] mt-px size-3.5 shrink-0"></span>{error}</p>{/if}
 
-		<button class="btn-primary btn-lg w-full" disabled={busy || (kind === 'dm' && picked.length === 0) || (kind === 'space' && !name.trim())} onclick={create}>
+		<button class="btn-primary btn-lg w-full" disabled={busy || (people && picked.length === 0) || (kind === 'space' && !name.trim())} onclick={create}>
 			{#if busy}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{/if}
-			{kind === 'dm' ? 'Start' : 'Create'}
+			{kind === 'dm' ? 'Start' : kind === 'invite' ? 'Invite' : 'Create'}
 		</button>
 
 		{#if kind === 'room'}
