@@ -18,7 +18,7 @@ export type ShortcutId =
 	| 'forwardMessage'
 	| 'react';
 
-export interface Shortcut {
+interface Shortcut {
 	label: string;
 	group: 'Moving around' | 'In a chat' | 'A selected message';
 	keys: string;

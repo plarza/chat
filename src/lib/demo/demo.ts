@@ -400,8 +400,6 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'setAccountData':
 				accountData.set(arg.type, structuredClone(arg.content));
 				return undefined;
-			case 'recentEmojis':
-				return ['👍', '❤️', '😂', '🙌', '🎉'];
 			case 'ignoredUsers':
 				return [];
 			case 'notificationSettings':

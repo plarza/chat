@@ -13,16 +13,16 @@ use wasm_bindgen::prelude::*;
 
 use crate::client::Client;
 use crate::error::{Error, Result};
-use crate::send::Echo;
+use crate::timeline::send::Echo;
 use crate::{api, js};
 
 /// A file to upload with a send.
 pub struct Upload {
     pub local_id: String,
-    pub data: Vec<u8>,
+    pub data: Rc<Vec<u8>>,
     pub mimetype: String,
     pub filename: String,
-    pub thumbnail: Option<(Vec<u8>, String)>,
+    pub thumbnail: Option<(Rc<Vec<u8>>, String)>,
     pub cancelled: Cell<bool>,
     pub progress: RefCell<Option<js_sys::Function>>,
 }
@@ -57,9 +57,12 @@ fn mxc_parts(mxc: &str) -> Result<(&str, &str)> {
 pub type Fetched = (Rc<Vec<u8>>, Option<String>);
 type Pending = Shared<LocalBoxFuture<'static, std::result::Result<Fetched, String>>>;
 
+/// A file being sent, shown from here until it's uploaded: (bytes, mimetype).
+type LocalFile = (Rc<Vec<u8>>, String);
+
 thread_local! {
     static INFLIGHT: RefCell<HashMap<String, Pending>> = RefCell::new(HashMap::new());
-    static LOCAL: RefCell<HashMap<String, (Rc<Vec<u8>>, String)>> = RefCell::new(HashMap::new());
+    static LOCAL: RefCell<HashMap<String, LocalFile>> = RefCell::new(HashMap::new());
 }
 
 /// Keeps a file this device is sending, to show before it's uploaded.

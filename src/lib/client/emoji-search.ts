@@ -88,7 +88,7 @@ export namespace Fuzzy {
 
 const STOP = new Set(['with', 'and', 'the', 'for', 'of', 'on', 'in', 'a', 'an', 'to', 'emoji', 'emojis']);
 /** The words of a name or a search, as the meaning table has them. */
-export const wordsOf = (text: string) =>
+const wordsOf = (text: string) =>
 	Fuzzy.fold(text)
 		.split(/[^\p{L}]+/u)
 		.filter((w) => w && !STOP.has(w));
@@ -104,7 +104,7 @@ export interface Meaning {
 /** A little for how commonly an emoji is used, so of matches about as good the common one is first: at most 0.08, for the top row. */
 const commonness = (row: number | undefined) => 0.08 * Math.max(0, 1 - (row ?? 11) / 11);
 
-export interface Searchable {
+interface Searchable {
 	unicode: string;
 	label: string;
 	shortcodes: string[];

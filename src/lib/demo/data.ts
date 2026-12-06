@@ -41,7 +41,7 @@ export interface Line {
 	mentions?: Who[];
 }
 
-export interface Room {
+interface Room {
 	key: string;
 	name: string;
 	topic?: string;
@@ -57,7 +57,7 @@ export interface Room {
 	typing?: Who;
 }
 
-export interface Space {
+interface Space {
 	key: string;
 	name: string;
 	topic: string;
@@ -238,7 +238,7 @@ export const SPACES: Space[] = [
 	{ key: 'quanta', name: 'Quanta', topic: 'Physics, small and large', avatar: 'quanta', rooms: ['quantum', 'cosmology', 'stat-mech'] }
 ];
 
-export interface Dm {
+interface Dm {
 	with: Who;
 	lines: Line[];
 	unread?: number;

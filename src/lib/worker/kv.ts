@@ -32,7 +32,7 @@ export const kv = {
 	del: (key: string) => run('readwrite', (s) => s.delete(key))
 };
 
-/** Delete an IndexedDB database (the SDK's stores, on logout). */
+/** Delete an IndexedDB database (the engine's stores, on logout). */
 export function deleteDatabase(name: string): Promise<void> {
 	return new Promise((resolve) => {
 		const req = indexedDB.deleteDatabase(name);

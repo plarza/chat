@@ -7,6 +7,9 @@
 //!   with the session it waits for. When that session's key arrives (to-device, a backup, a
 //!   forward), exactly those events are decrypted again: nothing else is scanned.
 
+pub mod recovery;
+pub mod verify;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -172,7 +175,7 @@ pub async fn after_sync(c: &Client, to_device: Vec<ProcessedToDeviceEvent>, keys
         if let ProcessedToDeviceEvent::Decrypted { raw, .. } | ProcessedToDeviceEvent::PlainText(raw) = ev
             && let Ok(v) = raw.deserialize_as_unchecked::<Value>()
         {
-            crate::verify::to_device(c, &v);
+            crate::crypto::verify::to_device(c, &v);
             let kind = v["type"].as_str().unwrap_or_default();
             let internal = kind.starts_with("m.room_key") || kind.starts_with("m.secret.") || kind.starts_with("m.key.verification.") || kind == "m.dummy" || kind == "m.forwarded_room_key" || kind == "m.room.encrypted";
             if !internal && !c.watched.borrow().is_empty() {
@@ -182,7 +185,7 @@ pub async fn after_sync(c: &Client, to_device: Vec<ProcessedToDeviceEvent>, keys
             }
         }
     }
-    crate::verify::poll(c);
+    crate::crypto::verify::poll(c);
 }
 
 /// Starts tracking the devices of everyone in an encrypted room.
@@ -286,7 +289,7 @@ pub async fn send_request(c: &Client, r: &OutgoingRequest) -> Result<()> {
 
 /// Every joined (and, where history is shared with them, invited) member: who gets the room key.
 async fn recipients(c: &Client, room: &str) -> Result<(Vec<OwnedUserId>, HistoryVisibility)> {
-    crate::members::ensure_synced(c, room).await?;
+    crate::room::members::ensure_synced(c, room).await?;
     let (users, vis) = c
         .with_room(room, |r| {
             let vis = r.rec.state_str("m.room.history_visibility", "", "history_visibility").unwrap_or_else(|| "shared".into());

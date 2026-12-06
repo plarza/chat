@@ -6,10 +6,8 @@
 //!   key (or passphrase) only the user has; `recover` takes them back out on another device.
 //! - Keys for messages this device can't read are fetched from the backup when it has the key.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD_NO_PAD;
 use matrix_sdk_crypto::backups::MegolmV1BackupKey;
 use matrix_sdk_crypto::olm::ExportedRoomKey;
 use matrix_sdk_crypto::secret_storage::SecretStorageKey;
@@ -344,7 +342,7 @@ async fn set_enabling(c: &Client, v: Option<Value>) {
 async fn store_secrets(c: &Client, ssss: &SecretStorageKey, backup: Option<&BackupDecryptionKey>) -> Result<()> {
     let export = c.olm.export_cross_signing_keys().await?.ok_or_else(|| Error::invalid("This device doesn't hold the identity's keys"))?;
     let content = serde_json::to_value(ssss.event_content())?;
-    put_account_data(c, &format!("m.secret_storage.key.{}", ssss.key_id()), content).await?;
+    c.put_account_data(&format!("m.secret_storage.key.{}", ssss.key_id()), content).await?;
     let mut secrets: Vec<(&str, String)> = Vec::new();
     if let Some(k) = &export.master_key {
         secrets.push((SECRETS[0], k.clone()));
@@ -360,15 +358,9 @@ async fn store_secrets(c: &Client, ssss: &SecretStorageKey, backup: Option<&Back
     }
     for (name, secret) in secrets {
         let enc = ssss.encrypt(secret.into_bytes(), &SecretName::from(name));
-        put_account_data(c, name, json!({ "encrypted": { ssss.key_id(): enc } })).await?;
+        c.put_account_data(name, json!({ "encrypted": { ssss.key_id(): enc } })).await?;
     }
-    put_account_data(c, "m.secret_storage.default_key", json!({ "key": ssss.key_id() })).await?;
-    Ok(())
-}
-
-pub async fn put_account_data(c: &Client, kind: &str, content: Value) -> Result<()> {
-    c.api.put(&format!("/_matrix/client/v3/user/{}/account_data/{}", api::encode(&c.me), api::encode(kind)), &content).await?;
-    c.account.borrow_mut().insert(kind.to_owned(), content);
+    c.put_account_data("m.secret_storage.default_key", json!({ "key": ssss.key_id() })).await?;
     Ok(())
 }
 
@@ -516,6 +508,3 @@ pub fn fetch_missing(c: &Client) {
     });
 }
 
-pub fn _unused(_: BTreeMap<(), ()>) {
-    let _ = STANDARD_NO_PAD.encode([]);
-}

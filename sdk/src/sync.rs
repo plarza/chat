@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::js;
 use crate::model::{EvRecord, Event, Hero, Membership, Receipt, RoomRecord};
 use crate::store::Batch;
-use crate::{crypto, room, timeline};
+use crate::{crypto, room};
 
 pub const PATH: &str = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync";
 const ABORT_KEY: &str = "sync";
@@ -287,6 +287,13 @@ pub struct Applied {
     pub track: BTreeSet<String>,
 }
 
+/// Only an event's type, to tell what changed without reading the rest.
+#[derive(Deserialize)]
+struct TypeOnly {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
 async fn apply(c: &Client, body: &[u8]) -> Result<()> {
     let res: Response = serde_json::from_slice(body)?;
     let mut applied = Applied::default();
@@ -314,7 +321,13 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
                 account.insert(t.to_owned(), v.get("content").cloned().unwrap_or(Value::Null));
             }
         }
+        drop(account);
+        // What every room's summary reads from: its change shows in all of them.
+        const READ_BY_ROOMS: [&str; 3] = ["m.direct", "m.ignored_user_list", "m.push_rules"];
         if !ad.global.is_empty() {
+            c.account_changed();
+        }
+        if ad.global.iter().any(|raw| serde_json::from_str::<TypeOnly>(raw.get()).is_ok_and(|t| READ_BY_ROOMS.contains(&t.kind.as_str()))) {
             applied.changed.extend(c.rooms.borrow().keys().cloned());
         }
     }
@@ -408,14 +421,13 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn membership(r: &RoomResult, rec: &RoomRecord) -> Option<Membership> {
+fn membership(r: &RoomResult) -> Option<Membership> {
     if let Some(m) = &r.membership {
         return Some(Membership::from_str(m));
     }
     if r.invite_state.is_some() || r.stripped_state.is_some() {
         return Some(Membership::Invited);
     }
-    let _ = rec;
     None
 }
 
@@ -445,7 +457,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
         let room = rooms.get_mut(id).expect("inserted above");
         let rec = &mut room.rec;
         room.dirty = true;
-        if let Some(m) = membership(r, rec) {
+        if let Some(m) = membership(r) {
             rec.membership = m;
         }
         if let Some(n) = &r.name {
@@ -521,7 +533,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
                     if crate::sync::BUMP_TYPES.contains(&ev.kind.as_str()) || ev.encrypted {
                         room.rec.activity = room.rec.activity.max(ev.ts);
                     }
-                    crate::paginate::insert_sorted(events, Rc::new(ev));
+                    crate::timeline::paginate::insert_sorted(events, Rc::new(ev));
                     room.unsaved.push(e);
                 }
                 match gap {
@@ -590,8 +602,8 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
         // Keep the loaded tail bounded; the rest stays stored.
         let len = events.len();
         let open = c.views.borrow().values().any(|v| v.room == id);
-        if !open && len > 400 {
-            events.drain(..len - 300);
+        if !open && len > 2 * crate::client::TAIL {
+            events.drain(..len - crate::client::TAIL);
         }
     }
     for (target, by) in redactions {
@@ -666,21 +678,3 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
     changed
 }
 
-/// The state of a room from a full `/state` answer (after joining, or for settings).
-pub fn absorb_state(c: &Client, id: &str, events: &[Value]) {
-    c.with_room_mut(id, |r| {
-        for e in events {
-            if let (Some(t), Some(k)) = (e.get("type").and_then(Value::as_str), e.get("state_key").and_then(Value::as_str)) {
-                r.rec.set_state(t, k, e.to_string());
-            }
-        }
-        r.dirty = true;
-    });
-}
-
-pub fn timeline_room_changed(c: &Client, id: &str) {
-    let mut set = BTreeSet::new();
-    set.insert(id.to_owned());
-    c.refresh(&set);
-    let _ = timeline::refresh;
-}

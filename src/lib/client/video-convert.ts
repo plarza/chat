@@ -12,11 +12,11 @@ export interface MadeVideo {
 }
 
 /** The short side, at most: 1080p either way up. */
-export const SHORT_SIDE = 1080;
+const SHORT_SIDE = 1080;
 
 let able: Promise<boolean> | undefined;
 /** Whether this browser can encode AV1 at 1080p. */
-export const canAV1 = () => (able ??= canEncodeVideo('av1', { width: 1920, height: 1080 }).catch(() => false));
+const canAV1 = () => (able ??= canEncodeVideo('av1', { width: 1920, height: 1080 }).catch(() => false));
 
 /** The conversion itself, by whichever AV1 encoder mediabunny has here. */
 export async function convert(file: Blob, onProgress?: (p: number) => void): Promise<MadeVideo | undefined> {

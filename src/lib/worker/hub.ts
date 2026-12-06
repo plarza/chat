@@ -1,4 +1,4 @@
-// Connects tabs to the SDK. Every tab gets a port; requests are dispatched to the API and
+// Connects tabs to the engine. Every tab gets a port; requests are dispatched to the API and
 // events go to the ports subscribed to their topic.
 //
 // A topic is reference-counted across tabs: the first subscriber starts it (e.g. opens a
@@ -10,7 +10,7 @@ import type { ApiMethod, FromWorker, ToWorker } from '#lib/protocol.ts';
 type Handler = (arg: any, peer: Peer) => unknown;
 
 /** Starts a topic on its first subscriber; returns the function that stops it. */
-export type TopicStarter = (topic: string, rest: string) => (() => void) | void | Promise<(() => void) | void>;
+type TopicStarter = (topic: string, rest: string) => (() => void) | void | Promise<(() => void) | void>;
 
 export class Peer {
 	topics = new Set<string>();
@@ -28,8 +28,8 @@ class Topic {
 	/** Failed to start: when it tries again, and how many times it has. */
 	retry?: ReturnType<typeof setTimeout>;
 	failures = 0;
-	/** Latest snapshot, replayed to new subscribers. */
-	last?: unknown;
+	/** Latest snapshot, replayed to new subscribers: as it is, or made when one comes. */
+	last?: unknown | (() => unknown);
 	constructor(public name: string) {}
 }
 
@@ -82,8 +82,11 @@ export function emitDelta(topic: string, data: unknown) {
 	for (const peer of t.subscribers) peer.post({ t: 'ev', topic, data });
 }
 
-/** Replace the stored snapshot without sending it (diffs already went out). */
-export function setSnapshot(topic: string, data: unknown) {
+/**
+ * Replace the stored snapshot without sending it (diffs already went out). A function makes it
+ * when a subscriber comes, so a topic that changes often isn't copied out at each change.
+ */
+export function setSnapshot(topic: string, data: unknown | (() => unknown)) {
 	let t = topics.get(topic);
 	if (!t) {
 		t = new Topic(topic);
@@ -114,7 +117,7 @@ async function subscribe(peer: Peer, name: string) {
 		topics.set(name, t);
 	}
 	t.subscribers.add(peer);
-	if (t.last !== undefined) peer.post({ t: 'ev', topic: name, data: t.last });
+	if (t.last !== undefined) peer.post({ t: 'ev', topic: name, data: typeof t.last === 'function' ? t.last() : t.last });
 	if (t.subscribers.size === 1 && !t.stop && !t.starting && t.retry === undefined) start(t);
 }
 

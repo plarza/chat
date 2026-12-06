@@ -31,6 +31,9 @@ pub struct OAuthSession {
     pub account_management_uri: Option<String>,
 }
 
+/// Told each new session (a refreshed token), to store it.
+type OnSession = Rc<dyn Fn(Session)>;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub homeserver: String,
@@ -52,7 +55,7 @@ pub struct Api {
     refreshing: async_lock::Mutex<()>,
     /// Bumped by each refresh: a 401 from an older token just goes again.
     generation: Cell<u64>,
-    on_session: RefCell<Option<Rc<dyn Fn(Session)>>>,
+    on_session: RefCell<Option<OnSession>>,
     versions: RefCell<SupportedVersions>,
     signed_out: Cell<bool>,
 }
@@ -125,7 +128,7 @@ impl Api {
 
     /// A request to a client-server path, with a JSON body or none; the JSON answer.
     pub async fn json(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-        let bytes = body.map(|b| serde_json::to_vec(b)).transpose()?;
+        let bytes = body.map(serde_json::to_vec).transpose()?;
         let res = self.send(method, path, bytes.as_deref(), Some("application/json"), TIMEOUT_MS).await?;
         if res.body.is_empty() {
             return Ok(json!({}));

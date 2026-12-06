@@ -29,7 +29,7 @@ export interface Emote {
 	pack: string;
 }
 
-export interface Pack {
+interface Pack {
 	/** `user`, or `<roomId>|<stateKey>`. */
 	id: string;
 	name: string;

@@ -89,7 +89,7 @@ function horizontal(node: HTMLElement, begin: (e: TouchEvent) => Drag | undefine
 // Swipe back
 // ---------------------------------------------------------------------------------------------
 
-export interface SwipeBack {
+interface SwipeBack {
 	/** Whether a swipe goes back right now (a narrow screen, nothing above this layer). */
 	enabled: () => boolean;
 	/** Swiped far or fast enough: go back. Called once the layer has slid away. */
@@ -160,7 +160,7 @@ export function swipeBack(node: HTMLElement, opts: SwipeBack) {
 // Messages: swipe left to reply, double-tap to like
 // ---------------------------------------------------------------------------------------------
 
-export interface MessageGestures {
+interface MessageGestures {
 	/** The message's item id, from `data-item-id`; only messages with `data-can-reply` swipe. */
 	reply: (itemId: string) => void;
 	like: (itemId: string, x: number, y: number) => void;

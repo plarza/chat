@@ -7,29 +7,20 @@
 
 #![allow(clippy::too_many_arguments)]
 
-pub mod api;
-pub mod auth;
-pub mod client;
-pub mod crypto;
-pub mod diff;
-pub mod error;
-pub mod js;
-pub mod media;
-pub mod members;
-pub mod model;
-pub mod ops;
-pub mod paginate;
-pub mod push;
-pub mod recovery;
-pub mod relations;
-pub mod room;
-pub mod search;
-pub mod send;
-pub mod spaces;
-pub mod store;
-pub mod sync;
-pub mod timeline;
-pub mod verify;
+mod api;
+mod auth;
+mod client;
+mod crypto;
+mod error;
+mod js;
+mod media;
+mod model;
+mod ops;
+mod room;
+mod search;
+mod store;
+mod sync;
+mod timeline;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -242,6 +233,7 @@ impl Client {
             searches: RefCell::new(BTreeSet::new()),
             recovery: RefCell::new(Default::default()),
             watched: RefCell::new(BTreeSet::new()),
+            derived: RefCell::new(None),
         });
         // Tokens refreshed: kept at once (a refresh token is good once).
         let weak = Rc::downgrade(&inner);
@@ -353,6 +345,7 @@ async fn restore(c: &Inner_) -> Result<()> {
     }
     if let Some(account) = c.store.meta::<BTreeMap<String, Value>>("account").await? {
         *c.account.borrow_mut() = account;
+        c.account_changed();
     }
     if let Some(p) = c.store.meta::<(Option<String>, Option<String>)>("profile").await? {
         *c.profile.borrow_mut() = p;
@@ -381,7 +374,7 @@ async fn restore(c: &Inner_) -> Result<()> {
     }
     let all: BTreeSet<String> = c.rooms.borrow().keys().cloned().collect();
     c.refresh(&all);
-    send::restore(c).await;
+    timeline::send::restore(c).await;
     web_sys::console::info_1(&format!("[engine] {} rooms from the store in {} ms", all.len(), (js::monotonic() - t).round()).into());
     Ok(())
 }
@@ -390,7 +383,7 @@ fn start(c: &Inner_) {
     c.set_status("running", true, None);
     js::spawn(sync::run(c.clone()));
     crypto::pump(c);
-    recovery::watch(c);
+    crypto::recovery::watch(c);
     search::read_history(c);
     let c2 = c.clone();
     js::spawn(async move {

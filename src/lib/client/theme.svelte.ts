@@ -28,7 +28,7 @@ export const DARK_THEMES = [
  */
 const SLOTS = ['red', 'orange', 'yellow', 'green', 'mint', 'teal', 'blue', 'indigo', 'purple', 'pink', 'brown', 'ink', 'paper'] as const;
 const NAMES: Record<(typeof SLOTS)[number], string> = { red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', mint: 'Mint', teal: 'Teal', blue: 'Blue', indigo: 'Indigo', purple: 'Purple', pink: 'Pink', brown: 'Brown', ink: 'Dark', paper: 'Light' };
-export type Swatch = { id: string; name: string; hex: string };
+type Swatch = { id: string; name: string; hex: string };
 const pal = (hexes: string[]): Swatch[] => SLOTS.map((id, i) => ({ id, name: NAMES[id], hex: hexes[i] }));
 const DEFAULT_DARK = pal(['#ff453a', '#ff9f0a', '#ffd60a', '#30d158', '#63e6e2', '#40c8e0', '#0a84ff', '#7983f5', '#bf5af2', '#ff375f', '#ac8e68', '#3a3a3c', '#e5e5ea']);
 const PALETTES: Record<string, Swatch[]> = {

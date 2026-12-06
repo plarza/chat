@@ -13,7 +13,7 @@ export const wordsOf = (c: TContent): string | undefined => (c.type === 'text' ?
 /** Yours, and with words to change. */
 export const canEdit = (e: TEvent): boolean => e.isOwn && e.editable && wordsOf(e.content) !== undefined;
 
-export class ComposerState {
+class ComposerState {
 	replyTo = $state<TEvent | undefined>();
 	editing = $state<TEvent | undefined>();
 	/** The message you're writing. */

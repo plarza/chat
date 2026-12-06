@@ -9,12 +9,12 @@ import { api } from './api.ts';
 const enc = encodeURIComponent;
 
 /** Profile fields beyond name and avatar (custom profile fields, in the spec since v1.16). */
-export interface Extended {
+interface Extended {
 	banner?: string;
 	color?: { onDark: string; onLight: string };
 }
 
-export type Presence = 'online' | 'unavailable' | 'offline';
+type Presence = 'online' | 'unavailable' | 'offline';
 
 // Banner: MSC4427 (`m.banner_url`, unstable `chat.commet.profile_banner`).
 // Colour: MSC4522 (`m.color_preference`, unstable `eu.she-a.color`), `{ on_dark, on_light }`.

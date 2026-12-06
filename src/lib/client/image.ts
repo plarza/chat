@@ -198,7 +198,7 @@ export async function metadata(file: Blob): Promise<Metadata> {
  * name, the focal length and aperture). "iPhone 17 Pro back triple camera 6.86mm f/1.78" is "Back
  * triple camera".
  */
-export function lensName(lens: string, model?: string): string {
+function lensName(lens: string, model?: string): string {
 	let s = model && lens.toLowerCase().startsWith(model.toLowerCase() + ' ') ? lens.slice(model.length + 1) : lens;
 	// A loose focal length and aperture are Exposure's to say (a mounted lens's "24-70mm f/2.8L" is
 	// its name, and stays).
@@ -207,7 +207,7 @@ export function lensName(lens: string, model?: string): string {
 }
 
 /** What made the file: a bare version from a phone's camera ("27.2") is its system's, named. */
-export function softwareName(software: string, make?: unknown, model?: string): string {
+function softwareName(software: string, make?: unknown, model?: string): string {
 	if (!/^\d+(\.\d+)*$/.test(software.trim()) || make !== 'Apple') return software;
 	const system = model?.startsWith('iPad') ? 'iPadOS' : model?.startsWith('iPhone') ? 'iOS' : undefined;
 	return system ? `${system} ${software.trim()}` : software;

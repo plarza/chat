@@ -5,7 +5,7 @@ import { flip as svelteFlip } from 'svelte/animate';
 
 const ease = (t: number) => 1 - Math.pow(1 - t, 3);
 
-export function reduced() {
+function reduced() {
 	return typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 

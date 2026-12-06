@@ -12,7 +12,11 @@ use crate::api::Api;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event, Ev, RoomRecord};
 use crate::store::{Batch, Store};
-use crate::{diff, js, room, timeline};
+use crate::{js, room, timeline, timeline::diff};
+
+/// How many of a room's newest events stay in memory while it isn't open: enough for its
+/// preview and unread count. The rest stay stored, and load as an open room scrolls back.
+pub const TAIL: usize = 100;
 
 /// A room in memory: its record, and its newest events once they're needed.
 pub struct RoomState {
@@ -73,6 +77,44 @@ pub struct View {
     pub pagination: &'static str,
     /// How many of the room's newest timeline events it shows (grows as it paginates).
     pub window: usize,
+    /// Each shown event's item as last drawn, with what it was drawn from: an unchanged event
+    /// isn't drawn again.
+    pub memo: RefCell<HashMap<String, (u64, diff::Item)>>,
+}
+
+/// What the room list works out from global account data, for every room alike.
+pub struct Derived {
+    /// Different for each working-out: what was worked out from older rules is stale.
+    pub generation: u64,
+    pub rules: ruma::push::Ruleset,
+    pub ignored: BTreeSet<String>,
+    /// DM rooms, and with whom.
+    pub direct: HashMap<String, String>,
+}
+
+impl Derived {
+    fn of(account: &BTreeMap<String, Value>, me: &str) -> Derived {
+        let rules = account
+            .get("m.push_rules")
+            .and_then(|v| ruma::push::Ruleset::deserialize(&v["global"]).ok())
+            .or_else(|| ruma::OwnedUserId::try_from(me).ok().map(|m| ruma::push::Ruleset::server_default(&m)))
+            .unwrap_or_default();
+        let ignored = account
+            .get("m.ignored_user_list")
+            .and_then(|v| v.get("ignored_users").and_then(Value::as_object).map(|o| o.keys().cloned().collect()))
+            .unwrap_or_default();
+        let mut direct = HashMap::new();
+        if let Some(Value::Object(m)) = account.get("m.direct") {
+            for (user, rooms) in m {
+                for r in rooms.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    direct.insert(r.to_owned(), user.clone());
+                }
+            }
+        }
+        static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Derived { generation, rules, ignored, direct }
+    }
 }
 
 pub struct Inner {
@@ -84,6 +126,8 @@ pub struct Inner {
     pub rooms: RefCell<HashMap<String, RoomState>>,
     /// Global account data, by type.
     pub account: RefCell<BTreeMap<String, Value>>,
+    /// Worked out from `account` (see `derived`); `None` once it changes.
+    pub derived: RefCell<Option<Rc<Derived>>>,
     pub sync: RefCell<SyncPos>,
     pub status: RefCell<Status>,
     pub emitter: js_sys::Function,
@@ -97,7 +141,7 @@ pub struct Inner {
     pub crypto_busy: Cell<bool>,
     pub crypto_again: Cell<bool>,
     /// Sends waiting or failed, per room: their local echoes.
-    pub sends: RefCell<crate::send::Queue>,
+    pub sends: RefCell<crate::timeline::send::Queue>,
     pub profile: RefCell<(Option<String>, Option<String>)>,
     /// Background fetches of rooms' latest messages, queued.
     pub backfills: RefCell<(Vec<String>, BTreeSet<String>, bool)>,
@@ -105,17 +149,17 @@ pub struct Inner {
     pub fetched: RefCell<HashMap<String, Option<Ev>>>,
     pub fetching: RefCell<BTreeSet<String>>,
     /// Windows around an event, and pinned messages, by view key.
-    pub detached: RefCell<HashMap<String, crate::paginate::Detached>>,
+    pub detached: RefCell<HashMap<String, crate::timeline::paginate::Detached>>,
     /// Threads' replies fetched from the server, by root.
-    pub threads: RefCell<HashMap<String, crate::paginate::ThreadPages>>,
+    pub threads: RefCell<HashMap<String, crate::timeline::paginate::ThreadPages>>,
     /// One encryption at a time: room keys are shared in order.
     pub encrypting: async_lock::Mutex<()>,
-    pub verification: RefCell<crate::verify::Current>,
+    pub verification: RefCell<crate::crypto::verify::Current>,
     pub qr: RefCell<Option<Vec<u8>>>,
     pub spaces_json: RefCell<Option<String>>,
     pub crypto_state: RefCell<String>,
     pub searches: RefCell<BTreeSet<String>>,
-    pub recovery: RefCell<crate::recovery::State>,
+    pub recovery: RefCell<crate::crypto::recovery::State>,
     /// Rooms a call widget watches: their new events are passed on as they come.
     pub watched: RefCell<BTreeSet<String>>,
 }
@@ -180,7 +224,7 @@ impl Inner {
         if !need {
             return Ok(());
         }
-        let records = self.store.events_before(id, next, 300).await?;
+        let records = self.store.events_before(id, next, TAIL as u32).await?;
         let mut utds = Vec::new();
         self.with_room_mut(id, |r| {
             if r.events.is_some() {
@@ -235,26 +279,34 @@ impl Inner {
         self.account.borrow().get(kind).cloned()
     }
 
-    pub fn ignored(&self) -> BTreeSet<String> {
-        self.account_data("m.ignored_user_list")
-            .and_then(|v| v.get("ignored_users").and_then(Value::as_object).map(|o| o.keys().cloned().collect()))
-            .unwrap_or_default()
+    /// Saves one type of global account data on the server, and here.
+    pub async fn put_account_data(&self, kind: &str, content: Value) -> Result<()> {
+        self.api.put(&format!("/_matrix/client/v3/user/{}/account_data/{}", crate::api::encode(&self.me), crate::api::encode(kind)), &content).await?;
+        self.set_account_data(kind, content);
+        Ok(())
     }
 
-    /// The rooms `m.direct` names as DMs, and with whom.
-    pub fn direct(&self) -> HashMap<String, String> {
-        let mut out = HashMap::new();
-        if let Some(Value::Object(m)) = self.account_data("m.direct") {
-            for (user, rooms) in m {
-                for r in rooms.as_array().into_iter().flatten() {
-                    if let Some(r) = r.as_str() {
-                        out.insert(r.to_owned(), user.clone());
-                    }
-                }
-            }
-        }
-        out
+    /// Sets one type of global account data here (as sync or the server told).
+    pub fn set_account_data(&self, kind: &str, content: Value) {
+        self.account.borrow_mut().insert(kind.to_owned(), content);
+        self.account_changed();
     }
+
+    /// Account data changed underneath: what's worked out from it is worked out again.
+    pub fn account_changed(&self) {
+        self.derived.borrow_mut().take();
+    }
+
+    /// The push rules, who you ignore and your DMs, worked out once per change.
+    pub fn derived(&self) -> Rc<Derived> {
+        if let Some(d) = self.derived.borrow().as_ref() {
+            return d.clone();
+        }
+        let d = Rc::new(Derived::of(&self.account.borrow(), &self.me));
+        *self.derived.borrow_mut() = Some(d.clone());
+        d
+    }
+
 
     pub fn now(&self) -> u64 {
         js::now_ms()

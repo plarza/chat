@@ -439,8 +439,14 @@ await phase('surfaces', async () => {
 	await surface('search', click('section [aria-label=Search]'), `!!document.querySelector('.pane input')`);
 	await page.evaluate((js) => new Function(js)(), pressed('Search'));
 	await settle(page, 400);
-	await surface('settings', click('aside button[aria-label=Settings]'), `!!document.querySelector('dialog[open] input, dialog[open] button')`);
-	await surface('roomSettings', click('section [aria-label="Room settings"]'), `!!document.querySelector('dialog[open] input, dialog[open] button')`);
+	// Your settings open in the sidebar, a room's as a pane beside it; each closes from its button.
+	const settingsPane = `!!document.querySelector('aside.pane[aria-label=Settings] button')`;
+	await surface('settings', click('button[aria-label^="Settings"]'), `!!document.querySelector('nav[aria-label="Settings sections"] button')`);
+	await page.evaluate((js) => new Function(js)(), `document.querySelector('button[aria-label^="Close settings"]')?.click()`);
+	await settle(page, 400);
+	await surface('roomSettings', click('section [aria-label="Room settings"]'), settingsPane);
+	await page.evaluate((js) => new Function(js)(), pressed('"Room settings"'));
+	await settle(page, 400);
 	await surface('emoji', click('section [aria-label=Emoji]'), `document.querySelectorAll('[role=dialog] button, dialog[open] button').length > 50`);
 	await surface('switcher', `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }))`, `document.querySelectorAll('dialog[open] li, dialog[open] [role=option], dialog[open] button').length > 5`);
 });

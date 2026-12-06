@@ -59,13 +59,27 @@ impl Queue {
     pub fn echoes(&self, room: &str, thread: Option<&str>) -> Vec<Echo> {
         self.echoes.iter().filter(|e| e.room == room && e.thread.as_deref() == thread).cloned().collect()
     }
+    /// Drops the echoes `gone` picks, and the files they were showing from.
+    pub fn drop_where(&mut self, gone: impl Fn(&Echo) -> bool) -> usize {
+        let before = self.echoes.len();
+        self.echoes.retain(|e| {
+            let drop = gone(e);
+            if drop && let Some(u) = &e.upload {
+                media::forget_local(&u.local_id);
+            }
+            !drop
+        });
+        before - self.echoes.len()
+    }
     /// The server's copy of a send arrived: its echo is done.
     pub fn arrived(&mut self, room: &str, txn: &str, event_id: &str) {
-        let before = self.echoes.len();
-        self.echoes.retain(|e| !(e.room == room && e.txn == txn));
-        if self.echoes.len() == before {
+        if self.drop_where(|e| e.room == room && e.txn == txn) == 0 {
             self.arrived_early.push((txn.to_owned(), event_id.to_owned()));
         }
+    }
+    /// When the room's newest waiting send was made (0: none).
+    pub fn newest_ts(&self, room: &str) -> u64 {
+        self.echoes.iter().filter(|e| e.room == room && e.thread.is_none()).map(|e| e.ts).max().unwrap_or(0)
     }
     pub fn find(&self, id: &str) -> Option<&Echo> {
         self.echoes.iter().find(|e| e.id == id || e.txn == id)
@@ -198,19 +212,17 @@ pub fn drive(c: &Client, room: &str) {
             let Some(echo) = next else { break };
             match send_one(&c, &echo).await {
                 Ok(event_id) => {
-                    let early = {
+                    {
                         let mut q = c.sends.borrow_mut();
                         let early = q.arrived_early.iter().position(|(t, _)| *t == echo.txn);
                         if let Some(i) = early {
                             q.arrived_early.remove(i);
-                            q.echoes.retain(|e| e.txn != echo.txn);
+                            q.drop_where(|e| e.txn == echo.txn);
                         } else if let Some(e) = q.echoes.iter_mut().find(|e| e.txn == echo.txn) {
                             e.state = State::Sent { event_id: event_id.clone() };
                             e.progress = None;
                         }
-                        early.is_some()
-                    };
-                    let _ = early;
+                    }
                     // Sync may not carry it back soon (a room you're not subscribed to): after a
                     // while, the echo goes anyway, its event fetched into the timeline.
                     let (c2, room2, txn) = (c.clone(), room.clone(), echo.txn.clone());
@@ -218,14 +230,14 @@ pub fn drive(c: &Client, room: &str) {
                         js::sleep(15_000).await;
                         let still = c2.sends.borrow().echoes.iter().any(|e| e.txn == txn);
                         if still {
-                            c2.sends.borrow_mut().echoes.retain(|e| e.txn != txn);
-                            let _ = crate::relations::fetch_into_timeline(&c2, &room2, &event_id, Some(&txn)).await;
+                            c2.sends.borrow_mut().drop_where(|e| e.txn == txn);
+                            let _ = crate::timeline::relations::fetch_into_timeline(&c2, &room2, &event_id, Some(&txn)).await;
                             changed(&c2, &room2);
                         }
                     });
                 }
                 Err(Error::Cancelled) => {
-                    c.sends.borrow_mut().echoes.retain(|e| e.txn != echo.txn);
+                    c.sends.borrow_mut().drop_where(|e| e.txn == echo.txn);
                 }
                 Err(e) if e.is_transient() && echo.attempts < 6 => {
                     let wait = match &e {
@@ -284,7 +296,6 @@ pub fn retry(c: &Client, room: &str, id: &str) -> Result<()> {
 pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
     let removed = {
         let mut q = c.sends.borrow_mut();
-        let before = q.echoes.len();
         let sending_now = q.running.contains(room) && q.echoes.iter().find(|e| e.room == room && e.state == State::Sending).is_some_and(|e| e.id == id || e.txn == id);
         if sending_now {
             if let Some(u) = q.echoes.iter().find(|e| e.id == id || e.txn == id).and_then(|e| e.upload.clone()) {
@@ -293,8 +304,7 @@ pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
             }
             return false;
         }
-        q.echoes.retain(|e| !(e.room == room && (e.id == id || e.txn == id) && !matches!(e.state, State::Sent { .. })));
-        q.echoes.len() != before
+        q.drop_where(|e| e.room == room && (e.id == id || e.txn == id) && !matches!(e.state, State::Sent { .. })) > 0
     };
     if removed {
         changed(c, room);

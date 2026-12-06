@@ -26,15 +26,10 @@ interface Legacy {
 export const ctx: { client?: Client; userId?: string } = {};
 
 let state: SessionState = { status: 'booting', sync: 'idle', syncing: false };
-const onReady: ((client: Client) => void | Promise<void>)[] = [];
 const onStop: (() => void)[] = [];
 /** Topics the engine speaks on, and who listens: (topic prefix) → handler. */
 const routes = new Map<string, (topic: string, kind: string, data: any) => void>();
 
-/** Run when a client is signed in and syncing (after restore or sign-in). */
-export function whenReady(fn: (client: Client) => void | Promise<void>) {
-	onReady.push(fn);
-}
 /** Run when the client stops (sign-out). */
 export function whenStopped(fn: () => void) {
 	onStop.push(fn);
@@ -61,8 +56,6 @@ export async function call<T = unknown>(method: string, arg?: unknown): Promise<
 }
 
 let current: Stored | undefined;
-/** The signed-in account's store, for the worker's other stores. */
-export const currentStore = () => (current ? { storeName: current.storeName, key: current.key } : undefined);
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -93,7 +86,7 @@ function onEngine(topic: string, kind: string, json: string) {
  * on its remembered chats for as long as it stayed.
  */
 let handedOver = false;
-/** Waited this long for the store, its holder is stuck (frozen, or its SDK hung): it's taken. */
+/** Waited this long for the store, its holder is stuck (frozen, or its engine hung): it's taken. */
 const TAKE_AFTER = 10_000;
 function holdStore(): Promise<void> {
 	const channel = new BroadcastChannel('matrix-store');
@@ -249,13 +242,6 @@ async function start(client: Client) {
 	ctx.client = client;
 	ctx.userId = client.userId();
 	setState({ status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined });
-	for (const fn of onReady) {
-		try {
-			await fn(client);
-		} catch (e) {
-			console.error('[session] ready hook failed', e);
-		}
-	}
 }
 
 /** Every store an account had: the engine's, and the previous engine's. */
@@ -314,7 +300,7 @@ handle('setAvatar', async (a: { data: ArrayBuffer; mimetype: string }) => {
 });
 
 // Privacy choices, in account data so every device follows them (Settings → Security).
-export async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }> {
+async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }> {
 	try {
 		return ((await call('getAccountData', 'network.aza.chat.privacy')) as never) ?? {};
 	} catch {

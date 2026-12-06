@@ -43,7 +43,7 @@ pub fn poll(c: &Client) {
     if cur.flow.is_none() {
         // A request from another device of ours, or another person.
         let Ok(me) = ruma::UserId::parse(c.me.as_str()) else { return };
-        if let Some(r) = c.olm.get_verification_requests(&me).into_iter().find(|r| !r.we_started() && r.is_ready() == false && !r.is_cancelled() && !r.is_done()) {
+        if let Some(r) = c.olm.get_verification_requests(&me).into_iter().find(|r| !r.we_started() && !r.is_ready() && !r.is_cancelled() && !r.is_done()) {
             *c.verification.borrow_mut() = Current { user: Some(r.other_user().to_string()), flow: Some(r.flow_id().as_str().to_owned()), json: String::new() };
             watch(c, r);
         }
@@ -183,16 +183,17 @@ pub async fn request_verification(c: &Client, user: Option<String>) -> Result<()
     let target = user.unwrap_or_else(|| c.me.clone());
     let uid = ruma::UserId::parse(target.as_str()).map_err(|_| Error::invalid("Bad user id"))?;
     crypto::send_outgoing(c).await.ok();
-    let methods = Some(vec![ruma::events::key::verification::VerificationMethod::SasV1, ruma::events::key::verification::VerificationMethod::QrCodeScanV1, ruma::events::key::verification::VerificationMethod::QrCodeShowV1, ruma::events::key::verification::VerificationMethod::ReciprocateV1]);
+    use ruma::events::key::verification::VerificationMethod as M;
+    let methods = vec![M::SasV1, M::QrCodeScanV1, M::QrCodeShowV1, M::ReciprocateV1];
     let (req, out) = if uid == me {
         let own = c.olm.get_identity(&me, None).await?.and_then(|i| i.own()).ok_or_else(|| Error::invalid("Set up this account's identity first"))?;
-        own.request_verification_with_methods(methods.unwrap_or_default()).await?
+        own.request_verification_with_methods(methods).await?
     } else {
         let other = c.olm.get_identity(&uid, None).await?.and_then(|i| i.other()).ok_or_else(|| Error::invalid("They can't be verified yet"))?;
-        let dm = c.direct().into_iter().find(|(_, u)| *u == target).map(|(r, _)| r).ok_or_else(|| Error::invalid("Start a chat with them first"))?;
+        let dm = c.derived().direct.iter().find(|(_, u)| **u == target).map(|(r, _)| r.clone()).ok_or_else(|| Error::invalid("Start a chat with them first"))?;
         let rid = ruma::RoomId::parse(dm.as_str()).map_err(|_| Error::invalid("Bad room"))?;
-        let content = other.verification_request_content(methods);
-        let txn = crate::send::new_txn();
+        let content = other.verification_request_content(Some(methods));
+        let txn = crate::timeline::send::new_txn();
         let v = c.api.put(&format!("/_matrix/client/v3/rooms/{}/send/m.room.message/{}", crate::api::encode(&dm), txn), &serde_json::to_value(&content)?).await?;
         let eid = v["event_id"].as_str().and_then(|e| ruma::EventId::parse(e).ok()).ok_or_else(|| Error::invalid("No event id"))?;
         let req = other.request_verification(&rid, &eid, None);

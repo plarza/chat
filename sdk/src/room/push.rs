@@ -16,18 +16,10 @@ pub struct Unread {
     pub mentions: u64,
 }
 
-pub fn ruleset(c: &Inner) -> Ruleset {
-    let me = OwnedUserId::try_from(c.me.as_str()).ok();
-    c.account_data("m.push_rules")
-        .and_then(|v| serde_json::from_value::<Ruleset>(v["global"].clone()).ok())
-        .or_else(|| me.map(|m| Ruleset::server_default(&m)))
-        .unwrap_or_default()
-}
-
 /// The room's own notification setting, if it has one: "all", "mentions" or "mute".
 pub fn room_mode(c: &Inner, room: &str) -> Option<&'static str> {
-    let rules = c.account_data("m.push_rules")?;
-    let g = &rules["global"];
+    let account = c.account.borrow();
+    let g = &account.get("m.push_rules")?["global"];
     let empty = |r: &Value| r["actions"].as_array().is_none_or(|a| a.is_empty() || a.iter().all(|x| x == "dont_notify"));
     if let Some(o) = g["override"].as_array().and_then(|a| a.iter().find(|r| r["rule_id"] == room && r["enabled"] != false))
         && empty(o)
@@ -62,6 +54,30 @@ pub fn evaluate(rules: &Ruleset, ctx: &PushConditionRoomCtx, ev: &crate::model::
     rules.get_actions(&raw, ctx).now_or_never().map(notifies).unwrap_or((false, false))
 }
 
+thread_local! {
+    /// Each event's (notifies, highlights), with what it was worked out under.
+    static VERDICTS: std::cell::RefCell<std::collections::HashMap<String, (u64, bool, bool)>> = Default::default();
+}
+
+/// What the rules say of `ev`, worked out once while `stamp` (the rules, the room's name and
+/// size) stays the same.
+fn verdict(rules: &Ruleset, ctx: &PushConditionRoomCtx, stamp: u64, ev: &crate::model::Event) -> (bool, bool) {
+    if let Some((s, n, h)) = VERDICTS.with(|v| v.borrow().get(&ev.event_id).copied())
+        && s == stamp
+    {
+        return (n, h);
+    }
+    let (n, h) = evaluate(rules, ctx, ev);
+    VERDICTS.with(|v| {
+        let mut v = v.borrow_mut();
+        if v.len() > 50_000 {
+            v.clear();
+        }
+        v.insert(ev.event_id.clone(), (stamp, n, h));
+    });
+    (n, h)
+}
+
 pub fn unread(c: &Inner, r: &RoomState, events: &[crate::model::Ev]) -> Unread {
     let me = c.me.as_str();
     // Read up to: your receipt, or your own newest message, whichever is later.
@@ -77,16 +93,24 @@ pub fn unread(c: &Inner, r: &RoomState, events: &[crate::model::Ev]) -> Unread {
         (None, Some(rc)) => events.iter().filter(|e| e.ts > rc.ts).collect(),
         (None, None) => events.iter().collect(),
     };
-    let ignored = c.ignored();
-    let rules = ruleset(c);
+    let derived = c.derived();
+    let (ignored, rules) = (&derived.ignored, &derived.rules);
     let ctx = context(c, r);
+    let stamp = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        derived.generation.hash(&mut h);
+        r.rec.joined_count.hash(&mut h);
+        ctx.as_ref().map(|x| x.user_display_name.clone()).hash(&mut h);
+        h.finish()
+    };
     let (mut notifications, mut mentions) = (0u64, 0u64);
     let after: Vec<&crate::model::Ev> = after.into_iter().filter(|e| e.sender != me && !ignored.contains(&e.sender) && timeline::shown(e) && !e.is_state() && !e.redacted).collect();
     let messages = after.len() as u64;
     // The rules for the newest hundred: past that, the count is "a lot" either way.
     for e in after.iter().skip(after.len().saturating_sub(100)) {
         if let Some(ctx) = &ctx {
-            let (n, h) = evaluate(&rules, ctx, e);
+            let (n, h) = verdict(rules, ctx, stamp, e);
             notifications += n as u64;
             mentions += h as u64;
         }

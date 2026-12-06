@@ -422,7 +422,7 @@ export interface CallStart {
 	language: string;
 }
 
-export type CallEvent = { kind: 'toWidget'; message: string } | { kind: 'ended' };
+type CallEvent = { kind: 'toWidget'; message: string } | { kind: 'ended' };
 
 // ---------------------------------------------------------------------------------------------
 // RPC
@@ -473,7 +473,6 @@ export interface Api {
 	leaveRoom(roomId: string): void;
 	leftRooms(): { id: string; name: string; avatarUrl?: string; isSpace: boolean; banned: boolean }[];
 	forgetRoom(roomId: string): void;
-	enableEncryption(roomId: string): void;
 	rejectInvite(roomId: string): void;
 	createRoom(args: {
 		name?: string;
@@ -509,7 +508,6 @@ export interface Api {
 	/** The ids of the spaces you can put rooms in. */
 	editableSpaces(): string[];
 	permalink(args: { roomId: string; eventId?: string }): string;
-	recentEmojis(): string[];
 
 	// timeline
 	/** Resolves true once the start of the room is reached. */
@@ -524,7 +522,6 @@ export interface Api {
 	cancelSearch(id: string): void;
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
-	cancelAttachment(localId: string): void;
 	/** `caption`: the message is a photo or file, and the body its caption. */
 	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; caption?: boolean; mentions?: { userIds: string[]; room: boolean }; emotes?: Record<string, string> }): void;
 	sendSticker(args: { roomId: string; threadRoot?: string; url: string; body: string; info?: Record<string, unknown> }): void;
@@ -533,7 +530,6 @@ export interface Api {
 	retrySend(args: { roomId: string; threadRoot?: string; itemId: string }): void;
 	typing(args: { roomId: string; typing: boolean }): void;
 	pollVote(args: { roomId: string; pollId: string; answers: string[] }): void;
-	focusEvent(args: { roomId: string; eventId: string }): void;
 	/** The event's JSON as received, and its latest version if it was edited. */
 	eventSource(args: { roomId: string; threadRoot?: string; eventId: string }): { original?: string; latest?: string };
 	forward(args: { roomId: string; threadRoot?: string; eventId: string; to: string }): void;
@@ -589,7 +585,7 @@ export interface Topics {
 }
 
 export type TopicName = keyof Topics;
-export type TopicKey = TopicName | `${TopicName}:${string}`;
+type TopicKey = TopicName | `${TopicName}:${string}`;
 export type TopicData<K extends string> = K extends `${infer N}:${string}`
 	? N extends TopicName
 		? Topics[N]

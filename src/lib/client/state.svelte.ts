@@ -149,7 +149,7 @@ export const rooms = new Rooms();
 // ---------------------------------------------------------------------------------------------
 
 /** `chats` (every conversation) or a space's id. */
-export type Place = 'chats' | string;
+type Place = 'chats' | string;
 
 function load<T>(key: string, fallback: T): T {
 	try {

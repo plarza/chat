@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 
 use crate::client::{Client, Inner};
-use crate::error::{Error, Result};
-use crate::members::Power;
+use crate::error::Result;
+use crate::room::members::Power;
 use crate::model::Membership;
 use crate::{api, room};
 
@@ -201,4 +201,3 @@ pub fn editable(c: &Client) -> Vec<String> {
         .collect()
 }
 
-pub fn _e(_: Error) {}

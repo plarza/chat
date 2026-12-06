@@ -48,7 +48,7 @@ export function smaller(file: Blob, type: 'avif' | 'jpeg' = 'avif'): Promise<Enc
 
 const videos = new WeakMap<Blob, Promise<MadeVideo | undefined>>();
 /** A video made AV1 for sending, made once: started when it's picked, awaited when it's sent. */
-export function av1Video(file: Blob): Promise<MadeVideo | undefined> {
+function av1Video(file: Blob): Promise<MadeVideo | undefined> {
 	let p = videos.get(file);
 	if (!p) {
 		// Loaded only for a video: the encoder's library stays out of everyone else's download.

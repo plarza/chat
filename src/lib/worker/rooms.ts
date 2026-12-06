@@ -13,14 +13,13 @@ let loaded = false;
 /** Every room the list knows, as summaries. */
 export const knownRooms = () => [...summaries.values()];
 
-function snapshot() {
-	setSnapshot('rooms', {
-		kind: 'snapshot',
-		order,
-		rooms: order.map((id) => summaries.get(id)).filter((s): s is RoomSummary => !!s),
-		loaded
-	} satisfies RoomsEvent);
-}
+/** The list as it stands, for a tab that subscribes now. */
+const snapshot = (): RoomsEvent => ({
+	kind: 'snapshot',
+	order,
+	rooms: order.map((id) => summaries.get(id)).filter((s): s is RoomSummary => !!s),
+	loaded
+});
 
 route('rooms', (_topic, _kind, e: Extract<RoomsEvent, { kind: 'delta' }>) => {
 	order = applyOps(order, e.ops);
@@ -31,15 +30,13 @@ route('rooms', (_topic, _kind, e: Extract<RoomsEvent, { kind: 'delta' }>) => {
 		noticeSummary(s, wasLoaded);
 	}
 	emitDelta('rooms', e);
-	snapshot();
 });
-snapshot();
+setSnapshot('rooms', snapshot);
 
 whenStopped(() => {
 	summaries.clear();
 	order = [];
 	loaded = false;
-	setSnapshot('rooms', { kind: 'snapshot', order: [], rooms: [], loaded: false } satisfies RoomsEvent);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -51,7 +48,6 @@ for (const m of [
 	'leaveRoom',
 	'leftRooms',
 	'forgetRoom',
-	'enableEncryption',
 	'rejectInvite',
 	'setFavourite',
 	'setLowPriority',
@@ -74,7 +70,6 @@ for (const m of [
 	'addToSpace',
 	'removeFromSpace',
 	'editableSpaces',
-	'recentEmojis',
 	'pin',
 	'paginate',
 	'paginateForward',
@@ -89,8 +84,6 @@ for (const m of [
 	'ignoreUser',
 	'unignoreUser',
 	'ignoredUsers',
-	'focusEvent',
-	'cancelAttachment',
 	'searchMessages',
 	'searchRoom',
 	'cancelSearch',

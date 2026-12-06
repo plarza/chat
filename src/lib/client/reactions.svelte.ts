@@ -4,9 +4,9 @@
 
 import { sdk } from './bridge.ts';
 
-export const REACTIONS_KEY = 'network.aza.chat.reactions';
-export const DEFAULT_REACTIONS = ['❤️', '👍', '😂', '😮'];
-export const REACTION_COUNT = 4;
+const REACTIONS_KEY = 'network.aza.chat.reactions';
+const DEFAULT_REACTIONS = ['❤️', '👍', '😂', '😮'];
+const REACTION_COUNT = 4;
 
 /** Four distinct keys: what was saved (its first four, if it's from when there were six), topped up from the defaults if it's short. */
 function normalise(list: unknown): string[] {

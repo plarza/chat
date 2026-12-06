@@ -20,7 +20,7 @@ export function dismissToast(id: number) {
 	toasts.items = toasts.items.filter((t) => t.id !== id);
 }
 
-export interface Ask {
+interface Ask {
 	title: string;
 	body?: string;
 	/** The button's label: the action, e.g. "Leave". */

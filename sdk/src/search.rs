@@ -10,9 +10,9 @@ use unicode_normalization::UnicodeNormalization;
 use crate::client::Client;
 use crate::error::Result;
 use crate::model::{Event, EvRecord, Membership};
-use crate::{js, paginate, timeline};
+use crate::{js, timeline, timeline::paginate};
 
-const BACK_MS: u64 = 90 * 24 * 3600_000;
+const BACK_MS: u64 = 90 * 24 * 3_600_000;
 const MAX_PER_ROOM: usize = 4000;
 
 pub struct Doc {
@@ -22,7 +22,8 @@ pub struct Doc {
     pub ts: u64,
     pub text: String,
     pub plain: String,
-    pub html: Option<String>,
+    /// Its custom emoji, by shortcode to mxc (from its HTML, kept only when it has any).
+    pub emotes: Option<Value>,
 }
 
 #[derive(Default)]
@@ -64,8 +65,8 @@ fn doc(room: &str, ev: &Event) -> Option<Doc> {
     if text.is_empty() {
         return None;
     }
-    let html = if c["format"] == "org.matrix.custom.html" { c["formatted_body"].as_str().map(str::to_owned) } else { None };
-    Some(Doc { room: room.to_owned(), event_id: ev.event_id.clone(), sender: ev.sender.clone(), ts: ev.ts, plain: fold(&text), text, html })
+    let emotes = if c["format"] == "org.matrix.custom.html" { c["formatted_body"].as_str().filter(|h| h.contains("data-mx-emoticon")).and_then(emotes_in) } else { None };
+    Some(Doc { room: room.to_owned(), event_id: ev.event_id.clone(), sender: ev.sender.clone(), ts: ev.ts, plain: fold(&text), text, emotes })
 }
 
 /// Adds stored events to the index, once it's built.
@@ -100,17 +101,18 @@ async fn build(c: &Client) -> Result<()> {
     if INDEX.with(|i| i.borrow().is_some()) {
         return Ok(());
     }
-    let all = c.store.all_events().await?;
+    // A room at a time: only one room's events are read out at once.
+    let rooms: Vec<String> = c.rooms.borrow().keys().cloned().collect();
     let mut idx = Index::default();
     let mut edits = Vec::new();
-    for (room, rec) in all {
-        let Some(ev) = Event::parse(rec) else { continue };
-        if timeline::is_edit(&ev) {
-            edits.push(ev);
-            continue;
-        }
-        if let Some(d) = doc(&room, &ev) {
-            idx.docs.insert(d.event_id.clone(), d);
+    for room in rooms {
+        for rec in c.store.room_events(&room).await? {
+            let Some(ev) = Event::parse(rec) else { continue };
+            if timeline::is_edit(&ev) {
+                edits.push(ev);
+            } else if let Some(d) = doc(&room, &ev) {
+                idx.docs.insert(d.event_id.clone(), d);
+            }
         }
     }
     for e in edits {
@@ -157,7 +159,8 @@ pub async fn search_messages(c: &Client, term: &str, room: Option<&str>, limit: 
         return Ok(json!([]));
     }
     build(c).await?;
-    let ignored = c.ignored();
+    let derived = c.derived();
+    let ignored = &derived.ignored;
     let hits: Vec<Value> = INDEX.with(|i| {
         let i = i.borrow();
         let Some(idx) = i.as_ref() else { return vec![] };
@@ -195,8 +198,8 @@ pub async fn search_messages(c: &Client, term: &str, room: Option<&str>, limit: 
                 if let Some(a) = avatar {
                     v["senderAvatar"] = a.into();
                 }
-                if let Some(e) = d.html.as_deref().and_then(emotes_in) {
-                    v["emotes"] = e;
+                if let Some(e) = &d.emotes {
+                    v["emotes"] = e.clone();
                 }
                 v
             })
@@ -214,8 +217,8 @@ pub async fn search_room(c: &Client, id: &str, room: &str, term: &str, max: usiz
             .with_room(room, |r| {
                 let fetched: Vec<_> = vec![];
                 let agg = timeline::aggregate(r.events(), &fetched);
-                let ignored = c.ignored();
-                let cx = timeline::Ctx { c, room: r, agg: &agg, ignored: &ignored };
+                let derived = c.derived();
+                let cx = timeline::Ctx { c, room: r, agg: &agg, ignored: &derived.ignored };
                 let mut hits: Vec<Value> = r
                     .events()
                     .iter()
@@ -266,7 +269,7 @@ pub fn read_history(c: &Client) {
             .filter(|r| r.rec.membership == Membership::Joined && !r.rec.is_space() && !done.contains(&r.rec.id))
             .map(|r| (r.rec.activity, r.rec.id.clone()))
             .collect();
-        rooms.sort_by(|a, b| b.0.cmp(&a.0));
+        rooms.sort_by_key(|r| std::cmp::Reverse(r.0));
         let since = js::now_ms().saturating_sub(BACK_MS);
         let mut finished = done;
         for (_, room) in rooms {
@@ -290,9 +293,9 @@ pub fn read_history(c: &Client) {
             if !open {
                 c.with_room_mut(&room, |r| {
                     if let Some(evs) = r.events.as_mut()
-                        && evs.len() > 300
+                        && evs.len() > crate::client::TAIL
                     {
-                        evs.drain(..evs.len() - 300);
+                        evs.drain(..evs.len() - crate::client::TAIL);
                     }
                 });
             }

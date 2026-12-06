@@ -289,6 +289,9 @@ pub struct RoomRecord {
     /// Bumped by each change of the member list (not stored).
     #[serde(skip)]
     pub state_gen: u64,
+    /// Bumped by each change of any state (not stored): what was drawn from older state is stale.
+    #[serde(skip)]
+    pub state_ver: u64,
     #[serde(skip)]
     pub names_cache: std::cell::RefCell<Option<(u64, Rc<Names>)>>,
     /// The room's summary as last shown, so a start-up shows the list before anything loads.
@@ -320,6 +323,7 @@ impl RoomRecord {
         self.state_content(kind, key).or_else(|| self.stripped_content(kind, key))
     }
     pub fn set_state(&mut self, kind: &str, key: &str, json: String) {
+        self.state_ver += 1;
         if kind == "m.room.member" {
             self.state_gen += 1;
         }

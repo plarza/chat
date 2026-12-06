@@ -28,7 +28,7 @@ const load = () =>
 	));
 
 /** Whether this context can run it. */
-export const canSvtAv1 = () => typeof SharedArrayBuffer === 'function' && self.crossOriginIsolated === true;
+const canSvtAv1 = () => typeof SharedArrayBuffer === 'function' && self.crossOriginIsolated === true;
 
 export class SvtAv1Encoder extends CustomVideoEncoder {
 	static override supports(codec: string) {
@@ -199,7 +199,7 @@ function chroma(r: number, g: number, b: number): [number, number] {
 }
 
 /** The first operating point's level, from a sequence header OBU (AV1 5.5), for the codec string. */
-export function sequenceLevel(obus: Uint8Array): number {
+function sequenceLevel(obus: Uint8Array): number {
 	let i = 0;
 	while (i < obus.length) {
 		const head = obus[i];

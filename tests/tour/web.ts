@@ -72,15 +72,18 @@ async function send(p: Page) {
 	await p.locator('section[aria-label]').getByRole('button', { name: 'Send' }).click();
 	// Off the composer: the emoji button takes Send's place under the pointer, and its tooltip with it.
 	await p.mouse.move((p.viewportSize()?.width ?? 800) / 2, 1);
-	// Made small, uploaded and sent: it shows in the chat once it's on the server.
-	await p.locator('section[aria-label] img[alt]').last().waitFor({ timeout: 30_000 }).catch(() => {});
-	// Sent: nothing left drawn as still going.
-	await p.waitForFunction(() => !document.querySelector('section[aria-label] .opacity-55'), undefined, { timeout: 30_000 }).catch(() => {});
+	await sent(p);
+}
+/** A send just made: shown as going (made small first, which takes a while), then gone. */
+async function sent(p: Page) {
+	const going = p.locator('section[aria-label] .opacity-55');
+	await going.first().waitFor({ timeout: 60_000 }).catch(() => {});
+	await p.waitForFunction(() => !document.querySelector('section[aria-label] .opacity-55'), undefined, { timeout: 60_000 }).catch(() => {});
 	await p.waitForTimeout(1000);
 }
 /** What's still drawn as sending, a while after it was sent. */
 async function unsent(p: Page) {
-	return (await p.locator('section[aria-label] .opacity-55').count()) ? 'still sending 30 s after Send' : undefined;
+	return (await p.locator('section[aria-label] .opacity-55').count()) ? 'still sending a minute after Send' : undefined;
 }
 async function settings(p: Page) {
 	await p.getByRole('button', { name: /^Settings/ }).first().click();
@@ -165,9 +168,8 @@ const STOPS: Stop[] = [
 		await p.locator('section[aria-label] input[type=file]').first().setInputFiles(video);
 		await p.locator('section[aria-label]').getByRole('button', { name: 'Send' }).click();
 		await p.mouse.move((p.viewportSize()?.width ?? 800) / 2, 1);
-		await p.locator('section[aria-label] video').last().waitFor({ timeout: 60_000 }).catch(() => {});
-		await p.waitForTimeout(3000);
-	}, expect: [] },
+		await sent(p);
+	}, expect: [], verify: unsent },
 	{ name: 'attachment-sent', go: async (p) => { await attach(p); await send(p); }, expect: [], verify: unsent },
 	// Sent as the original, with its metadata taken out (checked on the server too).
 	{

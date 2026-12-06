@@ -39,7 +39,7 @@ function replay(topic: string, last: unknown): unknown {
 export const tabId = crypto.randomUUID();
 
 // The app can be on screen before the worker is: painted from what this device remembers
-// (cache.ts) while the SDK loads and restores the session. Until the session is ready, a
+// (cache.ts) while the engine loads and restores the session. Until the session is ready, a
 // room's topics are held here (the worker can't open a room before it has a client) and so
 // are requests that need the client: they go once it's ready, instead of failing.
 
@@ -171,7 +171,7 @@ function restart(next: number, reason: string) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Watchdog. Whatever stalls the worker (its SDK hung on a lock or a dead connection, its thread
+// Watchdog. Whatever stalls the worker (its engine hung on a lock or a dead connection, its thread
 // stuck, a client that never finishes restoring), this tab would otherwise sit on what it
 // remembered, every request waiting, until it's reloaded. Instead the worker is started over.
 // ---------------------------------------------------------------------------------------------
@@ -181,10 +181,10 @@ let answered = 0;
 let heard = false;
 /** Since when it has been restoring a session (0: it isn't). */
 let notReadySince = 0;
-/** Silent this long, the worker's thread is stuck. Its first answer can wait on the SDK's download. */
+/** Silent this long, the worker's thread is stuck. Its first answer can wait on the engine's download. */
 const SILENT = 30_000;
 const FIRST = 120_000;
-/** Restoring this long (the SDK's download included, on a slow link), it never will. */
+/** Restoring this long (the engine's download included, on a slow link), it never will. */
 const RESTORING = 120_000;
 /** Asked this long ago and not answered: these are always answered well before (they time out). */
 const UNANSWERED: Partial<Record<ApiMethod, number>> = { paginate: 120_000, members: 300_000 };

@@ -15,8 +15,6 @@ use crate::js;
 #[derive(Clone, Debug)]
 pub struct Server {
     pub homeserver: String,
-    pub versions: Vec<String>,
-    pub unstable: BTreeMap<String, bool>,
     pub sliding_sync: bool,
     pub password: bool,
     pub oauth: Option<Value>,
@@ -61,7 +59,6 @@ pub async fn discover(input: &str) -> Result<Server> {
     if status != 200 || !versions["versions"].is_array() {
         return Err(Error::invalid(format!("No Matrix server at {input}")));
     }
-    let list: Vec<String> = versions["versions"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect();
     let unstable: BTreeMap<String, bool> = versions["unstable_features"]
         .as_object()
         .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_bool().unwrap_or(false))).collect())
@@ -79,7 +76,7 @@ pub async fn discover(input: &str) -> Result<Server> {
             break;
         }
     }
-    Ok(Server { homeserver: hs, versions: list, unstable, sliding_sync, password, oauth })
+    Ok(Server { homeserver: hs, sliding_sync, password, oauth })
 }
 
 /// Registers this client and makes the URL to send the user to.

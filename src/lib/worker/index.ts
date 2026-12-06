@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-// The SDK host. Runs as a SharedWorker so every tab shares one client, one sync loop and one
+// The engine's host. Runs as a SharedWorker so every tab shares one client, one sync loop and one
 // IndexedDB crypto store (two clients on the same crypto store corrupt it).
 //
 // Where SharedWorker is missing (Chrome on Android), the UI runs this as a dedicated Worker
@@ -14,14 +14,12 @@ import './crypto';
 import './calls';
 import './api';
 import './notify';
-import './search';
 
 declare const self: SharedWorkerGlobalScope & DedicatedWorkerGlobalScope;
 
-// A wasm trap or a Rust panic leaves the SDK unusable: memory may be corrupt, and locks taken at
+// A wasm trap or a Rust panic leaves the engine unusable: memory may be corrupt, and locks taken at
 // the time stay taken (wasm doesn't unwind). Rather than sit there dead until every tab is
 // closed, say so, and close: the tabs start a fresh worker, which restores the session.
-// (The one that was common, a room list freed under the SDK's feet, is fixed in rooms.ts.)
 let dead = false;
 function fatal(reason: string) {
 	if (dead) return;

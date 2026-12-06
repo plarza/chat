@@ -1,15 +1,18 @@
 //! The room list: every room as a `RoomSummary` (protocol.ts), most recent activity first.
 
-use std::collections::{BTreeSet, HashMap};
-use std::rc::Rc;
+pub mod members;
+pub mod push;
+pub mod spaces;
+
+use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
 use crate::client::{Client, Inner, RoomState};
-use crate::diff::{self, Item};
+use crate::timeline::diff::{self, Item};
 use crate::model::{Ev, Membership, RoomRecord};
 use crate::timeline::{self, Agg};
-use crate::{js, push};
+use crate::js;
 
 /// A room's name: its own, its address, or who's in it.
 pub fn name(rec: &RoomRecord, me: &str) -> String {
@@ -111,12 +114,22 @@ fn preview(rec: &RoomRecord, e: &Ev, agg: Option<&Agg>, me: &str) -> Value {
     Value::Object(p)
 }
 
+/// An event's latest edit by its sender, as the preview shows it.
+fn latest_edit(events: &[Ev], e: &Ev) -> Option<Agg> {
+    let edit = events
+        .iter()
+        .rev()
+        .find(|x| !x.redacted && x.sender == e.sender && x.relates_to() == Some(("m.replace", e.event_id.as_str())))
+        .and_then(|x| x.content.get("m.new_content").cloned())?;
+    Some(Agg { edit: Some(edit), ..Default::default() })
+}
+
 /// What the room list shows of a room.
 pub fn summary(c: &Inner, r: &RoomState) -> Value {
     let rec = &r.rec;
     let me = c.me.as_str();
-    let direct = c.direct();
-    let ignored = c.ignored();
+    let derived = c.derived();
+    let (direct, ignored) = (&derived.direct, &derived.ignored);
     let heroes = heroes(rec, me);
     let is_dm = direct.contains_key(&rec.id) || rec.is_dm;
     let dm_hero = if is_dm && heroes.len() == 1 { heroes.first() } else { None };
@@ -162,12 +175,11 @@ pub fn summary(c: &Inner, r: &RoomState) -> Value {
     // The latest thing said, and (when that's a change to the chat) the message before it.
     // The newest events say what the list shows: no need to fold the whole history.
     let all = r.events();
-    let events = &all[all.len().saturating_sub(250)..];
+    let events = &all[all.len().saturating_sub(crate::client::TAIL)..];
     let echoes = c.sends.borrow().echoes(&rec.id, None);
-    let agg = timeline::aggregate(events, &[]);
     let visible = |e: &&Ev| previewable(e) && !ignored.contains(&e.sender) && e.thread_root().is_none();
     let latest_ev = events.iter().rev().find(visible);
-    let mut latest = latest_ev.map(|e| preview(rec, e, agg.get(&e.event_id), me));
+    let mut latest = latest_ev.map(|e| preview(rec, e, latest_edit(events, e).as_ref(), me));
     if let Some(echo) = echoes.last()
         && latest.as_ref().is_none_or(|l| l["ts"].as_u64().unwrap_or(0) <= echo.ts)
     {
@@ -184,7 +196,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Value {
                 .iter()
                 .rev()
                 .filter(visible)
-                .map(|e| preview(rec, e, agg.get(&e.event_id), me))
+                .map(|e| preview(rec, e, latest_edit(events, e).as_ref(), me))
                 .find(|p| !is_update(p))
                 .or_else(|| cached.and_then(|s| s.get("lastMessage").cloned()).filter(|v| !v.is_null()));
             if let Some(m) = last {
@@ -222,7 +234,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Value {
 }
 
 /// Whether the room list shows a room: not left, and not replaced by a room you're in.
-fn listed(c: &Inner, r: &RoomState, joined: &BTreeSet<String>) -> bool {
+fn listed(r: &RoomState, joined: &BTreeSet<String>) -> bool {
     if matches!(r.rec.membership, Membership::Left | Membership::Banned) {
         return false;
     }
@@ -231,23 +243,21 @@ fn listed(c: &Inner, r: &RoomState, joined: &BTreeSet<String>) -> bool {
     {
         return false;
     }
-    let _ = c;
     true
 }
 
 fn sort_key(c: &Inner, r: &RoomState) -> (u64, u64, u64) {
-    let echo = c.sends.borrow().echoes(&r.rec.id, None).last().map(|e| e.ts).unwrap_or(0);
+    let echo = c.sends.borrow().newest_ts(&r.rec.id);
     (echo.max(r.rec.activity), r.rec.bump_stamp, 0)
 }
 
 /// Recomputes the changed rooms' summaries and the order, and shows the UI the difference.
 pub fn refresh_list(c: &Client, changed: &BTreeSet<String>) {
-    let mut fresh: Vec<String> = Vec::new();
     let mut summaries: Vec<(String, String)> = Vec::new();
     let order: Vec<Item> = {
         let rooms = c.rooms.borrow();
         let joined: BTreeSet<String> = rooms.values().filter(|r| r.rec.membership == Membership::Joined).map(|r| r.rec.id.clone()).collect();
-        let mut ids: Vec<(&RoomState, (u64, u64, u64))> = rooms.values().filter(|r| listed(c, r, &joined)).map(|r| (r, sort_key(c, r))).collect();
+        let mut ids: Vec<(&RoomState, (u64, u64, u64))> = rooms.values().filter(|r| listed(r, &joined)).map(|r| (r, sort_key(c, r))).collect();
         ids.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.rec.id.cmp(&b.0.rec.id)));
         let list = c.list.borrow();
         for (r, _) in &ids {
@@ -256,7 +266,6 @@ pub fn refresh_list(c: &Client, changed: &BTreeSet<String>) {
                 let s = summary(c, r).to_string();
                 if list.1.get(id) != Some(&s) {
                     summaries.push((id.clone(), s));
-                    fresh.push(id.clone());
                 }
             }
         }
@@ -303,19 +312,9 @@ pub fn refresh_list(c: &Client, changed: &BTreeSet<String>) {
     }
     let rooms_json = format!("[{}]", summaries.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(","));
     c.emit("rooms", "delta", &format!(r#"{{"kind":"delta","ops":{},"rooms":{rooms_json},"loaded":{loaded}}}"#, ops.unwrap_or_else(|| "[]".into())));
-    let notify: Vec<Value> = summaries.iter().filter_map(|(_, s)| serde_json::from_str(s).ok()).collect();
-    crate::spaces::refresh(c);
-    let _ = notify;
-    let _ = fresh;
+    crate::room::spaces::refresh(c);
 }
 
-/// The whole list, for a subscriber that just arrived.
-pub fn snapshot(c: &Client) -> String {
-    let list = c.list.borrow();
-    let order: Vec<&str> = list.0.iter().map(|i| i.id.as_str()).collect();
-    let rooms: Vec<&str> = order.iter().filter_map(|id| list.1.get(*id).map(String::as_str)).collect();
-    format!(r#"{{"kind":"snapshot","order":{},"rooms":[{}],"loaded":{}}}"#, serde_json::to_string(&order).unwrap_or_default(), rooms.join(","), c.list_loaded.get())
-}
 
 /// Rooms whose latest message isn't known (only reactions and receipts arrived, say): a page
 /// of their history, a few rooms at a time, in the background.
@@ -351,7 +350,7 @@ pub fn queue_backfills(c: &Client, changed: &BTreeSet<String>) {
                 break;
             }
             for _ in 0..3 {
-                match crate::paginate::back_low(&c, &id, 30).await {
+                match crate::timeline::paginate::back_low(&c, &id, 30).await {
                     Ok(done) => {
                         let has_message = c.with_room(&id, |r| r.events().iter().any(|e| previewable(e) && !e.is_state() && e.thread_root().is_none())).unwrap_or(true);
                         if done || has_message {
@@ -366,4 +365,3 @@ pub fn queue_backfills(c: &Client, changed: &BTreeSet<String>) {
     });
 }
 
-pub fn unused(_: &HashMap<(), ()>, _: Rc<()>) {}

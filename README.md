@@ -68,7 +68,14 @@ to review. `tests/.tour/index.html` shows them all. See [`AGENTS.md`](AGENTS.md)
 - Calls are Element Call in an iframe, answered over the widget API by `src/lib/worker/calls.ts`.
 - The iPhone app is SwiftUI over matrix-rust-sdk's Swift bindings.
 - `sdk/` is the engine, `src/lib/worker/` hosts it, `src/lib/client/` holds the UI's state, and
-  `src/lib/components/` holds the UI.
+  `src/lib/components/` holds the UI. In `sdk/src/`:
+  - `lib.rs`: what the worker calls (sign-in, and the `Client`).
+  - `sync.rs`, `store.rs`, `api.rs`, `auth.rs`, `js.rs`: sync, storage, HTTP and the browser.
+  - `room/`: the room list, members, spaces and push rules.
+  - `timeline/`: items and their diffs, pagination, relations and the send queue.
+  - `crypto/`: the OlmMachine, verification, and recovery and key backup.
+  - `media.rs`, `search.rs`: media, and message search on this device.
+  - `ops/`: every request of the UI, by area, and the topics it subscribes to.
 
 ## Building the engine
 

@@ -1,7 +1,7 @@
 // A found message's words, ready to show: from a little before the first match when it's far in,
 // with the matches marked, and its custom emoji drawn as themselves rather than their :shortcode:.
 
-export interface Piece {
+interface Piece {
 	text: string;
 	hit?: boolean;
 	/** A custom emoji's picture. */

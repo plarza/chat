@@ -70,11 +70,10 @@ impl Power {
                         creators.push(a.to_owned());
                     }
                 }
-            } else if pl.is_null() {
-                if let Some(s) = c["content"]["creator"].as_str().or(c["sender"].as_str()) {
+            } else if pl.is_null()
+                && let Some(s) = c["content"]["creator"].as_str().or(c["sender"].as_str()) {
                     creators.push(s.to_owned());
                 }
-            }
         }
         Power { pl, creators }
     }

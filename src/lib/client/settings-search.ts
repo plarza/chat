@@ -209,7 +209,7 @@ const FILLER = new Set(
 	'a an the my me i to of for how do can where is are what want wanna change set setting settings turn on off enable disable toggle switch make get see find adjust edit update please'.split(' ')
 );
 
-export const fold = (s: string) =>
+const fold = (s: string) =>
 	s
 		.normalize('NFKD')
 		.replace(/[̀-ͯ]/g, '')

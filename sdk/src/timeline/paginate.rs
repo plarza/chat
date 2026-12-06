@@ -208,7 +208,7 @@ pub async fn thread_back(c: &Client, room: &str, root: &str, limit: u32) -> Resu
     if c.threads.borrow().get(root).is_some_and(|t| t.done) {
         return Ok(true);
     }
-    crate::relations::fetch_event(c, room, root).await.ok();
+    crate::timeline::relations::fetch_event(c, room, root).await.ok();
     let mut path = format!("/_matrix/client/v1/rooms/{}/relations/{}/m.thread?dir=b&limit={limit}", api::encode(room), api::encode(root));
     if let Some(f) = &from {
         path.push_str(&format!("&from={}", api::encode(f)));

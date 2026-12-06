@@ -107,17 +107,11 @@ impl Store {
         Ok(out)
     }
 
-    /// Every stored event of every room: (room, record).
-    pub async fn all_events(&self) -> Result<Vec<(String, EvRecord)>> {
-        let all = js::idb_all(&self.db, EVENTS, None).await.map_err(store_err)?;
-        let mut out = Vec::with_capacity(all.len());
-        for (k, v) in all {
-            let room = js_sys::Array::from(&k).get(0).as_string().unwrap_or_default();
-            if let Ok(e) = self.open_value::<EvRecord>(&v) {
-                out.push((room, e));
-            }
-        }
-        Ok(out)
+    /// Every stored event of one room, oldest first.
+    pub async fn room_events(&self, room: &str) -> Result<Vec<EvRecord>> {
+        let (lo, hi) = (event_key(room, i64::MIN / 2), event_key(room, i64::MAX / 2));
+        let rows = js::idb_all(&self.db, EVENTS, Some((&lo, &hi))).await.map_err(store_err)?;
+        Ok(rows.into_iter().filter_map(|(_, v)| self.open_value::<EvRecord>(&v).ok()).collect())
     }
 
     pub async fn media(&self, key: &str) -> Result<Option<Vec<u8>>> {
