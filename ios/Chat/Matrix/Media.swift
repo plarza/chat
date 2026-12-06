@@ -1,14 +1,13 @@
-import MatrixRustSDK
 import SwiftUI
 import UIKit
 
-/// Images from the homeserver: the SDK fetches and caches them on disk; decoded images stay in
-/// memory, keyed by source and size, so scrolling back never decodes twice.
+/// Images from the homeserver: the engine fetches, decrypts and caches them; decoded images stay
+/// in memory, keyed by source and size, so scrolling back never decodes twice.
 nonisolated final class Media: @unchecked Sendable {
     static let shared = Media()
 
     private let lock = NSLock()
-    private var _client: Client?
+    private var _client: EngineClient?
     private var _awake: @Sendable () async -> Void = {}
     private let cache: NSCache<NSString, UIImage> = {
         let c = NSCache<NSString, UIImage>()
@@ -17,7 +16,7 @@ nonisolated final class Media: @unchecked Sendable {
     }()
     private var inflight: [String: Task<UIImage?, Never>] = [:]
 
-    var client: Client? {
+    var client: EngineClient? {
         get { lock.withLock { _client } }
         set { lock.withLock { _client = newValue; if newValue == nil { cache.removeAllObjects() } } }
     }
@@ -43,13 +42,9 @@ nonisolated final class Media: @unchecked Sendable {
         let task: Task<UIImage?, Never> = lock.withLock {
             if let t = inflight[key] { return t }
             let t = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
-                guard let self, let client = self.client else { return nil }
-                guard let source = try? (mxc.map { try MediaSource.fromUrl(url: $0) } ?? json.map { try MediaSource.fromJson(json: $0) }) else { return nil }
+                guard let self, let client = self.client, let source = mxc ?? json else { return nil }
                 await self.awake()
-                let data = await Self.patiently {
-                    if let px { try await client.getMediaThumbnail(mediaSource: source, width: px, height: px, animated: false) }
-                    else { try await client.getMediaContent(mediaSource: source) }
-                }
+                let data = await Self.patiently { try await client.media(source, size: px.map(Int.init)).data }
                 guard let data, let image = UIImage(data: data) else { return nil }
                 let ready = await image.byPreparingForDisplay() ?? image
                 self.cache.setObject(ready, forKey: key as NSString, cost: Int(ready.size.width * ready.size.height * ready.scale * ready.scale * 4))
@@ -71,7 +66,8 @@ extension Media {
     static func patiently(_ get: @Sendable () async throws -> Data) async -> Data? {
         for attempt in 0... {
             do { return try await get() } catch {
-                let message = String(describing: error)
+                let status = (error as? ChatError)?.status ?? 0
+                let message = "\(status) \(error.localizedDescription)"
                 guard attempt < 5, message.range(of: #"busy|retry later|M_LIMIT_EXCEEDED|\b(429|503)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
                 try? await Task.sleep(for: .milliseconds(300 * (1 << attempt) + Int.random(in: 0..<300)))
             }
@@ -80,21 +76,26 @@ extension Media {
     }
 }
 
-/// A downloaded file, on disk while this is kept.
+/// A downloaded file, on disk while this is kept: deleted when it's let go.
 nonisolated final class MediaFile: @unchecked Sendable {
-    let handle: MediaFileHandle
     let path: String
-    init(handle: MediaFileHandle, path: String) { self.handle = handle; self.path = path }
+    init(path: String) { self.path = path }
+    deinit { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
 }
 
 extension Media {
     /// The whole file (a video to play or save), decrypted to a temporary file.
     func file(json: String, filename: String, mimetype: String) async -> MediaFile? {
         await awake()
-        guard let client, let source = try? MediaSource.fromJson(json: json),
-              let h = try? await client.getMediaFile(mediaSource: source, filename: filename, mimeType: mimetype, useCache: true, tempDir: nil),
-              let path = try? h.path() else { return nil }
-        return MediaFile(handle: h, path: path)
+        guard let client, let data = await Self.patiently({ try await client.media(json).data }) else { return nil }
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let name = filename.isEmpty ? "file" : (filename as NSString).lastPathComponent
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appending(path: name)
+            try data.write(to: url)
+            return MediaFile(path: url.path(percentEncoded: false))
+        } catch { return nil }
     }
 }
 
@@ -159,8 +160,8 @@ nonisolated final class LinkPreviews: @unchecked Sendable {
         if let hit = cached(url) { return hit }
         guard let client = Media.shared.client else { return nil }
         var info: LinkInfo?
-        if let json = try? await client.getUrlPreview(url: url.absoluteString, ts: nil),
-           let og = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] {
+        let q = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? ""
+        if let og = try? await client.api("GET", "/_matrix/client/v1/media/preview_url?url=\(q)") as? [String: Any] {
             let title = og["og:title"] as? String
             let detail = og["og:description"] as? String
             let image = og["og:image"] as? String

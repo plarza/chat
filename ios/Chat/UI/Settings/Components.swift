@@ -1,5 +1,4 @@
 import UIKit
-import MatrixRustSDK
 import SwiftUI
 
 /// A settings page: the system's grouped form, in the theme's colours and type, under an inline
@@ -354,23 +353,19 @@ final class Toasts {
     }
     func error(_ error: Error) { show(Self.describe(error), danger: true) }
 
-    /// What went wrong, said plainly: the server's reason, not the SDK's dump of it.
+    /// What went wrong, said plainly: the server's reason, not a dump of it.
     static func describe(_ error: Error) -> String {
-        if let e = error as? ClientError {
-            switch e {
-            case .MatrixApi(let kind, _, let msg, _):
-                // The server's own words when it has some ("Wrong username or password"): for a
-                // sign-in, "no permission" was the wrong thing to say.
-                let said = plain(msg.replacing(/^M_[A-Z_]+:\s*/, with: ""))
-                switch kind {
-                case .forbidden: return said.isEmpty ? "You don’t have permission to do that here" : said
-                case .limitExceeded: return said.isEmpty ? "Too many requests. Try again in a moment" : said
-                case .notFound: return "That isn’t there any more"
-                case .tooLarge: return "That’s too big for your server"
-                default: return plain(msg)
-                }
-            case .Generic(let msg, _): return plain(msg)
-            case .ContentScanner: return "Your server blocked that file"
+        if let e = error as? ChatError {
+            if e.network { return "Couldn’t reach your server. Check your connection" }
+            // The server's own words when it has some ("Wrong username or password"): for a
+            // sign-in, "no permission" was the wrong thing to say.
+            let said = plain(e.message.replacing(/^M_[A-Z_]+:\s*/, with: ""))
+            switch e.errcode {
+            case "M_FORBIDDEN": return said.isEmpty ? "You don’t have permission to do that here" : said
+            case "M_LIMIT_EXCEEDED": return said.isEmpty ? "Too many requests. Try again in a moment" : said
+            case "M_NOT_FOUND": return "That isn’t there any more"
+            case "M_TOO_LARGE": return "That’s too big for your server"
+            default: return said
             }
         }
         if (error as NSError).domain == NSURLErrorDomain { return "Couldn’t reach your server. Check your connection" }

@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import SwiftUI
 
 /// Custom emoji and stickers (image packs, MSC2545), as the web app keeps them: yours in account
@@ -43,7 +42,7 @@ final class Emotes {
     }
 
     /// Your emoji, this room's, then the packs you use everywhere; each once, none empty.
-    func load(_ client: Client?, room: String?) async {
+    func load(_ client: EngineClient?, room: String?) async {
         guard let client else { return }
         var out: [Pack] = [Pack(id: "user", name: "Your emoji", emotes: Self.emotes(await Self.account(client, Self.userPack)))]
         if let room, let state = try? await API.call(client, "GET", "/_matrix/client/v3/rooms/\(API.path(room))/state") as? [[String: Any]] {
@@ -62,9 +61,8 @@ final class Emotes {
         rooms[room] = out.filter { !$0.emotes.isEmpty && seen.insert($0.id).inserted }
     }
 
-    static func account(_ client: Client, _ type: String) async -> [String: Any] {
-        guard let json = try? await client.accountData(eventType: type) else { return [:] }
-        return (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) ?? [:]
+    static func account(_ client: EngineClient, _ type: String) async -> [String: Any] {
+        (try? await client.call("getAccountData", type) as? [String: Any]) ?? [:]
     }
 
     private static func pack(_ room: String, _ key: String, _ content: [String: Any]) -> Pack {

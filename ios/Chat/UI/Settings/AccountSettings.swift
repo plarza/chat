@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import PhotosUI
 import SwiftUI
 
@@ -65,8 +64,13 @@ struct AccountSettings: View {
                     .buttonStyle(PillButton(prominent: true))
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if !nameFocused {
-                    Image(icon: "pencil").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
-                        .onTapGesture { nameFocused = true }
+                    Button { nameFocused = true } label: {
+                        Image(icon: "pencil").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+                            // A finger's worth to tap, without making the line any taller.
+                            .padding(14).contentShape(.rect).padding(-14)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit name")
                 }
                 Spacer(minLength: 0)
             }
@@ -98,10 +102,10 @@ struct AccountSettings: View {
 
             SettingsGroup("Signed in") {
                 SettingsRow("Server") {
-                    Text(session.client?.homeserver().replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingSuffix("/") ?? "")
+                    Text(session.client?.homeserver.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "").trimmingSuffix("/") ?? "")
                         .foregroundStyle(theme.subtle).lineLimit(1)
                 }
-                copyRow("Device", (try? session.client?.deviceId()) ?? "")
+                copyRow("Device", session.client?.deviceId ?? "")
                 if let accountURL, let url = URL(string: accountURL) {
                     Button { openURL(url) } label: {
                         SettingsRow("Manage account") { Image(icon: "arrow-up-right") }.foregroundStyle(theme.fg)
@@ -198,7 +202,7 @@ struct AccountSettings: View {
 
     private func load() async {
         guard let client = session.client, let me = session.userId else { return }
-        async let url = try? client.accountUrl(action: .profile)
+        async let url = try? client.call("accountUrl") as? String
         if let profile = try? await API.call(client, "GET", "/_matrix/client/v3/profile/\(API.path(me))") as? [String: Any] {
             banner = profile[ProfileField.banner] as? String
             if let c = profile[ProfileField.color] as? [String: String], let d = c["on_dark"], let l = c["on_light"] { nameColor = (d, l) }
@@ -212,7 +216,7 @@ struct AccountSettings: View {
         busy = "name"
         Task {
             do {
-                try await client.setDisplayName(name: n)
+                try await client.call("setDisplayName", n)
                 session.displayName = n
                 nameFocused = false
                 Haptics.success()
@@ -227,8 +231,9 @@ struct AccountSettings: View {
         defer { busy = nil }
         guard let data = try? await item.loadTransferable(type: Data.self), let small = ImageEncoding.encode(data, maxSide: ImageEncoding.avatarSide) else { return toast("Couldn't read that photo", danger: true) }
         do {
-            try await client.uploadAvatar(mimeType: small.format.mimetype, data: small.data)
-            session.avatarURL = try? await client.avatarUrl()
+            let mxc = try await client.upload(small.data, mimetype: small.format.mimetype)
+            try await client.call("setAvatarUrl", ["url": mxc])
+            session.avatarURL = mxc
             Haptics.success()
         } catch { Toasts.shared.error(error) }
     }
@@ -237,7 +242,7 @@ struct AccountSettings: View {
         guard let client = session.client else { return }
         busy = "avatar"
         defer { busy = nil }
-        do { try await client.removeAvatar(); session.avatarURL = nil } catch { Toasts.shared.error(error) }
+        do { try await client.api("DELETE", "/_matrix/client/v3/profile/\(API.path(client.userId))/avatar_url"); session.avatarURL = nil } catch { Toasts.shared.error(error) }
     }
 
     private func setBanner(_ item: PhotosPickerItem) async {
@@ -246,7 +251,7 @@ struct AccountSettings: View {
         defer { busy = nil }
         guard let data = try? await item.loadTransferable(type: Data.self), let small = ImageEncoding.encode(data, maxSide: ImageEncoding.bannerSide) else { return toast("Couldn't read that photo", danger: true) }
         do {
-            let mxc = try await client.uploadMedia(mimeType: small.format.mimetype, data: small.data, progressWatcher: nil)
+            let mxc = try await client.upload(small.data, mimetype: small.format.mimetype)
             await setField(ProfileField.banner, mxc)
             banner = mxc
         } catch { Toasts.shared.error(error) }

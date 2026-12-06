@@ -185,8 +185,7 @@ struct EmojiSettings: View {
     }
 
     private func setAccountData(_ type: String, _ value: [String: Any]) async throws {
-        let data = try JSONSerialization.data(withJSONObject: value)
-        try await session.client?.setAccountData(eventType: type, content: String(decoding: data, as: UTF8.self))
+        try await session.client?.call("setAccountData", ["type": type, "content": value])
     }
 
     private func load() async {
@@ -236,7 +235,7 @@ struct EmojiSettings: View {
         busy = true
         defer { busy = false }
         do {
-            let mxc = try await client.uploadMedia(mimeType: u.mime, data: u.data, progressWatcher: nil)
+            let mxc = try await client.upload(u.data, mimetype: u.mime)
             var fresh = try await accountData(Self.userPack)
             var images = fresh["images"] as? [String: Any] ?? [:]
             images[code] = ["url": mxc, "info": ["mimetype": u.mime, "w": Int(u.size.width), "h": Int(u.size.height), "size": u.data.count]]

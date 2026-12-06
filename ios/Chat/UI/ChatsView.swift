@@ -122,7 +122,6 @@ struct ChatsView: View {
 
     @ViewBuilder private func row(_ r: RoomSummary) -> some View {
         Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query.trimmingCharacters(in: .whitespaces)) }
-            .onAppear { rooms.onScreen(r.id) }
             .buttonStyle(RowStyle())
             .contentShape(.contextMenuPreview, .capsule)
             .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
@@ -131,8 +130,8 @@ struct ChatsView: View {
                     ? .init(icon: "mail-open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
                     : .init(icon: "mail", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
                 trailing: r.mode == .mute
-                    ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil, client: session.client) }
-                    : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute, client: session.client) }))
+                    ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil) }
+                    : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute) }))
     }
 
     /// The message search's matches, in this space's chats when one's chosen.
@@ -650,10 +649,10 @@ struct RoomMenu: View {
             Label("Low priority", icon: room.isLowPriority ? "check" : "arrow-down-to-line")
         }
         Menu("Notifications", icon: "bell") {
-            Button { rooms.setMode(room.id, nil, client: session.client) } label: { Label("Default", icon: room.mode == nil ? "check" : "") }
-            Button { rooms.setMode(room.id, .all, client: session.client) } label: { Label("All messages", icon: room.mode == .all ? "check" : "") }
-            Button { rooms.setMode(room.id, .mentions, client: session.client) } label: { Label("Mentions only", icon: room.mode == .mentions ? "check" : "") }
-            Button { rooms.setMode(room.id, .mute, client: session.client) } label: { Label("Mute", icon: room.mode == .mute ? "check" : "") }
+            Button { rooms.setMode(room.id, nil) } label: { Label("Default", icon: room.mode == nil ? "check" : "") }
+            Button { rooms.setMode(room.id, .all) } label: { Label("All messages", icon: room.mode == .all ? "check" : "") }
+            Button { rooms.setMode(room.id, .mentions) } label: { Label("Mentions only", icon: room.mode == .mentions ? "check" : "") }
+            Button { rooms.setMode(room.id, .mute) } label: { Label("Mute", icon: room.mode == .mute ? "check" : "") }
         }
         if !room.isInvite, !rooms.editable.isEmpty {
             let parent = rooms.parent(of: room.id)

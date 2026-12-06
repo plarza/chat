@@ -1,5 +1,4 @@
 import Foundation
-import MatrixRustSDK
 import SwiftUI
 
 /// Other people's presence. Sliding sync doesn't carry it, so it's asked for: avatars that show it
@@ -27,7 +26,7 @@ final class Presences {
 
     init(session: Session) {
         self.session = session
-        session.whenStarted { [weak self] _, _ in self?.start() }
+        session.whenStarted { [weak self] _ in self?.start() }
         session.whenStopped { [weak self] in self?.stop() }
     }
 

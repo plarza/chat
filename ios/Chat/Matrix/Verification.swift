@@ -1,26 +1,7 @@
-import MatrixRustSDK
 import SwiftUI
 
-nonisolated final class VerificationDelegate: SessionVerificationControllerDelegate, @unchecked Sendable {
-    enum Event: Sendable {
-        case request(SessionVerificationRequestDetails), accepted, sas, data([(String, String)]), decimals([UInt16]), failed, cancelled, finished
-    }
-    let out = Forward<Event>()
-    func didReceiveVerificationRequest(details: SessionVerificationRequestDetails) { out.send(.request(details)) }
-    func didAcceptVerificationRequest() { out.send(.accepted) }
-    func didStartSasVerification() { out.send(.sas) }
-    func didReceiveVerificationData(data: SessionVerificationData) {
-        switch data {
-        case .emojis(let emojis, _): out.send(.data(emojis.map { ($0.symbol(), $0.description()) }))
-        case .decimals(let values): out.send(.decimals(values))
-        }
-    }
-    func didFail() { out.send(.failed) }
-    func didCancel() { out.send(.cancelled) }
-    func didFinish() { out.send(.finished) }
-}
-
-/// Verifying this device with another of yours, by comparing emoji: asked from here, or from there.
+/// Verifying this device with another of yours, by comparing emoji: asked from here, or from
+/// there. The engine runs it (its `verification` topic); this shows each step.
 @Observable
 final class Verification {
     enum Step: Equatable {
@@ -40,106 +21,109 @@ final class Verification {
     private(set) var hasOtherDevices: Bool?
     var showing = false
 
-    @ObservationIgnored private var controller: SessionVerificationController?
-    @ObservationIgnored private var delegate = VerificationDelegate()
-    @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var incoming: SessionVerificationRequestDetails?
+    @ObservationIgnored private var client: EngineClient?
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+
+    private struct Flow: Decodable {
+        struct Request: Decodable { var deviceId: String; var deviceName: String? }
+        struct Emoji: Decodable { var symbol: String; var description: String }
+        var step: String
+        var request: Request?
+        var emojis: [Emoji]?
+        var decimals: [UInt16]?
+    }
 
     init(session: Session) {
-        session.whenStarted { [weak self] client, _ in self?.start(client) }
+        session.whenStarted { [weak self] client in self?.start(client) }
         session.whenStopped { [weak self] in self?.stop() }
     }
 
-    private func start(_ client: Client) {
-        task = Task { [weak self, delegate] in
-            for await e in delegate.out.stream { self?.handle(e) }
-        }
-        Task { [weak self] in
-            let e = client.encryption()
-            await e.waitForE2eeInitializationTasks()
-            self?.hasOtherDevices = try? await e.hasDevicesToVerifyAgainst()
-            // The controller needs your identity, which can take a sync to arrive.
-            for attempt in 0..<10 {
-                if let c = try? await client.getSessionVerificationController() {
-                    c.setDelegate(delegate: self?.delegate)
-                    self?.controller = c
-                    return
-                }
-                try? await Task.sleep(for: .seconds(2 * (attempt + 1)))
+    private func start(_ client: EngineClient) {
+        self.client = client
+        tasks.append(Task { [weak self] in
+            for await u in client.updates("verification") {
+                guard let f = Wire.decode(Flow.self, u.data) else { continue }
+                self?.handle(f)
             }
-        }
+        })
+        tasks.append(Task { [weak self] in
+            for await u in client.updates("crypto") {
+                guard let c = Wire.decode(Wire.Crypto.self, u.data) else { continue }
+                self?.hasOtherDevices = c.hasOtherDevices
+            }
+        })
     }
 
     private func stop() {
-        controller?.setDelegate(delegate: nil)
-        controller = nil
-        task?.cancel()
-        delegate = VerificationDelegate()
+        for t in tasks { t.cancel() }
+        tasks = []
+        client = nil
         step = .idle
         showing = false
     }
 
-    private func handle(_ e: VerificationDelegate.Event) {
-        switch e {
-        case .request(let details):
-            guard [.idle, .done, .cancelled, .failed].contains(step) else { return }
-            incoming = details
-            asker = details.deviceDisplayName ?? details.deviceId
-            step = .incoming(name: details.deviceDisplayName ?? details.deviceId)
+    private func handle(_ f: Flow) {
+        switch f.step {
+        case "incoming":
+            guard [.idle, .done, .cancelled, .failed].contains(step), let r = f.request else { return }
+            let name = r.deviceName ?? r.deviceId
+            asker = name
+            step = .incoming(name: name)
             showing = true
             Haptics.tap()
-        case .accepted: step = .ready
-        case .sas: step = .waiting
-        case .data(let pairs): step = .emoji(pairs.map { Pair(symbol: $0.0, name: $0.1) }); Haptics.tap()
-        case .decimals(let v): step = .decimals(v)
-        case .failed: step = .failed; Haptics.error()
-        case .cancelled: step = .cancelled
-        case .finished: step = .done; Haptics.success()
+        case "requesting": if step != .requesting { step = .requesting }
+        case "ready": step = .ready
+        case "waiting", "qrScanned": step = .waiting
+        case "sas":
+            if let e = f.emojis, !e.isEmpty {
+                step = .emoji(e.map { Pair(symbol: $0.symbol, name: $0.description) })
+                Haptics.tap()
+            } else if let d = f.decimals {
+                step = .decimals(d)
+            } else {
+                step = .waiting
+            }
+        case "done": step = .done; Haptics.success()
+        case "cancelled": if step != .idle { step = .cancelled }
+        case "failed": step = .failed; Haptics.error()
+        default: break
         }
     }
 
     // MARK: Actions
 
+    private func run(_ method: String, _ arg: Any? = nil) {
+        guard let client else { return }
+        Task { do { try await client.call(method, arg) } catch { step = .failed } }
+    }
+
     func request() {
-        guard let controller else { return toast("Still setting up encryption. Try again in a moment.", danger: true) }
         asker = nil
         step = .requesting
         showing = true
-        Task {
-            do { try await controller.requestDeviceVerification() } catch { step = .failed }
-        }
+        run("requestVerification")
     }
 
     func accept() {
-        guard let controller, let r = incoming else { return }
         step = .waiting
-        Task {
-            do {
-                try await controller.acknowledgeVerificationRequest(senderId: r.senderProfile.userId, flowId: r.flowId)
-                try await controller.acceptVerificationRequest()
-                step = .ready
-            } catch { step = .failed }
-        }
+        run("acceptVerification")
     }
 
     func startEmoji() {
         step = .waiting
-        Task { do { try await controller?.startSasVerification() } catch { step = .failed } }
+        run("startSas")
     }
 
     func confirm(_ match: Bool) {
         step = .waiting
-        Task {
-            do {
-                if match { try await controller?.approveVerification() } else { try await controller?.declineVerification() }
-            } catch { step = .failed }
-        }
+        run("confirmSas", match)
     }
 
     func cancel() {
         let active = ![.idle, .done, .cancelled, .failed].contains(step)
         showing = false
         step = .idle
-        if active { Task { try? await controller?.cancelVerification() } }
+        guard let client else { return }
+        Task { _ = try? await client.call(active ? "cancelVerification" : "dismissVerification") }
     }
 }

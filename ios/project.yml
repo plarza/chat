@@ -5,10 +5,9 @@ options:
     iOS: "27.0"
   createIntermediateGroups: true
 packages:
-  # matrix-rust-sdk's Swift bindings, prebuilt: the same Rust core the web app runs as wasm.
-  MatrixRustSDK:
-    url: https://github.com/element-hq/matrix-rust-components-swift
-    exactVersion: 26.11.26
+  # Chat's engine (sdk/), the same Rust the web app runs as wasm: made by `cargo xtask ios`.
+  ChatEngine:
+    path: build/ChatEngine
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -19,19 +18,22 @@ settings:
     MARKETING_VERSION: "2.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
-    # The SDK's prebuilt simulator library is Apple silicon only.
+    # The engine's simulator library is Apple silicon only.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 targets:
   Chat:
     type: application
+    preBuildScripts:
+      - name: Icons
+        script: python3 "$SRCROOT/scripts/icons.py"
+        basedOnDependencyAnalysis: false
     platform: iOS
     sources:
       - path: Chat
       - path: Shared
     dependencies:
-      # A dynamic framework: embedded, or Release (TestFlight) dies in dyld at launch.
-      - package: MatrixRustSDK
-        embed: true
+      # The engine: a static library, linked in.
+      - package: ChatEngine
       # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.
       - framework: build/SvtAv1Enc.xcframework
         embed: false
@@ -87,9 +89,8 @@ targets:
       - path: Notifications
       - path: Shared
     dependencies:
-      # The app embeds it; the extension finds it there.
-      - package: MatrixRustSDK
-        embed: false
+      # Its own copy of the engine, static: it opens the app's store while the app is closed.
+      - package: ChatEngine
     info:
       path: Notifications/Info.plist
       properties:
@@ -142,7 +143,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.share
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
-  # The tour: every screen in every state, against a seeded homeserver (bun tests/tour.test.ts).
+  # UI tests: taking over a sign-in from the app before the engine (bun test tests/takeover.test.ts).
   ChatUITests:
     type: bundle.ui-testing
     platform: iOS

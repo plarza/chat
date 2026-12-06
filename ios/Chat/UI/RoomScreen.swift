@@ -109,8 +109,8 @@ struct RoomScreen: View {
 
     /// Opens the window around a message, then goes to it there.
     private func open(around id: String) {
-        guard let room = rooms.room(roomId), let me = model.session.userId else { return }
-        let t = TimelineModel(room: room, me: me, focus: id)
+        guard let client = model.session.client else { return }
+        let t = TimelineModel(roomId: roomId, client: client, focus: id)
         Task {
             await t.open()
             guard !t.failed else { t.close(); toast("That message isn’t available", danger: true); return }
@@ -395,7 +395,7 @@ struct MessageList: View {
         // A window opened around a message arrives with it to go to: onChange only sees changes.
         .task { if let id = jump { await Task.yield(); await go(to: id) } }
         // Pin is offered only where you're allowed to pin.
-        .task(id: timeline.roomId) { canPin = (try? await rooms.room(timeline.roomId)?.getPowerLevels())?.canOwnUserPinUnpin() ?? false }
+        .task(id: timeline.roomId) { canPin = (try? await model.session.client?.call("permissions", timeline.roomId, as: Wire.Permissions.self))?.canPin ?? false }
         .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete for everyone", role: .destructive) {
                 if let e = deleting { timeline.delete(e); Haptics.success() }
@@ -710,17 +710,6 @@ struct Composer: View {
         }
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
         .task(id: timeline.roomId) { await Emotes.shared.load(session.client, room: timeline.roomId) }
-        #if DEBUG
-        // The tour's photo or video, in one chat's composer (`-attach <path> -attachTo <room name>`): a
-        // test can't pick one from the system's picker.
-        .task(id: timeline.roomId) {
-            let d = UserDefaults.standard
-            guard let path = d.string(forKey: "attach"), let name = d.string(forKey: "attachTo"), attachments.isEmpty,
-                  rooms.summary(timeline.roomId)?.name == name,
-                  let a = await Attachment.file(URL(fileURLWithPath: path)) else { return }
-            attachments.append(a)
-        }
-        #endif
         .sheet(isPresented: $pickingEmoji, onDismiss: { focused = true }) {
             EmojiPicker(roomId: timeline.roomId,
                         // A message being edited can't become a sticker.
@@ -934,8 +923,8 @@ struct PinnedView: View {
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task {
-            guard let room = rooms.room(roomId), let me = model.session.userId else { return }
-            let t = TimelineModel(room: room, me: me, pinned: true)
+            guard let client = model.session.client else { return }
+            let t = TimelineModel(roomId: roomId, client: client, pinned: true)
             timeline = t
             await t.open()
         }

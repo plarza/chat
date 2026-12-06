@@ -1,10 +1,9 @@
 import Foundation
-import MatrixRustSDK
 import UserNotifications
 
 /// Fills in a notification before it shows: the push carries only the room and event (Chat's push
-/// gateway never sees a message), so this opens the app's store, fetches the event and decrypts it.
-/// Until then, or if it can't, the push's own "New message" shows.
+/// gateway never sees a message), so this opens the app's store with the engine, fetches the
+/// event and decrypts it. Until then, or if it can't, the push's own "New message" shows.
 final class NotificationService: UNNotificationServiceExtension, @unchecked Sendable {
     private let lock = NSLock()
     private var pending: (handler: (UNNotificationContent) -> Void, content: UNMutableNotificationContent)?
@@ -35,7 +34,6 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         if let text {
             content.title = text.title
             content.body = text.body
-            if text.quiet { content.sound = nil }
         }
         handler(content)
     }
@@ -44,80 +42,27 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     struct Text: Sendable {
         var title: String
         var body: String
-        var quiet = false
     }
 
     private static func text(roomId: String, eventId: String) async -> Text? {
-        guard let stored = Keychain.load("session", as: StoredSession.self) else { return nil }
-        let (data, cache) = Store.paths(stored.store)
-        do {
-            // An extension has little memory: a small store cache, and only this room loaded.
-            let client = try await ClientBuilder()
-                .sqliteStore(config: SqliteStoreBuilder(dataPath: data, cachePath: cache)
-                    .passphrase(passphrase: stored.passphrase)
-                    .systemIsMemoryConstrained())
-                .systemIsMemoryConstrained()
-                .setSessionDelegate(sessionDelegate: SessionStore(stored))
-                // The app may be open on the same store: they take turns.
-                .crossProcessLockConfig(crossProcessLockConfig: .multiProcess(holderName: "notifications"))
-                .homeserverUrl(url: stored.homeserverUrl)
-                .build()
-            let text: Text?
-            do { text = try await Self.text(client, stored, roomId: roomId, eventId: eventId) } catch { text = nil }
-            // iOS suspends the extension once it answers, and kills it if it still holds the store's locks.
-            try? await client.pause()
-            return text
-        } catch {
-            // The placeholder stays.
-            return nil
-        }
-    }
-
-    private static func text(_ client: Client, _ stored: StoredSession, roomId: String, eventId: String) async throws -> Text? {
-        try await client.restoreSessionWith(session: stored.sdk, roomLoadSettings: .one(roomId: roomId))
-        let notifications = try await client.notificationClient(processSetup: .multipleProcesses)
-        guard case .event(let item) = try await notifications.getNotification(roomId: roomId, eventId: eventId) else { return nil }
-        return describe(item)
+        guard let account = Account.load() else { return nil }
+        let client: EngineClient
+        do { client = try await EngineClient.open(account, sync: false, topics: Topics()) } catch { return nil }
+        // The keys sent since sync last ran, unless the app is open and syncing them itself.
+        let found = try? await client.call("notification", ["roomId": roomId, "eventId": eventId, "catchUp": !Foreground.isApp]) as? [String: Any]
+        // iOS suspends the extension once it answers, and kills it if it still holds the store.
+        await client.pause()
+        return found.map(describe)
     }
 
     /// A conversation with one person: their name, then the message. A group: its name, then who said it.
-    private static func describe(_ item: NotificationItem) -> Text {
-        let sender = item.senderInfo.displayName
-        let room = item.roomInfo.displayName
-        let direct = item.roomInfo.isDm || item.roomInfo.isDirect
-        let quiet = item.isNoisy == false
-        switch item.event {
-        case .invite(let senderId):
-            let who = sender ?? senderId
-            return Text(title: room, body: item.roomInfo.isSpace ? "\(who) invited you to this space" : "\(who) invited you", quiet: quiet)
-        case .timeline(let event):
-            let text = text(of: event)
-            if direct || sender == nil { return Text(title: direct ? (sender ?? room) : room, body: text, quiet: quiet) }
-            return Text(title: room, body: "\(sender!): \(text)", quiet: quiet)
-        }
-    }
-
-    private static func text(of event: TimelineEvent) -> String {
-        guard case .messageLike(let content)? = try? event.content() else { return "New message" }
-        switch content {
-        case .roomMessage(let type, _):
-            switch type {
-            case .text(let c): return c.body
-            case .emote(let c): return "* \(c.body)"
-            case .notice(let c): return c.body
-            case .image(let c): return c.caption ?? "Photo"
-            case .video(let c): return c.caption ?? "Video"
-            case .audio(let c): return c.caption ?? (c.voice != nil ? "Voice message" : "Audio")
-            case .file(let c): return c.caption ?? c.filename
-            case .location: return "Location"
-            case .gallery: return "Photos"
-            case .other(_, let body): return body
-            }
-        case .poll(let question): return question
-        case .sticker: return "Sticker"
-        case .callInvite, .rtcNotification: return "Calling you"
-        case .roomEncrypted: return "Encrypted message"
-        default: return "New message"
-        }
+    private static func describe(_ n: [String: Any]) -> Text {
+        let sender = n["senderName"] as? String ?? (n["senderId"] as? String).map { String($0.dropFirst().prefix { $0 != ":" }) }
+        let room = n["roomName"] as? String ?? "Chat"
+        let direct = n["isDm"] as? Bool ?? false
+        let decrypted = n["decrypted"] as? Bool ?? true
+        let text = !decrypted ? "Encrypted message" : (n["text"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "New message"
+        if direct || sender == nil { return Text(title: direct ? (sender ?? room) : room, body: text) }
+        return Text(title: room, body: "\(sender!): \(text)")
     }
 }

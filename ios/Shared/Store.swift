@@ -1,85 +1,79 @@
 import Foundation
-import MatrixRustSDK
 
-// What the app and its notification extension share: the signed-in session (in the Keychain) and
-// the SDK's store (in the app group's container).
+// Where the app and its notification extension keep what they share: the account (in the
+// Keychain) and its store (in the app group's container).
 
-/// What's stored to come back signed in: the SDK's session, and the store it belongs to.
-nonisolated struct StoredSession: Codable, Sendable {
+nonisolated enum Store {
+    static let group = "group.network.aza.chat"
+
+    /// The app group's Application Support: every store is under it.
+    static var base: URL {
+        let fm = FileManager.default
+        return fm.containerURL(forSecurityApplicationGroupIdentifier: group)?.appending(path: "Library/Application Support")
+            ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }
+}
+
+/// The session matrix-rust-sdk kept (the engine before this one), in the Keychain: read once, to
+/// take it over without signing in again.
+nonisolated struct LegacySession: Codable, Sendable {
     var accessToken: String
     var refreshToken: String?
     var userId: String
     var deviceId: String
     var homeserverUrl: String
     var oauthData: String?
-    var slidingSync: Bool
-    /// The store's folder (under Application Support and Caches) and its passphrase.
+    /// Its store's folder (under the app group's Application Support/matrix and Caches/matrix),
+    /// and its passphrase.
     var store: String
     var passphrase: String
 
-    init(_ s: MatrixRustSDK.Session, store: String, passphrase: String) {
-        accessToken = s.accessToken
-        refreshToken = s.refreshToken
-        userId = s.userId
-        deviceId = s.deviceId
-        homeserverUrl = s.homeserverUrl
-        oauthData = s.oauthData
-        slidingSync = s.slidingSyncVersion != .none
-        self.store = store
-        self.passphrase = passphrase
+    static let keychain = "session"
+
+    static func load() -> LegacySession? { Keychain.load(keychain, as: LegacySession.self) }
+    static func delete() { Keychain.delete(keychain) }
+
+    /// The record the engine takes over (`adoptSession`), as JSON.
+    var adoptable: String {
+        var v: [String: Any] = ["homeserverUrl": homeserverUrl, "userId": userId, "deviceId": deviceId, "accessToken": accessToken]
+        if let refreshToken { v["refreshToken"] = refreshToken }
+        if let oauthData { v["oauthData"] = oauthData }
+        return String(decoding: (try? JSONSerialization.data(withJSONObject: v)) ?? Data(), as: UTF8.self)
     }
 
-    var sdk: MatrixRustSDK.Session {
-        .init(accessToken: accessToken, refreshToken: refreshToken, userId: userId, deviceId: deviceId,
-              homeserverUrl: homeserverUrl, oauthData: oauthData, slidingSyncVersion: slidingSync ? .stable : .none)
-    }
-}
+    /// Its data folder, relative to the group's Application Support: the crypto store stays there.
+    var folder: String { "matrix/\(store)" }
 
-/// The SDK refreshes OAuth tokens on its own thread and hands the new session here.
-nonisolated final class SessionStore: ClientSessionDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: StoredSession?
-
-    init(_ stored: StoredSession?) { self.stored = stored }
-
-    var current: StoredSession? {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue }; if let newValue { Keychain.save("session", newValue) } }
-    }
-
-    func retrieveSessionFromKeychain(userId: String) throws -> MatrixRustSDK.Session {
-        // The other process (the app, or its notification extension) may have refreshed it.
-        if let fresh = Keychain.load("session", as: StoredSession.self), fresh.userId == userId { lock.withLock { stored = fresh } }
-        guard let s = current, s.userId == userId else { throw ClientError.Generic(msg: "No session for \(userId)", details: nil) }
-        return s.sdk
-    }
-
-    func saveSessionInKeychain(session: MatrixRustSDK.Session) {
-        guard let s = current else { return }
-        current = StoredSession(session, store: s.store, passphrase: s.passphrase)
-    }
-}
-
-/// Where the SDK's stores live: the app group's container, so the notification extension can read
-/// them too.
-nonisolated enum Store {
-    static let group = "group.network.aza.chat"
-
-    /// A store's data and cache folders, made if they're missing. A store from before it moved to the
-    /// app group (in the app's own container) moves there first.
-    static func paths(_ store: String) -> (String, String) {
+    /// What it kept that the engine doesn't use: its state and event cache, and its search index.
+    func removeLeftovers(in dir: String) {
         let fm = FileManager.default
-        let own = (fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0], fm.urls(for: .cachesDirectory, in: .userDomainMask)[0])
-        let base = fm.containerURL(forSecurityApplicationGroupIdentifier: group).map { ($0.appending(path: "Library/Application Support"), $0.appending(path: "Library/Caches")) } ?? own
-        let data = base.0.appending(path: "matrix/\(store)")
-        let cache = base.1.appending(path: "matrix/\(store)")
-        for (old, new) in [(own.0.appending(path: "matrix/\(store)"), data), (own.1.appending(path: "matrix/\(store)"), cache)] where old != new {
-            guard fm.fileExists(atPath: old.path(percentEncoded: false)), !fm.fileExists(atPath: new.path(percentEncoded: false)) else { continue }
-            try? fm.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? fm.moveItem(at: old, to: new)
+        for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !name.hasPrefix("matrix-sdk-crypto") && !name.hasPrefix("chat.") && name != "session.lock" {
+            try? fm.removeItem(atPath: (dir as NSString).appendingPathComponent(name))
         }
-        try? fm.createDirectory(at: data, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: cache, withIntermediateDirectories: true)
-        return (data.path(percentEncoded: false), cache.path(percentEncoded: false))
+        let caches = fm.containerURL(forSecurityApplicationGroupIdentifier: Store.group)?.appending(path: "Library/Caches/matrix/\(store)")
+        if let caches { try? fm.removeItem(at: caches) }
+        let search = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "search/\(store)")
+        try? fm.removeItem(at: search)
+    }
+}
+
+/// Whether the app is open and syncing, for the notification extension: it then leaves the keys
+/// to the app rather than fetching them at the same time. The app marks it every few seconds
+/// while it's in front, so an app that's gone without saying so stops counting soon.
+nonisolated enum Foreground {
+    private static let key = "appInFront"
+    private static var defaults: UserDefaults? { UserDefaults(suiteName: Store.group) }
+
+    /// How often the app marks it, and how long a mark holds.
+    static let every: Duration = .seconds(10)
+    private static let holds: TimeInterval = 25
+
+    static func mark(_ on: Bool) {
+        defaults?.set(on ? Date.now.timeIntervalSince1970 : 0, forKey: key)
+    }
+
+    static var isApp: Bool {
+        let at = defaults?.double(forKey: key) ?? 0
+        return at > 0 && Date.now.timeIntervalSince1970 - at < holds
     }
 }

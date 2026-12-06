@@ -1,5 +1,4 @@
 import AVKit
-import MatrixRustSDK
 import Photos
 import SwiftUI
 

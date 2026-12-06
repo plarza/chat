@@ -62,7 +62,8 @@ in aza/homelab).
   deploy, the new version's worker waits for it and has the old version's tabs reload.
 - The engine fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
 - Calls are Element Call in an iframe, answered over the widget API by `src/lib/worker/calls.ts`.
-- The iPhone app is SwiftUI over matrix-rust-sdk's Swift bindings.
+- The iPhone app is SwiftUI over the same engine, built natively (`cargo xtask ios`) and called
+  through its Swift bindings.
 - `sdk/` is the engine, `src/lib/worker/` hosts it, `src/lib/client/` holds the UI's state, and
   `src/lib/components/` holds the UI. In `sdk/src/`:
   - `lib.rs`: sign-in, opening an account, and its calls; `web.rs` exports them to the worker

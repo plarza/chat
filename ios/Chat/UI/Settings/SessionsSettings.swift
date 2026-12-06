@@ -21,7 +21,7 @@ struct SessionsSettings: View {
     @State private var password = ""
     @State private var busy = false
 
-    private var me: String? { try? session.client?.deviceId() }
+    private var me: String? { session.client?.deviceId }
     private var current: Device? { devices?.first { $0.id == me } }
     private var others: [Device] {
         (devices ?? []).filter { $0.id != me }.sorted { ($0.lastSeen ?? .distantPast) > ($1.lastSeen ?? .distantPast) }
@@ -70,6 +70,8 @@ struct SessionsSettings: View {
             Image(icon: Self.icon(d.name))
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(theme.muted)
                 .frame(width: 38, height: 38).background(theme.active, in: .rect(cornerRadius: 11, style: .continuous))
+                // The row says what the session is.
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 // A session without a name is named as one: its ID is an identifier, not a title.
                 Text(d.name ?? "Unnamed session").font(.ui(size: 16)).lineLimit(1)
@@ -160,7 +162,7 @@ struct SessionsSettings: View {
             let flows = f.uia?["flows"] as? [[String: Any]] ?? []
             if flows.contains(where: { ($0["stages"] as? [String]) == ["m.login.password"] }) {
                 needsPassword = ids
-            } else if let url = try? await session.client?.accountUrl(action: ids.count == 1 ? .deviceDelete(deviceId: ids[0]) : .devicesList), let u = URL(string: url) {
+            } else if let base = try? await session.client?.call("accountUrl") as? String, let u = URL(string: base + (ids.count == 1 ? "?action=org.matrix.device_delete&device_id=\(API.path(ids[0]))" : "?action=org.matrix.devices_list")) {
                 openURL(u)
             } else {
                 toast("Your server doesn’t allow this here", danger: true)

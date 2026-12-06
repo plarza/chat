@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import SwiftUI
 
 /// Your account's notification rules, as the web app's Notifications section: the default for
@@ -77,45 +76,38 @@ struct NotificationSettingsPage: View {
 
     private enum Change { case groups(Mode), dms(Mode), userMention(Bool), roomMention(Bool), invites(Bool), calls(Bool) }
 
-    private static func sdk(_ m: Mode) -> RoomNotificationMode { switch m { case .all: .allMessages; case .mentions: .mentionsAndKeywordsOnly; case .off: .mute } }
-    private static func mode(_ m: RoomNotificationMode) -> Mode { switch m { case .allMessages: .all; case .mute: .off; default: .mentions } }
+    private static func wire(_ m: Mode) -> String { switch m { case .all: "all"; case .mentions: "mentions"; case .off: "mute" } }
+    private static func mode(_ m: String?) -> Mode { switch m { case "all": .all; case "mute": .off; default: .mentions } }
 
     private func load() async {
-        guard let client = session.client else { return }
-        let n = await client.getNotificationSettings()
-        groups = Self.mode(await n.getDefaultRoomNotificationMode(isEncrypted: false, isOneToOne: false))
-        dms = Self.mode(await n.getDefaultRoomNotificationMode(isEncrypted: false, isOneToOne: true))
-        userMention = (try? await n.isUserMentionEnabled()) ?? true
-        roomMention = (try? await n.isRoomMentionEnabled()) ?? true
-        invites = (try? await n.isInviteForMeEnabled()) ?? true
-        calls = (try? await n.isCallEnabled()) ?? true
-        await loadKeywords()
+        guard let client = session.client, let n = try? await client.call("notificationSettings") as? [String: Any] else { return }
+        groups = Self.mode(n["groups"] as? String)
+        dms = Self.mode(n["dms"] as? String)
+        userMention = n["userMention"] as? Bool ?? true
+        roomMention = n["roomMention"] as? Bool ?? true
+        invites = n["invites"] as? Bool ?? true
+        calls = n["calls"] as? Bool ?? true
+        keywords = n["keywords"] as? [String] ?? []
         loaded = true
     }
 
     private func loadKeywords() async {
-        let rules = try? await API.call(session.client, "GET", "/_matrix/client/v3/pushrules/") as? [String: Any]
-        let content = (rules?["global"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
-        keywords = content.filter { ($0["default"] as? Bool) != true }.compactMap { $0["pattern"] as? String }
+        guard let n = try? await session.client?.call("notificationSettings") as? [String: Any] else { return }
+        keywords = n["keywords"] as? [String] ?? []
     }
 
     private func set(_ change: Change) {
         guard let client = session.client else { return }
+        let (key, value): (String, Any) = switch change {
+        case .groups(let m): ("groups", Self.wire(m))
+        case .dms(let m): ("dms", Self.wire(m))
+        case .userMention(let on): ("userMention", on)
+        case .roomMention(let on): ("roomMention", on)
+        case .invites(let on): ("invites", on)
+        case .calls(let on): ("calls", on)
+        }
         Task {
-            let n = await client.getNotificationSettings()
-            do {
-                switch change {
-                case .groups(let m), .dms(let m):
-                    let dm = if case .dms = change { true } else { false }
-                    // The same default for encrypted and unencrypted rooms.
-                    try await n.setDefaultRoomNotificationMode(isEncrypted: false, isOneToOne: dm, mode: Self.sdk(m))
-                    try await n.setDefaultRoomNotificationMode(isEncrypted: true, isOneToOne: dm, mode: Self.sdk(m))
-                case .userMention(let on): try await n.setUserMentionEnabled(enabled: on)
-                case .roomMention(let on): try await n.setRoomMentionEnabled(enabled: on)
-                case .invites(let on): try await n.setInviteForMeEnabled(enabled: on)
-                case .calls(let on): try await n.setCallEnabled(enabled: on)
-                }
-            } catch {
+            do { try await client.call("setNotificationSetting", ["key": key, "value": value]) } catch {
                 Toasts.shared.error(error)
                 await load()
             }
@@ -127,16 +119,13 @@ struct NotificationSettingsPage: View {
         guard !k.isEmpty, !keywords.contains(k) else { return }
         keyword = ""
         withAnimation(.snappy) { keywords.append(k) }
-        do {
-            _ = try await API.call(session.client, "PUT", "/_matrix/client/v3/pushrules/global/content/\(API.path(k))",
-                                   ["pattern": k, "actions": ["notify", ["set_tweak": "sound", "value": "default"], ["set_tweak": "highlight"]]])
-        } catch { Toasts.shared.error(error) }
+        do { try await session.client?.call("setKeyword", ["keyword": k, "on": true]) } catch { Toasts.shared.error(error) }
         await loadKeywords()
     }
 
     private func removeKeyword(_ k: String) async {
         withAnimation(.snappy) { keywords.removeAll { $0 == k } }
-        do { _ = try await API.call(session.client, "DELETE", "/_matrix/client/v3/pushrules/global/content/\(API.path(k))") } catch { Toasts.shared.error(error) }
+        do { try await session.client?.call("setKeyword", ["keyword": k, "on": false]) } catch { Toasts.shared.error(error) }
         await loadKeywords()
     }
 }

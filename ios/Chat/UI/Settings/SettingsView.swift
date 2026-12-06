@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import SwiftUI
 
 /// Your settings, as the web app's account panel has them: a list of sections, each its own page.

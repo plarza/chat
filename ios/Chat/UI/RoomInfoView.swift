@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import PhotosUI
 import SwiftUI
 
@@ -61,7 +60,7 @@ struct RoomInfoView: View {
                 }
                 .foregroundStyle(theme.fg)
                 .contentShape(.rect)
-                let address = room?.isDM == true ? room?.dmUserId : room.flatMap({ rooms.room($0.id)?.canonicalAlias() })
+                let address = room?.isDM == true ? room?.dmUserId : room?.alias
                 // Under it, the chat's address, or in a DM who it's with: tap to copy.
                 Section {
                     // A row of the form's own: its insets, and its chevron where every row's is.
@@ -93,7 +92,7 @@ struct RoomInfoView: View {
 
                 SettingsGroup("Notifications") {
                     // The system's list of choices, the chosen one ticked.
-                    Picker("Notifications", selection: Binding(get: { room?.mode }, set: { rooms.setMode(roomId, $0, client: session.client); Haptics.selection() })) {
+                    Picker("Notifications", selection: Binding(get: { room?.mode }, set: { rooms.setMode(roomId, $0); Haptics.selection() })) {
                         Text("Default").tag(RoomSummary.Mode?.none)
                         Text("All messages").tag(RoomSummary.Mode?.some(.all))
                         Text("Mentions only").tag(RoomSummary.Mode?.some(.mentions))
@@ -148,7 +147,7 @@ struct RoomInfoView: View {
         .confirmationDialog("Ignore \(ignoring?.name ?? "them")?", isPresented: Binding(get: { ignoring != nil }, set: { if !$0 { ignoring = nil } }), titleVisibility: .visible) {
             Button("Ignore", role: .destructive) {
                 if let m = ignoring {
-                    Task { do { try await session.client?.ignoreUser(userId: m.id); Haptics.success(); toast("Ignored \(m.name)") } catch { Toasts.shared.error(error) } }
+                    Task { do { try await session.client?.call("ignoreUser", m.id); Haptics.success(); toast("Ignored \(m.name)") } catch { Toasts.shared.error(error) } }
                 }
                 ignoring = nil
             }
@@ -199,37 +198,39 @@ struct RoomInfoView: View {
         .foregroundStyle(theme.fg)
     }
 
+    private var levelsPath: String { "/_matrix/client/v3/rooms/\(API.path(roomId))/state/m.room.power_levels/" }
+
     private func setPower(_ m: Member, _ level: Int64) {
-        guard let room = rooms.room(roomId) else { return }
         if let i = members.firstIndex(of: m) { members[i].power = level }
+        let client = session.client
+        let path = levelsPath
         Task {
-            do { try await room.updatePowerLevelsForUsers(updates: [UserPowerLevelUpdate(userId: m.id, powerLevel: level)]); Haptics.success() }
-            catch { Toasts.shared.error(error); members = await loadMembers() }
+            do {
+                var pl = (try await API.call(client, "GET", path) as? [String: Any]) ?? [:]
+                var users = pl["users"] as? [String: Any] ?? [:]
+                users[m.id] = level
+                pl["users"] = users
+                _ = try await API.call(client, "PUT", path, pl)
+                Haptics.success()
+            } catch { Toasts.shared.error(error); members = await loadMembers() }
         }
     }
 
     private func load() async {
         members = await loadMembers()
-        guard let room = rooms.room(roomId), let me = session.userId, let levels = try? await room.getPowerLevels() else { return }
-        func check(_ t: StateEventType) -> Bool { (try? levels.canUserSendState(userId: me, stateEvent: t)) ?? false }
-        can = Permissions(name: check(.roomName), topic: check(.roomTopic), avatar: check(.roomAvatar), joinRules: check(.roomJoinRules),
-                          history: check(.roomHistoryVisibility), encryption: check(.roomEncryption) && rooms.summary(roomId)?.isEncrypted == false,
-                          roles: check(.roomPowerLevels), myPower: members.first { $0.id == me }?.power ?? 0)
+        guard let me = session.userId, let pl = try? await API.call(session.client, "GET", levelsPath) as? [String: Any] else { return }
+        let mine = Int64((pl["users"] as? [String: Any])?[me] as? Int ?? pl["users_default"] as? Int ?? 0)
+        func check(_ type: String) -> Bool { mine >= Int64((pl["events"] as? [String: Any])?[type] as? Int ?? pl["state_default"] as? Int ?? 50) }
+        can = Permissions(name: check("m.room.name"), topic: check("m.room.topic"), avatar: check("m.room.avatar"), joinRules: check("m.room.join_rules"),
+                          history: check("m.room.history_visibility"), encryption: check("m.room.encryption") && rooms.summary(roomId)?.isEncrypted == false,
+                          roles: check("m.room.power_levels"), myPower: mine)
     }
 
     private func loadMembers() async -> [Member] {
-        guard let room = rooms.room(roomId) else { return [] }
-        return await Task.detached {
-            guard let it = try? await room.members() else { return [] }
-            var out: [Member] = []
-            while let chunk = it.nextChunk(chunkSize: 200) {
-                for m in chunk where m.membership == .join {
-                    let power: Int64 = if case .value(let v) = m.powerLevel { v } else { 1000 }
-                    out.append(Member(id: m.userId, name: m.displayName ?? m.userId, avatarURL: m.avatarUrl, power: power))
-                }
-            }
-            return out.sorted { (-$0.power, $0.name.lowercased()) < (-$1.power, $1.name.lowercased()) }
-        }.value
+        guard let list = try? await session.client?.call("members", roomId, as: [Wire.Member].self) else { return [] }
+        return list.filter { $0.membership == "join" }
+            .map { Member(id: $0.userId, name: $0.displayName ?? $0.userId, avatarURL: $0.avatarUrl, power: Int64($0.powerLevel)) }
+            .sorted { (-$0.power, $0.name.lowercased()) < (-$1.power, $1.name.lowercased()) }
     }
 }
 
@@ -238,6 +239,7 @@ private struct EditRoomPage: View {
     let roomId: String
     let can: RoomInfoView.Permissions
     @Environment(Rooms.self) private var rooms
+    @Environment(Session.self) private var session
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -292,16 +294,15 @@ private struct EditRoomPage: View {
     }
 
     private func save() {
-        guard let room = rooms.room(roomId) else { return }
+        guard let client = session.client else { return }
         let summary = rooms.summary(roomId)
         busy = true
         Task {
             do {
                 let n = name.trimmingCharacters(in: .whitespaces)
-                if can.name, !n.isEmpty, n != summary?.name { try await room.setName(name: n) }
+                if can.name, !n.isEmpty, n != summary?.name { try await client.call("setRoomName", ["roomId": roomId, "name": n]) }
                 let t = topic.trimmingCharacters(in: .whitespacesAndNewlines)
-                if can.topic, t != (summary?.topic ?? "") { try await room.setTopic(topic: t) }
-                rooms.refresh(roomId)
+                if can.topic, t != (summary?.topic ?? "") { try await client.call("setRoomTopic", ["roomId": roomId, "topic": t]) }
                 Haptics.success()
                 dismiss()
             } catch { Toasts.shared.error(error) }
@@ -310,16 +311,15 @@ private struct EditRoomPage: View {
     }
 
     private func setAvatar(_ item: PhotosPickerItem) async {
-        guard let room = rooms.room(roomId), let data = try? await item.loadTransferable(type: Data.self),
+        guard let client = session.client, let data = try? await item.loadTransferable(type: Data.self),
               let small = ImageEncoding.encode(data, maxSide: ImageEncoding.avatarSide) else { return }
         busy = true
         defer { busy = false }
         do {
             let mime = small.format.mimetype
-            let info = ImageInfo(height: UInt64(small.size.height), width: UInt64(small.size.width), mimetype: mime, size: UInt64(small.data.count),
-                                 thumbnailInfo: nil, thumbnailSource: nil, blurhash: nil, isAnimated: nil)
-            try await room.uploadAvatar(mimeType: mime, data: small.data, mediaInfo: info)
-            rooms.refresh(roomId)
+            let url = try await client.upload(small.data, mimetype: mime)
+            let info: [String: Any] = ["w": Int(small.size.width), "h": Int(small.size.height), "mimetype": mime, "size": small.data.count]
+            try await client.api("PUT", "/_matrix/client/v3/rooms/\(API.path(roomId))/state/m.room.avatar/", ["url": url, "info": info])
             Haptics.success()
         } catch { Toasts.shared.error(error) }
     }
@@ -398,18 +398,23 @@ private struct AccessPage: View {
         .confirmationDialog("Turn on encryption?", isPresented: $confirmEncrypt, titleVisibility: .visible) {
             Button("Turn on") {
                 Task {
-                    do { try await rooms.room(roomId)?.enableEncryption(); rooms.refresh(roomId); Haptics.success() } catch { Toasts.shared.error(error) }
+                    do { try await state("m.room.encryption", ["algorithm": "m.megolm.v1.aes-sha2"]); Haptics.success() } catch { Toasts.shared.error(error) }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { Text("It can’t be turned off again, and bridges and bots may stop working.") }
     }
 
+    /// Sets the room's state event of `type`.
+    private func state(_ type: String, _ content: [String: Any]) async throws {
+        _ = try await API.call(session.client, "PUT", "/_matrix/client/v3/rooms/\(API.path(roomId))/state/\(type)/", content)
+    }
+
     private func load() async {
-        if let info = try? await rooms.room(roomId)?.roomInfo() {
-            join = switch info.joinRule {
-            case .public?: .open
-            case .knock?, .knockRestricted?: .knock
+        if let j = try? await API.call(session.client, "GET", "/_matrix/client/v3/rooms/\(API.path(roomId))/state/m.room.join_rules/") as? [String: Any] {
+            join = switch j["join_rule"] as? String {
+            case "public": .open
+            case "knock", "knock_restricted": .knock
             default: .invite
             }
         }
@@ -423,7 +428,7 @@ private struct AccessPage: View {
         let old = join
         join = j
         Task {
-            do { try await rooms.room(roomId)?.updateJoinRules(newRule: j == .open ? .public : j == .knock ? .knock : .invite) }
+            do { try await state("m.room.join_rules", ["join_rule": j == .open ? "public" : j == .knock ? "knock" : "invite"]) }
             catch { join = old; Toasts.shared.error(error) }
         }
     }
@@ -431,9 +436,8 @@ private struct AccessPage: View {
     private func setHistory(_ h: History) {
         let old = history
         history = h
-        let v: RoomHistoryVisibility = switch h { case .joined: .joined; case .invited: .invited; case .shared: .shared; case .world_readable: .worldReadable }
         Task {
-            do { try await rooms.room(roomId)?.updateHistoryVisibility(visibility: v) } catch { history = old; Toasts.shared.error(error) }
+            do { try await state("m.room.history_visibility", ["history_visibility": h.rawValue]) } catch { history = old; Toasts.shared.error(error) }
         }
     }
 }

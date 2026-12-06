@@ -1,5 +1,4 @@
 import Foundation
-import MatrixRustSDK
 
 /// Your four reactions, in your order: the ones offered first wherever you react, then a + for
 /// any other. The first is what a double tap adds. Kept in account data, so the web app offers
@@ -17,13 +16,12 @@ final class Reactions {
 
     init(session: Session) {
         self.session = session
-        session.whenStarted { [weak self] client, _ in await self?.load(client) }
+        session.whenStarted { [weak self] client in await self?.load(client) }
         session.whenStopped { [weak self] in self?.list = Reactions.defaults }
     }
 
-    private func load(_ client: Client) async {
-        guard let json = try? await client.accountData(eventType: Self.type),
-              let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return }
+    private func load(_ client: EngineClient) async {
+        guard let obj = try? await client.call("getAccountData", Self.type) as? [String: Any] else { return }
         list = Self.normalised(obj["reactions"] as? [Any] ?? [])
     }
 
@@ -57,9 +55,10 @@ final class Reactions {
     private func save(_ next: [String]) {
         let before = list
         list = Self.normalised(next)
-        guard let client = session?.client, let data = try? JSONSerialization.data(withJSONObject: ["reactions": list]) else { return }
+        guard let client = session?.client else { return }
+        let saved = list
         Task {
-            do { try await client.setAccountData(eventType: Self.type, content: String(decoding: data, as: UTF8.self)) }
+            do { try await client.call("setAccountData", ["type": Self.type, "content": ["reactions": saved]]) }
             catch { list = before; Toasts.shared.error(error) }
         }
     }

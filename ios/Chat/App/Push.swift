@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import UIKit
 import UserNotifications
 
@@ -17,7 +16,7 @@ final class Push {
     private static let appId = "network.aza.chat.ios"
     #endif
 
-    private var client: Client?
+    private var client: EngineClient?
     private var token: String?
     /// Opens a chat: a tapped notification's.
     var open: (String) -> Void = { _ in }
@@ -25,7 +24,7 @@ final class Push {
     var onScreen: () -> String? = { nil }
 
     /// Signed in: ask to notify (once; iOS remembers the answer), then register with Apple.
-    func start(_ client: Client) {
+    func start(_ client: EngineClient) {
         self.client = client
         Task {
             let center = UNUserNotificationCenter.current()
@@ -44,15 +43,13 @@ final class Push {
     /// Set again on every launch: the homeserver keeps one per token, and a token can change.
     private func setPusher() async {
         guard let client, let token else { return }
+        let body: [String: Any] = [
+            "pushkey": token, "kind": "http", "app_id": Self.appId, "app_display_name": "Chat",
+            "device_display_name": UIDevice.current.name, "lang": Locale.preferredLanguages.first ?? "en",
+            "data": ["url": Self.gateway, "format": "event_id_only"], "append": false,
+        ]
         do {
-            try await client.setPusher(
-                identifiers: PusherIdentifiers(pushkey: token, appId: Self.appId),
-                kind: .http(data: HttpPusherData(url: Self.gateway, format: .eventIdOnly, defaultPayload: nil)),
-                appDisplayName: "Chat",
-                deviceDisplayName: UIDevice.current.name,
-                profileTag: nil,
-                lang: Locale.preferredLanguages.first ?? "en",
-                append: false)
+            try await client.api("POST", "/_matrix/client/v3/pushers/set", body)
         } catch {
             Toasts.shared.error(error)
         }

@@ -1,6 +1,6 @@
 # Chat for iPhone
 
-The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app's design.
+The iPhone app: SwiftUI over Chat's engine (`sdk/`), with the web app's design.
 
 ## Features
 
@@ -35,10 +35,17 @@ The iPhone app: SwiftUI over matrix-rust-sdk's Swift bindings, with the web app'
 
 ## How it works
 
-matrix-rust-sdk's prebuilt Swift bindings (`MatrixRustSDK`) do the sync, encryption and storage
-(SQLite, encrypted with a passphrase kept in the Keychain), the same Rust core the web app runs as
-wasm. Its listeners feed plain Swift values, converted where they arrive, to `@Observable` models
-on the main actor in order (`Matrix/`); SwiftUI draws them (`UI/`). The themes are generated from
+Chat's engine (`sdk/`, the Rust the web app runs as wasm) does the sync, encryption and storage
+(SQLite, its values encrypted with a key kept in the Keychain), built natively as the Swift package
+`ChatEngine` (`cargo xtask ios`, into `build/ChatEngine`). Every request is `call(method, json)`
+with the web app's names (protocol.ts); what the screens watch arrives on topics, read off the
+main thread into the same plain Swift values (`Shared/Engine.swift`, `Matrix/Wire.swift`), and
+`@Observable` models on the main actor hold them (`Matrix/`); SwiftUI draws them (`UI/`).
+
+A phone signed in before the engine (on matrix-rust-sdk) keeps its device: its session is taken
+over, and its crypto store opened with its passphrase (`Session.boot`). The notification
+extension opens the same account to look, not to sync: the one room a push is about, and the
+keys sent since the app last synced, unless the app is in front syncing them itself. The themes are generated from
 the web app's CSS by `scripts/themes.py`, so both stay the same.
 
 The share extension (`Share/`) leaves what's shared in the app group and opens the app, which adds it
@@ -46,15 +53,17 @@ to the message (`AppModel.takeShared`). iOS suggests the chats you send to (`Mat
 
 The store is in the app group, shared with the notification extension, and iOS kills an app that's
 suspended holding a lock there (`0xdead10cc`). So in the background the app sends what's on its way
-out, stops the sync and closes the store (`Session.setForeground`), and the extension closes it
-before it answers. Anything that can run as the app comes back waits for `Session.awake()`.
+out and closes the engine, stopping everything it had going (`Session.setForeground`), and the
+extension closes it before it answers. Anything that can run as the app comes back waits for `Session.awake()`.
 
 ## Develop
 
 | Task | Command |
 |---|---|
 | Build and install on a simulator | `scripts/sim.sh` (`SIM=<udid>`) |
+| The engine, after a change in `sdk/` | `cargo xtask ios --dev` in `sdk/` (the scripts run it) |
+| Taking over a sign-in from matrix-rust-sdk, end to end | `bun test tests/takeover.test.ts` |
 | Themes after changing the web app's | `scripts/themes.py` |
 | TestFlight | `scripts/testflight.sh [build]` |
 
-The SDK's simulator library is Apple silicon only: build simulators with `ARCHS=arm64`.
+The engine's simulator library is Apple silicon only: build simulators with `ARCHS=arm64`.

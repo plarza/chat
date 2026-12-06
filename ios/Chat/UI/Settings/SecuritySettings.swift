@@ -1,4 +1,3 @@
-import MatrixRustSDK
 import SwiftUI
 
 /// Encryption and privacy, as the web app's Security section: verifying this device, the recovery
@@ -16,7 +15,9 @@ struct SecuritySettings: View {
     @State private var ignored: [String] = []
     @State private var confirmReset = false
     @State private var confirmNewKey = false
-    @State private var reset: IdentityResetHandle?
+    @State private var reset: Reset?
+    /// A reset waiting for its approval: by password here, or on the account's page.
+    struct Reset: Equatable { var password: Bool }
     @State private var resetPassword = ""
     @State private var enterKey = false
 
@@ -92,7 +93,7 @@ struct SecuritySettings: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: shownKey)
-        .task { ignored = (try? await session.client?.ignoredUsers()) ?? [] }
+        .task { ignored = (try? await session.client?.call("ignoredUsers") as? [String]) ?? [] }
         .sheet(isPresented: $enterKey) { RecoveryView().themedSheet() }
         .confirmationDialog("Get a new recovery key?", isPresented: $confirmNewKey, titleVisibility: .visible) {
             Button("New key") { rotate() }
@@ -146,7 +147,7 @@ struct SecuritySettings: View {
         guard let client = session.client else { return }
         busy = "enable"
         Task {
-            do { shownKey = try await client.encryption().enableRecovery(waitForBackupsToUpload: false, key: nil, progressListener: NoProgress()) }
+            do { shownKey = try await client.call("enableRecovery") as? String }
             catch { Toasts.shared.error(error) }
             busy = nil
         }
@@ -156,40 +157,44 @@ struct SecuritySettings: View {
         guard let client = session.client else { return }
         busy = "rotate"
         Task {
-            do { shownKey = try await client.encryption().resetRecoveryKey() } catch { Toasts.shared.error(error) }
+            do { shownKey = try await client.call("resetRecoveryKey") as? String } catch { Toasts.shared.error(error) }
             busy = nil
         }
     }
 
     private func unignore(_ id: String) {
         withAnimation(.snappy) { ignored.removeAll { $0 == id } }
-        Task { do { try await session.client?.unignoreUser(userId: id) } catch { Toasts.shared.error(error) } }
+        Task { do { try await session.client?.call("unignoreUser", id) } catch { Toasts.shared.error(error) } }
     }
 
     // MARK: Identity reset
 
-    private var isPasswordReset: Bool {
-        if case .uiaa? = reset?.authType() { true } else { false }
-    }
+    private var isPasswordReset: Bool { reset?.password == true }
 
     private func startReset() {
         guard let client = session.client else { return }
         busy = "reset"
         Task {
             do {
-                guard let handle = try await client.encryption().resetIdentity() else {
+                guard let r = try await client.call("resetIdentity") as? [String: Any] else {
                     busy = nil
                     toast("Identity reset")
                     return
                 }
-                if case .oAuth(let info) = handle.authType(), let url = URL(string: info.approvalUrl) {
-                    // Approve on the account page, then the reset goes ahead.
+                if r["kind"] as? String == "oauth", let link = r["approvalUrl"] as? String, let url = URL(string: link) {
+                    // Approve on the account page, then the reset goes ahead: asked again until it's approved.
                     openURL(url)
-                    try await handle.reset(auth: .oAuth(session: info.session))
+                    let until = ContinuousClock.now + .seconds(300)
+                    while true {
+                        try await Task.sleep(for: .seconds(3))
+                        do { try await client.call("confirmIdentityReset", [String: Any]()); break } catch {
+                            if ContinuousClock.now > until { throw error }
+                        }
+                    }
                     busy = nil
                     toast("Identity reset")
                 } else {
-                    reset = handle
+                    reset = Reset(password: true)
                 }
             } catch {
                 busy = nil
@@ -199,12 +204,12 @@ struct SecuritySettings: View {
     }
 
     private func finishReset() {
-        guard let handle = reset, case .uiaa(let info) = handle.authType(), let me = session.userId else { return }
+        guard reset != nil, let client = session.client else { return }
         let password = resetPassword
         resetPassword = ""
         Task {
             do {
-                try await handle.reset(auth: .password(passwordDetails: AuthDataPasswordDetails(identifier: me, password: password, session: info.session)))
+                try await client.call("confirmIdentityReset", ["password": password])
                 toast("Identity reset")
             } catch { Toasts.shared.error(error) }
             reset = nil
@@ -213,15 +218,10 @@ struct SecuritySettings: View {
     }
 
     private func cancelReset() {
-        let handle = reset
         reset = nil
         busy = nil
-        Task { await handle?.cancel() }
+        Task { _ = try? await session.client?.call("cancelIdentityReset") }
     }
-}
-
-nonisolated final class NoProgress: EnableRecoveryProgressListener, @unchecked Sendable {
-    func onUpdate(status: EnableRecoveryProgress) {}
 }
 
 /// Unlock encrypted history on this device with the recovery key.

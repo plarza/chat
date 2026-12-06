@@ -1,5 +1,4 @@
 import Intents
-import MatrixRustSDK
 import SwiftUI
 
 @main
@@ -110,8 +109,8 @@ final class AppModel {
         Push.shared.onScreen = { [weak self] in
             switch self?.path.last { case .room(let r)?: r; case .thread(let r, _)?: r; default: nil }
         }
-        session.whenStarted { client, _ in Push.shared.start(client) }
-        session.whenStarted { [weak self] _, _ in self?.takeShared() }
+        session.whenStarted { client in Push.shared.start(client) }
+        session.whenStarted { [weak self] _ in self?.takeShared() }
         session.whenStopped { Push.shared.stop() }
         session.whenStopped { [weak self] in
             self?.timelines.values.forEach { $0.close() }
@@ -128,9 +127,6 @@ final class AppModel {
     }
 
     func boot() async {
-        // The SDK's runtime, before any client: quiet logs.
-        try? initPlatform(config: TracingConfiguration(logLevel: .warn, traceLogPacks: [], extraTargets: [], writeToStdoutOrSystem: true,
-                                                       writeToFiles: nil, sentryConfig: nil), useLightweightTokioRuntime: false)
         appearance.applyWindowStyle()
         await session.boot()
     }
@@ -140,11 +136,10 @@ final class AppModel {
     func timeline(room id: String, thread: String? = nil) -> TimelineModel? {
         let key = thread.map { "\(id)|\($0)" } ?? id
         if let t = timelines[key] { return t }
-        guard let room = rooms.room(id), let me = session.userId else { return nil }
-        let t = TimelineModel(room: room, me: me, threadRoot: thread)
+        guard let client = session.client else { return nil }
+        let t = TimelineModel(roomId: id, client: client, threadRoot: thread)
         t.privacy = { [session] in (session.sendReceipts, session.sendTyping) }
         timelines[key] = t
-        if thread == nil { rooms.subscribe(id) }
         trim(keeping: key)
         return t
     }
