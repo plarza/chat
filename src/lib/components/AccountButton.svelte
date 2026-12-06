@@ -24,7 +24,8 @@
 >
 	<span class="relative flex">
 		<Avatar mxc={me.avatarUrl} name={me.displayName ?? me.userId ?? '?'} id={me.userId} {size} class="shadow-[var(--shadow-float)]" />
-		<span class="absolute -right-px -bottom-px rounded-full ring-2 ring-sidebar {status}" style="width:{Math.round(size * 0.27)}px;height:{Math.round(size * 0.27)}px"></span>
 		{#if me.syncing}<span class="absolute inset-[-3px] animate-spin rounded-full border-2 border-transparent border-t-subtle/60"></span>{/if}
+		<!-- After the spinner, so the dot is drawn over it. -->
+		<span class="absolute -right-px -bottom-px rounded-full ring-2 ring-sidebar {status}" style="width:{Math.round(size * 0.27)}px;height:{Math.round(size * 0.27)}px"></span>
 	</span>
 </button>
