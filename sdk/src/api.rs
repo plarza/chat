@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::js;
+use crate::rt;
 
 /// How long a request may take before it counts as lost.
 pub const TIMEOUT_MS: u64 = 30_000;
@@ -159,12 +159,12 @@ impl Api {
 
     /// Sends a request and answers with a 2xx response: refreshing the token, and waiting out
     /// rate limits, as needed.
-    pub async fn send(&self, method: &str, path: &str, body: Option<&[u8]>, content_type: Option<&str>, timeout_ms: u64) -> Result<js::HttpResponse> {
+    pub async fn send(&self, method: &str, path: &str, body: Option<&[u8]>, content_type: Option<&str>, timeout_ms: u64) -> Result<rt::HttpResponse> {
         self.send_abortable(method, path, body, content_type, timeout_ms, "").await
     }
 
-    /// The same, abortable with `js::abort(key)` (the sync long-poll).
-    pub async fn send_abortable(&self, method: &str, path: &str, body: Option<&[u8]>, content_type: Option<&str>, timeout_ms: u64, key: &str) -> Result<js::HttpResponse> {
+    /// The same, abortable with `rt::abort(key)` (the sync long-poll).
+    pub async fn send_abortable(&self, method: &str, path: &str, body: Option<&[u8]>, content_type: Option<&str>, timeout_ms: u64, key: &str) -> Result<rt::HttpResponse> {
         let url = if path.starts_with("http") { path.to_owned() } else { format!("{}{}", self.hs, path) };
         let mut limited = 0;
         let mut refreshed = false;
@@ -180,7 +180,7 @@ impl Api {
             {
                 headers.push(("content-type", ct.to_owned()));
             }
-            let res = js::http_abortable(method, &url, &headers, body, timeout_ms, key).await.map_err(Error::Network)?;
+            let res = rt::http_abortable(method, &url, &headers, body, timeout_ms, key).await.map_err(Error::Network)?;
             if (200..300).contains(&res.status) {
                 return Ok(res);
             }
@@ -201,7 +201,7 @@ impl Api {
                 }
                 (Error::Server { retry_after_ms, .. }, 429) if limited < 3 => {
                     limited += 1;
-                    js::sleep(retry_after_ms.unwrap_or(2_000 * limited).min(30_000)).await;
+                    rt::sleep(retry_after_ms.unwrap_or(2_000 * limited).min(30_000)).await;
                     continue;
                 }
                 _ => return Err(err),
@@ -216,7 +216,7 @@ impl Api {
         };
         if has_refresh
             && let Some(at) = expires
-            && js::now_ms() + 60_000 > at
+            && rt::now_ms() + 60_000 > at
         {
             self.refresh(self.generation.get()).await?;
         }
@@ -240,7 +240,7 @@ impl Api {
                     .append_pair("refresh_token", &refresh_token)
                     .append_pair("client_id", &o.client_id)
                     .finish();
-                let res = js::http(
+                let res = rt::http(
                     "POST",
                     &o.token_endpoint,
                     &[("content-type", "application/x-www-form-urlencoded".to_owned()), ("accept", "application/json".to_owned())],
@@ -267,7 +267,7 @@ impl Api {
             }
             None => {
                 let body = serde_json::to_vec(&json!({ "refresh_token": refresh_token }))?;
-                let res = js::http(
+                let res = rt::http(
                     "POST",
                     &format!("{}/_matrix/client/v3/refresh", self.hs),
                     &[("content-type", "application/json".to_owned())],
@@ -301,7 +301,7 @@ impl Api {
             if refresh.is_some() {
                 s.refresh_token = refresh;
             }
-            s.expires_at = expires_in.map(|ms| js::now_ms() + ms);
+            s.expires_at = expires_in.map(|ms| rt::now_ms() + ms);
             s.clone()
         };
         self.generation.set(self.generation.get() + 1);

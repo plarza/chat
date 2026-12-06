@@ -55,7 +55,7 @@
               pname = "chat";
               version = self.shortRev or self.dirtyShortRev or "dev";
               # The engine's wasm and bindings are committed (src/lib/engine): building them takes
-              # a Rust toolchain (sdk/build.sh), so it isn't done here.
+              # a Rust toolchain (`cargo xtask web` in sdk/), so it isn't done here.
               src = lib.fileset.toSource {
                 root = ./.;
                 fileset = lib.fileset.difference ./. (

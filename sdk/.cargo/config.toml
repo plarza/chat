@@ -1,5 +1,6 @@
-[build]
-target = "wasm32-unknown-unknown"
+[alias]
+# `cargo xtask web`, `cargo xtask ios`: sdk/xtask.
+xtask = "run --quiet --package xtask --"
 
 [target.wasm32-unknown-unknown]
 # Every browser Chat supports has had SIMD since 2023: let LLVM vectorize (JSON scanning, the

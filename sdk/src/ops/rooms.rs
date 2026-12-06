@@ -8,7 +8,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::model::Membership;
 use crate::room::{members, spaces};
-use crate::{api, js, room, sync, timeline};
+use crate::{api, rt, room, sync, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
@@ -165,12 +165,12 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
 }
 
 async fn wait_for_room(c: &Client, room: &str, ms: u64) {
-    let until = js::now_ms() + ms;
-    while js::now_ms() < until {
+    let until = rt::now_ms() + ms;
+    while rt::now_ms() < until {
         if c.with_room(room, |r| r.rec.membership == Membership::Joined && !r.rec.state.is_empty()).unwrap_or(false) {
             return;
         }
-        js::sleep(100).await;
+        rt::sleep(100).await;
     }
 }
 
@@ -247,7 +247,7 @@ async fn mark_read(c: &Client, room: &str, thread: Option<&str>, fully: bool) ->
     // Read here at once: a second mark meanwhile sends nothing.
     if thread.is_none() {
         c.with_room_mut(room, |r| {
-            r.rec.receipts.insert(c.me.clone(), crate::model::Receipt { event_id: newest.clone(), ts: js::now_ms(), thread: None });
+            r.rec.receipts.insert(c.me.clone(), crate::model::Receipt { event_id: newest.clone(), ts: rt::now_ms(), thread: None });
             r.rec.notification_count = 0;
             r.rec.highlight_count = 0;
             r.dirty = true;

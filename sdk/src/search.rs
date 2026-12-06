@@ -10,7 +10,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::client::Client;
 use crate::error::Result;
 use crate::model::{Event, EvRecord, Membership};
-use crate::{js, timeline, timeline::paginate};
+use crate::{rt, timeline, timeline::paginate};
 
 const BACK_MS: u64 = 90 * 24 * 3_600_000;
 const MAX_PER_ROOM: usize = 4000;
@@ -252,15 +252,15 @@ pub async fn search_room(c: &Client, id: &str, room: &str, term: &str, max: usiz
 /// Reads each chat's last three months into the store, most recent chats first, one at a time.
 pub fn read_history(c: &Client) {
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         // After the first sync has brought the list in, and a moment for what the UI asks first.
         while !c.list_loaded.get() || c.sync.borrow().pos.is_none() {
             if c.stopped.get() {
                 return;
             }
-            js::sleep(1_000).await;
+            rt::sleep(1_000).await;
         }
-        js::sleep(3_000).await;
+        rt::sleep(3_000).await;
         let done: BTreeSet<String> = c.store.meta("history_read").await.ok().flatten().unwrap_or_default();
         let mut rooms: Vec<(u64, String)> = c
             .rooms
@@ -270,7 +270,7 @@ pub fn read_history(c: &Client) {
             .map(|r| (r.rec.activity, r.rec.id.clone()))
             .collect();
         rooms.sort_by_key(|r| std::cmp::Reverse(r.0));
-        let since = js::now_ms().saturating_sub(BACK_MS);
+        let since = rt::now_ms().saturating_sub(BACK_MS);
         let mut finished = done;
         for (_, room) in rooms {
             if c.stopped.get() {
@@ -286,7 +286,7 @@ pub fn read_history(c: &Client) {
                     Ok(true) | Err(_) => break,
                     Ok(false) => {}
                 }
-                js::sleep(150).await;
+                rt::sleep(150).await;
             }
             // What was read stays stored; only the newest stays in memory.
             let open = c.views.borrow().values().any(|v| v.room == room);
@@ -304,7 +304,7 @@ pub fn read_history(c: &Client) {
             if b.meta(&c.store, "history_read", &finished).is_ok() {
                 let _ = c.store.commit(b, false).await;
             }
-            js::sleep(500).await;
+            rt::sleep(500).await;
         }
     });
 }

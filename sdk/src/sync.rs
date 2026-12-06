@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, RoomState};
 use crate::error::{Error, Result};
-use crate::js;
+use crate::rt;
 use crate::model::{EvRecord, Event, Hero, Membership, Receipt, RoomRecord};
 use crate::store::Batch;
 use crate::{crypto, room};
@@ -83,7 +83,7 @@ fn request(c: &Client) -> Value {
 
 /// Wakes the long-poll now, so the next request carries a change (a room opened).
 pub fn wake() {
-    js::abort(ABORT_KEY);
+    rt::abort(ABORT_KEY);
 }
 
 /// Connections that went silent under a request (the machine slept mid long-poll) stay in the
@@ -93,8 +93,8 @@ pub fn wake() {
 fn drain_pool(hs: &str) {
     for _ in 0..6 {
         let url = format!("{hs}/_matrix/client/versions");
-        js::spawn(async move {
-            let _ = js::http("GET", &url, &[], None, 4_000).await;
+        rt::spawn(async move {
+            let _ = rt::http("GET", &url, &[], None, 4_000).await;
         });
     }
 }
@@ -131,9 +131,9 @@ pub async fn run(c: Client) {
                 }
                 Err(e) => {
                     failures += 1;
-                    web_sys::console::error_1(&format!("[sync] couldn't apply a response: {e}").into());
+                    rt::error(&format!("[sync] couldn't apply a response: {e}"));
                     c.set_status("error", false, Some(e.to_string()));
-                    js::sleep(backoff(failures)).await;
+                    rt::sleep(backoff(failures)).await;
                 }
             },
             Err(Error::SignedOut { soft }) => {
@@ -163,7 +163,7 @@ pub async fn run(c: Client) {
                 }
                 let offline = e.is_transient();
                 c.set_status(if offline { "offline" } else { "error" }, false, if offline { None } else { Some(e.to_string()) });
-                js::sleep(backoff(failures)).await;
+                rt::sleep(backoff(failures)).await;
             }
         }
     }

@@ -12,7 +12,7 @@ use crate::client::{Client, Inner, RoomState};
 use crate::timeline::diff::{self, Item};
 use crate::model::{Ev, Membership, RoomRecord};
 use crate::timeline::{self, Agg};
-use crate::js;
+use crate::rt;
 
 /// A room's name: its own, its address, or who's in it.
 pub fn name(rec: &RoomRecord, me: &str) -> String {
@@ -340,9 +340,9 @@ pub fn queue_backfills(c: &Client, changed: &BTreeSet<String>) {
         q.2 = true;
     }
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         // After what the UI asks for first.
-        js::sleep(1_500).await;
+        rt::sleep(1_500).await;
         loop {
             let next = c.backfills.borrow_mut().0.pop();
             let Some(id) = next else { break };

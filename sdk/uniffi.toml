@@ -1,0 +1,5 @@
+# The Swift the iPhone app imports: `import ChatEngine`.
+[bindings.swift]
+module_name = "ChatEngine"
+ffi_module_name = "ChatEngineFFI"
+ffi_module_filename = "ChatEngineFFI"

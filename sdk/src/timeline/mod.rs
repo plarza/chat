@@ -566,10 +566,8 @@ pub fn only_emoji(body: &str) -> bool {
 
 /// Local midnight of a timestamp's day, as an id.
 fn day_of(ts: u64) -> (String, u64) {
-    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts as f64));
-    let (y, m, day) = (d.get_full_year(), d.get_month(), d.get_date());
-    let midnight = js_sys::Date::new_with_year_month_day(y, m as i32, day as i32).get_time() as u64;
-    (format!("day:{y}-{}-{day}", m + 1), midnight)
+    let (y, m, day, midnight) = crate::rt::local_day(ts);
+    (format!("day:{y}-{m}-{day}"), midnight)
 }
 
 pub struct Ctx<'a> {

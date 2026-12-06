@@ -7,7 +7,7 @@ use std::rc::Rc;
 use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event, Ev};
-use crate::{api, crypto, js};
+use crate::{api, crypto, rt};
 
 pub async fn fetch_event(c: &Client, room: &str, event_id: &str) -> Result<Ev> {
     if let Some(e) = c.with_room(room, |r| r.find(event_id).cloned()).flatten() {
@@ -42,7 +42,7 @@ pub fn fetch_later(c: &Client, room: &str, event_id: &str) {
         return;
     }
     let (c, room, id) = (c.clone(), room.to_owned(), event_id.to_owned());
-    js::spawn(async move {
+    rt::spawn(async move {
         let _ = fetch_event(&c, &room, &id).await;
         c.fetching.borrow_mut().remove(&id);
         if c.fetched.borrow().contains_key(&id) {

@@ -9,12 +9,11 @@ use std::rc::Rc;
 use futures_util::future::{FutureExt, LocalBoxFuture, Shared};
 use matrix_sdk_crypto::{AttachmentDecryptor, AttachmentEncryptor, MediaEncryptionInfo};
 use serde_json::{Value, json};
-use wasm_bindgen::prelude::*;
 
 use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::timeline::send::Echo;
-use crate::{api, js};
+use crate::{api, rt};
 
 /// A file to upload with a send.
 pub struct Upload {
@@ -24,7 +23,6 @@ pub struct Upload {
     pub filename: String,
     pub thumbnail: Option<(Rc<Vec<u8>>, String)>,
     pub cancelled: Cell<bool>,
-    pub progress: RefCell<Option<js_sys::Function>>,
 }
 
 impl std::fmt::Debug for Upload {
@@ -39,9 +37,11 @@ impl Upload {
     }
     pub fn cancel(&self) {
         self.cancelled.set(true);
-        if let Some(f) = self.progress.borrow().as_ref() {
-            js::cancel_upload(f);
-        }
+        rt::abort(&self.abort_key());
+    }
+    /// Its request's key, to abort it with.
+    pub fn abort_key(&self) -> String {
+        format!("upload:{}", self.local_id)
     }
 }
 
@@ -97,7 +97,7 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
             Err(e) if attempt < 6 && matches!(e.status(), Some(503) | Some(502) | Some(504) | Some(429)) || matches!(&e, Error::Network(_)) && attempt < 2 => {
                 let mut jitter = [0u8; 1];
                 let _ = getrandom::fill(&mut jitter);
-                js::sleep(300 * (1 << attempt) + jitter[0] as u64).await;
+                rt::sleep(300 * (1 << attempt) + jitter[0] as u64).await;
                 attempt += 1;
             }
             other => break other?,
@@ -159,7 +159,7 @@ fn keep(c: &Client, key: String, bytes: Rc<Vec<u8>>, mime: Option<String>) {
         return;
     }
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         index(&c).await;
         let m = mime.unwrap_or_default();
         let m = if m.len() > 255 { String::new() } else { m };
@@ -234,15 +234,15 @@ async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> 
 }
 
 /// Uploads bytes to the media repository; answers the `mxc://` URI.
-pub async fn upload_bytes(c: &Client, data: &[u8], mimetype: &str, filename: Option<&str>, progress: Option<&js_sys::Function>) -> Result<String> {
+pub async fn upload_bytes(c: &Client, data: &[u8], mimetype: &str, filename: Option<&str>, progress: Option<(rt::Progress, &str)>) -> Result<String> {
     let mut path = format!("{}/_matrix/media/v3/upload", c.api.hs);
     if let Some(f) = filename {
         path.push_str(&format!("?filename={}", api::encode(f)));
     }
     let res = match progress {
-        Some(p) => {
+        Some((p, key)) => {
             let headers = [("authorization", format!("Bearer {}", c.api.token())), ("content-type", mimetype.to_owned())];
-            js::upload(&path, &headers, data, p, 600_000).await.map_err(|e| if e == "Cancelled" { Error::Cancelled } else { Error::Network(e) })?
+            rt::upload(&path, &headers, data, p, 600_000, key).await.map_err(|e| if e == "Cancelled" { Error::Cancelled } else { Error::Network(e) })?
         }
         None => c.api.send("POST", &path, Some(data), Some(mimetype), 600_000).await?,
     };
@@ -282,40 +282,35 @@ pub async fn upload_for_send(c: &Client, echo: &Echo, up: &Rc<Upload>) -> Result
         }
     };
     let report = Rc::new(report);
+    let key = up.abort_key();
     let mut content = echo.content.clone();
 
     let mut thumb_source: Option<Value> = None;
     if let Some((bytes, mime)) = &up.thumbnail {
         let r = report.clone();
-        let cb = Closure::<dyn Fn(f64, f64)>::new(move |loaded: f64, _t: f64| r(loaded as u64));
-        let f: js_sys::Function = cb.as_ref().unchecked_ref::<js_sys::Function>().clone();
-        *up.progress.borrow_mut() = Some(f.clone());
+        let f: rt::Progress = Rc::new(move |sent: u64| r(sent));
         thumb_source = Some(if encrypted {
             let (cipher, mut info) = encrypt(bytes)?;
-            let url = upload_bytes(c, &cipher, "application/octet-stream", None, Some(&f)).await?;
+            let url = upload_bytes(c, &cipher, "application/octet-stream", None, Some((f, &key))).await?;
             info["url"] = url.into();
             json!({ "file": info })
         } else {
-            json!({ "url": upload_bytes(c, bytes, mime, None, Some(&f)).await? })
+            json!({ "url": upload_bytes(c, bytes, mime, None, Some((f, &key))).await? })
         });
-        drop(cb);
     }
     if up.cancelled.get() {
         return Err(Error::Cancelled);
     }
     let r = report.clone();
-    let cb = Closure::<dyn Fn(f64, f64)>::new(move |loaded: f64, _t: f64| r(thumb_len + loaded as u64));
-    let f: js_sys::Function = cb.as_ref().unchecked_ref::<js_sys::Function>().clone();
-    *up.progress.borrow_mut() = Some(f.clone());
+    let f: rt::Progress = Rc::new(move |sent: u64| r(thumb_len + sent));
     let main = if encrypted {
         let (cipher, mut info) = encrypt(&up.data)?;
-        let url = upload_bytes(c, &cipher, "application/octet-stream", None, Some(&f)).await?;
+        let url = upload_bytes(c, &cipher, "application/octet-stream", None, Some((f, &key))).await?;
         info["url"] = url.into();
         json!({ "file": info })
     } else {
-        json!({ "url": upload_bytes(c, &up.data, &up.mimetype, Some(&up.filename), Some(&f)).await? })
+        json!({ "url": upload_bytes(c, &up.data, &up.mimetype, Some(&up.filename), Some((f, &key))).await? })
     };
-    drop(cb);
     report(total);
     if let Some(o) = content.as_object_mut() {
         if let Some(file) = main.get("file") {

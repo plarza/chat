@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Utd};
-use crate::{api, js};
+use crate::{api, rt};
 
 pub fn settings() -> DecryptionSettings {
     DecryptionSettings { sender_device_trust_requirement: TrustRequirement::Untrusted }
@@ -119,7 +119,7 @@ pub async fn decrypt_record(c: &Client, room: &str, rec: &mut EvRecord) {
             rec.utd = Some(Utd { session_id, cause: utd_cause(&info.reason) });
         }
         Err(e) => {
-            web_sys::console::warn_1(&format!("[crypto] decrypting failed: {e}").into());
+            rt::warn(&format!("[crypto] decrypting failed: {e}"));
             rec.utd = Some(Utd { session_id: v["content"]["session_id"].as_str().map(str::to_owned), cause: "Unable to decrypt".into() });
         }
     }
@@ -199,7 +199,7 @@ pub async fn track_members(c: &Client, room: &str) {
         })
         .unwrap_or_default();
     if let Err(e) = c.olm.update_tracked_users(users.iter().map(|u| u.as_ref())).await {
-        web_sys::console::warn_1(&format!("[crypto] tracking members failed: {e}").into());
+        rt::warn(&format!("[crypto] tracking members failed: {e}"));
     }
 }
 
@@ -212,15 +212,15 @@ pub fn pump(c: &Client) {
     }
     c.crypto_busy.set(true);
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         loop {
             c.crypto_again.set(false);
             if let Err(e) = send_outgoing(&c).await {
                 if matches!(e, Error::SignedOut { .. }) {
                     break;
                 }
-                web_sys::console::warn_1(&format!("[crypto] {e}").into());
-                js::sleep(2_000).await;
+                rt::warn(&format!("[crypto] {e}"));
+                rt::sleep(2_000).await;
                 c.crypto_again.set(true);
             }
             if !c.crypto_again.get() || c.stopped.get() {

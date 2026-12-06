@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
-use crate::{api, crypto, js};
+use crate::{api, crypto, rt};
 
 #[derive(Default, Clone)]
 pub struct State {
@@ -91,7 +91,7 @@ pub async fn show(c: &Client) {
 /// for a new account, keep backing up, and keep the UI's crypto state current.
 pub fn watch(c: &Client) {
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         // What's known already (recovery, backup), at once.
         show(&c).await;
         // Wait for the first sync and the machine's own keys query.
@@ -102,13 +102,13 @@ pub fn watch(c: &Client) {
             if c.sync.borrow().pos.is_some() && !c.crypto_busy.get() {
                 break;
             }
-            js::sleep(100).await;
+            rt::sleep(100).await;
         }
         if let Ok(me) = me(&c) {
             let _ = c.olm.update_tracked_users([me.as_ref()]).await;
             let _ = crypto::send_outgoing(&c).await;
             if let Err(e) = ensure_identity(&c).await {
-                web_sys::console::warn_1(&format!("[recovery] couldn't set up this account's identity: {e}").into());
+                rt::warn(&format!("[recovery] couldn't set up this account's identity: {e}"));
             }
         }
         c.recovery.borrow_mut().settled = true;
@@ -121,10 +121,10 @@ pub fn watch(c: &Client) {
             if let Err(e) = backup_round(&c, None).await
                 && !matches!(e, Error::SignedOut { .. })
             {
-                web_sys::console::warn_1(&format!("[recovery] backup: {e}").into());
+                rt::warn(&format!("[recovery] backup: {e}"));
             }
             show(&c).await;
-            js::sleep(10_000).await;
+            rt::sleep(10_000).await;
         }
     });
 }
@@ -288,7 +288,7 @@ pub async fn recover(c: &Client, input: &str) -> Result<()> {
     {
         enable_backup(c, &k, version).await?;
         let c2 = c.clone();
-        js::spawn(async move {
+        rt::spawn(async move {
             let _ = download_all(&c2).await;
         });
     }
@@ -323,7 +323,7 @@ pub async fn enable(c: &Client, passphrase: Option<&str>) -> Result<String> {
         let report = move |done: u64, total: u64| {
             cc.recovery.borrow_mut().enabling = Some(json!({ "step": "Backing up keys", "done": done, "total": total }));
             let c3 = cc.clone();
-            js::spawn(async move { show(&c3).await });
+            rt::spawn(async move { show(&c3).await });
         };
         backup_round(c, Some(&report)).await?;
         Ok(ssss.to_base58())
@@ -503,7 +503,7 @@ pub fn fetch_missing(c: &Client) {
         return;
     }
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         let _ = download_sessions(&c, &wanted).await;
     });
 }

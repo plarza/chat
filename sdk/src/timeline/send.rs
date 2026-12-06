@@ -16,7 +16,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event};
 use crate::timeline::{self, Ctx};
-use crate::{api, crypto, js, media};
+use crate::{api, crypto, rt, media};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub enum State {
@@ -88,8 +88,8 @@ impl Queue {
 
 pub fn new_txn() -> String {
     let mut b = [0u8; 12];
-    getrandom::fill(&mut b).expect("the browser's random numbers");
-    format!("c{}{}", js::now_ms(), b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+    getrandom::fill(&mut b).expect("random numbers");
+    format!("c{}{}", rt::now_ms(), b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
 /// A local echo as a `TEvent`.
@@ -169,7 +169,7 @@ pub async fn enqueue(c: &Client, room: &str, kind: &str, content: Value, thread:
     c.require_room(room)?;
     let txn = new_txn();
     let preview = {
-        let raw = json!({ "type": kind, "content": content, "sender": c.me, "origin_server_ts": js::now_ms(), "event_id": "" }).to_string();
+        let raw = json!({ "type": kind, "content": content, "sender": c.me, "origin_server_ts": rt::now_ms(), "event_id": "" }).to_string();
         let rec = c.with_room(room, |r| r.rec.clone()).unwrap_or_default();
         Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None })
             .map(|ev| timeline::preview_of(&timeline::content(&rec, &ev, None, &c.me)))
@@ -182,7 +182,7 @@ pub async fn enqueue(c: &Client, room: &str, kind: &str, content: Value, thread:
         thread,
         kind: kind.to_owned(),
         content,
-        ts: js::now_ms(),
+        ts: rt::now_ms(),
         state: State::Sending,
         preview,
         progress: upload.as_ref().map(|u| (0, u.size())),
@@ -203,7 +203,7 @@ pub fn drive(c: &Client, room: &str) {
     }
     let c = c.clone();
     let room = room.to_owned();
-    js::spawn(async move {
+    rt::spawn(async move {
         loop {
             if c.stopped.get() {
                 break;
@@ -226,8 +226,8 @@ pub fn drive(c: &Client, room: &str) {
                     // Sync may not carry it back soon (a room you're not subscribed to): after a
                     // while, the echo goes anyway, its event fetched into the timeline.
                     let (c2, room2, txn) = (c.clone(), room.clone(), echo.txn.clone());
-                    js::spawn(async move {
-                        js::sleep(15_000).await;
+                    rt::spawn(async move {
+                        rt::sleep(15_000).await;
                         let still = c2.sends.borrow().echoes.iter().any(|e| e.txn == txn);
                         if still {
                             c2.sends.borrow_mut().drop_where(|e| e.txn == txn);
@@ -247,10 +247,10 @@ pub fn drive(c: &Client, room: &str) {
                     if let Some(x) = c.sends.borrow_mut().echoes.iter_mut().find(|x| x.txn == echo.txn) {
                         x.attempts += 1;
                     }
-                    js::sleep(wait).await;
+                    rt::sleep(wait).await;
                 }
                 Err(e) => {
-                    web_sys::console::warn_1(&format!("[send] failed in {room}: {e}").into());
+                    rt::warn(&format!("[send] failed in {room}: {e}"));
                     if let Some(x) = c.sends.borrow_mut().echoes.iter_mut().find(|x| x.txn == echo.txn) {
                         x.state = State::Failed { error: e.to_string(), recoverable: e.is_transient() };
                         x.progress = None;
@@ -329,7 +329,7 @@ pub async fn event_id_of(c: &Client, room: &str, id: &str) -> Result<String> {
         match state {
             Some(State::Sent { event_id }) => return Ok(event_id),
             Some(State::Failed { error, .. }) => return Err(Error::invalid(error)),
-            Some(State::Sending) => js::sleep(100).await,
+            Some(State::Sending) => rt::sleep(100).await,
             None => break,
         }
     }

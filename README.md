@@ -69,8 +69,12 @@ to review. `tests/.tour/index.html` shows them all. See [`AGENTS.md`](AGENTS.md)
 - The iPhone app is SwiftUI over matrix-rust-sdk's Swift bindings.
 - `sdk/` is the engine, `src/lib/worker/` hosts it, `src/lib/client/` holds the UI's state, and
   `src/lib/components/` holds the UI. In `sdk/src/`:
-  - `lib.rs`: what the worker calls (sign-in, and the `Client`).
-  - `sync.rs`, `store.rs`, `api.rs`, `auth.rs`, `js.rs`: sync, storage, HTTP and the browser.
+  - `lib.rs`: sign-in, opening an account, and its calls; `web.rs` exports them to the worker
+    (wasm-bindgen) and `ffi.rs` to Swift (uniffi).
+  - `sync.rs`, `store.rs`, `api.rs`, `auth.rs`: sync, storage and HTTP.
+  - `rt/`: where it runs. `web.rs` is the browser (fetch, IndexedDB); `native.rs` is the iPhone
+    (one engine thread on tokio, reqwest, SQLite).
+  - `markdown.rs`: a message's Markdown as Matrix content.
   - `room/`: the room list, members, spaces and push rules.
   - `timeline/`: items and their diffs, pagination, relations and the send queue.
   - `crypto/`: the OlmMachine, verification, and recovery and key backup.
@@ -79,7 +83,13 @@ to review. `tests/.tour/index.html` shows them all. See [`AGENTS.md`](AGENTS.md)
 
 ## Building the engine
 
-The wasm build and its bindings are committed (`src/lib/engine/`), so building the app needs only
-Bun. `bun run sdk` rebuilds them after a change in `sdk/` (Rust with the `wasm32-unknown-unknown`
-target, wasm-bindgen and binaryen's wasm-opt): about 4 minutes cold, a minute after a change.
-`bun run sdk --dev` is a quicker, unoptimized build.
+`sdk/xtask` builds it. wasm-bindgen and uniffi run inside it as libraries, at the versions
+Cargo.lock pins, so there's no command-line tool to install or keep in step.
+
+- `cargo xtask web` (or `bun run sdk`), in `sdk/`: the browser's build and its bindings, committed
+  (`src/lib/engine/`) so building the site needs only Bun. Needs the `wasm32-unknown-unknown`
+  target, and binaryen's wasm-opt for the release build: under 3 minutes cold.
+- `cargo xtask ios`: the iPhone's and the simulator's, built together, with their Swift bindings,
+  as the Swift package `ios/build/ChatEngine`.
+- `--dev` on either is a quicker, unoptimized build.
+- `bun test tests/engine.test.ts` runs the native engine end to end against the test homeserver.

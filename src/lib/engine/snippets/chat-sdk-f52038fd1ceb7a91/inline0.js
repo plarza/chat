@@ -36,8 +36,8 @@ export async function http(method, url, headers, body, timeoutMs, abortKey) {
 	return [res.status, h, bytes];
 }
 
-// An upload, with progress (fetch can't report it).
-export function upload(url, headers, body, onProgress, timeoutMs) {
+// An upload, with progress (fetch can't report it), abortable with its key.
+export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	return new Promise((resolve, reject) => {
 		const x = new XMLHttpRequest();
 		x.open('POST', url);
@@ -50,11 +50,9 @@ export function upload(url, headers, body, onProgress, timeoutMs) {
 		x.ontimeout = () => reject(new Error('Timed out'));
 		x.onabort = () => reject(new Error('Cancelled'));
 		x.send(body);
-		uploads.set(onProgress, x);
-	}).finally(() => uploads.delete(onProgress));
+		aborts.set(abortKey, x);
+	}).finally(() => aborts.delete(abortKey));
 }
-const uploads = new Map();
-export function cancelUpload(onProgress) { uploads.get(onProgress)?.abort(); }
 
 // IndexedDB: one database per account, with the object stores the engine names.
 export function idbOpen(name, stores) {

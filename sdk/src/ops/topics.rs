@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::client::View;
 use crate::timeline::{paginate, relations};
 use crate::crypto::recovery;
-use crate::{js, sync, timeline};
+use crate::{rt, sync, timeline};
 
 
 /// Starts a topic: `timeline:<room>[|<thread>|pinned|at:<event>]` or `typing:<room>`.
@@ -51,7 +51,7 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
                 let _ = relations::fetch_event(c, &room, t).await;
                 let c2 = c.clone();
                 let (r2, t2) = (room.clone(), t.clone());
-                js::spawn(async move {
+                rt::spawn(async move {
                     let _ = paginate::thread_back(&c2, &r2, &t2, 50).await;
                 });
             } else {
@@ -63,7 +63,7 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
                     let c2 = c.clone();
                     let r2 = room.clone();
                     let k2 = key.to_owned();
-                    js::spawn(async move {
+                    rt::spawn(async move {
                         timeline::set_pagination(&c2, &k2, "loading");
                         let done = paginate::back(&c2, &r2, 30).await.unwrap_or(false);
                         timeline::set_pagination(&c2, &k2, if done { "start" } else { "idle" });

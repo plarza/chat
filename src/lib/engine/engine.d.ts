@@ -25,10 +25,8 @@ export class Client {
      */
     media(source: string, width?: number | null, height?: number | null, animated?: boolean | null): Promise<Array<any>>;
     /**
-     * Opens an account: its store (`prefix`, with its 32-byte `key`), the session in it, or
-     * the sign-in that just finished. Starts syncing. `emit(topic, kind, json)` is how
-     * everything the UI watches arrives.
-     * `passphrase`: the crypto store of a session taken over from the previous engine.
+     * Opens an account and starts syncing. `emit(topic, kind, json)` is how everything the UI
+     * watches arrives.
      */
     static open(prefix: string, key: Uint8Array | number[], passphrase: string | null | undefined, emit: Function): Promise<Client>;
     /**
@@ -88,8 +86,7 @@ export enum ShieldStateCode {
 export function abortOAuth(): void;
 
 /**
- * Takes over a session the previous engine (matrix-rust-sdk) kept: the same device, whose
- * keys stay in its crypto store. `old` is its session record, as JSON.
+ * Takes over a session the previous engine (matrix-rust-sdk) kept.
  */
 export function adoptSession(old: string): Promise<void>;
 
@@ -184,4 +181,4 @@ export function initSync(module: { module: SyncInitInput } | SyncInitInput): Ini
  *
  * @returns {Promise<InitOutput>}
  */
-export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;
+export default function __wbg_init (module_or_path: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;

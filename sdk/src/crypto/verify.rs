@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
-use crate::{crypto, js};
+use crate::{crypto, rt};
 
 /// The flow the UI follows: (other user, flow id).
 #[derive(Clone, Debug, Default)]
@@ -68,7 +68,7 @@ pub fn to_device(c: &Client, ev: &Value) {
 fn watch(c: &Client, r: VerificationRequest) {
     show(c);
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         use futures_util::StreamExt;
         let mut changes = r.changes();
         while let Some(_s) = changes.next().await {
@@ -83,7 +83,7 @@ fn watch(c: &Client, r: VerificationRequest) {
 
 fn watch_sas(c: &Client, sas: Sas) {
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         use futures_util::StreamExt;
         let mut changes = sas.changes();
         while let Some(s) = changes.next().await {
@@ -98,7 +98,7 @@ fn watch_sas(c: &Client, sas: Sas) {
 
 fn watch_qr(c: &Client, qr: QrVerification) {
     let c = c.clone();
-    js::spawn(async move {
+    rt::spawn(async move {
         use futures_util::StreamExt;
         let mut changes = qr.changes();
         while let Some(s) = changes.next().await {
@@ -233,7 +233,7 @@ async fn after_ready(c: &Client) {
             show(c);
             return;
         }
-        js::sleep(100).await;
+        rt::sleep(100).await;
     }
 }
 

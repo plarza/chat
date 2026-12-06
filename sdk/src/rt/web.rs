@@ -1,4 +1,4 @@
-//! The browser, as the engine sees it: fetch, IndexedDB, timers and the clock.
+//! The browser, as the engine sees it: fetch, IndexedDB, timers, the clock and the console.
 //!
 //! Each is a few lines of JavaScript that answer with a promise, so Rust awaits plain values and
 //! never holds a JS callback across an await. Everything here works in a SharedWorker and in a
@@ -7,6 +7,8 @@
 use js_sys::{Array, Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
+
+use super::{HttpResponse, Key, Op, Progress};
 
 #[wasm_bindgen(inline_js = r#"
 export function now() { return Date.now(); }
@@ -45,8 +47,8 @@ export async function http(method, url, headers, body, timeoutMs, abortKey) {
 	return [res.status, h, bytes];
 }
 
-// An upload, with progress (fetch can't report it).
-export function upload(url, headers, body, onProgress, timeoutMs) {
+// An upload, with progress (fetch can't report it), abortable with its key.
+export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	return new Promise((resolve, reject) => {
 		const x = new XMLHttpRequest();
 		x.open('POST', url);
@@ -59,11 +61,9 @@ export function upload(url, headers, body, onProgress, timeoutMs) {
 		x.ontimeout = () => reject(new Error('Timed out'));
 		x.onabort = () => reject(new Error('Cancelled'));
 		x.send(body);
-		uploads.set(onProgress, x);
-	}).finally(() => uploads.delete(onProgress));
+		aborts.set(abortKey, x);
+	}).finally(() => aborts.delete(abortKey));
 }
-const uploads = new Map();
-export function cancelUpload(onProgress) { uploads.get(onProgress)?.abort(); }
 
 // IndexedDB: one database per account, with the object stores the engine names.
 export function idbOpen(name, stores) {
@@ -134,22 +134,22 @@ export function idbWrite(db, ops, stores, durable) {
 }
 "#)]
 extern "C" {
-    pub fn now() -> f64;
-    pub fn monotonic() -> f64;
+    #[wasm_bindgen(js_name = now)]
+    fn now_js() -> f64;
+    #[wasm_bindgen(js_name = monotonic)]
+    fn monotonic_js() -> f64;
     #[wasm_bindgen(js_name = sleep)]
     fn sleep_js(ms: f64) -> Promise;
     #[wasm_bindgen(js_name = http)]
     fn http_js(method: &str, url: &str, headers: JsValue, body: JsValue, timeout_ms: f64, abort_key: &str) -> Promise;
-    /// Aborts the request sent with this key, if it's still going.
-    pub fn abort(key: &str);
+    #[wasm_bindgen(js_name = abort)]
+    fn abort_js(key: &str);
     #[wasm_bindgen(js_name = upload)]
-    fn upload_js(url: &str, headers: Array, body: Uint8Array, on_progress: &js_sys::Function, timeout_ms: f64) -> Promise;
-    #[wasm_bindgen(js_name = cancelUpload)]
-    pub fn cancel_upload(on_progress: &js_sys::Function);
+    fn upload_js(url: &str, headers: Array, body: Uint8Array, on_progress: &js_sys::Function, timeout_ms: f64, abort_key: &str) -> Promise;
     #[wasm_bindgen(js_name = idbOpen)]
     fn idb_open_js(name: &str, stores: Array) -> Promise;
     #[wasm_bindgen(js_name = idbClose)]
-    pub fn idb_close(db: &JsValue);
+    fn idb_close_js(db: &JsValue);
     #[wasm_bindgen(js_name = idbDelete)]
     fn idb_delete_js(name: &str) -> Promise;
     #[wasm_bindgen(js_name = idbGet)]
@@ -163,25 +163,39 @@ extern "C" {
 }
 
 pub fn now_ms() -> u64 {
-    now() as u64
+    now_js() as u64
+}
+
+pub fn monotonic() -> f64 {
+    monotonic_js()
 }
 
 pub async fn sleep(ms: u64) {
     let _ = JsFuture::from(sleep_js(ms as f64)).await;
 }
 
-/// An HTTP answer: the status, the few headers the engine reads, and the body.
-#[derive(Debug)]
-pub struct HttpResponse {
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+pub fn spawn<F: std::future::Future<Output = ()> + 'static>(f: F) {
+    wasm_bindgen_futures::spawn_local(f);
 }
 
-impl HttpResponse {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
-    }
+pub fn info(m: &str) {
+    web_sys::console::info_1(&m.into());
+}
+
+pub fn warn(m: &str) {
+    web_sys::console::warn_1(&m.into());
+}
+
+pub fn error(m: &str) {
+    web_sys::console::error_1(&m.into());
+}
+
+/// A timestamp's day where the user is: (year, month from 1, day), and its local midnight.
+pub fn local_day(ts: u64) -> (i32, u32, u32, u64) {
+    let d = js_sys::Date::new(&JsValue::from_f64(ts as f64));
+    let (y, m, day) = (d.get_full_year() as i32, d.get_month(), d.get_date());
+    let midnight = js_sys::Date::new_with_year_month_day(y as u32, m as i32, day as i32).get_time() as u64;
+    (y, m + 1, day, midnight)
 }
 
 fn headers_array(headers: &[(&str, String)]) -> Array {
@@ -233,7 +247,7 @@ pub async fn http(method: &str, url: &str, headers: &[(&str, String)], body: Opt
     http_abortable(method, url, headers, body, timeout_ms, "").await
 }
 
-/// The same, abortable with `abort(key)`.
+/// The same, abortable with `abort(key)`. The key `low` instead yields to what's on screen.
 pub async fn http_abortable(method: &str, url: &str, headers: &[(&str, String)], body: Option<&[u8]>, timeout_ms: u64, key: &str) -> Result<HttpResponse, String> {
     let body = match body {
         Some(b) => Uint8Array::from(b).into(),
@@ -243,59 +257,82 @@ pub async fn http_abortable(method: &str, url: &str, headers: &[(&str, String)],
     JsFuture::from(p).await.map(parse_response).map_err(|e| js_error(&e))
 }
 
-/// Uploads `body` with progress reported to `on_progress(loaded, total)`.
-pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], on_progress: &js_sys::Function, timeout_ms: u64) -> Result<HttpResponse, String> {
-    let p = upload_js(url, headers_array(headers), Uint8Array::from(body), on_progress, timeout_ms as f64);
-    JsFuture::from(p).await.map(parse_response).map_err(|e| js_error(&e))
+/// Aborts the request (or upload) sent with this key, if it's still going.
+pub fn abort(key: &str) {
+    abort_js(key);
 }
 
-pub async fn idb_open(name: &str, stores: &[&str]) -> Result<JsValue, String> {
+/// Uploads `body`, reporting the bytes sent so far; abortable with `abort(key)`.
+pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress: Progress, timeout_ms: u64, key: &str) -> Result<HttpResponse, String> {
+    let cb = Closure::<dyn Fn(f64, f64)>::new(move |loaded: f64, _total: f64| progress(loaded as u64));
+    let p = upload_js(url, headers_array(headers), Uint8Array::from(body), cb.as_ref().unchecked_ref(), timeout_ms as f64, key);
+    let res = JsFuture::from(p).await.map(parse_response).map_err(|e| js_error(&e));
+    drop(cb);
+    res
+}
+
+/// An account's database.
+pub type Db = JsValue;
+
+fn key(k: &Key) -> JsValue {
+    match k {
+        Key::Str(s) => JsValue::from_str(s),
+        Key::Ev(room, seq) => Array::of2(&JsValue::from_str(room), &JsValue::from_f64(*seq as f64)).into(),
+    }
+}
+
+/// Where an account's own store is, by its prefix.
+pub fn db_name(prefix: &str) -> String {
+    format!("{prefix}::chat")
+}
+
+pub async fn db_open(name: &str, stores: &[&str]) -> Result<Db, String> {
     let a: Array = stores.iter().map(|s| JsValue::from_str(s)).collect();
     JsFuture::from(idb_open_js(name, a)).await.map_err(|e| js_error(&e))
 }
 
-pub async fn idb_delete(name: &str) -> Result<(), String> {
+pub fn db_close(db: &Db) {
+    idb_close_js(db);
+}
+
+pub async fn db_delete(name: &str) -> Result<(), String> {
     JsFuture::from(idb_delete_js(name)).await.map(|_| ()).map_err(|e| js_error(&e))
 }
 
-pub async fn idb_get(db: &JsValue, store: &str, key: &JsValue) -> Result<Option<Vec<u8>>, String> {
-    let v = JsFuture::from(idb_get_js(db, store, key)).await.map_err(|e| js_error(&e))?;
+pub async fn db_get(db: &Db, store: &str, k: &Key) -> Result<Option<Vec<u8>>, String> {
+    let v = JsFuture::from(idb_get_js(db, store, &key(k))).await.map_err(|e| js_error(&e))?;
     Ok(if v.is_undefined() || v.is_null() { None } else { Some(Uint8Array::new(&v).to_vec()) })
 }
 
-fn pairs(v: JsValue) -> Vec<(JsValue, Vec<u8>)> {
+fn values(v: JsValue) -> Vec<Vec<u8>> {
     let a: Array = v.unchecked_into();
     let mut out = Vec::with_capacity(a.length() as usize / 2);
-    let mut i = 0;
-    while i + 1 < a.length() {
-        out.push((a.get(i), Uint8Array::new(&a.get(i + 1)).to_vec()));
+    let mut i = 1;
+    while i < a.length() {
+        out.push(Uint8Array::new(&a.get(i)).to_vec());
         i += 2;
     }
     out
 }
 
-pub async fn idb_all(db: &JsValue, store: &str, range: Option<(&JsValue, &JsValue)>) -> Result<Vec<(JsValue, Vec<u8>)>, String> {
+/// Every value in a store, or within [lower, upper], in key order.
+pub async fn db_all(db: &Db, store: &str, range: Option<(&Key, &Key)>) -> Result<Vec<Vec<u8>>, String> {
     let (lo, hi) = match range {
-        Some((l, h)) => (l.clone(), h.clone()),
+        Some((l, h)) => (key(l), key(h)),
         None => (JsValue::UNDEFINED, JsValue::UNDEFINED),
     };
     let v = JsFuture::from(idb_all_js(db, store, &lo, &hi)).await.map_err(|e| js_error(&e))?;
-    Ok(pairs(v))
+    Ok(values(v))
 }
 
-pub async fn idb_last(db: &JsValue, store: &str, lower: &JsValue, upper: &JsValue, count: u32) -> Result<Vec<(JsValue, Vec<u8>)>, String> {
-    let v = JsFuture::from(idb_last_js(db, store, lower, upper, count)).await.map_err(|e| js_error(&e))?;
-    Ok(pairs(v))
+/// The last `count` values within [lower, upper], newest first.
+pub async fn db_last(db: &Db, store: &str, lower: &Key, upper: &Key, count: u32) -> Result<Vec<Vec<u8>>, String> {
+    let v = JsFuture::from(idb_last_js(db, store, &key(lower), &key(upper), count)).await.map_err(|e| js_error(&e))?;
+    Ok(values(v))
 }
 
-/// A write to make atomically.
-pub enum IdbOp {
-    Put(&'static str, JsValue, Vec<u8>),
-    Delete(&'static str, JsValue),
-    DeleteRange(&'static str, JsValue, JsValue),
-}
-
-pub async fn idb_write(db: &JsValue, ops: Vec<IdbOp>, durable: bool) -> Result<(), String> {
+/// Writes, atomically.
+pub async fn db_write(db: &Db, ops: Vec<Op>, durable: bool) -> Result<(), String> {
     if ops.is_empty() {
         return Ok(());
     }
@@ -303,9 +340,9 @@ pub async fn idb_write(db: &JsValue, ops: Vec<IdbOp>, durable: bool) -> Result<(
     let a = Array::new();
     for op in ops {
         let (store, entry) = match op {
-            IdbOp::Put(s, k, v) => (s, Array::of3(&JsValue::from_str(s), &k, &Uint8Array::from(v.as_slice()))),
-            IdbOp::Delete(s, k) => (s, Array::of2(&JsValue::from_str(s), &k)),
-            IdbOp::DeleteRange(s, l, h) => (s, Array::of4(&JsValue::from_str(s), &l, &h, &JsValue::from_f64(0.0))),
+            Op::Put(s, k, v) => (s, Array::of3(&JsValue::from_str(s), &key(&k), &Uint8Array::from(v.as_slice()))),
+            Op::Delete(s, k) => (s, Array::of2(&JsValue::from_str(s), &key(&k))),
+            Op::DeleteRange(s, l, h) => (s, Array::of4(&JsValue::from_str(s), &key(&l), &key(&h), &JsValue::from_f64(0.0))),
         };
         if !stores.contains(&store) {
             stores.push(store);
@@ -316,6 +353,20 @@ pub async fn idb_write(db: &JsValue, ops: Vec<IdbOp>, durable: bool) -> Result<(
     JsFuture::from(idb_write_js(db, a, s, durable)).await.map(|_| ()).map_err(|e| js_error(&e))
 }
 
-pub fn spawn<F: std::future::Future<Output = ()> + 'static>(f: F) {
-    wasm_bindgen_futures::spawn_local(f);
+/// The account's crypto store: with its key, or the passphrase of the previous engine's.
+pub async fn crypto_store(prefix: &str, store_key: &[u8; 32], passphrase: Option<&str>) -> Result<std::sync::Arc<matrix_sdk_crypto::store::DynCryptoStore>, String> {
+    let s = match passphrase {
+        Some(p) => matrix_sdk_indexeddb::IndexeddbCryptoStore::open_with_passphrase(prefix, p).await,
+        None => matrix_sdk_indexeddb::IndexeddbCryptoStore::open_with_key(prefix, store_key).await,
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(matrix_sdk_crypto::store::IntoCryptoStore::into_crypto_store(s))
+}
+
+/// Deletes an account's stores: its own and the crypto store.
+pub async fn delete_account(prefix: &str) -> Result<(), String> {
+    db_delete(&db_name(prefix)).await?;
+    let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto")).await;
+    let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto-meta")).await;
+    Ok(())
 }

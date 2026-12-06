@@ -1,4 +1,5 @@
-//! The account's own store, in IndexedDB: rooms, their events, and small values.
+//! The account's own store (IndexedDB in the browser, SQLite on iPhone): rooms, their events, and
+//! small values.
 //!
 //! Every value is encrypted (XChaCha20-Poly1305, the key wrapped by the account's store key);
 //! keys are room ids and sequence numbers. A sync response is one transaction: its rooms, its
@@ -7,10 +8,8 @@
 use matrix_sdk_store_encryption::{EncryptedValue, StoreCipher};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use wasm_bindgen::JsValue;
-
 use crate::error::{Error, Result};
-use crate::js::{self, IdbOp};
+use crate::rt::{self, Key, Op};
 use crate::model::{EvRecord, RoomRecord};
 
 pub const META: &str = "meta";
@@ -19,7 +18,7 @@ pub const EVENTS: &str = "events";
 pub const MEDIA: &str = "media";
 
 pub struct Store {
-    db: JsValue,
+    db: rt::Db,
     cipher: StoreCipher,
     pub name: String,
 }
@@ -28,25 +27,25 @@ fn store_err(e: impl std::fmt::Display) -> Error {
     Error::Store(e.to_string())
 }
 
-pub fn event_key(room: &str, seq: i64) -> JsValue {
-    js_sys::Array::of2(&JsValue::from_str(room), &JsValue::from_f64(seq as f64)).into()
+pub fn event_key(room: &str, seq: i64) -> Key {
+    Key::Ev(room.to_owned(), seq)
+}
+
+fn key(k: &str) -> Key {
+    Key::Str(k.to_owned())
 }
 
 impl Store {
-    pub fn db_name(prefix: &str) -> String {
-        format!("{prefix}::chat")
-    }
-
     pub async fn open(prefix: &str, key: &[u8; 32]) -> Result<Store> {
-        let name = Self::db_name(prefix);
-        let db = js::idb_open(&name, &[META, ROOMS, EVENTS, MEDIA]).await.map_err(store_err)?;
-        let wrapped = js::idb_get(&db, META, &JsValue::from_str("cipher")).await.map_err(store_err)?;
+        let name = rt::db_name(prefix);
+        let db = rt::db_open(&name, &[META, ROOMS, EVENTS, MEDIA]).await.map_err(store_err)?;
+        let wrapped = rt::db_get(&db, META, &self::key("cipher")).await.map_err(store_err)?;
         let cipher = match wrapped {
             Some(w) => StoreCipher::import_with_key(key, &w).map_err(|_| Error::Store("The store's key doesn't open it".into()))?,
             None => {
                 let c = StoreCipher::new().map_err(store_err)?;
                 let w = c.export_with_key(key).map_err(store_err)?;
-                js::idb_write(&db, vec![IdbOp::Put(META, JsValue::from_str("cipher"), w)], true).await.map_err(store_err)?;
+                rt::db_write(&db, vec![Op::Put(META, self::key("cipher"), w)], true).await.map_err(store_err)?;
                 c
             }
         };
@@ -54,11 +53,7 @@ impl Store {
     }
 
     pub fn close(&self) {
-        js::idb_close(&self.db);
-    }
-
-    pub async fn delete(prefix: &str) -> Result<()> {
-        js::idb_delete(&Self::db_name(prefix)).await.map_err(store_err)
+        rt::db_close(&self.db);
     }
 
     pub fn seal<T: Serialize>(&self, value: &T) -> Result<Vec<u8>> {
@@ -74,19 +69,19 @@ impl Store {
     }
 
     pub async fn meta<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
-        match js::idb_get(&self.db, META, &JsValue::from_str(key)).await.map_err(store_err)? {
+        match rt::db_get(&self.db, META, &self::key(key)).await.map_err(store_err)? {
             Some(b) => Ok(Some(self.open_value(&b)?)),
             None => Ok(None),
         }
     }
 
     pub async fn rooms(&self) -> Result<Vec<RoomRecord>> {
-        let all = js::idb_all(&self.db, ROOMS, None).await.map_err(store_err)?;
+        let all = rt::db_all(&self.db, ROOMS, None).await.map_err(store_err)?;
         let mut out = Vec::with_capacity(all.len());
-        for (_, v) in all {
+        for v in all {
             match self.open_value::<RoomRecord>(&v) {
                 Ok(r) => out.push(r),
-                Err(e) => web_sys::console::warn_1(&format!("[store] a room record doesn't read: {e}").into()),
+                Err(e) => rt::warn(&format!("[store] a room record doesn't read: {e}")),
             }
         }
         Ok(out)
@@ -96,10 +91,10 @@ impl Store {
     pub async fn events_before(&self, room: &str, before: i64, count: u32) -> Result<Vec<EvRecord>> {
         let lo = event_key(room, i64::MIN / 2);
         let hi = event_key(room, before - 1);
-        let mut rows = js::idb_last(&self.db, EVENTS, &lo, &hi, count).await.map_err(store_err)?;
+        let mut rows = rt::db_last(&self.db, EVENTS, &lo, &hi, count).await.map_err(store_err)?;
         rows.reverse();
         let mut out = Vec::with_capacity(rows.len());
-        for (_, v) in rows {
+        for v in rows {
             if let Ok(e) = self.open_value::<EvRecord>(&v) {
                 out.push(e);
             }
@@ -110,26 +105,26 @@ impl Store {
     /// Every stored event of one room, oldest first.
     pub async fn room_events(&self, room: &str) -> Result<Vec<EvRecord>> {
         let (lo, hi) = (event_key(room, i64::MIN / 2), event_key(room, i64::MAX / 2));
-        let rows = js::idb_all(&self.db, EVENTS, Some((&lo, &hi))).await.map_err(store_err)?;
-        Ok(rows.into_iter().filter_map(|(_, v)| self.open_value::<EvRecord>(&v).ok()).collect())
+        let rows = rt::db_all(&self.db, EVENTS, Some((&lo, &hi))).await.map_err(store_err)?;
+        Ok(rows.into_iter().filter_map(|v| self.open_value::<EvRecord>(&v).ok()).collect())
     }
 
     pub async fn media(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        match js::idb_get(&self.db, MEDIA, &JsValue::from_str(key)).await.map_err(store_err)? {
+        match rt::db_get(&self.db, MEDIA, &self::key(key)).await.map_err(store_err)? {
             Some(b) => Ok(Some(self.open_value::<serde_bytes_vec::Bytes>(&b)?.0)),
             None => Ok(None),
         }
     }
 
     pub async fn commit(&self, batch: Batch, durable: bool) -> Result<()> {
-        js::idb_write(&self.db, batch.ops, durable).await.map_err(store_err)
+        rt::db_write(&self.db, batch.ops, durable).await.map_err(store_err)
     }
 }
 
 /// Writes collected to commit as one.
 #[derive(Default)]
 pub struct Batch {
-    ops: Vec<IdbOp>,
+    ops: Vec<Op>,
 }
 
 impl Batch {
@@ -137,35 +132,35 @@ impl Batch {
         self.ops.is_empty()
     }
     pub fn meta<T: Serialize>(&mut self, store: &Store, key: &str, value: &T) -> Result<()> {
-        self.ops.push(IdbOp::Put(META, JsValue::from_str(key), store.seal(value)?));
+        self.ops.push(Op::Put(META, self::key(key), store.seal(value)?));
         Ok(())
     }
     pub fn del_meta(&mut self, key: &str) {
-        self.ops.push(IdbOp::Delete(META, JsValue::from_str(key)));
+        self.ops.push(Op::Delete(META, self::key(key)));
     }
     pub fn room(&mut self, store: &Store, room: &RoomRecord) -> Result<()> {
-        self.ops.push(IdbOp::Put(ROOMS, JsValue::from_str(&room.id), store.seal(room)?));
+        self.ops.push(Op::Put(ROOMS, Key::Str(room.id.clone()), store.seal(room)?));
         Ok(())
     }
     pub fn del_room(&mut self, room: &str) {
-        self.ops.push(IdbOp::Delete(ROOMS, JsValue::from_str(room)));
+        self.ops.push(Op::Delete(ROOMS, Key::Str(room.to_owned())));
         self.clear_events(room);
     }
     pub fn event(&mut self, store: &Store, room: &str, ev: &EvRecord) -> Result<()> {
-        self.ops.push(IdbOp::Put(EVENTS, event_key(room, ev.seq), store.seal(ev)?));
+        self.ops.push(Op::Put(EVENTS, event_key(room, ev.seq), store.seal(ev)?));
         Ok(())
     }
     pub fn del_event(&mut self, room: &str, seq: i64) {
-        self.ops.push(IdbOp::Delete(EVENTS, event_key(room, seq)));
+        self.ops.push(Op::Delete(EVENTS, event_key(room, seq)));
     }
     pub fn clear_events(&mut self, room: &str) {
-        self.ops.push(IdbOp::DeleteRange(EVENTS, event_key(room, i64::MIN / 2), event_key(room, i64::MAX / 2)));
+        self.ops.push(Op::DeleteRange(EVENTS, event_key(room, i64::MIN / 2), event_key(room, i64::MAX / 2)));
     }
     pub fn del_media(&mut self, key: &str) {
-        self.ops.push(IdbOp::Delete(MEDIA, JsValue::from_str(key)));
+        self.ops.push(Op::Delete(MEDIA, self::key(key)));
     }
     pub fn media(&mut self, store: &Store, key: &str, bytes: Vec<u8>) -> Result<()> {
-        self.ops.push(IdbOp::Put(MEDIA, JsValue::from_str(key), store.seal(&serde_bytes_vec::Bytes(bytes))?));
+        self.ops.push(Op::Put(MEDIA, self::key(key), store.seal(&serde_bytes_vec::Bytes(bytes))?));
         Ok(())
     }
 }

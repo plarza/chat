@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::api::{self, OAuthSession, Session, TIMEOUT_MS};
 use crate::error::{Error, Result};
-use crate::js;
+use crate::rt;
 
 #[derive(Clone, Debug)]
 pub struct Server {
@@ -31,12 +31,12 @@ pub struct PendingOAuth {
 
 fn random(n: usize) -> String {
     let mut b = vec![0u8; n];
-    getrandom::fill(&mut b).expect("the browser's random numbers");
+    getrandom::fill(&mut b).expect("random numbers");
     URL_SAFE_NO_PAD.encode(b)
 }
 
 async fn get_json(url: &str) -> Result<(u16, Value)> {
-    let res = js::http("GET", url, &[("accept", "application/json".to_owned())], None, TIMEOUT_MS).await.map_err(Error::Network)?;
+    let res = rt::http("GET", url, &[("accept", "application/json".to_owned())], None, TIMEOUT_MS).await.map_err(Error::Network)?;
     let v = serde_json::from_slice(&res.body).unwrap_or(Value::Null);
     Ok((res.status, v))
 }
@@ -95,7 +95,7 @@ pub async fn start_oauth(server: &Server, redirect_uri: &str, client_uri: &str, 
     if let Some(l) = logo_uri {
         body["logo_uri"] = l.into();
     }
-    let res = js::http("POST", reg, &[("content-type", "application/json".to_owned()), ("accept", "application/json".to_owned())], Some(&serde_json::to_vec(&body)?), TIMEOUT_MS)
+    let res = rt::http("POST", reg, &[("content-type", "application/json".to_owned()), ("accept", "application/json".to_owned())], Some(&serde_json::to_vec(&body)?), TIMEOUT_MS)
         .await
         .map_err(Error::Network)?;
     if !(200..300).contains(&res.status) {
@@ -149,7 +149,7 @@ pub async fn finish_oauth(server: &Server, pending: &PendingOAuth, callback: &st
         .append_pair("client_id", &pending.client_id)
         .append_pair("code_verifier", &pending.verifier)
         .finish();
-    let res = js::http(
+    let res = rt::http(
         "POST",
         &token_endpoint,
         &[("content-type", "application/x-www-form-urlencoded".to_owned()), ("accept", "application/json".to_owned())],
@@ -163,7 +163,7 @@ pub async fn finish_oauth(server: &Server, pending: &PendingOAuth, callback: &st
     }
     let t: Value = serde_json::from_slice(&res.body)?;
     let access = t["access_token"].as_str().ok_or_else(|| Error::invalid("No token came back"))?.to_owned();
-    let whoami = js::http("GET", &format!("{}/_matrix/client/v3/account/whoami", server.homeserver), &[("authorization", format!("Bearer {access}"))], None, TIMEOUT_MS)
+    let whoami = rt::http("GET", &format!("{}/_matrix/client/v3/account/whoami", server.homeserver), &[("authorization", format!("Bearer {access}"))], None, TIMEOUT_MS)
         .await
         .map_err(Error::Network)?;
     if whoami.status != 200 {
@@ -176,7 +176,7 @@ pub async fn finish_oauth(server: &Server, pending: &PendingOAuth, callback: &st
         device_id: who["device_id"].as_str().map(str::to_owned).unwrap_or_else(|| pending.device_id.clone()),
         access_token: access,
         refresh_token: t["refresh_token"].as_str().map(str::to_owned),
-        expires_at: t["expires_in"].as_u64().map(|s| js::now_ms() + s * 1000),
+        expires_at: t["expires_in"].as_u64().map(|s| rt::now_ms() + s * 1000),
         oauth: Some(OAuthSession {
             issuer: meta["issuer"].as_str().unwrap_or_default().to_owned(),
             client_id: pending.client_id.clone(),
@@ -196,7 +196,7 @@ pub async fn login_password(server: &Server, username: &str, password: &str, dev
         "initial_device_display_name": device_name,
         "refresh_token": true,
     });
-    let res = js::http("POST", &format!("{}/_matrix/client/v3/login", server.homeserver), &[("content-type", "application/json".to_owned())], Some(&serde_json::to_vec(&body)?), TIMEOUT_MS)
+    let res = rt::http("POST", &format!("{}/_matrix/client/v3/login", server.homeserver), &[("content-type", "application/json".to_owned())], Some(&serde_json::to_vec(&body)?), TIMEOUT_MS)
         .await
         .map_err(Error::Network)?;
     if !(200..300).contains(&res.status) {
@@ -209,7 +209,7 @@ pub async fn login_password(server: &Server, username: &str, password: &str, dev
         device_id: v["device_id"].as_str().unwrap_or_default().to_owned(),
         access_token: v["access_token"].as_str().ok_or_else(|| Error::invalid("No token came back"))?.to_owned(),
         refresh_token: v["refresh_token"].as_str().map(str::to_owned),
-        expires_at: v["expires_in_ms"].as_u64().map(|ms| js::now_ms() + ms),
+        expires_at: v["expires_in_ms"].as_u64().map(|ms| rt::now_ms() + ms),
         oauth: None,
     })
 }
@@ -226,11 +226,11 @@ pub async fn logout(session: &Session) {
                 .append_pair("token_type_hint", hint)
                 .append_pair("client_id", &o.client_id)
                 .finish();
-            let _ = js::http("POST", rev, &[("content-type", "application/x-www-form-urlencoded".to_owned())], Some(form.as_bytes()), TIMEOUT_MS).await;
+            let _ = rt::http("POST", rev, &[("content-type", "application/x-www-form-urlencoded".to_owned())], Some(form.as_bytes()), TIMEOUT_MS).await;
         }
         return;
     }
-    let _ = js::http(
+    let _ = rt::http(
         "POST",
         &format!("{}/_matrix/client/v3/logout", session.homeserver),
         &[("authorization", format!("Bearer {}", session.access_token)), ("content-type", "application/json".to_owned())],

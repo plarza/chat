@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use std::rc::Rc;
 
 use crate::timeline::{paginate, relations, send};
-use crate::{api, js, media, search, sync, timeline};
+use crate::{api, markdown, media, rt, search, sync, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
@@ -35,14 +35,13 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
         }
         "send" => {
             let room = s(a, "roomId")?;
-            let mut content = a["content"].clone();
+            let mut content = markdown::of_message(a);
             let reply = opt(a, "replyTo");
             if let Some(rel) = relation(c, room, opt(a, "threadRoot"), reply) {
                 content["m.relates_to"] = rel;
             }
             mention_quoted(c, room, reply, &mut content);
-            let kind = opt(a, "eventType").unwrap_or("m.room.message");
-            json!(send::enqueue(c, room, kind, content, opt(a, "threadRoot").map(str::to_owned), None).await?)
+            json!(send::enqueue(c, room, "m.room.message", content, opt(a, "threadRoot").map(str::to_owned), None).await?)
         }
         "edit" => {
             edit(c, a).await?;
@@ -234,7 +233,7 @@ async fn react(c: &Client, room: &str, item: &str, key: &str) -> Result<()> {
         list.truncate(100);
         recent["recent_emoji"] = list.into();
         let c2 = c.clone();
-        js::spawn(async move {
+        rt::spawn(async move {
             let _ = c2.put_account_data("io.element.recent_emoji", recent).await;
         });
     } else {
@@ -255,7 +254,7 @@ async fn edit(c: &Client, a: &Value) -> Result<()> {
     if let Some(txn) = pending
         && !a["caption"].as_bool().unwrap_or(false)
     {
-        let mut nc = a["content"].clone();
+        let mut nc = markdown::of_message(a);
         if let Some(o) = nc.as_object_mut() {
             let rel = c.sends.borrow().find(&txn).map(|e| e.content["m.relates_to"].clone());
             if let Some(r) = rel.filter(|r| !r.is_null()) {
@@ -284,7 +283,7 @@ async fn edit(c: &Client, a: &Value) -> Result<()> {
         if let Some(f) = filename {
             o.insert("filename".into(), f.into());
         }
-        match opt(a, "html") {
+        match markdown::html(body, false, a.get("emotes").and_then(Value::as_object)) {
             Some(h) => {
                 o.insert("format".into(), "org.matrix.custom.html".into());
                 o.insert("formatted_body".into(), h.into());
@@ -294,12 +293,12 @@ async fn edit(c: &Client, a: &Value) -> Result<()> {
                 o.remove("formatted_body");
             }
         }
-        if let Some(m) = a.get("mentions").filter(|m| !m.is_null()) {
-            o.insert("m.mentions".into(), m.clone());
+        if a.get("mentions").is_some_and(|m| !m.is_null()) {
+            o.insert("m.mentions".into(), markdown::mentions(a.get("mentions")));
         }
         nc
     } else {
-        a["content"].clone()
+        markdown::of_message(a)
     };
     let mut fallback = new_content.clone();
     if let Some(o) = fallback.as_object_mut() {
@@ -395,7 +394,8 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
         _ => None,
     };
     let mut content = json!({ "msgtype": msgtype, "body": filename, "filename": filename, "info": info });
-    if let Some(cap) = a.get("captionContent").filter(|v| v.is_object()) {
+    let caption = a["caption"].as_str().filter(|c| !c.is_empty()).map(|c| markdown::content(c, None, a.get("mentions"), false, a.get("emotes").and_then(Value::as_object)));
+    if let Some(cap) = &caption {
         // The caption's text: the body; the file's name stays its own.
         for k in ["body", "format", "formatted_body", "m.mentions"] {
             if let Some(v) = cap.get(k) {
@@ -420,7 +420,6 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
         filename,
         thumbnail: thumb,
         cancelled: std::cell::Cell::new(false),
-        progress: std::cell::RefCell::new(None),
     });
     send::enqueue(c, &room, "m.room.message", content, opt(&a, "threadRoot").map(str::to_owned), Some(up)).await?;
     Ok(())

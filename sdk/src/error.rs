@@ -1,5 +1,4 @@
 use serde_json::Value;
-use wasm_bindgen::JsValue;
 
 /// Everything that can go wrong, classified once where it happens.
 #[derive(Debug, thiserror::Error)]
@@ -86,7 +85,8 @@ impl From<matrix_sdk_crypto::MegolmError> for Error {
     }
 }
 
-impl From<Error> for JsValue {
+#[cfg(target_arch = "wasm32")]
+impl From<Error> for wasm_bindgen::JsValue {
     fn from(e: Error) -> Self {
         let err = js_sys::Error::new(&e.to_string());
         if let Some(code) = e.errcode() {
@@ -98,7 +98,7 @@ impl From<Error> for JsValue {
         if let Error::Server { body, .. } = &e
             && let Ok(s) = serde_json::to_string(body)
         {
-            let _ = js_sys::Reflect::set(&err, &"body".into(), &js_sys::JSON::parse(&s).unwrap_or(JsValue::NULL));
+            let _ = js_sys::Reflect::set(&err, &"body".into(), &js_sys::JSON::parse(&s).unwrap_or(wasm_bindgen::JsValue::NULL));
         }
         err.into()
     }

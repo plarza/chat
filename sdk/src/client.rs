@@ -12,7 +12,7 @@ use crate::api::Api;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event, Ev, RoomRecord};
 use crate::store::{Batch, Store};
-use crate::{js, room, timeline, timeline::diff};
+use crate::{rt, room, timeline, timeline::diff};
 
 /// How many of a room's newest events stay in memory while it isn't open: enough for its
 /// preview and unread count. The rest stay stored, and load as an open room scrolls back.
@@ -130,7 +130,7 @@ pub struct Inner {
     pub derived: RefCell<Option<Rc<Derived>>>,
     pub sync: RefCell<SyncPos>,
     pub status: RefCell<Status>,
-    pub emitter: js_sys::Function,
+    pub emitter: rt::Emitter,
     pub views: RefCell<BTreeMap<String, View>>,
     /// The room list as last shown: ordered ids, and each summary's JSON.
     pub list: RefCell<(Vec<diff::Item>, HashMap<String, String>)>,
@@ -170,7 +170,7 @@ impl Inner {
     /// Sends `payload` (JSON text) on `topic`. `kind`: "snapshot" replaces what late subscribers
     /// get; "delta" goes to subscribers only; "event" is neither kept nor applied.
     pub fn emit(&self, topic: &str, kind: &str, payload: &str) {
-        let _ = self.emitter.call3(&wasm_bindgen::JsValue::NULL, &topic.into(), &kind.into(), &payload.into());
+        (self.emitter)(topic, kind, payload);
     }
 
     pub fn set_status(&self, sync: &'static str, syncing: bool, error: Option<String>) {
@@ -309,6 +309,6 @@ impl Inner {
 
 
     pub fn now(&self) -> u64 {
-        js::now_ms()
+        rt::now_ms()
     }
 }
