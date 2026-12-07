@@ -150,7 +150,7 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	console.log(`store: ${(now / 1e6).toFixed(2)} MB, ${Math.round(now / events)} bytes an event`);
 	expect(now).toBeLessThan(events * 450);
 
-	await ben.run('open', ben.dir, ben.key, null, true);
+	await ben.run('open', ben.dir, ben.key, true);
 	const t = performance.now();
 	const hits = await search(ben, 'creme');
 	expect(hits).toHaveLength(1);

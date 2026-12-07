@@ -256,7 +256,7 @@ test("a closed app's notification reads a message whose key came while it was cl
 	const look = new Engine();
 	engines.push(look);
 	try {
-		await look.run('open', ben.dir, ben.key, null, false);
+		await look.run('open', ben.dir, ben.key, false);
 		const n = await look.call('notification', { roomId: away, eventId, catchUp: true });
 		expect(n.decrypted).toBe(true);
 		expect(n.text).toBe('While you were away');
@@ -264,7 +264,7 @@ test("a closed app's notification reads a message whose key came while it was cl
 	} finally {
 		await look.run('close');
 		// The app opens again where it was.
-		await ben.run('open', ben.dir, ben.key, null, true);
+		await ben.run('open', ben.dir, ben.key, true);
 	}
 	await ben.until('rooms', `"id":"${away}"`);
 	await ben.run('subscribe', `timeline:${away}`);
@@ -295,7 +295,7 @@ test('reopened, the store shows the chats before the network answers', async () 
 	expect(open).toEqual([]);
 	ana.events.length = 0;
 	const t = performance.now();
-	await ana.run('open', ana.dir, ana.key, null, true);
+	await ana.run('open', ana.dir, ana.key, true);
 	const first = await ana.until('rooms', '"Native"', 5_000);
 	expect(performance.now() - t).toBeLessThan(2_000);
 	// From the store: the first the engine sent, before sync's first answer.

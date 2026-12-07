@@ -16,8 +16,6 @@ path = "src/lib.rs"
 # Matrix E2EE: the OlmMachine (its store is IndexedDB in the browser, SQLite on iPhone).
 matrix-sdk-crypto = { version = "0.20.0", default-features = false, features = ["qrcode", "experimental-send-custom-to-device"] }
 matrix-sdk-common = "0.20.0"
-# Only to read the session out of the store before this one (migrate.rs).
-matrix-sdk-store-encryption = "0.20.0"
 matrix-sdk-crypto-qr = { package = "matrix-sdk-qrcode", version = "0.20.0" }
 http = "1"
 ruma = { version = "0.18.0", features = ["client-api-c", "rand"] }

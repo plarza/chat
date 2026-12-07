@@ -65,21 +65,6 @@ export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	}).finally(() => aborts.delete(abortKey));
 }
 
-// A value from a database that may not exist (it isn't made): undefined if it doesn't.
-export function idbPeek(name, store, key) {
-	return new Promise((resolve) => {
-		const r = indexedDB.open(name);
-		r.onupgradeneeded = () => r.transaction.abort();
-		r.onerror = () => resolve(undefined);
-		r.onsuccess = () => {
-			const db = r.result;
-			if (!db.objectStoreNames.contains(store)) { db.close(); return resolve(undefined); }
-			const g = db.transaction(store, 'readonly').objectStore(store).get(key);
-			g.onsuccess = () => { db.close(); resolve(g.result); };
-			g.onerror = () => { db.close(); resolve(undefined); };
-		};
-	});
-}
 // Deletes an IndexedDB database (the crypto store's, on sign-out).
 export function idbDelete(name) {
 	return new Promise((resolve, reject) => {
@@ -103,8 +88,6 @@ extern "C" {
     fn abort_js(key: &str);
     #[wasm_bindgen(js_name = upload)]
     fn upload_js(url: &str, headers: Array, body: Uint8Array, on_progress: &js_sys::Function, timeout_ms: f64, abort_key: &str) -> Promise;
-    #[wasm_bindgen(js_name = idbPeek)]
-    fn idb_peek_js(name: &str, store: &str, key: &str) -> Promise;
     #[wasm_bindgen(js_name = idbDelete)]
     fn idb_delete_js(name: &str) -> Promise;
 }
@@ -292,13 +275,9 @@ pub fn db_close(db: &Db) {
     }
 }
 
-/// The account's crypto store: with its key, or the passphrase of the previous engine's.
-pub async fn crypto_store(prefix: &str, store_key: &[u8; 32], passphrase: Option<&str>) -> Result<std::sync::Arc<matrix_sdk_crypto::store::DynCryptoStore>, String> {
-    let s = match passphrase {
-        Some(p) => matrix_sdk_indexeddb::IndexeddbCryptoStore::open_with_passphrase(prefix, p).await,
-        None => matrix_sdk_indexeddb::IndexeddbCryptoStore::open_with_key(prefix, store_key).await,
-    }
-    .map_err(|e| e.to_string())?;
+/// The account's crypto store, with its key.
+pub async fn crypto_store(prefix: &str, store_key: &[u8; 32]) -> Result<std::sync::Arc<matrix_sdk_crypto::store::DynCryptoStore>, String> {
+    let s = matrix_sdk_indexeddb::IndexeddbCryptoStore::open_with_key(prefix, store_key).await.map_err(|e| e.to_string())?;
     Ok(matrix_sdk_crypto::store::IntoCryptoStore::into_crypto_store(s))
 }
 
@@ -308,17 +287,6 @@ pub struct FileLock;
 #[allow(dead_code)]
 pub async fn lock_file(_path: &str) -> Result<FileLock, String> {
     Ok(FileLock)
-}
-
-/// A value of the store before this one (IndexedDB), as it was stored.
-pub async fn old_store_value(prefix: &str, key: &str) -> Option<Vec<u8>> {
-    let v = JsFuture::from(idb_peek_js(&format!("{prefix}::chat"), "meta", key)).await.ok()?;
-    (!v.is_undefined() && !v.is_null()).then(|| Uint8Array::new(&v).to_vec())
-}
-
-/// The store before this one (IndexedDB): gone, its contents read again from the server.
-pub async fn drop_old_store(prefix: &str) {
-    let _ = db_delete(&format!("{prefix}::chat")).await;
 }
 
 /// Deletes an account's stores: its own and the crypto store.

@@ -299,29 +299,6 @@ pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
     Ok(Db(Arc::new(Mutex::new(Some(conn)))))
 }
 
-/// A value of the store before this one, as it was stored.
-pub async fn old_store_value(prefix: &str, key: &str) -> Option<Vec<u8>> {
-    let path = Path::new(prefix).join("chat.sqlite3");
-    let key = key.to_owned();
-    tokio::task::spawn_blocking(move || {
-        if !path.exists() {
-            return None;
-        }
-        let c = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-        c.query_row("SELECT v FROM meta WHERE a = ?1 AND b = 0", [key], |r| r.get(0)).ok()
-    })
-    .await
-    .ok()
-    .flatten()
-}
-
-/// The store before this one: gone, its contents read again from the server.
-pub async fn drop_old_store(prefix: &str) {
-    for f in ["chat.sqlite3", "chat.sqlite3-wal", "chat.sqlite3-shm"] {
-        let _ = std::fs::remove_file(Path::new(prefix).join(f));
-    }
-}
-
 /// Runs `f` with the connection, on a thread of its own: the engine's thread never waits on disk.
 pub async fn db_call<T: Send + 'static>(db: &Db, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
     let db = db.0.clone();
@@ -341,14 +318,9 @@ pub fn db_close(db: &Db) {
     }
 }
 
-/// The account's crypto store, in its folder: with its key, or the passphrase of the previous
-/// engine's (matrix-rust-sdk's, whose store this is).
-pub async fn crypto_store(prefix: &str, store_key: &[u8; 32], passphrase: Option<&str>) -> Result<Arc<matrix_sdk_crypto::store::DynCryptoStore>, String> {
-    let s = match passphrase {
-        Some(p) => matrix_sdk_sqlite::SqliteCryptoStore::open(prefix, Some(p)).await,
-        None => matrix_sdk_sqlite::SqliteCryptoStore::open_with_key(prefix, Some(&store_key[..])).await,
-    }
-    .map_err(|e| e.to_string())?;
+/// The account's crypto store, in its folder, with its key.
+pub async fn crypto_store(prefix: &str, store_key: &[u8; 32]) -> Result<Arc<matrix_sdk_crypto::store::DynCryptoStore>, String> {
+    let s = matrix_sdk_sqlite::SqliteCryptoStore::open_with_key(prefix, Some(&store_key[..])).await.map_err(|e| e.to_string())?;
     Ok(matrix_sdk_crypto::store::IntoCryptoStore::into_crypto_store(s))
 }
 

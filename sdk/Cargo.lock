@@ -516,7 +516,6 @@ dependencies = [
  "matrix-sdk-indexeddb",
  "matrix-sdk-qrcode",
  "matrix-sdk-sqlite",
- "matrix-sdk-store-encryption",
  "oslog",
  "pulldown-cmark",
  "reqwest",

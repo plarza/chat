@@ -196,7 +196,6 @@ pub struct Hit {
 impl Store {
     pub async fn open(prefix: &str, key: &[u8; 32]) -> Result<Store> {
         let name = rt::db_name(prefix);
-        rt::drop_old_store(prefix).await;
         let db = rt::db_open(&name, key).await.map_err(store_err)?;
         rt::db_call(&db, |c| {
             // What search compares: lower case, accents aside (as the index tokenizes).

@@ -143,6 +143,13 @@ export async function boot() {
 	try {
 		await start(await open(stored));
 	} catch (e) {
+		// A store with no session in it never will have one: signed out, and it goes.
+		if (errorMessage(e) === 'Not signed in') {
+			current = undefined;
+			await kv.del('session');
+			await wipe(stored.storeName);
+			return setState({ status: 'signedOut' });
+		}
 		// The store holds the only copy of this device's keys: it stays, and the next start tries
 		// again. Signing in afresh replaces it (signedIn).
 		console.error('[session] restore failed', e);

@@ -98,13 +98,6 @@ pub async fn login_password(username: String, password: String, device_name: Str
     on_engine(move || Box::pin(async move { crate::login_password(&username, &password, &device_name).await })).await.map_err(Into::into)
 }
 
-/// Takes over the session matrix-rust-sdk kept (its session record, as JSON): the same device,
-/// whose keys stay in its crypto store, opened with its passphrase.
-#[uniffi::export]
-pub async fn adopt_session(old: String) -> Res<()> {
-    on_engine(move || Box::pin(async move { crate::adopt_session(&old).await })).await.map_err(Into::into)
-}
-
 /// The user id of a sign-in that finished and waits for its store.
 #[uniffi::export]
 pub async fn new_session_user() -> Option<String> {
@@ -150,15 +143,14 @@ impl Drop for Engine {
 impl Engine {
     /// Opens an account's store in `dir` (with its 32-byte `key`): the session in it, or the
     /// sign-in that just finished. `sync`: start syncing (false: a notification's quick look).
-    /// `passphrase`: the crypto store of a session taken over from matrix-rust-sdk.
     #[uniffi::constructor]
-    pub async fn open(dir: String, key: Vec<u8>, passphrase: Option<String>, sync: bool, listener: Arc<dyn Listener>) -> Res<Arc<Engine>> {
+    pub async fn open(dir: String, key: Vec<u8>, sync: bool, listener: Arc<dyn Listener>) -> Res<Arc<Engine>> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (user_id, device_id, homeserver) = on_engine(move || {
             Box::pin(async move {
                 let emitter: crate::rt::Emitter = Box::new(move |topic: &str, kind: &str, payload: &str| listener.emit(topic.to_owned(), kind.to_owned(), payload.to_owned()));
-                let c = crate::open(&dir, &key, passphrase.as_deref(), emitter, sync).await?;
+                let c = crate::open(&dir, &key, emitter, sync).await?;
                 let out = (c.me.clone(), c.device.clone(), c.api.hs.clone());
                 CLIENTS.with(|m| m.borrow_mut().insert(id, c));
                 Ok::<_, Error>(out)

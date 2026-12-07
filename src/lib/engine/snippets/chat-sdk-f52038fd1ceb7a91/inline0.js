@@ -54,21 +54,6 @@ export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	}).finally(() => aborts.delete(abortKey));
 }
 
-// A value from a database that may not exist (it isn't made): undefined if it doesn't.
-export function idbPeek(name, store, key) {
-	return new Promise((resolve) => {
-		const r = indexedDB.open(name);
-		r.onupgradeneeded = () => r.transaction.abort();
-		r.onerror = () => resolve(undefined);
-		r.onsuccess = () => {
-			const db = r.result;
-			if (!db.objectStoreNames.contains(store)) { db.close(); return resolve(undefined); }
-			const g = db.transaction(store, 'readonly').objectStore(store).get(key);
-			g.onsuccess = () => { db.close(); resolve(g.result); };
-			g.onerror = () => { db.close(); resolve(undefined); };
-		};
-	});
-}
 // Deletes an IndexedDB database (the crypto store's, on sign-out).
 export function idbDelete(name) {
 	return new Promise((resolve, reject) => {

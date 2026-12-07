@@ -60,22 +60,6 @@ final class Session {
             await open(account)
             return
         }
-        // Signed in with the engine before this one (matrix-rust-sdk): the same device and keys,
-        // taken over.
-        if let legacy = LegacySession.load() {
-            status = .restoring
-            userId = legacy.userId
-            do {
-                try await translating { try await adoptSession(old: legacy.adoptable) }
-                var account = Account.new()
-                account.folder = legacy.folder
-                account.passphrase = legacy.passphrase
-                await open(account, adopted: legacy)
-            } catch {
-                fail(error)
-            }
-            return
-        }
         status = .signedOut
     }
 
@@ -158,22 +142,21 @@ final class Session {
     // MARK: Running
 
     /// Opens the account's store and starts syncing. `fresh`: a sign-in just finished, kept only
-    /// once its store is open. `adopted`: matrix-rust-sdk's session, taken over.
-    private func open(_ account: Account, fresh: Bool = false, adopted: LegacySession? = nil) async {
+    /// once its store is open.
+    private func open(_ account: Account, fresh: Bool = false) async {
         topics = Topics()
         let client: EngineClient
         do {
             client = try await EngineClient.open(account, sync: true, topics: topics)
         } catch {
-            if fresh { try? await translating { try await deleteStores(dir: account.dir) } }
+            // A store with no session in it never will have one: signed out, and it goes.
+            let none = (error as? ChatError)?.message == "Not signed in"
+            if fresh || none { try? await translating { try await deleteStores(dir: account.dir) } }
+            if none, !fresh { Account.delete(); status = .signedOut; return }
             if fresh { status = .signedOut; Toasts.shared.error(error) } else { fail(error) }
             return
         }
-        if fresh || adopted != nil { account.save() }
-        if let adopted {
-            LegacySession.delete()
-            adopted.removeLeftovers(in: client.dir)
-        }
+        if fresh { account.save() }
         self.client = client
         userId = client.userId
         Media.shared.client = client
@@ -235,7 +218,6 @@ final class Session {
         paused = false
         wakeWaiting()
         Account.delete()
-        LegacySession.delete()
         mark()
         userId = nil
         displayName = nil

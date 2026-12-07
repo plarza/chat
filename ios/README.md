@@ -42,9 +42,7 @@ with the web app's names (protocol.ts); what the screens watch arrives on topics
 main thread into the same plain Swift values (`Shared/Engine.swift`, `Matrix/Wire.swift`), and
 `@Observable` models on the main actor hold them (`Matrix/`); SwiftUI draws them (`UI/`).
 
-A phone signed in before the engine (on matrix-rust-sdk) keeps its device: its session is taken
-over, and its crypto store opened with its passphrase (`Session.boot`). The notification
-extension opens the same account to look, not to sync: the one room a push is about, and the
+The notification extension opens the same account to look, not to sync: the one room a push is about, and the
 keys sent since the app last synced, unless the app is in front syncing them itself. The themes are generated from
 the web app's CSS by `scripts/themes.py`, so both stay the same.
 
@@ -62,7 +60,6 @@ extension closes it before it answers. Anything that can run as the app comes ba
 |---|---|
 | Build and install on a simulator | `scripts/sim.sh` (`SIM=<udid>`) |
 | The engine, after a change in `sdk/` | `cargo xtask ios --dev` in `sdk/` (the scripts run it) |
-| Taking over a sign-in from matrix-rust-sdk, end to end | `bun test tests/takeover.test.ts` |
 | Themes after changing the web app's | `scripts/themes.py` |
 | TestFlight | `scripts/testflight.sh [build]` |
 

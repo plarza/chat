@@ -96,7 +96,7 @@ export class Engine {
 	async signIn(hs: string, user: string, password: string) {
 		await this.run('discover', hs);
 		await this.run('loginPassword', user, password, 'Chat engine test');
-		return this.run('open', this.dir, this.key, null, true);
+		return this.run('open', this.dir, this.key, true);
 	}
 
 	stop() {

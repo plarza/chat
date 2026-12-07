@@ -15,7 +15,6 @@ mod error;
 mod history;
 mod markdown;
 mod media;
-mod migrate;
 mod model;
 mod optimistic;
 mod notification;
@@ -108,36 +107,6 @@ fn signed_in(s: &auth::Server, session: Session) -> Result<()> {
     Ok(())
 }
 
-/// Takes over a session the previous engine (matrix-rust-sdk) kept: the same device, whose
-/// keys stay in its crypto store. `old` is its session record, as JSON.
-pub async fn adopt_session(old: &str) -> Result<()> {
-    let v: Value = serde_json::from_str(old)?;
-    let hs = v["homeserverUrl"].as_str().ok_or_else(|| Error::invalid("No homeserver"))?.trim_end_matches('/').to_owned();
-    let mut session = Session {
-        homeserver: hs.clone(),
-        user_id: v["userId"].as_str().unwrap_or_default().to_owned(),
-        device_id: v["deviceId"].as_str().unwrap_or_default().to_owned(),
-        access_token: v["accessToken"].as_str().unwrap_or_default().to_owned(),
-        refresh_token: v["refreshToken"].as_str().map(str::to_owned),
-        expires_at: None,
-        oauth: None,
-    };
-    let client_id = v["oauthData"].as_str().or(v["oidcData"].as_str()).and_then(|d| serde_json::from_str::<Value>(d).ok()).and_then(|d| d["client_id"].as_str().map(str::to_owned));
-    if let Some(client_id) = client_id {
-        let server = auth::discover(&hs).await?;
-        let meta = server.oauth.ok_or_else(|| Error::invalid("The server no longer offers OAuth"))?;
-        session.oauth = Some(api::OAuthSession {
-            issuer: meta["issuer"].as_str().unwrap_or_default().to_owned(),
-            client_id,
-            token_endpoint: meta["token_endpoint"].as_str().unwrap_or_default().to_owned(),
-            revocation_endpoint: meta["revocation_endpoint"].as_str().map(str::to_owned),
-            account_management_uri: meta["account_management_uri"].as_str().map(str::to_owned),
-        });
-    }
-    SIGNED_IN.with(|x| *x.borrow_mut() = Some(session));
-    Ok(())
-}
-
 /// The account's user id, of a sign-in that finished and waits for its store.
 pub fn new_session_user() -> Option<String> {
     SIGNED_IN.with(|x| x.borrow().as_ref().map(|s| s.user_id.clone()))
@@ -157,30 +126,23 @@ pub fn session_ended(c: &Inner, soft: bool) {
 
 /// Opens an account: its store (`prefix`, with its 32-byte `key`), the session in it, or the
 /// sign-in that just finished. Starts syncing unless `sync` is false (a notification's look).
-/// `passphrase`: the crypto store of a session taken over from the previous engine.
-pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: rt::Emitter, sync: bool) -> Result<Client> {
+pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) -> Result<Client> {
     let key: [u8; 32] = key.try_into().map_err(|_| Error::invalid("The store key must be 32 bytes"))?;
-    let carried = migrate::session(prefix, &key).await;
     let store = Store::open(prefix, &key).await?;
     let fresh = SIGNED_IN.with(|x| x.borrow_mut().take());
-    let stored = match fresh.is_some() {
-        true => None,
-        false => store.meta::<Session>("session").await?,
-    };
-    let session = match (fresh, stored) {
-        (_, Some(s)) => s,
-        (fresh, None) => {
-            let s = fresh.or(carried).ok_or(Error::NotSignedIn)?;
+    let session = match fresh {
+        Some(s) => {
             let mut b = Batch::default();
             b.meta("session", &s)?;
             store.commit(b, true).await?;
             s
         }
+        None => store.meta::<Session>("session").await?.ok_or(Error::NotSignedIn)?,
     };
     let api = Api::new(session.clone());
     let user = ruma::UserId::parse(session.user_id.as_str()).map_err(|_| Error::invalid("Bad user id"))?;
     let device: ruma::OwnedDeviceId = session.device_id.as_str().into();
-    let crypto_store = rt::crypto_store(prefix, &key, passphrase).await.map_err(Error::Store)?;
+    let crypto_store = rt::crypto_store(prefix, &key).await.map_err(Error::Store)?;
     let olm = matrix_sdk_crypto::OlmMachineBuilder::new(&user, &device).with_crypto_store(crypto_store).build().await.map_err(Error::from)?;
     let inner = Rc::new(Inner {
         api: api.clone(),

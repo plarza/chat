@@ -63,7 +63,7 @@ impl Client {
         let emitter: crate::rt::Emitter = Box::new(move |topic: &str, kind: &str, payload: &str| {
             let _ = emit.call3(&JsValue::NULL, &topic.into(), &kind.into(), &payload.into());
         });
-        let inner = crate::open(&prefix, &key, None, emitter, true).await?;
+        let inner = crate::open(&prefix, &key, emitter, true).await?;
         Ok(Client { inner })
     }
 

@@ -16,8 +16,6 @@ nonisolated struct Account: Codable, Sendable {
     var folder: String
     /// The store's key (32 bytes, base64).
     var key: String
-    /// A store taken over from matrix-rust-sdk: its crypto store's passphrase.
-    var passphrase: String?
 
     static let keychain = "account"
 
@@ -29,7 +27,7 @@ nonisolated struct Account: Codable, Sendable {
     static func new() -> Account {
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-        return Account(folder: "chat/\(UUID().uuidString)", key: Data(bytes).base64EncodedString(), passphrase: nil)
+        return Account(folder: "chat/\(UUID().uuidString)", key: Data(bytes).base64EncodedString())
     }
 
     var keyBytes: Data { Data(base64Encoded: key) ?? Data() }
@@ -178,7 +176,7 @@ nonisolated final class EngineClient: @unchecked Sendable {
 
     private static func engine(_ account: Account, sync: Bool, topics: Topics) async throws -> Engine {
         let dir = account.dir
-        return try await translating { try await Engine.open(dir: dir, key: account.keyBytes, passphrase: account.passphrase, sync: sync, listener: topics) }
+        return try await translating { try await Engine.open(dir: dir, key: account.keyBytes, sync: sync, listener: topics) }
     }
 
     /// The engine, once it's open.

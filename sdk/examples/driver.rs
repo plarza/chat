@@ -51,12 +51,10 @@ fn main() {
                 match cmd["fn"].as_str().unwrap_or_default() {
                     "discover" => ffi::discover(s(&a, 0)).await.map(Value::String),
                     "loginPassword" => ffi::login_password(s(&a, 0), s(&a, 1), s(&a, 2)).await.map(|_| Value::Null),
-                    "adoptSession" => ffi::adopt_session(s(&a, 0)).await.map(|_| Value::Null),
                     "open" => {
                         let key = hex::decode(s(&a, 1)).unwrap_or_default();
-                        let pass = a.get(2).and_then(Value::as_str).map(str::to_owned);
-                        let sync = a.get(3).and_then(Value::as_bool).unwrap_or(true);
-                        let e = Engine::open(s(&a, 0), key, pass, sync, Arc::new(Print)).await?;
+                        let sync = a.get(2).and_then(Value::as_bool).unwrap_or(true);
+                        let e = Engine::open(s(&a, 0), key, sync, Arc::new(Print)).await?;
                         let who = json!({ "userId": e.user_id(), "deviceId": e.device_id() });
                         *engine.lock().unwrap() = Some(e);
                         Ok(who)
