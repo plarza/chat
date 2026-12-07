@@ -39,6 +39,9 @@ pub struct State {
     all: bool,
     /// Whether the reader is waiting for something to do.
     idle: bool,
+    /// Who waits for the reader's next page: of a chat, or of any (`None`). Each hears whether
+    /// it may have brought more in.
+    waiting: Vec<(Option<String>, futures_channel::oneshot::Sender<bool>)>,
 }
 
 thread_local! {
@@ -61,6 +64,46 @@ pub fn first(c: &Client, room: &str) {
     if h.idle {
         drop(h);
         wake();
+    }
+}
+
+/// Waits for the next page of `room`'s history (any chat's, without one), read before any other
+/// chat's. False when there's none to read: all of it is in, or reading it failed.
+pub async fn more(c: &Client, room: Option<&str>) -> bool {
+    let now = rt::now_ms();
+    let left = {
+        let rooms = c.rooms.borrow();
+        let failed = c.history.borrow().failed.clone();
+        let readable = |r: &crate::client::RoomState| r.rec.membership == Membership::Joined && !r.rec.is_space() && unread(r) && failed.get(&r.rec.id).is_none_or(|t| *t <= now);
+        match room {
+            Some(id) => rooms.get(id).is_some_and(readable),
+            None => rooms.values().any(readable),
+        }
+    };
+    if !left || c.stopped.get() {
+        return false;
+    }
+    let (tx, rx) = futures_channel::oneshot::channel();
+    c.history.borrow_mut().waiting.push((room.map(str::to_owned), tx));
+    match room {
+        Some(id) => first(c, id),
+        None => {
+            if c.history.borrow().idle {
+                wake();
+            }
+        }
+    }
+    rx.await.unwrap_or(false)
+}
+
+/// Tells who waits on `room` (and on any chat) whether its page may have brought more in; with
+/// no room, there's nothing left to read.
+fn read(c: &Client, room: Option<&str>, ok: bool) {
+    let waiting = std::mem::take(&mut c.history.borrow_mut().waiting);
+    let (now, later): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|(w, _)| room.is_none() || w.is_none() || w.as_deref() == room);
+    c.history.borrow_mut().waiting = later;
+    for (w, tx) in now {
+        let _ = tx.send(room.is_some() && (ok || w.is_none()));
     }
 }
 
@@ -99,6 +142,7 @@ pub fn start(c: &Client) {
         let mut pages = 0u32;
         while !c.stopped.get() {
             let Some(room) = next(&c) else {
+                read(&c, None, false);
                 keys(&c).await;
                 compact(&c).await;
                 // Nothing left: a sync that skips ahead, a new chat or an invite accepted makes
@@ -110,7 +154,9 @@ pub fn start(c: &Client) {
                 c.history.borrow_mut().idle = false;
                 continue;
             };
-            match page(&c, &room).await {
+            let result = page(&c, &room).await;
+            read(&c, Some(&room), result.is_ok());
+            match result {
                 Ok(done) => {
                     pages += 1;
                     if done || pages % KEYS_EVERY == 0 {

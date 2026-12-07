@@ -66,7 +66,8 @@ final class MessageSearch {
             let found = (try? await client.call("searchMessages", arg, as: [Wire.Hit].self)) ?? []
             guard let self, !Task.isCancelled, self.query == q else { return }
             self.hits += found.map(Self.hit)
-            self.ended = found.count < Self.page
+            // The engine answers none only once there are no more: a short page isn't the end.
+            self.ended = found.isEmpty
             self.loading = false
         }
     }

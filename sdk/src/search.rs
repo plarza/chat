@@ -98,7 +98,9 @@ pub fn emotes_in(html: &str) -> Option<Value> {
 }
 
 /// Messages with every word of `term`, newest first: in one chat or all, older than `before`
-/// (ms) for the next page. Searching a chat reads its history in first.
+/// (ms) for the next page. What's stored answers at once; with nothing there, it waits for the
+/// history still to be read (that chat's first) until some turns up, so none means there are
+/// no more.
 pub async fn search_messages(c: &Client, term: &str, room: Option<&str>, before: Option<u64>, limit: usize) -> Result<Value> {
     let words = words(term);
     if words.is_empty() {
@@ -108,11 +110,24 @@ pub async fn search_messages(c: &Client, term: &str, room: Option<&str>, before:
         crate::history::first(c, r);
     }
     let ignored = c.derived().ignored.clone();
-    // Ignored people's messages are left out after the query: asked for a little more.
-    let found = c.store.search(words, room.map(str::to_owned), before, (limit + ignored.len().min(limit)) as u32).await?;
+    let mut before = before;
+    let found = loop {
+        // Ignored people's messages are left out after the query: asked for a little more.
+        let found = c.store.search(words.clone(), room.map(str::to_owned), before, (limit + ignored.len().min(limit)) as u32).await?;
+        let oldest = found.iter().map(|h| h.ts).min();
+        let found: Vec<_> = found.into_iter().filter(|h| !ignored.contains(&h.sender)).collect();
+        if !found.is_empty() {
+            break found;
+        }
+        match oldest {
+            // Only ignored people's: on past them.
+            Some(ts) => before = Some(ts),
+            None if crate::history::more(c, room).await => {}
+            None => break found,
+        }
+    };
     let hits: Vec<Value> = found
         .into_iter()
-        .filter(|h| !ignored.contains(&h.sender))
         .take(limit)
         .map(|h| {
             let (name, avatar) = c.with_room(&h.room, |r| {

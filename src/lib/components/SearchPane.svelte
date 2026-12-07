@@ -11,6 +11,7 @@
 	import PaneHeader from './PaneHeader.svelte';
 	import MxcImage from './MxcImage.svelte';
 	import { pieces } from '#lib/client/snippet.ts';
+	import { whenNear } from '#lib/client/near.ts';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -28,30 +29,35 @@
 	let term = $state('');
 	let scope = $state<'room' | 'all'>('room');
 	let hits = $state.raw<Hit[]>([]);
-	/** A whole page came back: there may be older ones. */
+	/** Older ones may come: the last page had some (the engine answers none only at the end). */
 	let more = $state(false);
 	let loading = $state(false);
 	let error = $state<string>();
 	let searched = $state('');
 	const PAGE = 100;
 
+	/** The search being answered: an older one's answer is dropped. */
+	let asked = 0;
+
 	/** This device's index: every chat's whole history, encrypted ones too. Newest first. */
 	async function search(older = false) {
 		const q = term.trim();
-		if (!q) return;
+		if (!q || (older && loading)) return;
+		const n = ++asked;
 		loading = true;
 		error = undefined;
+		if (!older) more = false;
 		try {
 			const before = older ? hits.at(-1)?.ts : undefined;
 			const page = (await sdk.searchMessages({ term: q, roomId: scope === 'room' ? roomId : undefined, before, limit: PAGE })).map((h) => ({ ...h, body: h.text }));
-			if (term.trim() !== q) return;
+			if (n !== asked) return;
 			hits = older ? [...hits, ...page] : page;
-			more = page.length === PAGE;
+			more = page.length > 0;
 			searched = q;
 		} catch (e) {
-			error = (e as Error).message;
+			if (n === asked) error = (e as Error).message;
 		} finally {
-			loading = false;
+			if (n === asked) loading = false;
 		}
 	}
 
@@ -117,7 +123,9 @@
 		{/each}
 
 		{#if more}
-			<button class="btn-soft mt-2 w-full" disabled={loading} onclick={() => search(true)}>More</button>
+			{#key hits.length}
+				<div class="flex justify-center py-4 text-subtle" {@attach (el) => whenNear(el, () => void search(true))}><span class="icon-[lucide--loader-circle] size-5 animate-spin"></span></div>
+			{/key}
 		{/if}
 	</div>
 </aside>

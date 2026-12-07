@@ -129,18 +129,29 @@ async function searchFor(p: typeof page, term: string) {
 
 test("search finds a message from a chat's whole history, from the store, after a reload too", async () => {
 	await searchFor(page, 'needle');
-	const hit = page.locator('aside[aria-label="Search"] mark', { hasText: 'needle' });
-	// The engine reads the chat's history in (two pages back) and the index answers.
-	for (const until = Date.now() + 90_000; !(await hit.count()) && Date.now() < until; ) {
-		await page.press('aside[aria-label="Search"] input', 'Enter');
-		await Bun.sleep(1000);
-	}
-	await hit.first().waitFor({ timeout: 1000 });
+	// Not read in yet (two pages back): the search waits while the engine reads it, no asking again.
+	await page.locator('aside[aria-label="Search"] mark', { hasText: 'needle' }).first().waitFor({ timeout: 90_000 });
 	await page.reload();
 	await hello();
 	await searchFor(page, 'haystack');
 	await page.locator('aside[aria-label="Search"] mark', { hasText: 'haystack' }).first().waitFor({ timeout: 10_000 });
 }, 180_000);
+
+test('search results scroll back to the first message, loading as they go', async () => {
+	await searchFor(page, 'hay');
+	const pane = page.locator('aside[aria-label="Search"]');
+	// Its answer, not the last search's: the newest message first.
+	await pane.locator('button', { hasText: 'hay 699' }).waitFor({ timeout: 10_000 });
+	// Every "hay" message and the haystack, newest first, by scrolling alone.
+	const first = pane.locator('button', { hasText: 'a needle in the haystack' });
+	for (const until = Date.now() + 60_000; !(await first.count()) && Date.now() < until; await Bun.sleep(100)) {
+		await pane.locator('.scroll').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+	}
+	await first.waitFor({ timeout: 1000 });
+	await pane.locator('.animate-spin').waitFor({ state: 'detached', timeout: 10_000 });
+	expect(await pane.locator('button', { hasText: /^.*hay \d+/ }).count()).toBe(700);
+	expect(await pane.getByRole('button', { name: 'More', exact: true }).count()).toBe(0);
+}, 120_000);
 
 /**
  * Starts an engine of another version (at its own URL, as a deploy makes it) from a page that
