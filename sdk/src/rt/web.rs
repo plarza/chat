@@ -8,7 +8,7 @@ use js_sys::{Array, Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
-use super::{HttpResponse, Key, Op, Progress};
+use super::{HttpResponse, Progress};
 
 #[wasm_bindgen(inline_js = r#"
 export function now() { return Date.now(); }
@@ -65,71 +65,28 @@ export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	}).finally(() => aborts.delete(abortKey));
 }
 
-// IndexedDB: one database per account, with the object stores the engine names.
-export function idbOpen(name, stores) {
-	return new Promise((resolve, reject) => {
-		const r = indexedDB.open(name, 1);
-		r.onupgradeneeded = () => { for (const s of stores) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s); };
+// A value from a database that may not exist (it isn't made): undefined if it doesn't.
+export function idbPeek(name, store, key) {
+	return new Promise((resolve) => {
+		const r = indexedDB.open(name);
+		r.onupgradeneeded = () => r.transaction.abort();
+		r.onerror = () => resolve(undefined);
 		r.onsuccess = () => {
 			const db = r.result;
-			// Another version wants the database (a sign-out deleting it): let go.
-			db.onversionchange = () => db.close();
-			resolve(db);
+			if (!db.objectStoreNames.contains(store)) { db.close(); return resolve(undefined); }
+			const g = db.transaction(store, 'readonly').objectStore(store).get(key);
+			g.onsuccess = () => { db.close(); resolve(g.result); };
+			g.onerror = () => { db.close(); resolve(undefined); };
 		};
-		r.onerror = () => reject(r.error);
-		r.onblocked = () => reject(new Error('The store is open elsewhere'));
 	});
 }
-export function idbClose(db) { db.close(); }
+// Deletes an IndexedDB database (the crypto store's, on sign-out).
 export function idbDelete(name) {
 	return new Promise((resolve, reject) => {
 		const r = indexedDB.deleteDatabase(name);
 		r.onsuccess = () => resolve();
 		r.onerror = () => reject(r.error);
 		r.onblocked = () => resolve();
-	});
-}
-const done = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
-export function idbGet(db, store, key) {
-	return done(db.transaction(store, 'readonly').objectStore(store).get(key));
-}
-// Every [key, value] in a store, or within [lower, upper].
-export async function idbAll(db, store, lower, upper) {
-	const s = db.transaction(store, 'readonly').objectStore(store);
-	const range = lower === undefined ? undefined : IDBKeyRange.bound(lower, upper);
-	const [keys, values] = await Promise.all([done(s.getAllKeys(range)), done(s.getAll(range))]);
-	const out = new Array(keys.length * 2);
-	for (let i = 0; i < keys.length; i++) { out[2 * i] = keys[i]; out[2 * i + 1] = values[i]; }
-	return out;
-}
-// The last `count` [key, value]s at or below `upper` (and at or above `lower`), newest first.
-export function idbLast(db, store, lower, upper, count) {
-	return new Promise((resolve, reject) => {
-		const out = [];
-		const r = db.transaction(store, 'readonly').objectStore(store).openCursor(IDBKeyRange.bound(lower, upper), 'prev');
-		r.onsuccess = () => {
-			const c = r.result;
-			if (!c || out.length >= 2 * count) return resolve(out);
-			out.push(c.key, c.value);
-			c.continue();
-		};
-		r.onerror = () => reject(r.error);
-	});
-}
-// One atomic write: [store, key, value] puts, [store, key] deletes, [store, lower, upper, 0]
-// range deletes, in order.
-export function idbWrite(db, ops, stores, durable) {
-	return new Promise((resolve, reject) => {
-		const tx = db.transaction(stores, 'readwrite', { durability: durable ? 'strict' : 'relaxed' });
-		for (const op of ops) {
-			const s = tx.objectStore(op[0]);
-			if (op.length === 3) s.put(op[2], op[1]);
-			else if (op.length === 2) s.delete(op[1]);
-			else s.delete(IDBKeyRange.bound(op[1], op[2]));
-		}
-		tx.oncomplete = () => resolve();
-		tx.onerror = () => reject(tx.error);
-		tx.onabort = () => reject(tx.error ?? new Error('Store write aborted'));
 	});
 }
 "#)]
@@ -146,20 +103,10 @@ extern "C" {
     fn abort_js(key: &str);
     #[wasm_bindgen(js_name = upload)]
     fn upload_js(url: &str, headers: Array, body: Uint8Array, on_progress: &js_sys::Function, timeout_ms: f64, abort_key: &str) -> Promise;
-    #[wasm_bindgen(js_name = idbOpen)]
-    fn idb_open_js(name: &str, stores: Array) -> Promise;
-    #[wasm_bindgen(js_name = idbClose)]
-    fn idb_close_js(db: &JsValue);
+    #[wasm_bindgen(js_name = idbPeek)]
+    fn idb_peek_js(name: &str, store: &str, key: &str) -> Promise;
     #[wasm_bindgen(js_name = idbDelete)]
     fn idb_delete_js(name: &str) -> Promise;
-    #[wasm_bindgen(js_name = idbGet)]
-    fn idb_get_js(db: &JsValue, store: &str, key: &JsValue) -> Promise;
-    #[wasm_bindgen(js_name = idbAll)]
-    fn idb_all_js(db: &JsValue, store: &str, lower: &JsValue, upper: &JsValue) -> Promise;
-    #[wasm_bindgen(js_name = idbLast)]
-    fn idb_last_js(db: &JsValue, store: &str, lower: &JsValue, upper: &JsValue, count: u32) -> Promise;
-    #[wasm_bindgen(js_name = idbWrite)]
-    fn idb_write_js(db: &JsValue, ops: Array, stores: Array, durable: bool) -> Promise;
 }
 
 pub fn now_ms() -> u64 {
@@ -271,86 +218,78 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
     res
 }
 
-/// An account's database.
-pub type Db = JsValue;
+/// An account's database: SQLite (SQLCipher) on OPFS, through the pool of sync access handles.
+/// The engine has the worker to itself, so a call runs at once, on its thread.
+#[derive(Clone)]
+pub struct Db(std::rc::Rc<std::cell::RefCell<Option<rusqlite::Connection>>>);
 
-fn key(k: &Key) -> JsValue {
-    match k {
-        Key::Str(s) => JsValue::from_str(s),
-        Key::Ev(room, seq) => Array::of2(&JsValue::from_str(room), &JsValue::from_f64(*seq as f64)).into(),
-    }
+thread_local! {
+    static POOL: std::cell::RefCell<Option<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Where an account's own store is, by its prefix.
-pub fn db_name(prefix: &str) -> String {
-    format!("{prefix}::chat")
-}
-
-pub async fn db_open(name: &str, stores: &[&str]) -> Result<Db, String> {
-    let a: Array = stores.iter().map(|s| JsValue::from_str(s)).collect();
-    JsFuture::from(idb_open_js(name, a)).await.map_err(|e| js_error(&e))
-}
-
-pub fn db_close(db: &Db) {
-    idb_close_js(db);
-}
-
-pub async fn db_delete(name: &str) -> Result<(), String> {
-    JsFuture::from(idb_delete_js(name)).await.map(|_| ()).map_err(|e| js_error(&e))
-}
-
-pub async fn db_get(db: &Db, store: &str, k: &Key) -> Result<Option<Vec<u8>>, String> {
-    let v = JsFuture::from(idb_get_js(db, store, &key(k))).await.map_err(|e| js_error(&e))?;
-    Ok(if v.is_undefined() || v.is_null() { None } else { Some(Uint8Array::new(&v).to_vec()) })
-}
-
-fn values(v: JsValue) -> Vec<Vec<u8>> {
-    let a: Array = v.unchecked_into();
-    let mut out = Vec::with_capacity(a.length() as usize / 2);
-    let mut i = 1;
-    while i < a.length() {
-        out.push(Uint8Array::new(&a.get(i)).to_vec());
-        i += 2;
-    }
-    out
-}
-
-/// Every value in a store, or within [lower, upper], in key order.
-pub async fn db_all(db: &Db, store: &str, range: Option<(&Key, &Key)>) -> Result<Vec<Vec<u8>>, String> {
-    let (lo, hi) = match range {
-        Some((l, h)) => (key(l), key(h)),
-        None => (JsValue::UNDEFINED, JsValue::UNDEFINED),
-    };
-    let v = JsFuture::from(idb_all_js(db, store, &lo, &hi)).await.map_err(|e| js_error(&e))?;
-    Ok(values(v))
-}
-
-/// The last `count` values within [lower, upper], newest first.
-pub async fn db_last(db: &Db, store: &str, lower: &Key, upper: &Key, count: u32) -> Result<Vec<Vec<u8>>, String> {
-    let v = JsFuture::from(idb_last_js(db, store, &key(lower), &key(upper), count)).await.map_err(|e| js_error(&e))?;
-    Ok(values(v))
-}
-
-/// Writes, atomically.
-pub async fn db_write(db: &Db, ops: Vec<Op>, durable: bool) -> Result<(), String> {
-    if ops.is_empty() {
-        return Ok(());
-    }
-    let mut stores: Vec<&'static str> = Vec::new();
-    let a = Array::new();
-    for op in ops {
-        let (store, entry) = match op {
-            Op::Put(s, k, v) => (s, Array::of3(&JsValue::from_str(s), &key(&k), &Uint8Array::from(v.as_slice()))),
-            Op::Delete(s, k) => (s, Array::of2(&JsValue::from_str(s), &key(&k))),
-            Op::DeleteRange(s, l, h) => (s, Array::of4(&JsValue::from_str(s), &key(&l), &key(&h), &JsValue::from_f64(0.0))),
-        };
-        if !stores.contains(&store) {
-            stores.push(store);
+/// The pool of OPFS files every database lives in, made SQLite's default VFS (once).
+async fn pool() -> Result<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>, String> {
+    if let Some(p) = POOL.with(|p| p.borrow().clone()) {
+        if p.is_paused() {
+            p.resume().await.map_err(|e| format!("OPFS: {e}"))?;
         }
-        a.push(&entry);
+        return Ok(p);
     }
-    let s: Array = stores.iter().map(|s| JsValue::from_str(s)).collect();
-    JsFuture::from(idb_write_js(db, a, s, durable)).await.map(|_| ()).map_err(|e| js_error(&e))
+    let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().directory(".chat").initial_capacity(8).build();
+    // The files' handles are exclusive: an engine handing the store over lets go of them a moment
+    // after it lets go of the store's lock.
+    let mut tries = 0;
+    let util = loop {
+        match sqlite_wasm_vfs::sahpool::install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true).await {
+            Ok(u) => break u,
+            Err(e) if tries < 40 => {
+                tries += 1;
+                warn(&format!("[store] OPFS isn't free yet ({e}), trying again"));
+                sleep(250).await;
+            }
+            Err(e) => return Err(format!("OPFS: {e}")),
+        }
+    };
+    let util = std::rc::Rc::new(util);
+    POOL.with(|p| *p.borrow_mut() = Some(util.clone()));
+    Ok(util)
+}
+
+/// Where an account's store is, by its prefix: a file in the pool.
+pub fn db_name(prefix: &str) -> String {
+    format!("/{prefix}.sqlite3")
+}
+
+/// Opens (or makes) a database, with its key. One process has it: locked for good, its WAL in
+/// memory rather than shared memory (which OPFS has none of).
+pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
+    let p = pool().await?;
+    // The database, its WAL and a journal or two: room for every account's.
+    p.ensure_capacity(p.capacity().max(4) + 4).await.map_err(|e| e.to_string())?;
+    let c = rusqlite::Connection::open(name).map_err(|e| e.to_string())?;
+    super::db_key(&c, key).map_err(|e| e.to_string())?;
+    c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32768;")
+        .map_err(|e| e.to_string())?;
+    Ok(Db(std::rc::Rc::new(std::cell::RefCell::new(Some(c)))))
+}
+
+/// Runs `f` with the connection.
+pub async fn db_call<T: 'static>(db: &Db, f: impl FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<T> + 'static) -> Result<T, String> {
+    let mut g = db.0.borrow_mut();
+    let c = g.as_mut().ok_or_else(|| "The store is closed".to_owned())?;
+    f(c).map_err(|e| e.to_string())
+}
+
+/// Lets go of the database (its file stays), and of the files' handles, for whichever engine
+/// opens the store next.
+pub fn db_close(db: &Db) {
+    db.0.borrow_mut().take();
+    if let Some(p) = POOL.with(|p| p.borrow().clone())
+        && !p.is_paused()
+        && let Err(e) = p.pause()
+    {
+        warn(&format!("[store] couldn't let go of OPFS: {e}"));
+    }
 }
 
 /// The account's crypto store: with its key, or the passphrase of the previous engine's.
@@ -371,10 +310,29 @@ pub async fn lock_file(_path: &str) -> Result<FileLock, String> {
     Ok(FileLock)
 }
 
+/// A value of the store before this one (IndexedDB), as it was stored.
+pub async fn old_store_value(prefix: &str, key: &str) -> Option<Vec<u8>> {
+    let v = JsFuture::from(idb_peek_js(&format!("{prefix}::chat"), "meta", key)).await.ok()?;
+    (!v.is_undefined() && !v.is_null()).then(|| Uint8Array::new(&v).to_vec())
+}
+
+/// The store before this one (IndexedDB): gone, its contents read again from the server.
+pub async fn drop_old_store(prefix: &str) {
+    let _ = db_delete(&format!("{prefix}::chat")).await;
+}
+
 /// Deletes an account's stores: its own and the crypto store.
 pub async fn delete_account(prefix: &str) -> Result<(), String> {
-    db_delete(&db_name(prefix)).await?;
+    use rsqlite_vfs::VfsFilesManager as _;
+    let p = pool().await?;
+    for suffix in ["", "-wal", "-journal"] {
+        let _ = p.remove(&format!("{}{suffix}", db_name(prefix)));
+    }
     let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto")).await;
     let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto-meta")).await;
     Ok(())
+}
+
+async fn db_delete(name: &str) -> Result<(), String> {
+    JsFuture::from(idb_delete_js(name)).await.map(|_| ()).map_err(|e| js_error(&e))
 }

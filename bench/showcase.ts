@@ -1,17 +1,17 @@
 // Seeds a fresh homeserver with the demo's world (src/lib/demo/data.ts): its people, three spaces,
 // their rooms and conversations, DMs and an invite, for screenshots of the apps against a real server.
 // Messages are sent as an application service, the only way to give them their own timestamps: the
-// homeserver must have `appservice(SERVER)` (matrix.ts) registered, as tests/homeserver.ts starts it.
+// homeserver must have `appservice(server())` (matrix.ts) registered, as tests/homeserver.ts starts it.
 //
 //   BENCH_HS=<url> BENCH_SERVER_NAME=example.org BENCH_REGISTRATION_TOKEN=showcase bun showcase.ts
 //
 // Then sign in as `jules` with the password in matrix.ts.
 import { readFileSync } from 'node:fs';
 import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
-import { account, AS_TOKEN, Client, HS, SERVER } from './matrix.ts';
+import { account, AS_TOKEN, Client, hs, server } from './matrix.ts';
 
 const img = new URL('../src/lib/demo/img/', import.meta.url).pathname;
-const id = (w: Who) => `@${w}:${SERVER}`;
+const id = (w: Who) => `@${w}:${server()}`;
 
 function at(hm: string, daysAgo = 0) {
 	const [h, m] = hm.split(':').map(Number);
@@ -24,7 +24,7 @@ function at(hm: string, daysAgo = 0) {
 /** Acts as any user, at any time. */
 class As extends Client {
 	constructor() {
-		super(`@showcase:${SERVER}`, AS_TOKEN);
+		super(`@showcase:${server()}`, AS_TOKEN);
 	}
 	as<T = any>(who: Who, method: string, path: string, body?: unknown, ts?: number, raw?: { data: Uint8Array; type: string }): Promise<T> {
 		const q = `user_id=${encodeURIComponent(id(who))}${ts ? `&ts=${ts}` : ''}`;
@@ -125,8 +125,8 @@ for (const s of SPACES) {
 		const r = ROOMS.find((r) => r.key === key)!;
 		const room = await create(r.name, r.topic, r.avatar);
 		roomIds.set(key, room);
-		await asc.stateAs(owner, space, 'm.space.child', room, { via: [SERVER], suggested: true });
-		await asc.stateAs(owner, room, 'm.space.parent', space, { via: [SERVER], canonical: true });
+		await asc.stateAs(owner, space, 'm.space.child', room, { via: [server()], suggested: true });
+		await asc.stateAs(owner, room, 'm.space.parent', space, { via: [server()], canonical: true });
 		for (const w of r.members) if (w !== owner) await asc.joinAs(w, room);
 		if (!r.members.includes(ME)) await asc.joinAs(ME, room);
 		if (r.muted)
@@ -170,4 +170,4 @@ await asc.as(INVITE.from, 'POST', `/_matrix/client/v3/rooms/${encodeURIComponent
 // chat's "new" line goes).
 for (const [room, ev] of lastRead) await asc.as(ME, 'POST', `/_matrix/client/v3/rooms/${encodeURIComponent(room)}/read_markers`, { 'm.fully_read': ev, 'm.read': ev });
 for (const w of ONLINE) await asc.as(w, 'PUT', `/_matrix/client/v3/presence/${encodeURIComponent(id(w))}/status`, { presence: 'online' }).catch(() => {});
-console.log(`seeded ${HS}: sign in as ${ME}`);
+console.log(`seeded ${hs()}: sign in as ${ME}`);

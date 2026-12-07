@@ -65,11 +65,6 @@ pub async fn back(c: &Client, room: &str, limit: u32) -> Result<bool> {
     back_with(c, room, limit, true, false).await
 }
 
-/// The same, for reading ahead in the background: the UI is shown it only when the room is open.
-pub async fn back_quietly(c: &Client, room: &str, limit: u32) -> Result<bool> {
-    back_with(c, room, limit, false, true).await
-}
-
 /// A page back for background work (a preview to find), shown, at low priority.
 pub async fn back_low(c: &Client, room: &str, limit: u32) -> Result<bool> {
     back_with(c, room, limit, true, true).await

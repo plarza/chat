@@ -396,9 +396,9 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
         }
     }
     let mut batch = Batch::default();
-    batch.meta(&c.store, "sync", &*c.sync.borrow())?;
+    batch.meta("sync", &*c.sync.borrow())?;
     if res.extensions.account_data.as_ref().is_some_and(|a| !a.global.is_empty()) {
-        batch.meta(&c.store, "account", &*c.account.borrow())?;
+        batch.meta("account", &*c.account.borrow())?;
     }
     c.persist(batch, false).await?;
 
@@ -572,6 +572,10 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
         for mut e in fresh {
             e.seq = room.rec.next_seq;
             room.rec.next_seq += 1;
+            if event_id_of(&e.raw).is_some_and(|i| c.sends.borrow().taken_back.contains(&i)) {
+                e.redacted_by = Some("local".into());
+                e.clear = None;
+            }
             let Some(ev) = Event::parse(e.clone()) else { continue };
             if let Some(key) = &ev.state_key
                 && !ev.redacted
@@ -585,6 +589,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
                 let target = ev.content.get("redacts").and_then(Value::as_str).or_else(|| ev.unsigned.get("redacts").and_then(Value::as_str));
                 let target = target.map(str::to_owned).or_else(|| serde_json::from_str::<Value>(&ev.rec.raw).ok().and_then(|v| v["redacts"].as_str().map(str::to_owned)));
                 if let Some(t) = target {
+                    c.sends.borrow_mut().taken_back.remove(&t);
                     redactions.push((t, ev.event_id.clone()));
                 }
             }
@@ -720,7 +725,7 @@ pub async fn catch_up_keys(c: &Client) -> Result<()> {
         pos.to_device_since = Some(n.clone());
         c.sync.borrow_mut().to_device_since = Some(n);
         let mut b = Batch::default();
-        b.meta(&c.store, "sync", &pos)?;
+        b.meta("sync", &pos)?;
         c.store.commit(b, true).await?;
     }
     Ok(())

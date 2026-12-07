@@ -28,7 +28,7 @@ export class Client {
      * Opens an account and starts syncing. `emit(topic, kind, json)` is how everything the UI
      * watches arrives.
      */
-    static open(prefix: string, key: Uint8Array | number[], passphrase: string | null | undefined, emit: Function): Promise<Client>;
+    static open(prefix: string, key: Uint8Array | number[], emit: Function): Promise<Client>;
     /**
      * Sends a file (`args` as `OutgoingAttachment` without its bytes).
      */
@@ -86,11 +86,6 @@ export enum ShieldStateCode {
 export function abortOAuth(): void;
 
 /**
- * Takes over a session the previous engine (matrix-rust-sdk) kept.
- */
-export function adoptSession(old: string): Promise<void>;
-
-/**
  * Deletes an account's stores (its own and the crypto store).
  */
 export function deleteStores(prefix: string): Promise<void>;
@@ -122,14 +117,13 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_client_free: (a: number, b: number) => void;
     readonly abortOAuth: () => void;
-    readonly adoptSession: (a: number, b: number) => any;
     readonly client_call: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly client_close: (a: number) => void;
     readonly client_deviceId: (a: number) => [number, number];
     readonly client_homeserver: (a: number) => [number, number];
     readonly client_logout: (a: number, b: number, c: number) => any;
     readonly client_media: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
-    readonly client_open: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => any;
+    readonly client_open: (a: number, b: number, c: number, d: number, e: any) => any;
     readonly client_sendAttachment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly client_subscribe: (a: number, b: number, c: number) => any;
     readonly client_unsubscribe: (a: number, b: number, c: number) => void;
@@ -143,11 +137,34 @@ export interface InitOutput {
     readonly loginPassword: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly newSessionUser: () => [number, number];
     readonly startOAuth: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => any;
+    readonly rust_zstd_wasm_shim_calloc: (a: number, b: number) => number;
+    readonly rust_zstd_wasm_shim_free: (a: number) => void;
+    readonly rust_zstd_wasm_shim_malloc: (a: number) => number;
+    readonly rust_zstd_wasm_shim_memcmp: (a: number, b: number, c: number) => number;
+    readonly rust_zstd_wasm_shim_memcpy: (a: number, b: number, c: number) => number;
+    readonly rust_zstd_wasm_shim_memmove: (a: number, b: number, c: number) => number;
+    readonly rust_zstd_wasm_shim_memset: (a: number, b: number, c: number) => number;
+    readonly rust_zstd_wasm_shim_qsort: (a: number, b: number, c: number, d: number) => void;
+    readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
+    readonly rust_sqlite_wasm_abort: () => void;
+    readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
+    readonly rust_sqlite_wasm_calloc: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_free: (a: number) => void;
+    readonly rust_sqlite_wasm_getentropy: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_host_epoch_timestamp_in_ms: (a: number) => number;
+    readonly rust_sqlite_wasm_host_fill_entropy: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_host_localtime: (a: bigint, b: number) => number;
+    readonly rust_sqlite_wasm_host_random: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_localtime: (a: number) => number;
+    readonly rust_sqlite_wasm_malloc: (a: number) => number;
+    readonly rust_sqlite_wasm_realloc: (a: number, b: number) => number;
+    readonly sqlite3_os_end: () => number;
+    readonly sqlite3_os_init: () => number;
     readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___f64__f64______true_: (a: number, b: number, c: number, d: number) => void;
     readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___js_sys_877b04ceb586f5d5___Function_fn_wasm_bindgen_bdb0eea0c0ece009___JsValue_____wasm_bindgen_bdb0eea0c0ece009___sys__Undefined___js_sys_877b04ceb586f5d5___Function_fn_wasm_bindgen_bdb0eea0c0ece009___JsValue_____wasm_bindgen_bdb0eea0c0ece009___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___wasm_bindgen_bdb0eea0c0ece009___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_bdb0eea0c0ece009___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___web_sys_b68e1c86da730857___features__gen_IdbVersionChangeEvent__IdbVersionChangeEvent__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_bdb0eea0c0ece009___JsValue___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___web_sys_b68e1c86da730857___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___web_sys_53c314498d2b4fd9___features__gen_IdbVersionChangeEvent__IdbVersionChangeEvent__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_bdb0eea0c0ece009___JsValue___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke___web_sys_53c314498d2b4fd9___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly wasm_bindgen_bdb0eea0c0ece009___convert__closures_____invoke_______true__1_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

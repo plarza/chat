@@ -7,7 +7,7 @@
 // The data is the same on every run (a seeded random), so before-and-after compare like for like.
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { account, pool, SERVER, type Client } from './matrix.ts';
+import { account, pool, server, type Client } from './matrix.ts';
 
 let seed = 42;
 const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -118,7 +118,7 @@ await pool(specs, 8, async (spec) => {
 	if (spec.parent) addChild(spec.parent, r.id);
 	rooms.push(r);
 });
-for (const [parent, ids] of children) for (const id of ids) await byId.get(made.find((m) => m.id === parent)!.members[0].userId)!.state(parent, 'm.space.child', id, { via: [SERVER] });
+for (const [parent, ids] of children) for (const id of ids) await byId.get(made.find((m) => m.id === parent)!.members[0].userId)!.state(parent, 'm.space.child', id, { via: [server()] });
 log(`${rooms.length} rooms`);
 
 // DMs: sixty, started by the other person.

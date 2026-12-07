@@ -82,12 +82,21 @@
 	const canEditDetails = $derived(canSet('m.room.name') || canSet('m.room.topic'));
 
 	/** Write a state event, then reload from the server. */
+	/** A state event as this pane shows it: changed here at once, put back if the server refuses. */
+	function setHere(type: string, content: unknown, key = '') {
+		const before = events;
+		const old = events.find((e) => e.type === type && e.state_key === key);
+		events = [...events.filter((e) => e !== old), { ...(old ?? {}), type, state_key: key, content } as StateEvent];
+		return () => (events = before);
+	}
+
 	async function save(type: string, content: unknown, key = '', done?: string) {
+		const undo = setHere(type, content, key);
 		try {
 			await setState(roomId, type, content, key);
-			await load();
 			if (done) toast(done);
 		} catch (e) {
+			undo();
 			toast((e as Error).message, 'danger');
 		}
 	}
@@ -210,12 +219,13 @@
 	let adding = $state(false);
 	async function child(id: string, add: boolean) {
 		const name = rooms.get(id)?.name ?? 'room';
+		const undo = setHere('m.space.child', add ? { via: [id.split(':').slice(1).join(':')] } : {}, id);
 		try {
 			if (add) await sdk.addToSpace({ roomId: id, spaceId: roomId, move: true });
 			else await sdk.removeFromSpace({ roomId: id, spaceId: roomId });
-			await load();
 			toast(add ? `Added ${name}` : 'Removed from space');
 		} catch (e) {
+			undo();
 			toast((e as Error).message, 'danger');
 		}
 	}
@@ -224,8 +234,11 @@
 	const banned = $derived(events.filter((e) => e.type === 'm.room.member' && e.content.membership === 'ban'));
 	async function unban(userId: string) {
 		try {
-			await api.post(`/_matrix/client/v3/rooms/${enc(roomId)}/unban`, { user_id: userId });
-			await load();
+			const undo = setHere('m.room.member', { membership: 'leave' }, userId);
+			await api.post(`/_matrix/client/v3/rooms/${enc(roomId)}/unban`, { user_id: userId }).catch((e) => {
+				undo();
+				throw e;
+			});
 		} catch (e) {
 			toast((e as Error).message, 'danger');
 		}

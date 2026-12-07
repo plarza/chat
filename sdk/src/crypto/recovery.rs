@@ -6,7 +6,6 @@
 //!   key (or passphrase) only the user has; `recover` takes them back out on another device.
 //! - Keys for messages this device can't read are fetched from the backup when it has the key.
 
-use std::collections::BTreeSet;
 
 use matrix_sdk_crypto::backups::MegolmV1BackupKey;
 use matrix_sdk_crypto::olm::ExportedRoomKey;
@@ -481,30 +480,3 @@ pub async fn download_all(c: &Client) -> Result<()> {
     }
     import(c, exported, &version).await
 }
-
-/// Undecryptable events in loaded rooms: ask the backup for their keys (once per session).
-pub fn fetch_missing(c: &Client) {
-    let wanted: Vec<(String, String)> = {
-        let rooms = c.rooms.borrow();
-        let mut seen = c.searches.borrow_mut();
-        let mut out = BTreeSet::new();
-        for r in rooms.values() {
-            for e in r.events() {
-                if let Some(s) = e.rec.utd.as_ref().and_then(|u| u.session_id.clone())
-                    && seen.insert(format!("backup:{s}"))
-                {
-                    out.insert((r.rec.id.clone(), s));
-                }
-            }
-        }
-        out.into_iter().collect()
-    };
-    if wanted.is_empty() {
-        return;
-    }
-    let c = c.clone();
-    rt::spawn(async move {
-        let _ = download_sessions(&c, &wanted).await;
-    });
-}
-

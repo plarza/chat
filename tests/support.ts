@@ -4,6 +4,10 @@ import { chromium, type Browser, type Page } from '../bench/node_modules/playwri
 
 export let browser: Browser;
 export let page: Page;
+/** The page later tests use, when an earlier one closed the first. */
+export function setPage(p: Page) {
+	page = p;
+}
 
 /**
  * Serves the app on `port` for the calling file's tests (the demo, unless `env` says otherwise).

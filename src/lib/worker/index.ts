@@ -1,10 +1,9 @@
 /// <reference lib="webworker" />
-// The engine's host. Runs as a SharedWorker so every tab shares one client, one sync loop and one
-// IndexedDB crypto store (two clients on the same crypto store corrupt it).
-//
-// Where SharedWorker is missing (Chrome on Android), the UI runs this as a dedicated Worker
-// behind a Web Lock, so still only one client exists per origin.
+// The engine's host: a dedicated worker, run by the tab holding the engine lock (bridge.ts), as
+// OPFS's sync access handles (the store) are only there. Every tab reaches it through a
+// MessagePort the broker (broker.ts) hands it; the tab running it passes each one on here.
 
+import type { FromEngine, ToEngine } from '#lib/protocol.ts';
 import { broadcast, connect, whenAskedToRestart } from './hub';
 import { boot } from './session';
 import './rooms';
@@ -15,18 +14,18 @@ import './calls';
 import './api';
 import './notify';
 
-declare const self: SharedWorkerGlobalScope & DedicatedWorkerGlobalScope;
+declare const self: DedicatedWorkerGlobalScope;
 
 // A wasm trap or a Rust panic leaves the engine unusable: memory may be corrupt, and locks taken at
-// the time stay taken (wasm doesn't unwind). Rather than sit there dead until every tab is
-// closed, say so, and close: the tabs start a fresh worker, which restores the session.
+// the time stay taken (wasm doesn't unwind). Rather than sit there dead, say so and close: the tab
+// running it starts another, which restores the session.
 let dead = false;
 function fatal(reason: string) {
 	if (dead) return;
 	dead = true;
 	console.error('[worker] fatal, restarting:', reason);
-	// Workers are named matrix, matrix:1, matrix:2…: the tabs agree on the next one.
-	broadcast({ t: 'fatal', reason, generation: Number(self.name.split(':')[1] ?? '0') + 1 });
+	broadcast({ t: 'fatal', reason });
+	self.postMessage({ t: 'fatal', reason } satisfies FromEngine);
 	setTimeout(() => self.close(), 50);
 }
 const isTrap = (e: unknown) => e instanceof WebAssembly.RuntimeError || (e instanceof Error && e.name === 'RuntimeError');
@@ -45,11 +44,8 @@ console.error = (...args: unknown[]) => {
 
 whenAskedToRestart((reason) => fatal(`a tab asked: ${reason}`));
 
-const booted = boot().catch((e) => console.error('[worker] boot failed', e));
-void booted;
+void boot().catch((e) => console.error('[worker] boot failed', e));
 
-if ('onconnect' in self) {
-	(self as SharedWorkerGlobalScope).onconnect = (ev: MessageEvent) => connect(ev.ports[0]);
-} else {
-	connect(self as DedicatedWorkerGlobalScope);
-}
+self.onmessage = (ev: MessageEvent<ToEngine>) => {
+	if (ev.data.t === 'connect' && ev.ports[0]) connect(ev.ports[0]);
+};

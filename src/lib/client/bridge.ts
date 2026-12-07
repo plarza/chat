@@ -1,6 +1,6 @@
 // The UI's end of the worker protocol: typed requests and topic subscriptions.
 
-import { applyOps, type Api, type ApiArg, type ApiMethod, type FromWorker, type TimelineEvent, type TopicData, type ToWorker } from '#lib/protocol.ts';
+import { applyOps, type Api, type ApiArg, type ApiMethod, type FromBroker, type FromEngine, type FromWorker, type TimelineEvent, type ToBroker, type ToEngine, type TopicData, type ToWorker } from '#lib/protocol.ts';
 
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
 
@@ -96,7 +96,8 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 			console[msg.level]('[worker]', msg.message);
 			return;
 		case 'fatal':
-			return restart(msg.generation, msg.reason);
+			// The tab running it starts another (told by its worker); every tab gets a new channel.
+			return;
 		case 'pong':
 			answered = Date.now();
 			heard = true;
@@ -108,80 +109,94 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 	}
 }
 
-// The worker's generation: a worker that broke closes and the tabs start the next one. Every
-// tab must talk to the same one (two clients on one store corrupt it), so it's kept where they
-// all see it.
-const GENERATION = 'worker.generation';
-function generation(): number {
-	try {
-		return Number(localStorage.getItem(GENERATION)) || 0;
-	} catch {
-		return 0;
-	}
+// ---------------------------------------------------------------------------------------------
+// The engine. It runs in one tab's dedicated worker (its store needs OPFS's sync access handles,
+// which only a dedicated worker has): the tab holding the engine lock, which every tab of this
+// version waits for in turn. A SharedWorker, the broker, gives each tab a channel to it, and a
+// new one when another tab takes it over (the one running it closed, or its engine broke).
+// Where there's no SharedWorker (Chrome on Android), only the tab holding the lock has Chat.
+// ---------------------------------------------------------------------------------------------
+
+/** This version's: each version runs its own engine (they hand the store over: session.ts). */
+const ENGINE_LOCK = `chat-engine:${new URL('../worker/index.ts', import.meta.url).pathname}`;
+let broker: MessagePort | undefined;
+/** The engine's worker, when this tab runs it. */
+let engine: Worker | undefined;
+
+function toBroker(m: ToBroker) {
+	broker?.postMessage(m);
 }
-let dedicated: Worker | undefined;
 
-/** The generation of the worker this tab is on. */
-let current = 0;
-
-function createWorker(): Port {
-	const g = generation();
-	current = g;
+/** Talks to the engine over `next` from now on: what was asked of the last channel is asked again. */
+function attach(next: MessagePort) {
+	if (port) {
+		(port as MessagePort).postMessage({ t: 'bye' });
+		(port as MessagePort).close();
+	}
 	answered = Date.now();
 	heard = false;
 	notReadySince = 0;
-	const name = g ? `matrix:${g}` : 'matrix';
-	if (typeof SharedWorker !== 'undefined') {
-		const w = new SharedWorker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name });
-		w.port.onmessage = onMessage;
-		w.port.start();
-		w.port.postMessage({ t: 'ping' });
-		w.onerror = (e) => console.error('[bridge] worker error', e);
-		return w.port;
-	}
-	// No SharedWorker (Chrome on Android): one dedicated worker, in the tab holding the lock.
-	dedicated?.terminate();
-	dedicated = new Worker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name });
-	dedicated.onmessage = onMessage;
-	dedicated.postMessage({ t: 'ping' });
-	return dedicated;
-}
-
-/** Restarts, recently: a worker that keeps breaking is left broken rather than spun forever. */
-const restarts: number[] = [];
-
-function restart(next: number, reason: string) {
-	const now = Date.now();
-	while (restarts.length && now - restarts[0] > 10 * 60_000) restarts.shift();
-	if (restarts.length >= 5) return console.error('[bridge] the worker keeps breaking; not restarting it again', reason);
-	restarts.push(now);
-	console.warn('[bridge] the worker broke; starting another:', reason);
-	try {
-		// Another tab may have started one already: join it rather than start one more.
-		if (next > generation()) localStorage.setItem(GENERATION, String(next));
-	} catch {}
+	next.onmessage = onMessage;
+	next.start();
+	port = next;
+	ready = false;
 	for (const [id, p] of pending) {
 		pending.delete(id);
 		p.reject(new Error('The connection to the client restarted'));
 	}
-	ready = false;
-	port = createWorker();
-	port.postMessage({ t: 'hello', tabId });
+	next.postMessage({ t: 'hello', tabId });
+	next.postMessage({ t: 'ping' });
 	for (const topic of listeners.keys()) sendSub(topic);
+	for (const topic of [...held]) {
+		held.delete(topic);
+		sendSub(topic);
+	}
+}
+
+/** Starts this tab's engine (again), and has every tab connect to it. */
+function spawn() {
+	engine?.terminate();
+	engine = new Worker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name: 'chat-engine' });
+	engine.onmessage = (e: MessageEvent<FromEngine>) => e.data.t === 'fatal' && respawn(e.data.reason);
+	engine.onerror = (e) => console.error('[bridge] engine error', e);
+	if (broker) toBroker({ t: 'leader', tabId });
+	else {
+		const { port1, port2 } = new MessageChannel();
+		engine.postMessage({ t: 'connect' } satisfies ToEngine, [port2]);
+		attach(port1);
+	}
+}
+
+/** Restarts, recently: an engine that keeps breaking is left broken rather than spun forever. */
+const restarts: number[] = [];
+
+function respawn(reason: string) {
+	const now = Date.now();
+	while (restarts.length && now - restarts[0] > 10 * 60_000) restarts.shift();
+	if (restarts.length >= 5) return console.error('[bridge] the engine keeps breaking; not restarting it again', reason);
+	restarts.push(now);
+	console.warn('[bridge] the engine broke; starting another:', reason);
+	spawn();
+}
+
+/** The engine is stuck or gone: its tab starts another (this one, or through the broker). */
+function restart(reason: string) {
+	if (engine) return respawn(reason);
+	toBroker({ t: 'respawn', reason });
 }
 
 // ---------------------------------------------------------------------------------------------
-// Watchdog. Whatever stalls the worker (its engine hung on a lock or a dead connection, its thread
-// stuck, a client that never finishes restoring), this tab would otherwise sit on what it
-// remembered, every request waiting, until it's reloaded. Instead the worker is started over.
+// Watchdog. Whatever stalls the engine (hung on a lock or a dead connection, its thread stuck, a
+// client that never finishes restoring), this tab would otherwise sit on what it remembered,
+// every request waiting, until it's reloaded. Instead the engine is started over.
 // ---------------------------------------------------------------------------------------------
 
-/** When the worker last answered a ping (or was started), and whether it has yet. */
+/** When the engine last answered a ping (or was connected), and whether it has yet. */
 let answered = 0;
 let heard = false;
 /** Since when it has been restoring a session (0: it isn't). */
 let notReadySince = 0;
-/** Silent this long, the worker's thread is stuck. Its first answer can wait on the engine's download. */
+/** Silent this long, the engine's thread is stuck. Its first answer can wait on its download. */
 const SILENT = 30_000;
 const FIRST = 120_000;
 /** Restoring this long (the engine's download included, on a slow link), it never will. */
@@ -202,7 +217,10 @@ function watch() {
 			for (const p of pending.values()) p.at = Math.max(p.at, now);
 		}
 		port.postMessage({ t: 'ping' });
-		if (now - answered > (heard ? SILENT : FIRST)) return restart(Math.max(generation(), current + 1), 'it stopped answering');
+		if (now - answered > (heard ? SILENT : FIRST)) {
+			answered = now;
+			return restart('it stopped answering');
+		}
 		if (notReadySince && now - notReadySince > RESTORING) return ask('its session never finished restoring');
 		for (const p of pending.values()) {
 			const limit = UNANSWERED[p.method];
@@ -212,15 +230,15 @@ function watch() {
 	document.addEventListener('visibilitychange', () => document.hidden && (wasHidden = true));
 }
 
-/** Have the worker close and every tab start another (it answers pings, so it can hear this). */
+/** Have the engine close and another start (it answers pings, so it can hear this). */
 function ask(reason: string) {
-	console.warn('[bridge] the worker is stuck:', reason);
+	console.warn('[bridge] the engine is stuck:', reason);
 	notReadySince = 0;
 	for (const p of pending.values()) p.at = Infinity;
 	port?.postMessage({ t: 'restart', reason });
 }
 
-/** Connect to the worker. Resolves to false if another tab owns the client (no SharedWorker). */
+/** Connect to the engine. Resolves to false if another tab has it (no SharedWorker). */
 export async function connect(): Promise<boolean> {
 	if (port) return true;
 	if (import.meta.env.VITE_DEMO === '1') {
@@ -232,28 +250,42 @@ export async function connect(): Promise<boolean> {
 		connected();
 		return true;
 	}
-	if (typeof SharedWorker === 'undefined' && navigator.locks) {
-		const got = await new Promise<boolean>((resolve) => {
-			navigator.locks.request('matrix-client', { ifAvailable: true }, (lock) => {
-				resolve(!!lock);
-				// Hold the lock for the tab's lifetime.
-				return lock ? new Promise(() => {}) : undefined;
-			});
-		});
-		if (!got) return false;
-	}
-	port = createWorker();
-	watch();
-	// Hold a lock named after this tab; the worker waits on it to notice the tab closing.
-	navigator.locks?.request(`tab:${tabId}`, () => new Promise(() => {}));
-	port.postMessage({ t: 'hello', tabId });
+	// A lock named after this tab, held while it lives: the broker and the engine wait on it to
+	// notice the tab has gone, even if it never said goodbye.
+	navigator.locks.request(`tab:${tabId}`, () => new Promise(() => {}));
 	window.addEventListener('pagehide', (e) => {
 		if (!e.persisted) port?.postMessage({ t: 'bye' });
 	});
-	for (const topic of [...held]) {
-		held.delete(topic);
-		sendSub(topic);
+	if (typeof SharedWorker !== 'undefined') {
+		const w = new SharedWorker(new URL('../worker/broker.ts', import.meta.url), { type: 'module', name: 'chat-broker' });
+		broker = w.port;
+		broker.onmessage = (e: MessageEvent<FromBroker>) => {
+			const msg = e.data;
+			if (msg.t === 'port') return attach(e.ports[0]);
+			if (msg.t === 'connect') return engine?.postMessage({ t: 'connect' } satisfies ToEngine, [e.ports[0]]);
+			if (msg.t === 'respawn') return respawn(msg.reason);
+		};
+		broker.start();
+		toBroker({ t: 'join', tabId });
+		// Every tab waits its turn to run the engine; the lock is held for the tab's lifetime (which
+		// also keeps the browser from freezing the tab, and with it the engine, in the background).
+		navigator.locks.request(ENGINE_LOCK, () => {
+			spawn();
+			return new Promise(() => {});
+		});
+		watch();
+		connected();
+		return true;
 	}
+	const got = await new Promise<boolean>((resolve) => {
+		navigator.locks.request(ENGINE_LOCK, { ifAvailable: true }, (lock) => {
+			resolve(!!lock);
+			return lock ? new Promise(() => {}) : undefined;
+		});
+	});
+	if (!got) return false;
+	spawn();
+	watch();
 	connected();
 	return true;
 }

@@ -185,11 +185,11 @@ fn keep(c: &Client, key: String, bytes: Rc<Vec<u8>>, mime: Option<String>) {
         for k in gone {
             batch.del_media(&k);
         }
-        if batch.media(&c.store, &key, raw).is_err() {
+        if batch.media(&key, raw).is_err() {
             return;
         }
         let idx: Vec<(String, u64)> = INDEX.with(|i| i.borrow().as_ref().map(|x| x.iter().cloned().collect()).unwrap_or_default());
-        if batch.meta(&c.store, "media_index", &idx).is_ok() {
+        if batch.meta("media_index", &idx).is_ok() {
             let _ = c.store.commit(batch, false).await;
         }
     });

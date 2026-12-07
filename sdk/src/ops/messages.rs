@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use std::rc::Rc;
 
 use crate::timeline::{paginate, relations, send};
-use crate::{api, markdown, media, rt, search, sync, timeline};
+use crate::{api, markdown, media, rt, search, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
@@ -24,15 +24,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             pin(c, s(a, "roomId")?, s(a, "eventId")?, a["pinned"].as_bool().unwrap_or(true)).await?;
             Value::Null
         }
-        "searchMessages" => search::search_messages(c, s(a, "term")?, opt(a, "roomId"), a["limit"].as_u64().unwrap_or(100) as usize).await?,
-        "searchRoom" => {
-            search::search_room(c, s(a, "id")?, s(a, "roomId")?, s(a, "term")?, a["maxEvents"].as_u64().unwrap_or(5000) as usize).await?;
-            Value::Null
-        }
-        "cancelSearch" => {
-            c.searches.borrow_mut().remove(a.as_str().unwrap_or_default());
-            Value::Null
-        }
+        "searchMessages" => search::search_messages(c, s(a, "term")?, opt(a, "roomId"), a["before"].as_u64(), a["limit"].as_u64().unwrap_or(100) as usize).await?,
         "send" => {
             let room = s(a, "roomId")?;
             let mut content = markdown::of_message(a);
@@ -60,13 +52,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             let item = s(a, "itemId")?;
             if !send::cancel(c, room, item) {
                 let id = event_id(c, room, item).await?;
-                let mut body = json!({});
-                if let Some(r) = opt(a, "reason") {
-                    body["reason"] = r.into();
-                }
-                c.api.put(&format!("/_matrix/client/v3/rooms/{}/redact/{}/{}", api::encode(room), api::encode(&id), send::new_txn()), &body).await?;
-                sync::apply_redaction(c, room, &id, "local");
-                changed(c, room);
+                crate::optimistic::redact(c, room, &id, opt(a, "reason")).await?;
             }
             Value::Null
         }
@@ -196,18 +182,13 @@ fn source_of(e: &crate::model::Ev) -> String {
 }
 
 async fn pin(c: &Client, room: &str, event: &str, on: bool) -> Result<()> {
-    let path = format!("/_matrix/client/v3/rooms/{}/state/m.room.pinned_events/", api::encode(room));
-    let current = match c.api.get(&path).await {
-        Ok(v) => v["pinned"].as_array().cloned().unwrap_or_default(),
-        Err(e) if e.status() == Some(404) => vec![],
-        Err(e) => return Err(e),
-    };
-    let mut pinned: Vec<Value> = current.into_iter().filter(|p| p != event).collect();
+    // The pins as sync keeps them: shown changed at once.
+    let current = c.with_room(room, |r| r.rec.state_content("m.room.pinned_events", "")).flatten();
+    let mut pinned: Vec<Value> = current.and_then(|v| v["pinned"].as_array().cloned()).unwrap_or_default().into_iter().filter(|p| p != event).collect();
     if on {
         pinned.push(event.into());
     }
-    c.api.put(&path, &json!({ "pinned": pinned })).await?;
-    Ok(())
+    crate::optimistic::state(c, room, "m.room.pinned_events", "", json!({ "pinned": pinned })).await
 }
 
 async fn react(c: &Client, room: &str, item: &str, key: &str) -> Result<()> {
@@ -221,6 +202,16 @@ async fn react(c: &Client, room: &str, item: &str, key: &str) -> Result<()> {
                 .collect()
         })
         .unwrap_or_default();
+    // Still on its way: taken back where it is (not sent at all, if it can be).
+    let pending = c.sends.borrow().pending_reaction(room, &target, key).map(|e| e.id.clone());
+    if let Some(id) = pending {
+        if !send::cancel(c, room, &id) {
+            let sent = send::event_id_of(c, room, &id).await?;
+            crate::optimistic::redact(c, room, &sent, None).await?;
+        }
+        changed(c, room);
+        return Ok(());
+    }
     if mine.is_empty() {
         let content = json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": target, "key": key } });
         send::enqueue(c, room, "m.reaction", content, None, None).await?;
@@ -238,10 +229,8 @@ async fn react(c: &Client, room: &str, item: &str, key: &str) -> Result<()> {
         });
     } else {
         for id in mine {
-            c.api.put(&format!("/_matrix/client/v3/rooms/{}/redact/{}/{}", api::encode(room), api::encode(&id), send::new_txn()), &json!({})).await?;
-            sync::apply_redaction(c, room, &id, "local");
+            crate::optimistic::redact(c, room, &id, None).await?;
         }
-        changed(c, room);
     }
     Ok(())
 }

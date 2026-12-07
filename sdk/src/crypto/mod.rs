@@ -4,8 +4,10 @@
 //!   signatures, in-room verification) goes out from one pump, one at a time, and is marked sent
 //!   when it's answered. A failure leaves it queued in the machine for the next round.
 //! - Timeline events are decrypted as they arrive; one that can't be yet is stored encrypted,
-//!   with the session it waits for. When that session's key arrives (to-device, a backup, a
-//!   forward), exactly those events are decrypted again: nothing else is scanned.
+//!   with the session it waits for (indexed in the store). When that session's key arrives
+//!   (to-device, a backup, a forward), exactly those events are decrypted again, wherever they
+//!   are stored: nothing else is scanned. A decrypted event keeps its envelope, not its
+//!   ciphertext.
 
 pub mod recovery;
 pub mod verify;
@@ -113,6 +115,12 @@ pub async fn decrypt_record(c: &Client, room: &str, rec: &mut EvRecord) {
             rec.clear = Some(d.event.json().get().to_owned());
             rec.shield = shield(&d.encryption_info.verification_state);
             rec.utd = None;
+            // Read once, the ciphertext is only weight: the envelope (sender, session, relation) stays.
+            let mut envelope = v;
+            if let Some(c) = envelope.get_mut("content").and_then(Value::as_object_mut) {
+                c.remove("ciphertext");
+            }
+            rec.raw = envelope.to_string();
         }
         Ok(RoomEventDecryptionResult::UnableToDecrypt(info)) => {
             let session_id = info.session_id.or_else(|| v["content"]["session_id"].as_str().map(str::to_owned));
@@ -146,21 +154,30 @@ async fn redecrypt(c: &Client, room: &str, recs: Vec<EvRecord>) -> bool {
     any
 }
 
-/// Room keys arrived: decrypt the loaded events that waited for them.
+/// Room keys arrived: decrypt the stored events that waited for them, loaded or not.
 pub async fn keys_arrived(c: &Client, keys: &[(String, String)]) {
     if keys.is_empty() {
         return;
     }
+    let sessions: Vec<String> = keys.iter().map(|(_, s)| s.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+    let waiting = match c.store.waiting_for(sessions).await {
+        Ok(w) => w,
+        Err(e) => return rt::warn(&format!("[crypto] the store: {e}")),
+    };
     let mut changed = BTreeSet::new();
-    for (room, session) in keys {
-        let recs: Vec<EvRecord> = c
-            .with_room(room, |r| {
-                r.events().iter().filter(|e| e.rec.utd.as_ref().and_then(|u| u.session_id.as_deref()) == Some(session.as_str())).map(|e| e.rec.clone()).collect()
-            })
-            .unwrap_or_default();
-        if !recs.is_empty() && redecrypt(c, room, recs).await {
-            changed.insert(room.clone());
+    for (room, mut rec) in waiting {
+        let before = rec.utd.clone();
+        decrypt_record(c, &room, &mut rec).await;
+        if rec.utd == before && rec.clear.is_none() {
+            continue;
         }
+        c.with_room_mut(&room, |r| {
+            // Loaded: replaced where it's shown. Either way, written back.
+            if r.replace(rec.clone()).is_none() {
+                r.unsaved.push(rec);
+            }
+        });
+        changed.insert(room);
     }
     if !changed.is_empty() {
         let _ = c.persist(crate::store::Batch::default(), false).await;

@@ -5,7 +5,7 @@
 import type { LoginDetails, SessionState } from '#lib/protocol.ts';
 import { broadcast, emit, errorMessage, handle } from './hub';
 import { deleteDatabase, kv } from './kv';
-import { adoptSession, Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
+import { Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
 
 /** What the worker keeps of an account: its store, and the key that opens it. */
 interface Stored {
@@ -13,14 +13,6 @@ interface Stored {
 	storeName: string;
 	/** The store's key, base64 (32 bytes). */
 	key: string;
-	/** A session taken over from the previous engine: its crypto store's passphrase. */
-	passphrase?: string;
-}
-/** How the previous engine (matrix-rust-sdk) kept it. */
-interface Legacy {
-	session: Record<string, unknown>;
-	storeName: string;
-	passphrase: string;
 }
 
 export const ctx: { client?: Client; userId?: string } = {};
@@ -59,9 +51,6 @@ let current: Stored | undefined;
 
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-async function sha256(s: string) {
-	return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
-}
 
 /** What the engine says: every topic goes to its module, or straight to the UI. */
 function onEngine(topic: string, kind: string, json: string) {
@@ -78,8 +67,8 @@ function onEngine(topic: string, kind: string, json: string) {
 }
 
 /**
- * One client per store, whatever its version. A SharedWorker is shared per script URL, so after a
- * deploy an old tab's worker and a new tab's would both open the store, which corrupts it: the
+ * One client per store, whatever its version. Each version's tabs run their own engine, so after a
+ * deploy an old tab's engine and a new tab's would both open the store, which corrupts it: the
  * newer one waits, and the older one stops its client, lets go and has its tabs reload onto the
  * newer one. It lets go at once rather than when its tabs have gone: one that's frozen in the
  * background, or under someone's eyes (it reloads once it's hidden), would keep the new tab waiting
@@ -143,33 +132,16 @@ export async function boot() {
 	// screen while it arrives (signing in waits for it), so only a stored session waits here.
 	const engine = loadEngine();
 	engine.catch(() => {});
-	const stored = await kv.get<Stored | Legacy>('session');
+	const stored = await kv.get<Stored>('session');
 	if (!stored) return setState({ status: 'signedOut' });
-	const legacy = 'session' in stored ? stored : undefined;
-	setState({
-		status: 'restoring',
-		userId: legacy ? String(legacy.session.userId) : undefined,
-		homeserver: legacy ? String(legacy.session.homeserverUrl) : undefined
-	});
+	setState({ status: 'restoring' });
 	try {
 		await engine;
 	} catch (e) {
 		return setState({ status: 'error', error: errorMessage(e) });
 	}
 	try {
-		let s: Stored;
-		if (legacy) {
-			// The previous engine's session: the same device, its keys in the same crypto store.
-			await adoptSession(JSON.stringify(legacy.session));
-			s = { v: 2, storeName: legacy.storeName, key: b64(await sha256(legacy.passphrase)), passphrase: legacy.passphrase };
-		} else s = stored as Stored;
-		const client = await open(s);
-		if (legacy) {
-			await kv.set('session', s);
-			// Its other stores the engine doesn't read: rebuilt by sync.
-			for (const part of ['matrix-sdk-state', 'matrix-sdk-event-cache', 'matrix-sdk-media']) void deleteDatabase(`${s.storeName}::${part}`);
-		}
-		await start(client);
+		await start(await open(stored));
 	} catch (e) {
 		// The store holds the only copy of this device's keys: it stays, and the next start tries
 		// again. Signing in afresh replaces it (signedIn).
@@ -181,7 +153,7 @@ export async function boot() {
 
 async function open(s: Stored): Promise<Client> {
 	current = s;
-	return Client.open(s.storeName, unb64(s.key), s.passphrase, onEngine);
+	return Client.open(s.storeName, unb64(s.key), onEngine);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -215,7 +187,7 @@ handle('loginPassword', async (a: { username: string; password: string; deviceNa
 
 async function signedIn() {
 	const s: Stored = { v: 2, storeName: `chat-${crypto.randomUUID()}`, key: b64(crypto.getRandomValues(new Uint8Array(32))) };
-	const old = await kv.get<Stored | Legacy>('session');
+	const old = await kv.get<Stored>('session');
 	if (ctx.client) await stopClient();
 	await kv.set('session', s);
 	if (old) await wipe(old.storeName);
@@ -244,7 +216,7 @@ async function start(client: Client) {
 	setState({ status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined });
 }
 
-/** Every store an account had: the engine's, and the previous engine's. */
+/** Every store an account had. */
 async function wipe(storeName: string) {
 	await deleteStores(storeName).catch(() => {});
 	const dbs = (await indexedDB.databases?.()) ?? [];

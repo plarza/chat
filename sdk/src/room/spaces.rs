@@ -174,7 +174,7 @@ pub async fn add(c: &Client, room: &str, space: &str, move_it: bool) -> Result<(
         }
     }
     let via = json!({ "via": [server_of(room)] });
-    c.api.put(&format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", api::encode(space), api::encode(room)), &via).await?;
+    crate::optimistic::state(c, space, "m.space.child", room, via).await?;
     // The room names the space back, where we may say so.
     let can = c.with_room(room, |r| Power::of(&r.rec).can_send(&c.me, "m.space.parent", true)).unwrap_or(false);
     if can {
@@ -184,7 +184,7 @@ pub async fn add(c: &Client, room: &str, space: &str, move_it: bool) -> Result<(
 }
 
 pub async fn remove(c: &Client, room: &str, space: &str) -> Result<()> {
-    c.api.put(&format!("/_matrix/client/v3/rooms/{}/state/m.space.child/{}", api::encode(space), api::encode(room)), &json!({})).await?;
+    crate::optimistic::state(c, space, "m.space.child", room, json!({})).await?;
     let has_parent = c.with_room(room, |r| r.rec.state_content("m.space.parent", space).is_some_and(|c| c.as_object().is_some_and(|o| !o.is_empty()))).unwrap_or(false);
     if has_parent {
         let _ = c.api.put(&format!("/_matrix/client/v3/rooms/{}/state/m.space.parent/{}", api::encode(room), api::encode(space)), &json!({})).await;

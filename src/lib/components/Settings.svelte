@@ -208,11 +208,9 @@
 						class="who"
 						onsubmit={(e) => {
 							e.preventDefault();
-							run('name', async () => {
-								await sdk.setDisplayName(name.trim());
-								editingName = false;
-								(document.activeElement as HTMLElement | null)?.blur();
-							}, 'Saved');
+							editingName = false;
+							(document.activeElement as HTMLElement | null)?.blur();
+							run('name', () => sdk.setDisplayName(name.trim()), 'Saved');
 						}}
 					>
 						<!-- As wide as the name, so the pencil sits just after it. -->

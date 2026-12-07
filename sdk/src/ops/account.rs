@@ -16,16 +16,25 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
         "accountUrl" => json!(c.api.session().oauth.and_then(|o| o.account_management_uri)),
         "setDisplayName" => {
             let name = a.as_str().unwrap_or_default();
-            c.api.put(&format!("/_matrix/client/v3/profile/{}/displayname", api::encode(&me)), &json!({ "displayname": name })).await?;
-            c.profile.borrow_mut().0 = Some(name.to_owned());
+            // Shown at once; put back if the server refuses.
+            let was = c.profile.borrow_mut().0.replace(name.to_owned());
             c.emit_session();
+            if let Err(e) = c.api.put(&format!("/_matrix/client/v3/profile/{}/displayname", api::encode(&me)), &json!({ "displayname": name })).await {
+                c.profile.borrow_mut().0 = was;
+                c.emit_session();
+                return Err(e);
+            }
             Value::Null
         }
         "setAvatarUrl" => {
             let url = s(a, "url")?;
-            c.api.put(&format!("/_matrix/client/v3/profile/{}/avatar_url", api::encode(&me)), &json!({ "avatar_url": url })).await?;
-            c.profile.borrow_mut().1 = Some(url.to_owned());
+            let was = c.profile.borrow_mut().1.replace(url.to_owned());
             c.emit_session();
+            if let Err(e) = c.api.put(&format!("/_matrix/client/v3/profile/{}/avatar_url", api::encode(&me)), &json!({ "avatar_url": url })).await {
+                c.profile.borrow_mut().1 = was;
+                c.emit_session();
+                return Err(e);
+            }
             Value::Null
         }
         "setPresence" => {

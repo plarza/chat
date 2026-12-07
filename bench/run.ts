@@ -15,7 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { proxyHomeserver, sent, serveApp, setLink } from './serve.ts';
-import { account, HS } from './matrix.ts';
+import { account, hs } from './matrix.ts';
 
 const [buildDir, label] = process.argv.slice(2);
 if (!buildDir || !label) throw new Error('usage: node bench/run.ts <build dir> <label>');
@@ -38,7 +38,7 @@ const note = (k: string, v: unknown) => {
 };
 
 const appServer = await serveApp(buildDir, 5390);
-const hsServer = await proxyHomeserver(HS, 8019);
+const hsServer = await proxyHomeserver(hs(), 8019);
 
 const chromePath = (() => {
 	const base = `${homedir()}/Library/Caches/ms-playwright`;

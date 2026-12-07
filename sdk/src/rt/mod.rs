@@ -30,18 +30,10 @@ impl HttpResponse {
     }
 }
 
-/// A key in the store: a name, or a room's event by its sequence number.
-#[derive(Debug, Clone)]
-pub enum Key {
-    Str(String),
-    Ev(String, i64),
-}
-
-/// A write to make with others, atomically.
-pub enum Op {
-    Put(&'static str, Key, Vec<u8>),
-    Delete(&'static str, Key),
-    DeleteRange(&'static str, Key, Key),
+/// Gives a SQLCipher database its key (32 raw bytes), before anything else touches it.
+pub fn db_key(c: &rusqlite::Connection, key: &[u8; 32]) -> rusqlite::Result<()> {
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    c.execute_batch(&format!("PRAGMA key = \"x'{hex}'\"; PRAGMA cipher_memory_security = OFF;"))
 }
 
 /// How everything the UI watches leaves the engine: `(topic, kind, json)`.

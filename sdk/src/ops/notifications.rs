@@ -41,7 +41,41 @@ async fn refresh_push_rules(c: &Client) {
     }
 }
 
+/// A room's own push rules, as `set_room_mode` leaves them: set here first, so the mode shows at once.
+fn set_room_rules_here(c: &Client, room: &str, mode: &str) {
+    let Some(mut rules) = c.account_data("m.push_rules") else { return };
+    for kind in ["override", "room"] {
+        if let Some(list) = rules["global"][kind].as_array_mut() {
+            list.retain(|r| r["rule_id"] != room);
+        }
+    }
+    let rule = match mode {
+        "mute" => Some(("override", json!({ "rule_id": room, "default": false, "enabled": true, "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": room }], "actions": [] }))),
+        "mentions" => Some(("room", json!({ "rule_id": room, "default": false, "enabled": true, "actions": [] }))),
+        "all" => Some(("room", json!({ "rule_id": room, "default": false, "enabled": true, "actions": ["notify", { "set_tweak": "sound", "value": "default" }] }))),
+        _ => None,
+    };
+    if let Some((kind, r)) = rule {
+        if !rules["global"][kind].is_array() {
+            rules["global"][kind] = json!([]);
+        }
+        if let Some(list) = rules["global"][kind].as_array_mut() {
+            list.insert(0, r);
+        }
+    }
+    c.set_account_data("m.push_rules", rules);
+    c.refresh(&BTreeSet::from([room.to_owned()]));
+}
+
 pub(super) async fn set_room_mode(c: &Client, room: &str, mode: &str) -> Result<()> {
+    set_room_rules_here(c, room, mode);
+    // The server's rules after, whatever happened: what it holds is what shows.
+    let out = send_room_mode(c, room, mode).await;
+    refresh_push_rules(c).await;
+    out
+}
+
+async fn send_room_mode(c: &Client, room: &str, mode: &str) -> Result<()> {
     let enc = api::encode(room);
     let _ = c.api.delete(&format!("/_matrix/client/v3/pushrules/global/override/{enc}")).await;
     let _ = c.api.delete(&format!("/_matrix/client/v3/pushrules/global/room/{enc}")).await;
@@ -57,7 +91,6 @@ pub(super) async fn set_room_mode(c: &Client, room: &str, mode: &str) -> Result<
         }
         _ => {}
     }
-    refresh_push_rules(c).await;
     Ok(())
 }
 

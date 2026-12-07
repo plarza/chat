@@ -48,9 +48,10 @@ pub struct Echo {
 }
 
 impl Echo {
-    /// A row of its own in the timeline, rather than something folded onto one.
+    /// A row of its own in the timeline, rather than something folded onto one (a reaction, a
+    /// poll vote, an edit).
     pub fn is_message(&self) -> bool {
-        !crate::timeline::folded(&self.kind)
+        !crate::timeline::folded(&self.kind) && self.content["m.relates_to"]["rel_type"] != "m.replace"
     }
 }
 
@@ -60,6 +61,9 @@ pub struct Queue {
     pub running: BTreeSet<String>,
     /// Sends that arrived by sync before their answer: (txn, event id).
     pub arrived_early: Vec<(String, String)>,
+    /// Events redacted here, whose redaction the server hasn't sent back yet: one arriving
+    /// meanwhile (a reaction taken back before sync brought it) arrives already gone.
+    pub taken_back: BTreeSet<String>,
 }
 
 impl Queue {
@@ -94,16 +98,28 @@ impl Queue {
     pub fn messages(&self, room: &str, thread: Option<&str>) -> Vec<Echo> {
         self.echoes.iter().filter(|e| e.room == room && e.thread.as_deref() == thread && e.is_message()).cloned().collect()
     }
-    /// Reactions on their way out, as events to fold onto what they react to.
-    pub fn pending_reactions(&self, room: &str, me: &str) -> Vec<crate::model::Ev> {
+    /// What's on its way out that folds onto another message (reactions, edits, poll votes), as
+    /// events to fold: from the tap until sync brings the server's copy (which replaces it), so
+    /// it never blinks out, or shows as a row of its own, in between.
+    pub fn pending_folds(&self, room: &str, me: &str) -> Vec<crate::model::Ev> {
         self.echoes
             .iter()
-            .filter(|e| e.room == room && e.kind == "m.reaction" && e.state == State::Sending)
+            .filter(|e| e.room == room && !e.is_message() && matches!(e.state, State::Sending | State::Sent { .. }))
             .filter_map(|e| {
-                let raw = json!({ "type": e.kind, "content": e.content, "sender": me, "origin_server_ts": e.ts, "event_id": e.id }).to_string();
+                let id = match &e.state {
+                    State::Sent { event_id } => event_id.as_str(),
+                    _ => e.id.as_str(),
+                };
+                let raw = json!({ "type": e.kind, "content": e.content, "sender": me, "origin_server_ts": e.ts, "event_id": id }).to_string();
                 Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: Some(e.txn.clone()), redacted_by: None }).map(Rc::new)
             })
             .collect()
+    }
+    /// Your reaction with `key` on `target`, on its way out.
+    pub fn pending_reaction(&self, room: &str, target: &str, key: &str) -> Option<&Echo> {
+        self.echoes.iter().find(|e| {
+            e.room == room && e.kind == "m.reaction" && matches!(e.state, State::Sending | State::Sent { .. }) && e.content["m.relates_to"]["event_id"] == target && e.content["m.relates_to"]["key"] == key
+        })
     }
     pub fn find(&self, id: &str) -> Option<&Echo> {
         self.echoes.iter().find(|e| e.id == id || e.txn == id)
@@ -183,7 +199,7 @@ fn changed(c: &Client, room: &str) {
 async fn save(c: &Client) {
     let stored: Vec<Echo> = c.sends.borrow().echoes.iter().filter(|e| e.upload.is_none() && !matches!(e.state, State::Sent { .. })).cloned().collect();
     let mut b = crate::store::Batch::default();
-    if b.meta(&c.store, "sends", &stored).is_ok() {
+    if b.meta("sends", &stored).is_ok() {
         let _ = c.store.commit(b, true).await;
     }
 }

@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::{AbortHandle, Abortable, LocalBoxFuture};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::Connection;
 use tokio::sync::mpsc;
 
-use super::{HttpResponse, Key, Op, Progress};
+use super::{HttpResponse, Progress};
 
 /// The headers the engine reads from an answer.
 const HEADERS: [&str; 4] = ["content-type", "retry-after", "www-authenticate", "content-disposition"];
@@ -270,16 +270,60 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
 
 // The store
 
-/// An account's database: SQLite, used off the engine thread.
+/// An account's database: SQLite (SQLCipher), used off the engine thread.
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Option<Connection>>>);
 
 /// Where an account's own store is: a file in its folder.
 pub fn db_name(prefix: &str) -> String {
-    format!("{prefix}/chat.sqlite3")
+    format!("{prefix}/store.sqlite3")
 }
 
-async fn blocking<T: Send + 'static>(db: &Db, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
+/// Opens (or makes) a database, with its key. The notification extension opens it too, so it's
+/// in WAL mode, and waits a moment for the other process rather than fail.
+pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
+    let path = name.to_owned();
+    let key = *key;
+    let conn = tokio::task::spawn_blocking(move || -> Result<Connection, String> {
+        if let Some(dir) = Path::new(&path).parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let c = Connection::open(&path).map_err(|e| e.to_string())?;
+        c.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+        super::db_key(&c, &key).map_err(|e| e.to_string())?;
+        c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;").map_err(|e| e.to_string())?;
+        Ok(c)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Db(Arc::new(Mutex::new(Some(conn)))))
+}
+
+/// A value of the store before this one, as it was stored.
+pub async fn old_store_value(prefix: &str, key: &str) -> Option<Vec<u8>> {
+    let path = Path::new(prefix).join("chat.sqlite3");
+    let key = key.to_owned();
+    tokio::task::spawn_blocking(move || {
+        if !path.exists() {
+            return None;
+        }
+        let c = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        c.query_row("SELECT v FROM meta WHERE a = ?1 AND b = 0", [key], |r| r.get(0)).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// The store before this one: gone, its contents read again from the server.
+pub async fn drop_old_store(prefix: &str) {
+    for f in ["chat.sqlite3", "chat.sqlite3-wal", "chat.sqlite3-shm"] {
+        let _ = std::fs::remove_file(Path::new(prefix).join(f));
+    }
+}
+
+/// Runs `f` with the connection, on a thread of its own: the engine's thread never waits on disk.
+pub async fn db_call<T: Send + 'static>(db: &Db, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
     let db = db.0.clone();
     tokio::task::spawn_blocking(move || {
         let mut g = db.lock().map_err(|_| "The store broke".to_owned())?;
@@ -290,134 +334,11 @@ async fn blocking<T: Send + 'static>(db: &Db, f: impl FnOnce(&mut Connection) ->
     .map_err(|e| e.to_string())?
 }
 
-fn parts(k: &Key) -> (&str, i64) {
-    match k {
-        Key::Str(s) => (s.as_str(), 0),
-        Key::Ev(r, s) => (r.as_str(), *s),
-    }
-}
-
-fn table(store: &str) -> Result<&'static str, String> {
-    match store {
-        "meta" => Ok("meta"),
-        "rooms" => Ok("rooms"),
-        "events" => Ok("events"),
-        "media" => Ok("media"),
-        _ => Err(format!("No store {store}")),
-    }
-}
-
-pub async fn db_open(name: &str, stores: &[&str]) -> Result<Db, String> {
-    let path = name.to_owned();
-    let stores: Vec<&'static str> = stores.iter().map(|s| table(s)).collect::<Result<_, _>>()?;
-    let conn = tokio::task::spawn_blocking(move || -> Result<Connection, String> {
-        if let Some(dir) = Path::new(&path).parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let c = Connection::open(&path).map_err(|e| e.to_string())?;
-        // Another process (the notification extension) may hold it for a moment.
-        c.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
-        c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;").map_err(|e| e.to_string())?;
-        for s in stores {
-            c.execute_batch(&format!("CREATE TABLE IF NOT EXISTS {s} (a TEXT NOT NULL, b INTEGER NOT NULL, v BLOB NOT NULL, PRIMARY KEY (a, b)) WITHOUT ROWID;")).map_err(|e| e.to_string())?;
-        }
-        Ok(c)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(Db(Arc::new(Mutex::new(Some(conn)))))
-}
-
 /// Lets go of the database (its file stays).
 pub fn db_close(db: &Db) {
     if let Ok(mut g) = db.0.lock() {
         g.take();
     }
-}
-
-pub async fn db_get(db: &Db, store: &str, k: &Key) -> Result<Option<Vec<u8>>, String> {
-    let t = table(store)?;
-    let (a, b) = parts(k);
-    let (a, b) = (a.to_owned(), b);
-    blocking(db, move |c| c.prepare_cached(&format!("SELECT v FROM {t} WHERE a = ?1 AND b = ?2"))?.query_row(params![a, b], |r| r.get(0)).optional()).await
-}
-
-/// Every value in a store, or within [lower, upper], in key order.
-pub async fn db_all(db: &Db, store: &str, range: Option<(&Key, &Key)>) -> Result<Vec<Vec<u8>>, String> {
-    let t = table(store)?;
-    let range = range.map(|(l, h)| {
-        let ((la, lb), (ha, hb)) = (parts(l), parts(h));
-        (la.to_owned(), lb, ha.to_owned(), hb)
-    });
-    blocking(db, move |c| {
-        let rows: rusqlite::Result<Vec<Vec<u8>>> = match &range {
-            None => c.prepare_cached(&format!("SELECT v FROM {t} ORDER BY a, b"))?.query_map([], |r| r.get(0))?.collect(),
-            Some((la, lb, ha, hb)) => c
-                .prepare_cached(&format!("SELECT v FROM {t} WHERE (a, b) >= (?1, ?2) AND (a, b) <= (?3, ?4) ORDER BY a, b"))?
-                .query_map(params![la, lb, ha, hb], |r| r.get(0))?
-                .collect(),
-        };
-        rows
-    })
-    .await
-}
-
-/// The last `count` values within [lower, upper], newest first.
-pub async fn db_last(db: &Db, store: &str, lower: &Key, upper: &Key, count: u32) -> Result<Vec<Vec<u8>>, String> {
-    let t = table(store)?;
-    let ((la, lb), (ha, hb)) = (parts(lower), parts(upper));
-    let (la, ha) = (la.to_owned(), ha.to_owned());
-    blocking(db, move |c| {
-        c.prepare_cached(&format!("SELECT v FROM {t} WHERE (a, b) >= (?1, ?2) AND (a, b) <= (?3, ?4) ORDER BY a DESC, b DESC LIMIT ?5"))?
-            .query_map(params![la, lb, ha, hb, count], |r| r.get(0))?
-            .collect()
-    })
-    .await
-}
-
-/// Writes, atomically. `durable` waits for the disk.
-pub async fn db_write(db: &Db, ops: Vec<Op>, durable: bool) -> Result<(), String> {
-    if ops.is_empty() {
-        return Ok(());
-    }
-    let ops = ops
-        .into_iter()
-        .map(|op| -> Result<_, String> {
-            Ok(match op {
-                Op::Put(s, k, v) => {
-                    let (a, b) = parts(&k);
-                    (table(s)?, 0u8, a.to_owned(), b, String::new(), 0, v)
-                }
-                Op::Delete(s, k) => {
-                    let (a, b) = parts(&k);
-                    (table(s)?, 1, a.to_owned(), b, String::new(), 0, Vec::new())
-                }
-                Op::DeleteRange(s, l, h) => {
-                    let ((la, lb), (ha, hb)) = (parts(&l), parts(&h));
-                    (table(s)?, 2, la.to_owned(), lb, ha.to_owned(), hb, Vec::new())
-                }
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    blocking(db, move |c| {
-        if durable {
-            c.execute_batch("PRAGMA synchronous = FULL")?;
-        }
-        let tx = c.transaction()?;
-        for (t, kind, a, b, ha, hb, v) in ops {
-            match kind {
-                0 => tx.prepare_cached(&format!("INSERT OR REPLACE INTO {t} (a, b, v) VALUES (?1, ?2, ?3)"))?.execute(params![a, b, v])?,
-                1 => tx.prepare_cached(&format!("DELETE FROM {t} WHERE a = ?1 AND b = ?2"))?.execute(params![a, b])?,
-                _ => tx.prepare_cached(&format!("DELETE FROM {t} WHERE (a, b) >= (?1, ?2) AND (a, b) <= (?3, ?4)"))?.execute(params![a, b, ha, hb])?,
-            };
-        }
-        tx.commit()?;
-        if durable {
-            c.execute_batch("PRAGMA synchronous = NORMAL")?;
-        }
-        Ok(())
-    })
-    .await
 }
 
 /// The account's crypto store, in its folder: with its key, or the passphrase of the previous

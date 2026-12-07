@@ -165,6 +165,23 @@ test('a reaction shows on its message at once, and never as a message of its own
 	await Bun.sleep(3_000);
 	expect(reactions()).toContainEqual(expect.objectContaining({ key: '👍', count: 1, mine: true }));
 	const since = ana.events.slice(from);
+	// Never gone in between (the server answering, before sync brings its copy), never counted twice.
+	const seen = since
+		.filter((e) => e.ev === `timeline:${roomId}`)
+		.map((e) => (find(e.data, 'Hello from the native engine') as { reactions?: { key: string; count: number }[] } | undefined)?.reactions)
+		.filter((r) => r !== undefined)
+		.map((r) => r!.find((x) => x.key === '👍')?.count ?? 0);
+	expect(seen.slice(seen.indexOf(1))).toEqual(seen.slice(seen.indexOf(1)).map(() => 1));
+
+	// Taken back, gone at once and for good; and tapped twice while on its way, there's none.
+	const back = ana.events.length;
+	await ana.call('react', { roomId, itemId: id, key: '👍' });
+	expect(reactions().some((r) => r.key === '👍')).toBe(false);
+	await ana.call('react', { roomId, itemId: id, key: '🎉' });
+	await ana.call('react', { roomId, itemId: id, key: '🎉' });
+	await Bun.sleep(3_000);
+	const after = ana.events.slice(back).filter((e) => e.ev === `timeline:${roomId}`).map((e) => (find(e.data, 'Hello from the native engine') as { reactions?: { key: string }[] } | undefined)?.reactions).filter((r) => r !== undefined);
+	expect(after.at(-1)!.some((r) => r.key === '👍' || r.key === '🎉')).toBe(false);
 	expect(since.filter((e) => e.ev === `timeline:${roomId}` && JSON.stringify(e.data).includes('"type":"unsupported"'))).toEqual([]);
 	// Nor is it the chat's latest message.
 	const latest = since
@@ -173,6 +190,40 @@ test('a reaction shows on its message at once, and never as a message of its own
 		.filter((r) => r.id === roomId)
 		.map((r) => r.latest);
 	expect(latest.filter((l) => l?.isOwn && l.text === '')).toEqual([]);
+}, 60_000);
+
+/** The event in a timeline update whose text is `body`. */
+function itemWith(v: unknown, body: string): { eventId?: string } | undefined {
+	if (!v || typeof v !== 'object') return;
+	const o = v as { kind?: string; content?: { body?: string } };
+	if (o.kind === 'event' && o.content?.body === body) return o as { eventId?: string };
+	for (const x of Object.values(v)) {
+		const f = itemWith(x, body);
+		if (f) return f;
+	}
+}
+
+test('an edit shows on its message at once, and never as a row of its own', async () => {
+	const [ana] = engines;
+	await ana.call('send', { roomId, body: 'before the edit' });
+	// Its server copy, with an event id to edit.
+	let target = '';
+	for (let i = 0; i < 100 && !target.startsWith('$'); i++) {
+		const last = ana.events.filter((e) => e.ev === `timeline:${roomId}`).map((e) => itemWith(e.data, 'before the edit')?.eventId).filter(Boolean).at(-1);
+		target = last ?? '';
+		if (!target.startsWith('$')) await Bun.sleep(100);
+	}
+	expect(target).toStartWith('$');
+	const from = ana.events.length;
+	await ana.call('edit', { roomId, itemId: target, body: 'after the edit' });
+	await ana.until(`timeline:${roomId}`, '"body":"after the edit"', 5_000);
+	await Bun.sleep(3_000);
+	const since = ana.events.slice(from).filter((e) => e.ev === `timeline:${roomId}`).map((e) => JSON.stringify(e.data));
+	// Never "* after the edit" as a message, and once edited, never back to what it said.
+	expect(since.some((d) => d.includes('* after the edit'))).toBe(false);
+	const first = since.findIndex((d) => d.includes('"body":"after the edit"'));
+	expect(first).toBeGreaterThanOrEqual(0);
+	expect(since.slice(first).some((d) => d.includes('"body":"before the edit"'))).toBe(false);
 }, 60_000);
 
 test("a closed app's notification reads a message whose key came while it was closed", async () => {

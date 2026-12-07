@@ -701,8 +701,8 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
         }
     };
     let mut fetched: Vec<Ev> = c.fetched.borrow().values().flatten().cloned().collect();
-    // Reactions on their way out show on their message at once, as yours.
-    fetched.extend(c.sends.borrow().pending_reactions(&view.room, &c.me));
+    // Reactions, edits and votes on their way out show on their message at once, as yours.
+    fetched.extend(c.sends.borrow().pending_folds(&view.room, &c.me));
     let agg = aggregate(&base, &fetched);
     let cx = Ctx { c, room, agg: &agg, ignored };
 
@@ -746,7 +746,9 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
     let fully_read = room.rec.account_data.get("m.fully_read").and_then(|f| f["event_id"].as_str()).map(str::to_owned);
     let marker_after = fully_read.as_ref().and_then(|f| pos.get(f.as_str()).copied());
     let mut out: Vec<Item> = Vec::with_capacity(rows.len() + 8);
-    let at_start = view.thread.is_none() && view.special.is_none() && room.rec.reached_start && room.rec.gaps.is_empty() && rows.len() < view.window;
+    // The room's first event is loaded, not only stored (history is read in ahead of the timeline).
+    let first_loaded = room.events().first().is_none_or(|e| e.rec.seq <= room.rec.first_seq);
+    let at_start = view.thread.is_none() && view.special.is_none() && room.rec.reached_start && room.rec.gaps.is_empty() && first_loaded && rows.len() < view.window;
     if at_start || detached.as_ref().is_some_and(|d| d.reached_start) {
         out.push(Item { id: "start".into(), json: r#"{"kind":"start","id":"start"}"#.into() });
     }

@@ -54,7 +54,7 @@
 	function react(key: string) {
 		popped = key;
 		setTimeout(() => popped === key && (popped = undefined), 400);
-		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => console.warn(e));
+		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => toast(e.message, 'danger'));
 	}
 
 	/** Everything you can do to this message. `instant`: Delete doesn't ask first (Shift held). */

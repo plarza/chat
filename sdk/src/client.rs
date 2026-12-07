@@ -158,7 +158,8 @@ pub struct Inner {
     pub qr: RefCell<Option<Vec<u8>>>,
     pub spaces_json: RefCell<Option<String>>,
     pub crypto_state: RefCell<String>,
-    pub searches: RefCell<BTreeSet<String>>,
+    /// Reading every chat's history in (`history`).
+    pub history: RefCell<crate::history::State>,
     pub recovery: RefCell<crate::crypto::recovery::State>,
     /// Rooms a call widget watches: their new events are passed on as they come.
     pub watched: RefCell<BTreeSet<String>>,
@@ -245,15 +246,12 @@ impl Inner {
         {
             let mut rooms = self.rooms.borrow_mut();
             for r in rooms.values_mut() {
-                if !r.unsaved.is_empty() {
-                    crate::search::add(&r.rec.id, &r.unsaved);
-                }
                 for ev in r.unsaved.drain(..) {
-                    batch.event(&self.store, &r.rec.id, &ev)?;
+                    batch.event(&r.rec.id, &ev)?;
                 }
                 if r.dirty {
                     r.dirty = false;
-                    batch.room(&self.store, &r.rec)?;
+                    batch.room(&r.rec)?;
                 }
             }
         }
@@ -280,9 +278,18 @@ impl Inner {
     }
 
     /// Saves one type of global account data on the server, and here.
+    /// Here at once, then on the server; put back if it refuses.
     pub async fn put_account_data(&self, kind: &str, content: Value) -> Result<()> {
-        self.api.put(&format!("/_matrix/client/v3/user/{}/account_data/{}", crate::api::encode(&self.me), crate::api::encode(kind)), &content).await?;
-        self.set_account_data(kind, content);
+        let was = self.account.borrow_mut().insert(kind.to_owned(), content.clone());
+        self.account_changed();
+        if let Err(e) = self.api.put(&format!("/_matrix/client/v3/user/{}/account_data/{}", crate::api::encode(&self.me), crate::api::encode(kind)), &content).await {
+            match was {
+                Some(v) => self.account.borrow_mut().insert(kind.to_owned(), v),
+                None => self.account.borrow_mut().remove(kind),
+            };
+            self.account_changed();
+            return Err(e);
+        }
         Ok(())
     }
 

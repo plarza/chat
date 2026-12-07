@@ -8,6 +8,10 @@
 //!
 //! wasm-bindgen and uniffi run here as libraries, at the versions Cargo.lock pins, so neither
 //! has a command-line tool to install or keep in step. `--dev` is the quicker build to work with.
+//!
+//! The browser's build compiles SQLite (SQLCipher) to wasm with the system's clang, and archives
+//! it with LLVM's `ar` (Apple's can't index wasm objects): the `llvm-tools` of the Rust in use,
+//! fetched once into target/ when it isn't installed.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,10 +65,42 @@ fn cargo_build(sdk: &Path, dev: bool, targets: &[&str], env: &[(&str, &str)]) ->
     run(&mut c)
 }
 
+/// LLVM's `ar`: on the PATH, in the Rust toolchain's `llvm-tools`, or fetched for it.
+fn llvm_ar(sdk: &Path) -> Result<PathBuf> {
+    if Command::new("llvm-ar").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        return Ok("llvm-ar".into());
+    }
+    let rustc = |args: &[&str]| -> Result<String> {
+        let o = Command::new("rustc").current_dir(sdk).args(args).output().context("running rustc")?;
+        Ok(String::from_utf8(o.stdout)?.trim().to_owned())
+    };
+    let vv = rustc(&["-vV"])?;
+    let field = |name: &str| vv.lines().find_map(|l| l.strip_prefix(name)).map(str::trim).map(str::to_owned);
+    let host = field("host:").context("rustc's host")?;
+    let release = field("release:").context("rustc's release")?;
+    let installed = PathBuf::from(rustc(&["--print", "sysroot"])?).join(format!("lib/rustlib/{host}/bin/llvm-ar"));
+    if installed.exists() {
+        return Ok(installed);
+    }
+    let name = format!("llvm-tools-{release}-{host}");
+    let dir = sdk.join("target/llvm-tools");
+    let ar = dir.join(&name).join(format!("llvm-tools-preview/lib/rustlib/{host}/bin/llvm-ar"));
+    if !ar.exists() {
+        std::fs::create_dir_all(&dir)?;
+        eprintln!("==> fetching {name}");
+        let tarball = dir.join(format!("{name}.tar.xz"));
+        run(Command::new("curl").args(["-sfL", "-o"]).arg(&tarball).arg(format!("https://static.rust-lang.org/dist/{name}.tar.xz")))?;
+        run(Command::new("tar").arg("-xf").arg(&tarball).arg("-C").arg(&dir))?;
+        std::fs::remove_file(&tarball)?;
+    }
+    Ok(ar)
+}
+
 fn web(dev: bool) -> Result<()> {
     let (sdk, root) = roots();
     let out = root.join("src/lib/engine");
-    cargo_build(&sdk, dev, &["wasm32-unknown-unknown"], &[])?;
+    let ar = llvm_ar(&sdk)?;
+    cargo_build(&sdk, dev, &["wasm32-unknown-unknown"], &[("AR_wasm32_unknown_unknown", ar.to_str().context("a UTF-8 path")?)])?;
     let wasm = sdk.join(format!("target/wasm32-unknown-unknown/{}/chat_sdk.wasm", profile(dev).1));
 
     eprintln!("==> wasm-bindgen");

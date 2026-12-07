@@ -78,28 +78,11 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
         "setFavourite" | "setLowPriority" => {
             let room = s(a, "roomId")?;
             let (tag, other, on) = if method == "setFavourite" { ("m.favourite", "m.lowpriority", a["favourite"].as_bool().unwrap_or(false)) } else { ("m.lowpriority", "m.favourite", a["lowPriority"].as_bool().unwrap_or(false)) };
-            let base = format!("/_matrix/client/v3/user/{}/rooms/{}/tags", api::encode(&me), api::encode(room));
             if on {
-                c.api.put(&format!("{base}/{tag}"), &json!({ "order": 0.5 })).await?;
-                let _ = c.api.delete(&format!("{base}/{other}")).await;
+                crate::optimistic::tags(c, room, Some(tag), &[other]).await?;
             } else {
-                c.api.delete(&format!("{base}/{tag}")).await?;
+                crate::optimistic::tags(c, room, None, &[tag]).await?;
             }
-            c.with_room_mut(room, |r| {
-                let tags = r.rec.account_data.entry("m.tag".into()).or_insert(json!({ "tags": {} }));
-                if !tags["tags"].is_object() {
-                    tags["tags"] = json!({});
-                }
-                let t = tags["tags"].as_object_mut().expect("an object");
-                if on {
-                    t.insert(tag.into(), json!({ "order": 0.5 }));
-                    t.remove(other);
-                } else {
-                    t.remove(tag);
-                }
-                r.dirty = true;
-            });
-            changed(c, room);
             Value::Null
         }
         "setMarkedUnread" => {
@@ -113,11 +96,11 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             Value::Null
         }
         "setRoomName" => {
-            c.api.put(&format!("/_matrix/client/v3/rooms/{}/state/m.room.name/", api::encode(s(a, "roomId")?)), &json!({ "name": s(a, "name")? })).await?;
+            crate::optimistic::state(c, s(a, "roomId")?, "m.room.name", "", json!({ "name": s(a, "name")? })).await?;
             Value::Null
         }
         "setRoomTopic" => {
-            c.api.put(&format!("/_matrix/client/v3/rooms/{}/state/m.room.topic/", api::encode(s(a, "roomId")?)), &json!({ "topic": s(a, "topic")? })).await?;
+            crate::optimistic::state(c, s(a, "roomId")?, "m.room.topic", "", json!({ "topic": s(a, "topic")? })).await?;
             Value::Null
         }
         "invite" | "kick" | "ban" => {
@@ -258,10 +241,11 @@ async fn mark_read(c: &Client, room: &str, thread: Option<&str>, fully: bool) ->
     }
     if thread.is_none() {
         if fully {
-            c.api.post(&format!("/_matrix/client/v3/rooms/{}/read_markers", api::encode(room)), &json!({ "m.fully_read": newest })).await?;
             c.with_room_mut(room, |r| {
                 r.rec.account_data.insert("m.fully_read".into(), json!({ "event_id": newest }));
             });
+            changed(c, room);
+            c.api.post(&format!("/_matrix/client/v3/rooms/{}/read_markers", api::encode(room)), &json!({ "m.fully_read": newest })).await?;
         }
         let marked = c.with_room(room, |r| ["m.marked_unread", "com.famedly.marked_unread"].iter().any(|k| r.rec.account_data.get(*k).and_then(|v| v["unread"].as_bool()).unwrap_or(false))).unwrap_or(false);
         if marked {
@@ -273,14 +257,5 @@ async fn mark_read(c: &Client, room: &str, thread: Option<&str>, fully: bool) ->
 }
 
 async fn set_marked_unread(c: &Client, room: &str, unread: bool) -> Result<()> {
-    let base = format!("/_matrix/client/v3/user/{}/rooms/{}/account_data", api::encode(&c.me), api::encode(room));
-    c.api.put(&format!("{base}/m.marked_unread"), &json!({ "unread": unread })).await?;
-    let _ = c.api.put(&format!("{base}/com.famedly.marked_unread"), &json!({ "unread": unread })).await;
-    c.with_room_mut(room, |r| {
-        r.rec.account_data.insert("m.marked_unread".into(), json!({ "unread": unread }));
-        r.rec.account_data.insert("com.famedly.marked_unread".into(), json!({ "unread": unread }));
-        r.dirty = true;
-    });
-    changed(c, room);
-    Ok(())
+    crate::optimistic::room_data(c, room, &["m.marked_unread", "com.famedly.marked_unread"], json!({ "unread": unread })).await
 }

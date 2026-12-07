@@ -85,8 +85,6 @@ for (const m of [
 	'unignoreUser',
 	'ignoredUsers',
 	'searchMessages',
-	'searchRoom',
-	'cancelSearch',
 	'recover',
 	'enableRecovery',
 	'resetRecoveryKey',

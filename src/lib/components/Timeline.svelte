@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { vanish } from '#lib/client/motion.ts';
+	import { toast } from './Toast.svelte';
 	import type { Snippet } from 'svelte';
 	import type { TEvent, TItem } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
@@ -318,7 +319,7 @@
 		if (!reactions.first.startsWith('mxc://')) burst(x, y, reactions.first);
 		haptic();
 		const key = reactions.first;
-		if (!item.reactions.some((r) => r.key === key && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key }).catch((e) => console.warn(e));
+		if (!item.reactions.some((r) => r.key === key && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key }).catch((e) => toast(e.message, 'danger'));
 	}
 
 	// Dragging the conversation down puts the keyboard away, as in Messages.
@@ -384,7 +385,7 @@
 		} else if (item && shortcuts.matches('forwardMessage', e) && item.eventId) openMessageDialog('forward', { roomId, threadRoot, eventId: item.eventId });
 		else if (item && shortcuts.matches('react', e) && els[at]) {
 			const id = item.id;
-			pickEmoji(els[at], (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => console.warn(err)), { roomId });
+			pickEmoji(els[at], (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => toast(err.message, 'danger')), { roomId });
 		} else done = false;
 		if (done) {
 			e.preventDefault();

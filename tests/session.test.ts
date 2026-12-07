@@ -3,12 +3,13 @@
 //
 //   bun test tests/session.test.ts      (needs ssh to azalab-1, and Chrome or Playwright's Chromium)
 //
-// Tabs share one client, a reload restores the session, and another version's client (as after a
-// deploy) waits for the store until the tabs on this one have reloaded and gone: two clients on
-// one store corrupt it.
+// Tabs share one engine, run by one of them, which another takes over when that tab closes; a
+// reload restores the session; another version's engine (as after a deploy) waits for the store
+// until the tabs on this one have reloaded and gone (two clients on one store corrupt it); and
+// search finds anything in a chat's whole history, from the store on OPFS, after a reload too.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { removeHomeservers, startHomeserver } from './homeserver';
-import { browser, page, serve } from './support';
+import { browser, page, serve, setPage } from './support';
 
 const PORT = 5397;
 const APP = `http://localhost:${PORT}/`;
@@ -24,6 +25,9 @@ beforeAll(async () => {
 	const { account } = await import('../bench/matrix.ts');
 	tester = await account('tester');
 	roomId = await tester.createRoom({ name: 'Hello' });
+	// Deep in its history, more than a page back.
+	await tester.send(roomId, { msgtype: 'm.text', body: 'a needle in the haystack' });
+	for (let i = 0; i < 700; i++) await tester.send(roomId, { msgtype: 'm.text', body: `hay ${i}` });
 }, 600_000);
 serve(PORT, () => ({ VITE_HOMESERVER: HS }));
 
@@ -49,65 +53,102 @@ test('a second tab shares the client', async () => {
 	await second.close();
 });
 
-test("another version's client waits for the store, and has this version's tabs reload", async () => {
+test('closing the tab that runs the engine, another tab takes it over and carries on', async () => {
+	// The first tab runs it; this one joins it.
+	const second = await page.context().newPage();
+	await second.goto(APP);
+	await hello(second);
+	await page.close();
+	await tester.send(roomId, { msgtype: 'm.text', body: 'after the first tab closed' });
+	await second.click('aside ul li:has-text("Hello")');
+	await second.getByText('after the first tab closed').first().waitFor({ timeout: 60_000 });
+	setPage(second);
+}, 120_000);
+
+/** Opens search in the open chat and looks for `term`. */
+async function searchFor(p: typeof page, term: string) {
+	await p.click('aside ul li:has-text("Hello")');
+	if (!(await p.locator('aside[aria-label="Search"]').isVisible())) await p.click('button[aria-label="Search"]');
+	await p.fill('aside[aria-label="Search"] input', term);
+	await p.press('aside[aria-label="Search"] input', 'Enter');
+}
+
+test("search finds a message from a chat's whole history, from the store, after a reload too", async () => {
+	await searchFor(page, 'needle');
+	const hit = page.locator('aside[aria-label="Search"] mark', { hasText: 'needle' });
+	// The engine reads the chat's history in (two pages back) and the index answers.
+	for (const until = Date.now() + 90_000; !(await hit.count()) && Date.now() < until; ) {
+		await page.press('aside[aria-label="Search"] input', 'Enter');
+		await Bun.sleep(1000);
+	}
+	await hit.first().waitFor({ timeout: 1000 });
+	await page.reload();
+	await hello();
+	await searchFor(page, 'haystack');
+	await page.locator('aside[aria-label="Search"] mark', { hasText: 'haystack' }).first().waitFor({ timeout: 10_000 });
+}, 180_000);
+
+/**
+ * Starts an engine of another version (at its own URL, as a deploy makes it) from a page that
+ * isn't the app, and answers once its session is `until`: its error, if it has one.
+ */
+function otherVersion(p: typeof page, v: number, until: 'ready' | 'error') {
+	return p.evaluate(
+		([v, until]) =>
+			new Promise<string>((resolve) => {
+				const w = new Worker(`/src/lib/worker/index.ts?v=${v}`, { type: 'module', name: 'chat-engine' });
+				const { port1, port2 } = new MessageChannel();
+				w.postMessage({ t: 'connect' }, [port2]);
+				const seen = ((globalThis as unknown as { seen?: Record<string, string> }).seen ??= {});
+				port1.onmessage = (e) => {
+					if (e.data.t !== 'ev' || e.data.topic !== 'session') return;
+					seen[`${v}:${e.data.data.status}`] = String(e.data.data.error ?? '');
+					if (e.data.data.status === until) resolve(String(e.data.data.error ?? ''));
+				};
+				port1.start();
+				// The engine drops a tab once it can take the tab's own lock.
+				navigator.locks.request(`tab:v${v}`, () => new Promise(() => {}));
+				port1.postMessage({ t: 'hello', tabId: `v${v}` });
+				port1.postMessage({ t: 'sub', topic: 'session' });
+			}),
+		[v, until] as const
+	);
+}
+
+/** What an engine started by `otherVersion` last said, once its session is `status`. */
+async function said(p: typeof page, v: number, status: string, ms = 60_000) {
+	for (const until = Date.now() + ms; Date.now() < until; await Bun.sleep(250)) {
+		const s = await p.evaluate((k) => (globalThis as unknown as { seen?: Record<string, string> }).seen?.[k], `${v}:${status}`);
+		if (s !== undefined) return s;
+	}
+	throw new Error(`version ${v} never said ${status}`);
+}
+
+let older: typeof page;
+
+test("another version's engine waits for the store, and has this version's tabs reload", async () => {
 	await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true }));
 	const reloaded = page.waitForEvent('load');
-	// The same worker at another URL, as a deploy makes it, from a page that isn't the app.
-	const other = await page.context().newPage();
-	await other.goto(`${APP}favicon.svg`);
-	const restored = other.evaluate(
-		() =>
-			new Promise<void>((resolve) => {
-				const w = new SharedWorker('/src/lib/worker/index.ts?v=2', { type: 'module', name: 'matrix' });
-				w.port.onmessage = (e) => e.data.t === 'ev' && e.data.topic === 'session' && e.data.data.status === 'ready' && resolve();
-				w.port.start();
-				// The worker drops a tab once it can take the tab's own lock.
-				navigator.locks.request('tab:other', () => new Promise(() => {}));
-				w.port.postMessage({ t: 'hello', tabId: 'other' });
-				w.port.postMessage({ t: 'sub', topic: 'session' });
-			})
-	);
+	older = await page.context().newPage();
+	await older.goto(`${APP}favicon.svg`);
+	const restored = otherVersion(older, 2, 'ready');
 	await reloaded;
 	await page.close();
 	await restored;
-	older = other;
 }, 120_000);
-
-let older: import('../bench/node_modules/playwright-core').Page;
-let newer: import('../bench/node_modules/playwright-core').Page;
 
 test("a newer version doesn't wait on a tab that won't reload", async () => {
-	// The last test's client, at ?v=2, is held by a page that never reloads (as a tab frozen in the
+	// The last test's engine, at ?v=2, is run by a page that never reloads (as a tab frozen in the
 	// background, or one in front of someone, does): the newer one still gets the store.
-	const told = older.evaluate(
-		() =>
-			new Promise<string>((resolve) => {
-				const w = new SharedWorker('/src/lib/worker/index.ts?v=2', { type: 'module', name: 'matrix' });
-				w.port.onmessage = (e) => e.data.t === 'ev' && e.data.topic === 'session' && e.data.data.status === 'error' && resolve(e.data.data.error);
-				w.port.start();
-				navigator.locks.request('tab:older', () => new Promise(() => {}));
-				w.port.postMessage({ t: 'hello', tabId: 'older' });
-				w.port.postMessage({ t: 'sub', topic: 'session' });
-			})
-	);
-	newer = await page.context().newPage();
+	const newer = await page.context().newPage();
 	await newer.goto(`${APP}favicon.svg`);
-	await newer.evaluate(
-		() =>
-			new Promise<void>((resolve) => {
-				const w = new SharedWorker('/src/lib/worker/index.ts?v=3', { type: 'module', name: 'matrix' });
-				w.port.onmessage = (e) => e.data.t === 'ev' && e.data.topic === 'session' && e.data.data.status === 'ready' && resolve();
-				w.port.start();
-				navigator.locks.request('tab:newer', () => new Promise(() => {}));
-				w.port.postMessage({ t: 'hello', tabId: 'newer' });
-				w.port.postMessage({ t: 'sub', topic: 'session' });
-			})
-	);
-	expect(await told).toContain('updated in another tab');
+	await otherVersion(newer, 3, 'ready');
+	expect(await said(older, 2, 'error')).toContain('updated in another tab');
+	await older.close();
+	await newer.close();
 }, 120_000);
 
-
-test('a worker that stops answering is started over, and the app carries on', async () => {
+test('an engine that stops answering is started over, and the app carries on', async () => {
 	// The app, on the current version: it takes the store from the last test's.
 	const app = await page.context().newPage();
 	await app.goto(APP);
@@ -116,25 +157,31 @@ test('a worker that stops answering is started over, and the app carries on', as
 	await tester.send(roomId, { msgtype: 'm.text', body: 'before' });
 	await app.getByText('before').first().waitFor({ timeout: 30_000 });
 
-	// Its worker's thread stops dead, as a hung SDK leaves it: it answers nothing, and keeps the
+	// Its engine's thread stops dead, as a hung SDK leaves it: it answers nothing, and keeps the
 	// store's lock.
 	const cdp = await browser.newBrowserCDPSession();
 	const { targetInfos } = await cdp.send('Target.getTargets');
-	const stuck = targetInfos.find((t) => t.type === 'shared_worker' && t.url.includes('/src/lib/worker/index.ts?worker_file'));
+	const stuck = targetInfos.find((t) => t.type === 'worker' && t.url.includes('/src/lib/worker/index.ts?worker_file'));
 	expect(stuck).toBeDefined();
 	const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: stuck!.targetId, flatten: false });
 	const toWorker = (id: number, method: string) => cdp.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method }) });
+	// Paused once its JavaScript next runs (a message arriving wakes it), and only then stuck.
+	const paused = new Promise<void>((resolve) => cdp.on('Target.receivedMessageFromTarget', (e) => e.sessionId === sessionId && JSON.parse(e.message).method === 'Debugger.paused' && resolve()));
 	await toWorker(1, 'Debugger.enable');
 	await toWorker(2, 'Debugger.pause');
+	await tester.send(roomId, { msgtype: 'm.text', body: 'wakes it' });
+	await paused;
 
-	// Without a reload, a new worker takes over: what's sent now arrives.
+	// Without a reload, a new engine takes over: what's sent now arrives.
 	await tester.send(roomId, { msgtype: 'm.text', body: 'after' });
 	await app.getByText('after').first().waitFor({ timeout: 90_000 });
-
-	// The stuck one, should it ever come back, finds the store taken and goes.
-	await toWorker(3, 'Debugger.resume');
-	const alive = async () => (await cdp.send('Target.getTargets')).targetInfos.some((t) => t.targetId === stuck!.targetId);
-	for (const until = Date.now() + 10_000; (await alive()) && Date.now() < until; ) await Bun.sleep(250);
-	expect(await alive()).toBe(false);
+	// And the stuck one, let go by the debugger, never holds the store again: one engine has it,
+	// and the app carries on.
+	await toWorker(3, 'Debugger.resume').catch(() => undefined);
+	await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
+	await tester.send(roomId, { msgtype: 'm.text', body: 'after it came back' });
+	await app.getByText('after it came back').first().waitFor({ timeout: 30_000 });
+	const holders = await app.evaluate(async () => (await navigator.locks.query()).held?.filter((l) => l.name === 'matrix-store').length ?? 0);
+	expect(holders).toBe(1);
 	await app.close();
 }, 180_000);

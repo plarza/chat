@@ -5,7 +5,6 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::client::View;
 use crate::timeline::{paginate, relations};
-use crate::crypto::recovery;
 use crate::{rt, sync, timeline};
 
 
@@ -77,7 +76,6 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
         v.items = items;
     }
     timeline::snapshot(c, key);
-    recovery::fetch_missing(c);
     Ok(())
 }
 

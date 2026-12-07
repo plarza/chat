@@ -12,9 +12,12 @@ mod auth;
 mod client;
 mod crypto;
 mod error;
+mod history;
 mod markdown;
 mod media;
+mod migrate;
 mod model;
+mod optimistic;
 mod notification;
 mod ops;
 mod room;
@@ -157,16 +160,22 @@ pub fn session_ended(c: &Inner, soft: bool) {
 /// `passphrase`: the crypto store of a session taken over from the previous engine.
 pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: rt::Emitter, sync: bool) -> Result<Client> {
     let key: [u8; 32] = key.try_into().map_err(|_| Error::invalid("The store key must be 32 bytes"))?;
+    let carried = migrate::session(prefix, &key).await;
     let store = Store::open(prefix, &key).await?;
     let fresh = SIGNED_IN.with(|x| x.borrow_mut().take());
-    let session = match fresh {
-        Some(s) => {
+    let stored = match fresh.is_some() {
+        true => None,
+        false => store.meta::<Session>("session").await?,
+    };
+    let session = match (fresh, stored) {
+        (_, Some(s)) => s,
+        (fresh, None) => {
+            let s = fresh.or(carried).ok_or(Error::NotSignedIn)?;
             let mut b = Batch::default();
-            b.meta(&store, "session", &s)?;
+            b.meta("session", &s)?;
             store.commit(b, true).await?;
             s
         }
-        None => store.meta::<Session>("session").await?.ok_or(Error::NotSignedIn)?,
     };
     let api = Api::new(session.clone());
     let user = ruma::UserId::parse(session.user_id.as_str()).map_err(|_| Error::invalid("Bad user id"))?;
@@ -203,7 +212,7 @@ pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: r
         qr: RefCell::new(None),
         spaces_json: RefCell::new(None),
         crypto_state: RefCell::new(String::new()),
-        searches: RefCell::new(BTreeSet::new()),
+        history: RefCell::new(Default::default()),
         recovery: RefCell::new(Default::default()),
         watched: RefCell::new(BTreeSet::new()),
         derived: RefCell::new(None),
@@ -228,7 +237,7 @@ pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: r
                     Box::pin(async move {
                         let Some(c) = weak.upgrade() else { return };
                         let mut b = Batch::default();
-                        if b.meta(&c.store, "session", &s).is_ok()
+                        if b.meta("session", &s).is_ok()
                             && let Err(e) = c.store.commit(b, true).await
                         {
                             rt::error(&format!("[session] couldn't store refreshed tokens: {e}"));
@@ -244,7 +253,7 @@ pub async fn open(prefix: &str, key: &[u8], passphrase: Option<&str>, emitter: r
         let Some(c) = weak.upgrade() else { return };
         rt::spawn(async move {
             let mut b = Batch::default();
-            if b.meta(&c.store, "session", &s).is_ok() {
+            if b.meta("session", &s).is_ok() {
                 let _ = c.store.commit(b, true).await;
             }
         });
@@ -353,7 +362,7 @@ fn start(c: &Client) {
     rt::spawn(sync::run(c.clone()));
     crypto::pump(c);
     crypto::recovery::watch(c);
-    search::read_history(c);
+    history::start(c);
     let c2 = c.clone();
     rt::spawn(async move {
         if let Ok(v) = c2.api.get(&format!("/_matrix/client/v3/profile/{}", api::encode(&c2.me))).await {
@@ -361,7 +370,7 @@ fn start(c: &Client) {
             *c2.profile.borrow_mut() = p.clone();
             c2.emit_session();
             let mut b = Batch::default();
-            if b.meta(&c2.store, "profile", &p).is_ok() {
+            if b.meta("profile", &p).is_ok() {
                 let _ = c2.store.commit(b, false).await;
             }
         }

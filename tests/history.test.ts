@@ -1,0 +1,163 @@
+// Every chat's whole history on the device, and search across it, end to end: the engine as the
+// iPhone runs it (native, through sdk/src/ffi.rs) against matrix.aza.network's homeserver (vmhs on
+// azalab-1, by tests/homeserver.ts).
+//
+//   bun test tests/history.test.ts      (needs ssh to azalab-1, and Rust)
+//
+// A long chat is read back to its first message, a page at a time; an encrypted chat's history is
+// read on a new device, its keys from the key backup; edits and redactions count; the store
+// compresses what it holds and still reads it; and it answers searches with the network gone.
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { buildDriver, Engine, removeStores } from './engine-driver';
+import { removeHomeservers, startHomeserver } from './homeserver';
+
+const name = `chat-test-history-${process.pid}`;
+const PASSWORD = 'bench-password';
+/** Four of the engine's pages (500 events), and enough to train the store's dictionary. */
+const LONG = 2100;
+
+let HS = '';
+let longId = '';
+let secretId = '';
+const engines: Engine[] = [];
+
+interface Hit {
+	roomId: string;
+	eventId: string;
+	senderId: string;
+	ts: number;
+	text: string;
+}
+
+const pad = (i: number) => String(i).padStart(4, '0');
+
+beforeAll(async () => {
+	const built = buildDriver();
+	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench' });
+	await built;
+	process.env.BENCH_HS = HS;
+	process.env.BENCH_SERVER_NAME = 'test.local';
+	const { account } = await import('../bench/matrix.ts');
+	const [ana, ben] = [await account('ana'), await account('ben')];
+
+	// A long chat: its first message edited, one taken back, and one with accents.
+	longId = await ana.createRoom({ name: 'Long', invite: [ben.userId] });
+	await ben.join(longId);
+	const first = await ana.send(longId, { msgtype: 'm.text', body: `message ${pad(0)} the very first` });
+	let gone = '';
+	for (let i = 1; i < LONG; i++) {
+		const id = await ana.send(longId, { msgtype: 'm.text', body: i === 600 ? 'Crème brûlée at the café' : `message ${pad(i)}` });
+		if (i === 300) gone = id;
+	}
+	await ana.send(longId, { msgtype: 'm.text', body: '* rewritten opener', 'm.new_content': { msgtype: 'm.text', body: 'rewritten opener' }, 'm.relates_to': { rel_type: 'm.replace', event_id: first } });
+	await ana.redact(longId, gone);
+
+	secretId = await ana.createRoom({
+		name: 'Secret',
+		invite: [ben.userId],
+		initial_state: [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }]
+	});
+	await ben.join(secretId);
+}, 900_000);
+
+afterAll(async () => {
+	for (const e of engines) e.stop();
+	await removeHomeservers([name]);
+	if (process.env.KEEP_STORES) console.log(`stores kept: ${engines.map((e) => `${e.dir} ${e.key}`).join(', ')}`);
+	else removeStores();
+});
+
+const search = (e: Engine, term: string, more: Record<string, unknown> = {}) => e.call('searchMessages', { term, ...more }) as Promise<Hit[]>;
+
+/** Waits until a search finds something. */
+async function found(e: Engine, term: string, more: Record<string, unknown> = {}, ms = 120_000): Promise<Hit[]> {
+	for (const until = Date.now() + ms; Date.now() < until; await Bun.sleep(500)) {
+		const hits = await search(e, term, more);
+		if (hits.length) return hits;
+	}
+	throw new Error(`nothing found for ${term} in ${ms} ms`);
+}
+
+let recoveryKey = '';
+
+test("a long chat is read back to its first message, and search finds anything in it", async () => {
+	const ben = new Engine();
+	engines.push(ben);
+	await ben.signIn(HS, 'ben', PASSWORD);
+	await ben.until('rooms', '"Long"');
+
+	// Its first message, three pages back, by what its edit says now (not what it said before).
+	const opener = await found(ben, 'rewritten opener', { roomId: longId });
+	expect(opener).toHaveLength(1);
+	expect(await search(ben, 'very first')).toHaveLength(0);
+	// Taken back: not there. Any part of a word, accents and case aside.
+	expect(await search(ben, `message ${pad(300)}`)).toHaveLength(0);
+	expect((await search(ben, 'creme brulee'))[0]?.text).toBe('Crème brûlée at the café');
+	expect(await search(ben, 'BRÛL')).toHaveLength(1);
+	// Shorter than the index's trigrams: still found.
+	expect((await search(ben, 'é', { roomId: longId })).length).toBeGreaterThan(0);
+
+	// Every message, newest first, a page at a time.
+	const all: Hit[] = [];
+	let before: number | undefined;
+	for (;;) {
+		const page = await search(ben, 'message', { roomId: longId, limit: 400, before });
+		all.push(...page);
+		if (page.length < 400) break;
+		before = page.at(-1)!.ts;
+	}
+	// Every "message NNNN" but the one taken back (the first now says something else).
+	expect(all.filter((h) => h.text.startsWith('message ')).length).toBe(LONG - 3);
+	for (let i = 1; i < all.length; i++) expect(all[i].ts).toBeLessThanOrEqual(all[i - 1].ts);
+
+	recoveryKey = await ben.call('enableRecovery');
+	expect(recoveryKey.length).toBeGreaterThan(20);
+}, 300_000);
+
+test("on a new device, an encrypted chat's history is read with keys from the backup", async () => {
+	const [ana, ben] = [new Engine(), engines[0]];
+	engines.push(ana);
+	await ana.signIn(HS, 'ana', PASSWORD);
+	await ana.until('rooms', '"Secret"');
+	await ana.run('subscribe', `timeline:${secretId}`);
+	for (let i = 0; i < 30; i++) await ana.call('send', { roomId: secretId, body: `secret number ${pad(i)}` });
+	await ana.until(`timeline:${secretId}`, `secret number ${pad(29)}`);
+	// Ben's device reads them, and backs their keys up.
+	await found(ben, `secret number ${pad(0)}`);
+	await Bun.sleep(12_000);
+
+	const fresh = new Engine();
+	engines.push(fresh);
+	await fresh.signIn(HS, 'ben', PASSWORD);
+	await fresh.until('rooms', '"Secret"');
+	await fresh.call('recover', recoveryKey);
+	const hits = await found(fresh, `secret number ${pad(0)}`);
+	expect(hits[0].roomId).toBe(secretId);
+	expect((await search(fresh, 'secret number', { roomId: secretId, limit: 100 })).length).toBe(30);
+}, 300_000);
+
+test('the store compresses what it holds, and reopened, answers searches at once and reads its compressed events', async () => {
+	const ben = engines[0];
+	// A dictionary trained once the history is in, and every row before it compressed again.
+	const { statSync } = await import('node:fs');
+	const size = () => statSync(`${ben.dir}/store.sqlite3`).size + (statSync(`${ben.dir}/store.sqlite3-wal`, { throwIfNoEntry: false })?.size ?? 0);
+	// Every event of every chat, its search index too, in a few hundred bytes an event (once
+	// closed, its write-ahead log folded in).
+	const events = LONG + 60;
+	await Bun.sleep(10_000);
+	await ben.run('close');
+	const now = size();
+	console.log(`store: ${(now / 1e6).toFixed(2)} MB, ${Math.round(now / events)} bytes an event`);
+	expect(now).toBeLessThan(events * 450);
+
+	await ben.run('open', ben.dir, ben.key, null, true);
+	const t = performance.now();
+	const hits = await search(ben, 'creme');
+	expect(hits).toHaveLength(1);
+	expect(performance.now() - t).toBeLessThan(500);
+	// The chat's events, from compressed rows: back to the café, 1500 messages up.
+	await ben.until('rooms', '"Long"');
+	await ben.run('subscribe', `timeline:${longId}`);
+	for (let i = 0; i < 20 && !ben.events.some((e) => e.ev === `timeline:${longId}` && JSON.stringify(e.data).includes('Crème brûlée')); i++) await ben.call('paginate', { roomId: longId, count: 100 });
+	await ben.until(`timeline:${longId}`, 'Crème brûlée at the café', 30_000);
+}, 180_000);

@@ -1,7 +1,8 @@
 // A small client-server API client for seeding and driving the benchmark's homeserver.
 
-export const HS = process.env.BENCH_HS ?? 'http://localhost:8018';
-export const SERVER = process.env.BENCH_SERVER_NAME ?? 'bench.local';
+/** The homeserver, read when it's used: a test process starts one per test file. */
+export const hs = () => process.env.BENCH_HS ?? 'http://localhost:8018';
+export const server = () => process.env.BENCH_SERVER_NAME ?? 'bench.local';
 export const TOKEN = process.env.BENCH_REGISTRATION_TOKEN ?? 'bench';
 export const PASSWORD = 'bench-password';
 
@@ -30,7 +31,7 @@ export class Client {
 
 	async call<T = any>(method: string, path: string, body?: unknown, raw?: { data: Uint8Array; type: string }): Promise<T> {
 		for (let attempt = 0; ; attempt++) {
-			const res = await fetch(`${HS}${path}`, {
+			const res = await fetch(`${hs()}${path}`, {
 				method,
 				headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': raw?.type ?? 'application/json' },
 				body: raw ? raw.data : body === undefined ? undefined : JSON.stringify(body)
@@ -59,6 +60,10 @@ export class Client {
 		const txn = `${Date.now()}-${this.txn++}`;
 		return this.call<{ event_id: string }>('PUT', `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/${type}/${txn}`, content).then((r) => r.event_id);
 	}
+	redact(roomId: string, eventId: string) {
+		const txn = `${Date.now()}-${this.txn++}`;
+		return this.call('PUT', `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/redact/${encodeURIComponent(eventId)}/${txn}`, {});
+	}
 	receipt(roomId: string, eventId: string) {
 		return this.call('POST', `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/receipt/m.read/${encodeURIComponent(eventId)}`, {});
 	}
@@ -79,7 +84,7 @@ export class Client {
 
 /** Registers `name` (or logs in, if it exists) and returns a client for it. */
 export async function account(name: string): Promise<Client> {
-	const login = await fetch(`${HS}/_matrix/client/v3/login`, {
+	const login = await fetch(`${hs()}/_matrix/client/v3/login`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: name }, password: PASSWORD })
@@ -89,7 +94,7 @@ export async function account(name: string): Promise<Client> {
 		return new Client(j.user_id, j.access_token);
 	}
 	const reg = (body: unknown) =>
-		fetch(`${HS}/_matrix/client/v3/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+		fetch(`${hs()}/_matrix/client/v3/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 	const first = (await (await reg({ username: name, password: PASSWORD })).json()) as { session?: string };
 	const res = await reg({
 		username: name,

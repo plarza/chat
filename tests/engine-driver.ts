@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const sdk = new URL('../sdk/', import.meta.url).pathname;
-const target = `${(await Bun.$`rustc -vV`.text()).match(/host: (\S+)/)![1]}`;
+export const target = `${(await Bun.$`rustc -vV`.text()).match(/host: (\S+)/)![1]}`;
 const dirs: string[] = [];
 
 /** Builds the driver (quick when nothing changed). */
@@ -26,17 +26,21 @@ export interface Ev {
 	data: unknown;
 }
 
-/** One engine, in a process of its own. */
+/** One engine, in a process of its own: this one, or another build of the driver (`bin`), on a store of its own or one an earlier engine left (`dir` and `key`). */
 export class Engine {
-	private p = Bun.spawn([`${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+	private p: Bun.Subprocess<'pipe', 'pipe', 'inherit'>;
 	private next = 1;
 	private waiting = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>();
 	readonly events: Ev[] = [];
 	private watchers: (() => void)[] = [];
-	readonly dir = mkdtempSync(join(tmpdir(), 'chat-engine-'));
-	readonly key = crypto.getRandomValues(new Uint8Array(32)).toHex();
-	readonly pid = this.p.pid;
-	constructor() {
+	readonly dir: string;
+	readonly key: string;
+	readonly pid: number;
+	constructor(opts: { bin?: string; dir?: string; key?: string } = {}) {
+		this.p = Bun.spawn([opts.bin ?? `${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+		this.pid = this.p.pid;
+		this.dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'chat-engine-'));
+		this.key = opts.key ?? crypto.getRandomValues(new Uint8Array(32)).toHex();
 		dirs.push(this.dir);
 		(async () => {
 			let rest = '';

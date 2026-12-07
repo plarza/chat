@@ -32,12 +32,6 @@ pub async fn login_password(username: String, password: String, device_name: Str
     Ok(crate::login_password(&username, &password, &device_name).await?)
 }
 
-/// Takes over a session the previous engine (matrix-rust-sdk) kept.
-#[wasm_bindgen(js_name = adoptSession)]
-pub async fn adopt_session(old: String) -> JsResult<()> {
-    Ok(crate::adopt_session(&old).await?)
-}
-
 /// Whether a sign-in finished and waits for its store.
 #[wasm_bindgen(js_name = hasNewSession)]
 pub fn has_new_session() -> bool {
@@ -65,11 +59,11 @@ pub struct Client {
 impl Client {
     /// Opens an account and starts syncing. `emit(topic, kind, json)` is how everything the UI
     /// watches arrives.
-    pub async fn open(prefix: String, key: Vec<u8>, passphrase: Option<String>, emit: js_sys::Function) -> JsResult<Client> {
+    pub async fn open(prefix: String, key: Vec<u8>, emit: js_sys::Function) -> JsResult<Client> {
         let emitter: crate::rt::Emitter = Box::new(move |topic: &str, kind: &str, payload: &str| {
             let _ = emit.call3(&JsValue::NULL, &topic.into(), &kind.into(), &payload.into());
         });
-        let inner = crate::open(&prefix, &key, passphrase.as_deref(), emitter, true).await?;
+        let inner = crate::open(&prefix, &key, None, emitter, true).await?;
         Ok(Client { inner })
     }
 

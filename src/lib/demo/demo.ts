@@ -380,17 +380,9 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 							.filter((i): i is TEvent => i.kind === 'event' && !!i.eventId && i.content.type === 'text' && words.every((w) => (i.content as { body: string }).body.toLowerCase().includes(w)))
 							.map((e) => ({ roomId, eventId: e.eventId!, senderId: e.senderId, senderName: e.senderName, senderAvatar: e.senderAvatar, ts: e.ts, text: (e.content as { body: string }).body }))
 					)
-					.sort((a, b) => b.ts - a.ts);
-			}
-			case 'searchRoom': {
-				const term = String(arg.term).toLowerCase();
-				const results = timelineOf(arg.roomId)
-					.filter((i): i is TEvent => i.kind === 'event' && i.content.type === 'text' && i.content.body.toLowerCase().includes(term))
-					.reverse();
-				const topic = `search:${arg.id}`;
-				emit(topic, { results, scanned: timelineOf(arg.roomId).length, done: true, complete: true });
-				await new Promise((r) => setTimeout(r, 120));
-				return;
+					.filter((h) => arg.before === undefined || h.ts < arg.before)
+					.sort((a, b) => b.ts - a.ts)
+					.slice(0, arg.limit ?? 100);
 			}
 			case 'paginate':
 			case 'paginateForward':

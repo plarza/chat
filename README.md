@@ -13,6 +13,9 @@
 - Voice and video calls through Element Call
 - Light and dark themes based on vim and VS Code themes, with custom accent and bubble colours
 - Messages in bubbles or rows
+- Every chat's whole history on the device, and instant search across all of it, encrypted chats
+  too
+- Everything you do shows at once: sent, reacted, edited, deleted, renamed, moved
 - Sign-in with OAuth, or with a password on servers that don't offer OAuth
 
 ## Running it
@@ -44,22 +47,36 @@ in aza/homelab).
 
 ## Architecture
 
-- The web app's Matrix engine is our own, in Rust (`sdk/`), compiled to WebAssembly. It runs in a
-  SharedWorker, which every tab shares, and sends the UI plain snapshots and diffs
-  (`src/lib/protocol.ts`): the room list and every open timeline are worked out in the engine,
-  and only their changes cross to the tabs.
+- The web app's Matrix engine is our own, in Rust (`sdk/`), compiled to WebAssembly. It sends the
+  UI plain snapshots and diffs (`src/lib/protocol.ts`): the room list and every open timeline are
+  worked out in the engine, and only their changes cross to the tabs.
+- The engine runs in one tab's dedicated worker (its store needs OPFS's sync access handles,
+  which only a dedicated worker has): the tab holding the engine lock, which every tab waits for
+  in turn, and which keeps the browser from freezing that tab. A SharedWorker
+  (`src/lib/worker/broker.ts`) gives every tab a MessagePort to it, and new ones when another tab
+  takes it over (the one running it closed, or its engine broke).
+- The store is SQLite, the whole file encrypted (SQLCipher), on OPFS in the browser and a file on
+  iPhone: the same Rust on both (`store.rs`). Events are compressed with zstd and a dictionary
+  trained on the account's own; with the search index, an event takes about 300 bytes.
 - Sync is simplified sliding sync (MSC4186) only: one long-poll at a time, each response applied
-  whole, its rooms, events and position committed to IndexedDB in one transaction (values
-  encrypted, XChaCha20-Poly1305). The store is the cache: a start shows the last list at once.
+  whole, its rooms, events and position committed in one transaction. The store is the cache: a
+  start shows the last list at once.
+- Every chat's whole history is read into the store in the background (`history.rs`), newest
+  chats first and a chat being searched before any, resumable after a reload or relaunch.
+- Search is FTS5 (trigram: any part of a word, any script, accents and case aside) over every
+  message stored, newest first: rows are numbered by time, so the index stops at a page. A chat
+  of ordinary size is searched by reading its messages newest first.
 - End-to-end encryption is matrix-sdk-crypto's OlmMachine with its IndexedDB store (the one
-  Element Web runs on). Late room keys decrypt exactly the events that waited for them; keys
-  missing from this device are fetched from the key backup.
+  Element Web runs on). Late room keys decrypt exactly the events that waited for them, wherever
+  they're stored; keys missing from this device come from the key backup as history is read.
+- Changes you make are made locally first and sent after (`optimistic.rs`, and the send queue):
+  put back only if the server refuses.
 - Timelines are reference-counted across tabs: the first subscriber opens one, and the last one
   closes it.
-- Where SharedWorker isn't available (Chrome on Android), the tab holding a Web Lock runs the
-  client in a dedicated worker.
-- The worker holds a Web Lock on the store, since two clients on one store corrupt it. After a
-  deploy, the new version's worker waits for it and has the old version's tabs reload.
+- Where SharedWorker isn't available (Chrome on Android), only the tab holding the engine lock
+  has Chat.
+- The engine holds a Web Lock on the store, since two clients on one store corrupt it. After a
+  deploy, the new version's engine waits for it and has the old version's tabs reload.
 - The engine fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
 - Calls are Element Call in an iframe, answered over the widget API by `src/lib/worker/calls.ts`.
 - The iPhone app is SwiftUI over the same engine, built natively (`cargo xtask ios`) and called
@@ -69,13 +86,14 @@ in aza/homelab).
   - `lib.rs`: sign-in, opening an account, and its calls; `web.rs` exports them to the worker
     (wasm-bindgen) and `ffi.rs` to Swift (uniffi).
   - `sync.rs`, `store.rs`, `api.rs`, `auth.rs`: sync, storage and HTTP.
-  - `rt/`: where it runs. `web.rs` is the browser (fetch, IndexedDB); `native.rs` is the iPhone
-    (one engine thread on tokio, reqwest, SQLite).
+  - `rt/`: where it runs. `web.rs` is the browser (fetch, SQLite on OPFS); `native.rs` is the
+    iPhone (one engine thread on tokio, reqwest, SQLite off it).
   - `markdown.rs`: a message's Markdown as Matrix content.
   - `room/`: the room list, members, spaces and push rules.
   - `timeline/`: items and their diffs, pagination, relations and the send queue.
   - `crypto/`: the OlmMachine, verification, and recovery and key backup.
-  - `media.rs`, `search.rs`: media, and message search on this device.
+  - `media.rs`, `search.rs`, `history.rs`: media, message search on this device, and reading
+    every chat's history in.
   - `ops/`: every request of the UI, by area, and the topics it subscribes to.
 
 ## Building the engine
@@ -85,7 +103,9 @@ Cargo.lock pins, so there's no command-line tool to install or keep in step.
 
 - `cargo xtask web` (or `bun run sdk`), in `sdk/`: the browser's build and its bindings, committed
   (`src/lib/engine/`) so building the site needs only Bun. Needs the `wasm32-unknown-unknown`
-  target, and binaryen's wasm-opt for the release build: under 3 minutes cold.
+  target, and binaryen's wasm-opt for the release build: under 3 minutes cold. SQLCipher is
+  compiled to wasm with the system's clang, and archived with the Rust toolchain's `llvm-ar`
+  (fetched into `target/` when `llvm-tools` isn't installed).
 - `cargo xtask ios`: the iPhone's and the simulator's, built together, with their Swift bindings,
   as the Swift package `ios/build/ChatEngine`.
 - `--dev` on either is a quicker, unoptimized build.

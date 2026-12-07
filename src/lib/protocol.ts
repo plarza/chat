@@ -516,10 +516,8 @@ export interface Api {
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
 	/** Every chat's messages (or one chat's), from this device's own index: the best matches first. */
-	searchMessages(args: { term: string; roomId?: string; limit?: number }): MessageHit[];
-	/** Search a room's history on this device (for encrypted rooms). Progress on `search:<id>`. */
-	searchRoom(args: { id: string; roomId: string; term: string; maxEvents?: number }): void;
-	cancelSearch(id: string): void;
+	/** Every chat's whole history on this device, newest first; `before` (ms) for older pages. */
+	searchMessages(args: { term: string; roomId?: string; before?: number; limit?: number }): MessageHit[];
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	/** `caption`: the message is a photo or file, and the body its caption. */
@@ -580,8 +578,6 @@ export interface Topics {
 	upload: { current: number; total: number; done?: boolean; error?: string };
 	/** Something to show as a desktop notification. */
 	notify: Notice;
-	/** `search:<id>`: an on-device search's results so far, newest first. */
-	search: { results: TEvent[]; scanned: number; done: boolean; complete: boolean };
 }
 
 export type TopicName = keyof Topics;
@@ -602,16 +598,40 @@ export type ToWorker =
 	| { t: 'unsub'; topic: string }
 	/** Are you there? Answered with `pong` by the worker's own JavaScript, not the SDK. */
 	| { t: 'ping' }
-	/** Something the worker should have answered never was: close, and have the tabs start another. */
+	/** Something the worker should have answered never was: close, and have another started. */
 	| { t: 'restart'; reason: string };
+
+/** A tab to the broker (worker/broker.ts), which connects every tab to the engine. */
+export type ToBroker =
+	| { t: 'join'; tabId: string }
+	/** This tab runs the engine now. */
+	| { t: 'leader'; tabId: string }
+	/** This tab's channel to the engine stopped answering: a new one. */
+	| { t: 'reconnect'; tabId: string }
+	/** The engine is stuck: have the tab running it start another. */
+	| { t: 'respawn'; reason: string };
+
+/** The broker to a tab. */
+export type FromBroker =
+	/** A channel to the engine (the message's one port): use it from now on. */
+	| { t: 'port' }
+	/** To the tab running the engine: hand the engine this channel (the message's port) to a tab. */
+	| { t: 'connect'; tabId: string }
+	/** To the tab running the engine: start another. */
+	| { t: 'respawn'; reason: string };
+
+/** The tab running the engine, to its worker: a channel to a tab (the message's port). */
+export type ToEngine = { t: 'connect' };
+/** The engine's worker, to the tab running it: it broke, and is closing. */
+export type FromEngine = { t: 'fatal'; reason: string };
 
 export type FromWorker =
 	| { t: 'res'; id: number; ok: true; value: unknown }
 	| { t: 'res'; id: number; ok: false; error: string }
 	| { t: 'ev'; topic: string; data: unknown }
 	| { t: 'log'; level: 'info' | 'warn' | 'error'; message: string }
-	/** The SDK broke beyond repair (a wasm trap or panic): the worker is closing; start another. */
-	| { t: 'fatal'; reason: string; generation: number }
+	/** The SDK broke beyond repair (a wasm trap or panic): the worker is closing, and another starts. */
+	| { t: 'fatal'; reason: string }
 	/** A newer version's worker is waiting for the store: reload onto it. */
 	| { t: 'reload' }
 	| { t: 'pong' };
