@@ -298,20 +298,28 @@ pub fn refresh_list(c: &Client, changed: &BTreeSet<String>) {
         }
     }
     let loaded = c.list_loaded.get();
-    let ops = {
+    // The first list since the engine opened is the whole list: whoever watches may still hold one
+    // from before it closed (the iPhone app, back from the background), which ops would add to.
+    let first = !c.list_sent.replace(true);
+    let (ops, order_json) = {
         let mut list = c.list.borrow_mut();
         let ops = diff::ops(&list.0, &order);
+        let order_json = first.then(|| diff::snapshot(&order));
         list.0 = order;
         for (id, s) in &summaries {
             list.1.insert(id.clone(), s.clone());
         }
-        ops
+        (ops, order_json)
     };
-    if ops.is_none() && summaries.is_empty() && !changed.contains("\u{0}loaded") {
-        return;
-    }
     let rooms_json = format!("[{}]", summaries.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(","));
-    c.emit("rooms", "delta", &format!(r#"{{"kind":"delta","ops":{},"rooms":{rooms_json},"loaded":{loaded}}}"#, ops.unwrap_or_else(|| "[]".into())));
+    if let Some(order_json) = order_json {
+        c.emit("rooms", "delta", &format!(r#"{{"kind":"snapshot","order":{order_json},"rooms":{rooms_json},"loaded":{loaded}}}"#));
+    } else {
+        if ops.is_none() && summaries.is_empty() && !changed.contains("\u{0}loaded") {
+            return;
+        }
+        c.emit("rooms", "delta", &format!(r#"{{"kind":"delta","ops":{},"rooms":{rooms_json},"loaded":{loaded}}}"#, ops.unwrap_or_else(|| "[]".into())));
+    }
     crate::room::spaces::refresh(c);
 }
 

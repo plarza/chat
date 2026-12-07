@@ -6,7 +6,8 @@
 //
 // sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { buildDriver, Engine, removeStores } from './engine-driver';
+import { buildDriver, Engine, removeStores, type Ev } from './engine-driver';
+import { applyOps, type RoomsEvent } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-engine-${process.pid}`;
@@ -286,8 +287,20 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 	expect(media.bytes).toBe(bytes.length);
 }, 120_000);
 
-test('reopened, the store shows the chats before the network answers', async () => {
+/** The room list as the iPhone app keeps it (Rooms.apply): the order it had, with each event since put on it. */
+function roomOrder(events: Ev[], from: string[] = []) {
+	let order = from.slice();
+	for (const e of events.filter((x) => x.ev === 'rooms')) {
+		const ev = e.data as RoomsEvent;
+		order = ev.kind === 'snapshot' ? ev.order.slice() : applyOps(order, ev.ops);
+	}
+	return order;
+}
+
+test('reopened, the store shows the chats before the network answers, each once', async () => {
 	const ana = engines[0];
+	const held = roomOrder(ana.events);
+	expect(held).toContain(roomId);
 	await ana.run('close');
 	// Closed, it holds nothing of the store open: iOS kills an app that's suspended holding a lock
 	// on a file it shares, and the app closes the engine when it goes to the background.
@@ -300,4 +313,10 @@ test('reopened, the store shows the chats before the network answers', async () 
 	expect(performance.now() - t).toBeLessThan(2_000);
 	// From the store: the first the engine sent, before sync's first answer.
 	expect(ana.events.find((e) => e.ev === 'rooms')).toBe(first);
+	// The app still has the list from before it closed: the new one replaces it, not adds to it.
+	await ana.until('rooms', '"loaded":true', 30_000);
+	const order = roomOrder(ana.events, held);
+	expect(order.length).toBeGreaterThan(0);
+	expect(new Set(order).size).toBe(order.length);
+	expect(order.toSorted()).toEqual(held.toSorted());
 }, 30_000);

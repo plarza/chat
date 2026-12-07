@@ -135,6 +135,8 @@ pub struct Inner {
     /// The room list as last shown: ordered ids, and each summary's JSON.
     pub list: RefCell<(Vec<diff::Item>, HashMap<String, String>)>,
     pub list_loaded: Cell<bool>,
+    /// The list has gone out since the engine opened: until it has, the next one is the whole list.
+    pub list_sent: Cell<bool>,
     pub stopped: Cell<bool>,
     /// Rooms the UI has open: subscribed with a bigger timeline.
     pub subscribed: RefCell<BTreeSet<String>>,

@@ -21,8 +21,12 @@ const snapshot = (): RoomsEvent => ({
 	loaded
 });
 
-route('rooms', (_topic, _kind, e: Extract<RoomsEvent, { kind: 'delta' }>) => {
-	order = applyOps(order, e.ops);
+route('rooms', (_topic, _kind, e: RoomsEvent) => {
+	// The engine's first list since it opened is all of it.
+	if (e.kind === 'snapshot') {
+		order = e.order.slice();
+		summaries.clear();
+	} else order = applyOps(order, e.ops);
 	const wasLoaded = loaded;
 	loaded = e.loaded;
 	for (const s of e.rooms) {

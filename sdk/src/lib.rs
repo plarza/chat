@@ -158,6 +158,7 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) ->
         views: RefCell::new(BTreeMap::new()),
         list: RefCell::new((Vec::new(), HashMap::new())),
         list_loaded: Cell::new(false),
+        list_sent: Cell::new(false),
         stopped: Cell::new(false),
         subscribed: RefCell::new(BTreeSet::new()),
         crypto_busy: Cell::new(false),
