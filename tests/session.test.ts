@@ -53,7 +53,7 @@ test('a second tab shares the client', async () => {
 	await second.close();
 });
 
-test('a session whose store is gone opens on sign-in, and signing in the moment it shows works', async () => {
+test('a session whose store is gone opens on sign-in, holding none of the store\'s files, and signing in works', async () => {
 	// A browser of its own, signed out, its engine started.
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
 	const p = await ctx.newPage();
@@ -74,11 +74,30 @@ test('a session whose store is gone opens on sign-in, and signing in the moment 
 			})
 	);
 	await p.reload();
-	// Signed out, not an error; and that engine now holds the store's files.
+	// Signed out, not an error.
 	await p.getByText('Sign in to Chat').waitFor({ timeout: 60_000 });
 	expect(await p.locator('body').innerText()).not.toContain('Not signed in');
-	// Reloaded, and signed in as soon as the form shows: the engine before still has the files.
-	await p.reload();
+	// And the engine, with no store open, holds none of the store's files: another worker (the
+	// next version's engine, say) can have every one of them.
+	const held = await p.evaluate(async () => {
+		const src = `onmessage = async () => {
+			const held = [];
+			const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('.chat', { create: true });
+			for await (const [name, h] of dir.entries()) {
+				if (h.kind !== 'file') continue;
+				try { (await h.createSyncAccessHandle()).close(); } catch { held.push(name); }
+			}
+			postMessage(held);
+		};`;
+		const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+		const r = await new Promise<string[]>((resolve) => {
+			w.onmessage = (e) => resolve(e.data);
+			w.postMessage(0);
+		});
+		w.terminate();
+		return r;
+	});
+	expect(held).toEqual([]);
 	await p.click('button:has-text("Continue")');
 	await p.fill('input[autocomplete=username]', 'tester');
 	await p.fill('input[autocomplete=current-password]', 'bench-password');

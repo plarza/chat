@@ -204,7 +204,26 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
 /// An account's database: SQLite (SQLCipher) on OPFS, through the pool of sync access handles.
 /// The engine has the worker to itself, so a call runs at once, on its thread.
 #[derive(Clone)]
-pub struct Db(std::rc::Rc<std::cell::RefCell<Option<rusqlite::Connection>>>);
+pub struct Db(std::rc::Rc<DbConn>);
+
+/// The connection, until it's closed or the last of its `Db`s goes, whichever is first.
+pub struct DbConn(std::cell::RefCell<Option<rusqlite::Connection>>);
+
+impl DbConn {
+    fn shut(&self) {
+        if let Some(c) = self.0.borrow_mut().take() {
+            drop(c);
+            OPEN.with(|n| n.set(n.get() - 1));
+            let_go();
+        }
+    }
+}
+
+impl Drop for DbConn {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
 
 /// Files in the pool: the database, its WAL, a journal and a temporary file, twice over (an
 /// account's store being deleted while a new one opens).
@@ -212,9 +231,13 @@ const SLOTS: usize = 8;
 
 thread_local! {
     static POOL: std::cell::RefCell<Option<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>>> = const { std::cell::RefCell::new(None) };
+    /// Databases open: the pool's files are held while there are any, and only then.
+    static OPEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The pool of OPFS files every database lives in, made SQLite's default VFS (once).
+/// The pool of OPFS files every database lives in, made SQLite's default VFS. Its handles are
+/// exclusive, origin-wide, so the engine holds them only while it uses them (`let_go`), and only
+/// while it holds the store (session.ts).
 async fn pool() -> Result<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>, String> {
     if let Some(p) = POOL.with(|p| p.borrow().clone()) {
         if p.is_paused() {
@@ -223,16 +246,17 @@ async fn pool() -> Result<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>
         return Ok(p);
     }
     let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().directory(".chat").initial_capacity(SLOTS).build();
-    // The files' handles are exclusive, origin-wide: the engine before this one (this tab's last
-    // load, or another tab's) lets go of them as its worker ends, which can be a while after it
-    // let go of the store's lock. Waited for, rather than failing the sign-in or the start.
-    let started = now_ms();
+    // The store's lock outlives a worker that's ended (a reload, a closed tab, a restarted
+    // engine) by nothing; its handles, which the browser closes as it tears the worker down, can
+    // outlive it by a moment.
+    let mut tries = 0;
     let util = loop {
         match sqlite_wasm_vfs::sahpool::install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true).await {
             Ok(u) => break u,
-            Err(e) if now_ms() - started < 120_000 => {
-                warn(&format!("[store] OPFS isn't free yet ({e}), waiting"));
-                sleep(500).await;
+            Err(e) if tries < 40 => {
+                tries += 1;
+                warn(&format!("[store] OPFS isn't free yet ({e}), trying again"));
+                sleep(250).await;
             }
             Err(e) => return Err(format!("OPFS: {e}")),
         }
@@ -240,6 +264,19 @@ async fn pool() -> Result<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>
     let util = std::rc::Rc::new(util);
     POOL.with(|p| *p.borrow_mut() = Some(util.clone()));
     Ok(util)
+}
+
+/// No database open: the pool's files go, for whichever engine opens the store next.
+fn let_go() {
+    if OPEN.with(|n| n.get()) > 0 {
+        return;
+    }
+    if let Some(p) = POOL.with(|p| p.borrow().clone())
+        && !p.is_paused()
+        && let Err(e) = p.pause()
+    {
+        warn(&format!("[store] couldn't let go of OPFS: {e}"));
+    }
 }
 
 /// Where an account's store is, by its prefix: a file in the pool.
@@ -250,36 +287,42 @@ pub fn db_name(prefix: &str) -> String {
 /// Opens (or makes) a database, with its key. One process has it: locked for good, its WAL in
 /// memory rather than shared memory (which OPFS has none of).
 pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
-    let p = pool().await?;
-    p.ensure_capacity(SLOTS).await.map_err(|e| e.to_string())?;
-    // More than that (a pool an earlier build grew): the unused go.
-    if p.capacity() > SLOTS {
-        let _ = p.reduce_capacity(p.capacity() - SLOTS).await;
+    let c = async {
+        let p = pool().await?;
+        p.ensure_capacity(SLOTS).await.map_err(|e| e.to_string())?;
+        // More than that (a pool an earlier build grew a slot set on every open): the unused go.
+        if p.capacity() > SLOTS {
+            let _ = p.reduce_capacity(p.capacity() - SLOTS).await;
+        }
+        let c = rusqlite::Connection::open(name).map_err(|e| e.to_string())?;
+        super::db_key(&c, key).map_err(|e| e.to_string())?;
+        c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32768;")
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(c)
     }
-    let c = rusqlite::Connection::open(name).map_err(|e| e.to_string())?;
-    super::db_key(&c, key).map_err(|e| e.to_string())?;
-    c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32768;")
-        .map_err(|e| e.to_string())?;
-    Ok(Db(std::rc::Rc::new(std::cell::RefCell::new(Some(c)))))
+    .await;
+    match c {
+        Ok(c) => {
+            OPEN.with(|n| n.set(n.get() + 1));
+            Ok(Db(std::rc::Rc::new(DbConn(std::cell::RefCell::new(Some(c))))))
+        }
+        Err(e) => {
+            let_go();
+            Err(e)
+        }
+    }
 }
 
 /// Runs `f` with the connection.
 pub async fn db_call<T: 'static>(db: &Db, f: impl FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<T> + 'static) -> Result<T, String> {
-    let mut g = db.0.borrow_mut();
+    let mut g = db.0.0.borrow_mut();
     let c = g.as_mut().ok_or_else(|| "The store is closed".to_owned())?;
     f(c).map_err(|e| e.to_string())
 }
 
-/// Lets go of the database (its file stays), and of the files' handles, for whichever engine
-/// opens the store next.
+/// Lets go of the database (its file stays).
 pub fn db_close(db: &Db) {
-    db.0.borrow_mut().take();
-    if let Some(p) = POOL.with(|p| p.borrow().clone())
-        && !p.is_paused()
-        && let Err(e) = p.pause()
-    {
-        warn(&format!("[store] couldn't let go of OPFS: {e}"));
-    }
+    db.0.shut();
 }
 
 /// The account's crypto store, with its key.
@@ -303,6 +346,7 @@ pub async fn delete_account(prefix: &str) -> Result<(), String> {
     for suffix in ["", "-wal", "-journal"] {
         let _ = p.remove(&format!("{}{suffix}", db_name(prefix)));
     }
+    let_go();
     let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto")).await;
     let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto-meta")).await;
     Ok(())
