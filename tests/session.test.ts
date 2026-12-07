@@ -53,6 +53,41 @@ test('a second tab shares the client', async () => {
 	await second.close();
 });
 
+test('a session whose store is gone opens on sign-in, and signing in the moment it shows works', async () => {
+	// A browser of its own, signed out, its engine started.
+	const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+	const p = await ctx.newPage();
+	await p.goto(APP);
+	await p.getByText('Sign in to Chat').waitFor({ timeout: 60_000 });
+	// What a device on an older store has: a session, and no store with it.
+	await p.evaluate(
+		() =>
+			new Promise<void>((resolve, reject) => {
+				const r = indexedDB.open('chat-meta', 1);
+				r.onupgradeneeded = () => r.result.createObjectStore('kv');
+				r.onsuccess = () => {
+					const tx = r.result.transaction('kv', 'readwrite');
+					tx.objectStore('kv').put({ v: 2, storeName: 'chat-gone', key: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))) }, 'session');
+					tx.oncomplete = () => resolve();
+					tx.onerror = () => reject(tx.error);
+				};
+			})
+	);
+	await p.reload();
+	// Signed out, not an error; and that engine now holds the store's files.
+	await p.getByText('Sign in to Chat').waitFor({ timeout: 60_000 });
+	expect(await p.locator('body').innerText()).not.toContain('Not signed in');
+	// Reloaded, and signed in as soon as the form shows: the engine before still has the files.
+	await p.reload();
+	await p.click('button:has-text("Continue")');
+	await p.fill('input[autocomplete=username]', 'tester');
+	await p.fill('input[autocomplete=current-password]', 'bench-password');
+	await p.press('input[autocomplete=current-password]', 'Enter');
+	await p.locator('aside ul li', { hasText: 'Hello' }).waitFor({ timeout: 90_000 });
+	expect(await p.locator('body').innerText()).not.toContain('OPFS');
+	await ctx.close();
+}, 240_000);
+
 test('closing the tab that runs the engine, another tab takes it over and carries on', async () => {
 	// The first tab runs it; this one joins it.
 	const second = await page.context().newPage();

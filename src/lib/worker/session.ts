@@ -77,6 +77,14 @@ function onEngine(topic: string, kind: string, json: string) {
 let handedOver = false;
 /** Waited this long for the store, its holder is stuck (frozen, or its engine hung): it's taken. */
 const TAKE_AFTER = 10_000;
+/**
+ * This engine has the store: everything that opens or deletes one waits for it (signing in
+ * included, which the sign-in screen allows while the engine starts). Until then the engine
+ * before it, of this tab's last load or another version, may still hold its files.
+ */
+let held: Promise<void> | undefined;
+const storeHeld = () => (held ??= holdStore());
+
 function holdStore(): Promise<void> {
 	const channel = new BroadcastChannel('matrix-store');
 	channel.postMessage(self.location.href);
@@ -127,7 +135,7 @@ function holdStore(): Promise<void> {
 
 export async function boot() {
 	emit('session', state);
-	await holdStore();
+	await storeHeld();
 	// The engine is most of what a first visit downloads. Someone signed out can read the sign-in
 	// screen while it arrives (signing in waits for it), so only a stored session waits here.
 	const engine = loadEngine();
@@ -193,6 +201,7 @@ handle('loginPassword', async (a: { username: string; password: string; deviceNa
 });
 
 async function signedIn() {
+	await storeHeld();
 	const s: Stored = { v: 2, storeName: `chat-${crypto.randomUUID()}`, key: b64(crypto.getRandomValues(new Uint8Array(32))) };
 	const old = await kv.get<Stored>('session');
 	if (ctx.client) await stopClient();
@@ -225,6 +234,7 @@ async function start(client: Client) {
 
 /** Every store an account had. */
 async function wipe(storeName: string) {
+	await storeHeld();
 	await deleteStores(storeName).catch(() => {});
 	const dbs = (await indexedDB.databases?.()) ?? [];
 	await Promise.all(dbs.filter((d) => d.name?.startsWith(storeName)).map((d) => deleteDatabase(d.name!)));

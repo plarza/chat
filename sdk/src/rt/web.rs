@@ -206,6 +206,10 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
 #[derive(Clone)]
 pub struct Db(std::rc::Rc<std::cell::RefCell<Option<rusqlite::Connection>>>);
 
+/// Files in the pool: the database, its WAL, a journal and a temporary file, twice over (an
+/// account's store being deleted while a new one opens).
+const SLOTS: usize = 8;
+
 thread_local! {
     static POOL: std::cell::RefCell<Option<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>>> = const { std::cell::RefCell::new(None) };
 }
@@ -218,17 +222,17 @@ async fn pool() -> Result<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>
         }
         return Ok(p);
     }
-    let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().directory(".chat").initial_capacity(8).build();
-    // The files' handles are exclusive: an engine handing the store over lets go of them a moment
-    // after it lets go of the store's lock.
-    let mut tries = 0;
+    let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().directory(".chat").initial_capacity(SLOTS).build();
+    // The files' handles are exclusive, origin-wide: the engine before this one (this tab's last
+    // load, or another tab's) lets go of them as its worker ends, which can be a while after it
+    // let go of the store's lock. Waited for, rather than failing the sign-in or the start.
+    let started = now_ms();
     let util = loop {
         match sqlite_wasm_vfs::sahpool::install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true).await {
             Ok(u) => break u,
-            Err(e) if tries < 40 => {
-                tries += 1;
-                warn(&format!("[store] OPFS isn't free yet ({e}), trying again"));
-                sleep(250).await;
+            Err(e) if now_ms() - started < 120_000 => {
+                warn(&format!("[store] OPFS isn't free yet ({e}), waiting"));
+                sleep(500).await;
             }
             Err(e) => return Err(format!("OPFS: {e}")),
         }
@@ -247,8 +251,11 @@ pub fn db_name(prefix: &str) -> String {
 /// memory rather than shared memory (which OPFS has none of).
 pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
     let p = pool().await?;
-    // The database, its WAL and a journal or two: room for every account's.
-    p.ensure_capacity(p.capacity().max(4) + 4).await.map_err(|e| e.to_string())?;
+    p.ensure_capacity(SLOTS).await.map_err(|e| e.to_string())?;
+    // More than that (a pool an earlier build grew): the unused go.
+    if p.capacity() > SLOTS {
+        let _ = p.reduce_capacity(p.capacity() - SLOTS).await;
+    }
     let c = rusqlite::Connection::open(name).map_err(|e| e.to_string())?;
     super::db_key(&c, key).map_err(|e| e.to_string())?;
     c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32768;")
