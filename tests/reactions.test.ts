@@ -34,3 +34,24 @@ test('the menu offers the same four, then the picker', async () => {
 	await menu.getByRole('button', { name: 'More reactions' }).click();
 	await page.getByPlaceholder(/Search/).last().waitFor();
 }, 30_000);
+
+test('a reaction picked from the menu is added', async () => {
+	const errors: string[] = [];
+	page.on('pageerror', (e) => errors.push(e.message));
+	await page.keyboard.press('Escape');
+	const before = await message().locator('button[aria-pressed="true"]').count();
+	await message().click({ button: 'right' });
+	const menu = page.getByRole('menu');
+	await menu.waitFor();
+	const quick = menu.getByRole('button', { name: /^React / });
+	// One not already yours: picking it adds it.
+	for (let i = 0; i < (await quick.count()); i++) {
+		const key = (await quick.nth(i).getAttribute('aria-label'))!.slice('React '.length);
+		if (await message().locator(`button[aria-pressed="true"][aria-label^="${key} "]`).count()) continue;
+		await quick.nth(i).click();
+		break;
+	}
+	await page.waitForTimeout(500);
+	expect(errors).toEqual([]);
+	expect(await message().locator('button[aria-pressed="true"]').count()).toBe(before + 1);
+}, 30_000);

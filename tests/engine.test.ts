@@ -7,7 +7,7 @@
 // sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, removeStores, type Ev } from './engine-driver';
-import { applyOps, type RoomsEvent } from '../src/lib/protocol.ts';
+import { applyOps, type RoomsEvent, type TEvent, type TimelineEvent, type TItem } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-engine-${process.pid}`;
@@ -318,5 +318,77 @@ test('reopened, the store shows the chats before the network answers, each once'
 	const order = roomOrder(ana.events, held);
 	expect(order.length).toBeGreaterThan(0);
 	expect(new Set(order).size).toBe(order.length);
-	expect(order.toSorted()).toEqual(held.toSorted());
+	expect(order).toEqual(held);
 }, 30_000);
+
+/** The homeserver as a phone reaches it: every request `ms` later, each way. */
+function slowLink(ms: number) {
+	const server = Bun.serve({
+		port: 0,
+		idleTimeout: 0,
+		async fetch(req) {
+			const url = new URL(req.url);
+			await Bun.sleep(ms);
+			const headers = new Headers(req.headers);
+			headers.delete('host');
+			const res = await fetch(`${HS}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body ? await req.arrayBuffer() : undefined, decompress: false });
+			const body = await res.arrayBuffer();
+			await Bun.sleep(ms);
+			return new Response(body, { status: res.status, headers: res.headers });
+		}
+	});
+	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
+}
+
+/** Whether my reaction with `key` is on the message `id`, after each of the timeline's updates from the `from`th event on. */
+function mineAfterEach(e: Engine, id: string, key: string, from: number) {
+	let items: TItem[] = [];
+	const out: boolean[] = [];
+	e.events.forEach((ev, n) => {
+		if (ev.ev !== `timeline:${roomId}`) return;
+		const t = ev.data as TimelineEvent;
+		if (t.kind === 'snapshot') items = t.items.slice();
+		else if (t.kind === 'diff') items = applyOps(items, t.ops);
+		else return;
+		if (n < from) return;
+		const m = items.find((i): i is TEvent => i.kind === 'event' && i.eventId === id);
+		out.push(m?.reactions.find((r) => r.key === key)?.mine ?? false);
+	});
+	return out;
+}
+
+test('over a slow link, a reaction shows at once and stays, and taken back, stays gone', async () => {
+	const link = slowLink(400);
+	const ana = new Engine();
+	engines.push(ana);
+	try {
+		await ana.signIn(link.url, 'ana', PASSWORD);
+		await ana.until('rooms', '"Native"');
+		await ana.run('subscribe', `timeline:${roomId}`);
+		await ana.call('send', { roomId, body: 'react to this' });
+		await ana.until(`timeline:${roomId}`, '"state":"sent"');
+		const target = await ana.call('searchMessages', { term: 'react to this', limit: 1 }).then((h: { eventId: string }[]) => h[0]?.eventId);
+		expect(target).toBeTruthy();
+
+		// Added: there in the next update, and in every one after, through the send and sync's copy.
+		let from = ana.events.length;
+		const t = performance.now();
+		await ana.call('react', { roomId, itemId: target, key: '🪵' });
+		await ana.until(`timeline:${roomId}`, '"🪵"');
+		expect(performance.now() - t).toBeLessThan(300);
+		await Bun.sleep(6_000);
+		const added = mineAfterEach(ana, target, '🪵', from);
+		expect(added[0]).toBe(true);
+		expect(added).not.toContain(false);
+
+		// Taken back: gone at once, and not back.
+		from = ana.events.length;
+		await ana.call('react', { roomId, itemId: target, key: '🪵' });
+		await Bun.sleep(6_000);
+		const removed = mineAfterEach(ana, target, '🪵', from);
+		expect(removed.length).toBeGreaterThan(0);
+		expect(removed).not.toContain(true);
+	} finally {
+		link.stop();
+	}
+}, 120_000);

@@ -105,6 +105,12 @@
 		item.action?.();
 	}
 
+	/** A reaction from the menu's row: `r` is read now, since running it closes the menu `r` came from. */
+	function react(r: NonNullable<MenuOptions['reactions']>, key: string) {
+		const add = r.react;
+		run({ label: key, action: () => add(key) });
+	}
+
 	function onkeydown(e: KeyboardEvent) {
 		if (e.metaKey || e.ctrlKey || e.altKey) return;
 		const items = menu.open?.items ?? [];
@@ -147,7 +153,7 @@
 					<button
 						class="grid size-11 place-items-center rounded-full text-[26px] leading-none transition-transform active:scale-125 {r.mine.includes(q) ? 'bg-accent-soft' : ''}"
 						aria-label={`React ${q}`}
-						onclick={() => (haptic(), run({ label: q, action: () => r.react(q) }))}>{@render glyph(q, 'size-8')}</button
+						onclick={() => (haptic(), react(r, q))}>{@render glyph(q, 'size-8')}</button
 					>
 				{/each}
 				<button class="grid size-11 place-items-center rounded-full bg-hover text-muted" aria-label="More reactions" onclick={() => run({ label: 'more', action: r.more })}>
@@ -188,7 +194,7 @@
 			{@const r = menu.open.reactions}
 			<div class="flex items-center justify-between px-0.5 pt-0.5 pb-1">
 				{#each r.quick as q (q)}
-					<button class="grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,transform] duration-75 hover:bg-hover active:scale-110 {r.mine.includes(q) ? 'bg-accent-soft hover:bg-accent-soft' : ''}" aria-label={`React ${q}`} onclick={() => run({ label: q, action: () => r.react(q) })}>
+					<button class="grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,transform] duration-75 hover:bg-hover active:scale-110 {r.mine.includes(q) ? 'bg-accent-soft hover:bg-accent-soft' : ''}" aria-label={`React ${q}`} onclick={() => react(r, q)}>
 						{@render glyph(q, 'size-[22px]')}
 					</button>
 				{/each}
