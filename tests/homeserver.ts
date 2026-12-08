@@ -41,6 +41,8 @@ export interface Homeserver {
 	registrationToken: string;
 	/** An application service's registration (YAML), for seeding as anyone at any time. */
 	appservice?: string;
+	/** How long an access token lasts (production's is five minutes): short, clients refresh all the time. */
+	accessTokenLifetimeSecs?: number;
 }
 
 /** vmhs.toml, as matrix.aza.network has it (aza/homelab modules/apps/matrix.nix) where it applies. */
@@ -58,7 +60,7 @@ fdb_cluster_file = "fdb.cluster"
 
 [auth]
 registration = "token"
-registration_tokens = ["${hs.registrationToken}"]
+registration_tokens = ["${hs.registrationToken}"]${hs.accessTokenLifetimeSecs ? `\naccess_token_lifetime_secs = ${hs.accessTokenLifetimeSecs}` : ''}
 
 # Every request comes through one tunnel, as no one's does in production: a test signs in and
 # registers many people from one address.
@@ -75,12 +77,29 @@ ${hs.appservice ? '\n[appservice]\nregistration_files = ["appservice.yaml"]\n' :
 const running = new Map<string, Bun.Subprocess<'pipe', 'ignore', 'pipe'>>();
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/**
+ * The last of what `ssh` wrote to stderr, read as it comes: left unread, the pipe fills (vmhs logs
+ * each request) and vmhs, blocked writing to it, stops answering partway through a test.
+ */
+function drain(name: string, ssh: Bun.Subprocess<'pipe', 'ignore', 'pipe'>) {
+	const log = { text: '', done: Promise.resolve() };
+	log.done = (async () => {
+		const decoder = new TextDecoder();
+		for await (const chunk of ssh.stderr) log.text = (log.text + decoder.decode(chunk, { stream: true })).slice(-8000);
+	})().catch(() => {});
+	void ssh.exited.then(async (code) => {
+		await log.done;
+		if (running.get(name) === ssh) console.error(`homeserver ${name} ended (${code}):\n${log.text.slice(-3000)}`);
+	});
+	return log;
+}
+
 /** Waits until the homeserver at `url` answers, or its ssh has ended. */
-async function ready(url: string, name: string, ssh: Bun.Subprocess<'pipe', 'ignore', 'pipe'>, ms = 120_000) {
+async function ready(url: string, name: string, ssh: Bun.Subprocess<'pipe', 'ignore', 'pipe'>, log: { text: string; done: Promise<void> }, ms = 120_000) {
 	const until = Date.now() + ms;
 	for (;;) {
 		if (await fetch(`${url}/_matrix/client/versions`).then((r) => r.ok, () => false)) return;
-		if (ssh.exitCode !== null || Date.now() > until) throw new Error(`${name} never answered: ${ssh.exitCode !== null ? await new Response(ssh.stderr).text() : 'timed out'}`);
+		if (ssh.exitCode !== null || Date.now() > until) throw new Error(`${name} never answered: ${ssh.exitCode !== null ? (await log.done, log.text) : 'timed out'}`);
 		await new Promise((r) => setTimeout(r, 250));
 	}
 }
@@ -107,9 +126,10 @@ export async function startHomeserver(name: string, hs: Homeserver | { from: str
 			stderr: 'pipe'
 		});
 		running.set(name, ssh);
+		const log = drain(name, ssh);
 		const url = `http://localhost:${local}`;
 		try {
-			await ready(url, name, ssh);
+			await ready(url, name, ssh, log);
 			return url;
 		} catch (e) {
 			await stopHomeserver(name);
