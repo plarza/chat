@@ -20,6 +20,8 @@ nonisolated struct Account: Codable, Sendable {
     static let keychain = "account"
 
     static func load() -> Account? { Keychain.load(keychain, as: Account.self) }
+    /// Throws `Keychain.Locked` before the phone's first unlock, when there may be one.
+    static func read() throws -> Account? { try Keychain.read(keychain, as: Account.self) }
     func save() { Keychain.save(Self.keychain, self) }
     static func delete() { Keychain.delete(keychain) }
 

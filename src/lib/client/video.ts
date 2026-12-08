@@ -54,11 +54,14 @@ function isolated(): Promise<MessagePort | undefined> {
 }
 
 let asked = 0;
-const waiting = new Map<number, { resolve: (m: MadeVideo | undefined) => void; reject: (e: Error) => void; onProgress?: (p: number) => void }>();
+/** No word from the encoder in this long: it died (a phone out of memory), and the video goes as it was picked. */
+const STALLED = 120_000;
+const waiting = new Map<number, { resolve: (m: MadeVideo | undefined) => void; reject: (e: Error) => void; onProgress?: (p: number) => void; alive: () => void }>();
 function inWorker(port: MessagePort, file: Blob, onProgress?: (p: number) => void): Promise<MadeVideo | undefined> {
 	port.onmessage ??= ({ data }) => {
 		const w = waiting.get(data.id);
 		if (!w) return;
+		w.alive();
 		if ('progress' in data) return w.onProgress?.(data.progress);
 		waiting.delete(data.id);
 		if (data.error) w.reject(new Error(data.error));
@@ -66,7 +69,17 @@ function inWorker(port: MessagePort, file: Blob, onProgress?: (p: number) => voi
 	};
 	const id = ++asked;
 	return new Promise((resolve, reject) => {
-		waiting.set(id, { resolve, reject, onProgress });
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const alive = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				waiting.delete(id);
+				reject(new Error('The video encoder stopped answering'));
+			}, STALLED);
+		};
+		const settle = <T,>(f: (v: T) => void) => (v: T) => (clearTimeout(timer), f(v));
+		waiting.set(id, { resolve: settle(resolve), reject: settle(reject), onProgress, alive });
+		alive();
 		port.postMessage({ id, file });
 	});
 }

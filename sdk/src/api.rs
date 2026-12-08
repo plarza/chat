@@ -31,16 +31,17 @@ pub struct OAuthSession {
     pub account_management_uri: Option<String>,
 }
 
-/// Told each new session (a refreshed token), to store it.
-type OnSession = Rc<dyn Fn(Session)>;
-
-/// The session as another process last stored it (the iPhone app and its notification extension
-/// share one store), and the file both lock while refreshing.
+/// Where the session is kept: the store, which another process may share (the iPhone app and
+/// its notification extension), and the file every process locks while refreshing (none in the
+/// browser, where one engine runs at a time).
+///
+/// A refresh token is good once: the server ends the whole session when a spent one comes back.
+/// So a refresh starts from the session as last stored (another process, or an engine before
+/// this one, may have refreshed since), and keeps the new tokens before any request uses them.
 pub struct Shared {
-    pub lock: String,
-    pub stored: Rc<dyn Fn() -> futures_util::future::LocalBoxFuture<'static, Option<Session>>>,
-    /// Stores a refreshed session, before the lock is let go.
-    pub save: Rc<dyn Fn(Session) -> futures_util::future::LocalBoxFuture<'static, ()>>,
+    pub lock: Option<String>,
+    pub stored: Rc<dyn Fn() -> futures_util::future::LocalBoxFuture<'static, Result<Option<Session>>>>,
+    pub save: Rc<dyn Fn(Session) -> futures_util::future::LocalBoxFuture<'static, Result<()>>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -64,7 +65,6 @@ pub struct Api {
     refreshing: async_lock::Mutex<()>,
     /// Bumped by each refresh: a 401 from an older token just goes again.
     generation: Cell<u64>,
-    on_session: RefCell<Option<OnSession>>,
     shared: RefCell<Option<Rc<Shared>>>,
     versions: RefCell<SupportedVersions>,
     signed_out: Cell<bool>,
@@ -99,7 +99,6 @@ impl Api {
             session: RefCell::new(session),
             refreshing: async_lock::Mutex::new(()),
             generation: Cell::new(0),
-            on_session: RefCell::new(None),
             shared: RefCell::new(None),
             versions: RefCell::new(SupportedVersions::from_parts(&["v1.11".to_owned()], &Default::default())),
             signed_out: Cell::new(false),
@@ -118,12 +117,7 @@ impl Api {
     pub fn token(&self) -> String {
         self.session.borrow().access_token.clone()
     }
-    /// Called with the session whenever its tokens change, to persist them.
-    pub fn on_session(&self, f: Rc<dyn Fn(Session)>) {
-        *self.on_session.borrow_mut() = Some(f);
-    }
-    /// Another process shares the session: refreshes take turns with it, and take its tokens
-    /// when it refreshed first (a refresh token is good once).
+    /// Where the session is kept (`Shared`).
     pub fn share(&self, shared: Shared) {
         *self.shared.borrow_mut() = Some(Rc::new(shared));
     }
@@ -181,7 +175,36 @@ impl Api {
 
     /// The same, abortable with `rt::abort(key)` (the sync long-poll).
     pub async fn send_abortable(&self, method: &str, path: &str, body: Option<&[u8]>, content_type: Option<&str>, timeout_ms: u64, key: &str) -> Result<rt::HttpResponse> {
-        let url = if path.starts_with("http") { path.to_owned() } else { format!("{}{}", self.hs, path) };
+        let url = self.url(path);
+        let content_type = body.and(content_type);
+        let url = &url;
+        self.authed(content_type, |headers| async move { rt::http_abortable(method, url, &headers, body, timeout_ms, key).await }).await
+    }
+
+    /// Uploads `body` with progress, as any other request is sent: a stale token refreshed, a
+    /// rate limit waited out. Abortable with `rt::abort(key)`.
+    pub async fn upload(&self, path: &str, content_type: &str, body: &[u8], progress: rt::Progress, timeout_ms: u64, key: &str) -> Result<rt::HttpResponse> {
+        let url = self.url(path);
+        self.authed(Some(content_type), |headers| {
+            let progress = progress.clone();
+            let url = &url;
+            async move { rt::upload(url, &headers, body, progress, timeout_ms, key).await }
+        })
+        .await
+        .map_err(|e| if matches!(&e, Error::Network(m) if m == "Cancelled") { Error::Cancelled } else { e })
+    }
+
+    fn url(&self, path: &str) -> String {
+        if path.starts_with("http") { path.to_owned() } else { format!("{}{}", self.hs, path) }
+    }
+
+    /// Runs a request with the session's token until it answers 2xx: refreshing the token
+    /// before it expires and once on a 401 that says it's stale, and waiting out rate limits.
+    async fn authed<'a, F, Fut>(&self, content_type: Option<&str>, mut request: F) -> Result<rt::HttpResponse>
+    where
+        F: FnMut(Vec<(&'static str, String)>) -> Fut + 'a,
+        Fut: std::future::Future<Output = std::result::Result<rt::HttpResponse, String>> + 'a,
+    {
         let mut limited = 0;
         let mut refreshed = false;
         loop {
@@ -191,12 +214,10 @@ impl Api {
             self.refresh_if_expiring().await?;
             let generation = self.generation.get();
             let mut headers = self.auth_headers();
-            if body.is_some()
-                && let Some(ct) = content_type
-            {
+            if let Some(ct) = content_type {
                 headers.push(("content-type", ct.to_owned()));
             }
-            let res = rt::http_abortable(method, &url, &headers, body, timeout_ms, key).await.map_err(Error::Network)?;
+            let res = request(headers).await.map_err(Error::Network)?;
             if (200..300).contains(&res.status) {
                 return Ok(res);
             }
@@ -246,18 +267,21 @@ impl Api {
             return Ok(());
         }
         let shared = self.shared.borrow().clone();
-        let _turn = match &shared {
-            Some(s) => Some(rt::lock_file(&s.lock).await.map_err(Error::Store)?),
+        let _turn = match shared.as_ref().and_then(|s| s.lock.as_ref()) {
+            Some(lock) => Some(rt::lock_file(lock).await.map_err(Error::Store)?),
             None => None,
         };
-        if let Some(s) = &shared
-            && let Some(stored) = (s.stored)().await
-            && stored.access_token != self.token()
-            && stored.expires_at.is_none_or(|at| rt::now_ms() + 60_000 < at)
-        {
-            *self.session.borrow_mut() = stored;
-            self.generation.set(self.generation.get() + 1);
-            return Ok(());
+        if let Some(s) = &shared {
+            // Refreshed elsewhere since: its tokens are the live ones, and ours are spent.
+            let stored = (s.stored)().await?.ok_or(Error::NotSignedIn)?;
+            let ours = self.session();
+            if stored.access_token != ours.access_token || stored.refresh_token != ours.refresh_token {
+                *self.session.borrow_mut() = stored.clone();
+                self.generation.set(self.generation.get() + 1);
+                if stored.expires_at.is_none_or(|at| rt::now_ms() + 60_000 < at) {
+                    return Ok(());
+                }
+            }
         }
         let session = self.session();
         let Some(refresh_token) = session.refresh_token.clone() else {
@@ -281,8 +305,10 @@ impl Api {
                 .map_err(Error::Network)?;
                 if !(200..300).contains(&res.status) {
                     let e = server_error(res.status, &res.body, None);
-                    // The grant itself was refused: the session is over.
-                    if res.status == 400 || res.status == 401 {
+                    // The grant itself was refused: the session is over. Any other 400 (a proxy's,
+                    // a malformed request) isn't the server saying so.
+                    let refused = matches!(&e, Error::Server { errcode, .. } if matches!(errcode.as_str(), "invalid_grant" | "invalid_client" | "unauthorized_client" | "M_UNKNOWN_TOKEN"));
+                    if res.status == 401 || refused {
                         self.signed_out.set(true);
                         return Err(Error::SignedOut { soft: true });
                     }
@@ -308,7 +334,7 @@ impl Api {
                 .map_err(Error::Network)?;
                 if !(200..300).contains(&res.status) {
                     let e = server_error(res.status, &res.body, None);
-                    if res.status == 401 || res.status == 403 {
+                    if matches!(&e, Error::Server { errcode, .. } if errcode == "M_UNKNOWN_TOKEN" || errcode == "M_FORBIDDEN") {
                         self.signed_out.set(true);
                         return Err(Error::SignedOut { soft: true });
                     }
@@ -325,24 +351,20 @@ impl Api {
         let (Some(access), refresh, expires_in) = answer else {
             return Err(Error::invalid("The server's token refresh had no token"));
         };
-        let next = {
-            let mut s = self.session.borrow_mut();
-            s.access_token = access;
-            if refresh.is_some() {
-                s.refresh_token = refresh;
-            }
-            s.expires_at = expires_in.map(|ms| rt::now_ms() + ms);
-            s.clone()
-        };
-        self.generation.set(self.generation.get() + 1);
+        let mut next = self.session();
+        next.access_token = access;
+        if refresh.is_some() {
+            next.refresh_token = refresh;
+        }
+        next.expires_at = expires_in.map(|ms| rt::now_ms() + ms);
+        // Kept before anything uses it: once the new token is used the old refresh token is
+        // spent, and a store still holding it would end the session at the next start. Not
+        // kept, the new tokens go unused, and the old refresh token stays good for a retry.
         if let Some(s) = &shared {
-            (s.save)(next).await;
-            return Ok(());
+            (s.save)(next.clone()).await?;
         }
-        let persist = self.on_session.borrow().clone();
-        if let Some(f) = persist {
-            f(next);
-        }
+        *self.session.borrow_mut() = next;
+        self.generation.set(self.generation.get() + 1);
         Ok(())
     }
 

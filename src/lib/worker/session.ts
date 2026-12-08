@@ -104,6 +104,9 @@ function holdStore(): Promise<void> {
 					handedOver = true;
 					channel.close();
 					console.warn('[session] another worker took the store');
+					// Its engine stops at once: one left running would refresh with tokens the
+					// other has already replaced, and the server ends the session for that.
+					void stopClient();
 					broadcast({ t: 'reload' });
 					setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
 					setTimeout(() => self.close(), 100);

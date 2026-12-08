@@ -5,12 +5,22 @@ import Security
 nonisolated enum Keychain {
     private static let service = "network.aza.chat"
 
-    static func load<T: Decodable>(_ key: String, as: T.Type) -> T? {
+    static func load<T: Decodable>(_ key: String, as type: T.Type) -> T? {
+        try? read(key, as: type)
+    }
+
+    /// The Keychain can't be read yet: the phone hasn't been unlocked since it started.
+    struct Locked: Error {}
+
+    /// The value, nil when there's none; throws `Locked` when there may be one that can't be read yet.
+    static func read<T: Decodable>(_ key: String, as: T.Type) throws -> T? {
         var query = base(key)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &out)
+        if status == errSecInteractionNotAllowed { throw Locked() }
+        guard status == errSecSuccess, let data = out as? Data else { return nil }
         return try? JSONDecoder().decode(T.self, from: data)
     }
 

@@ -11,6 +11,8 @@ const dirs: string[] = [];
 
 /** Builds the driver (quick when nothing changed). */
 export async function buildDriver() {
+	// Another build, to compare with (`CHAT_DRIVER`): nothing to build.
+	if (process.env.CHAT_DRIVER) return;
 	const build = Bun.spawn(['cargo', 'build', '--target', target, '--example', 'driver'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
 	if ((await build.exited) !== 0) throw new Error('the driver did not build');
 }
@@ -37,7 +39,7 @@ export class Engine {
 	readonly key: string;
 	readonly pid: number;
 	constructor(opts: { bin?: string; dir?: string; key?: string } = {}) {
-		this.p = Bun.spawn([opts.bin ?? `${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+		this.p = Bun.spawn([opts.bin ?? process.env.CHAT_DRIVER ?? `${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
 		this.pid = this.p.pid;
 		this.dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'chat-engine-'));
 		this.key = opts.key ?? crypto.getRandomValues(new Uint8Array(32)).toHex();

@@ -152,7 +152,7 @@ pub async fn run(c: Client) {
             Err(e) => {
                 // Aborted on purpose (a room opened): go again at once.
                 if let Error::Network(m) = &e
-                    && m.contains("abort")
+                    && (m.contains("abort") || m == "Cancelled")
                 {
                     continue;
                 }

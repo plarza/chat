@@ -43,6 +43,9 @@ final class Session {
     @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
     /// Whether messages are still on their way out (the room list knows).
     @ObservationIgnored var sending: () -> Bool = { false }
+    /// Messages being made ready to send (photos and videos encoding): the engine stays open for
+    /// them, as long as iOS allows.
+    @ObservationIgnored static var preparing = 0
     /// The time iOS gives to finish up in the background.
     @ObservationIgnored private var grace = UIBackgroundTaskIdentifier.invalid
 
@@ -55,7 +58,18 @@ final class Session {
     // MARK: Boot
 
     func boot() async {
-        if let account = Account.load() {
+        // Started before the phone's first unlock (iOS can): the account can't be read until
+        // then, which isn't the same as there being none.
+        var stored: Account?
+        while true {
+            let unlocked = NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification)
+            do { stored = try Account.read(); break } catch {
+                if UIApplication.shared.isProtectedDataAvailable { continue }
+                log.info("the Keychain is locked: waiting for the first unlock")
+                for await _ in unlocked { break }
+            }
+        }
+        if let account = stored {
             status = .restoring
             await open(account)
             return
@@ -298,9 +312,11 @@ final class Session {
 
     private func pause(_ client: EngineClient) async {
         let away = Task { await updatePresence(active: false) }
-        // A message just sent goes out first, if it can in the time iOS allows.
-        let deadline = ContinuousClock.now + .seconds(12)
-        while sending(), !foreground, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+        // A message just sent goes out first, if it can in the time iOS allows (what doesn't
+        // waits in the store, and goes when the app's back).
+        let allowed = min(max(UIApplication.shared.backgroundTimeRemaining - 6, 5), 25)
+        let deadline = ContinuousClock.now + .seconds(allowed)
+        while sending() || Self.preparing > 0, !foreground, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
         // So does being away, unless the network is slow.
         _ = await first(of: away, within: .seconds(3))
         guard !foreground else { Task { await updatePresence(active: true) }; return }

@@ -225,7 +225,10 @@ final class TimelineModel {
         guard !body.isEmpty || !attachments.isEmpty else { return }
         let client = client
         let base = args([:])
+        // Photos and videos take a moment to make ready: the app finishes them in the background.
+        if !attachments.isEmpty { Session.preparing += 1 }
         Task {
+            defer { if !attachments.isEmpty { Session.preparing -= 1 } }
             var body = body
             var left = attachments
             do {

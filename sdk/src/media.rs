@@ -235,20 +235,14 @@ async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> 
 
 /// Uploads bytes to the media repository; answers the `mxc://` URI.
 pub async fn upload_bytes(c: &Client, data: &[u8], mimetype: &str, filename: Option<&str>, progress: Option<(rt::Progress, &str)>) -> Result<String> {
-    let mut path = format!("{}/_matrix/media/v3/upload", c.api.hs);
+    let mut path = "/_matrix/media/v3/upload".to_owned();
     if let Some(f) = filename {
         path.push_str(&format!("?filename={}", api::encode(f)));
     }
     let res = match progress {
-        Some((p, key)) => {
-            let headers = [("authorization", format!("Bearer {}", c.api.token())), ("content-type", mimetype.to_owned())];
-            rt::upload(&path, &headers, data, p, 600_000, key).await.map_err(|e| if e == "Cancelled" { Error::Cancelled } else { Error::Network(e) })?
-        }
+        Some((p, key)) => c.api.upload(&path, mimetype, data, p, 600_000, key).await?,
         None => c.api.send("POST", &path, Some(data), Some(mimetype), 600_000).await?,
     };
-    if !(200..300).contains(&res.status) {
-        return Err(api::server_error(res.status, &res.body, None));
-    }
     let v: Value = serde_json::from_slice(&res.body)?;
     v["content_uri"].as_str().map(str::to_owned).ok_or_else(|| Error::invalid("The server's answer had no URI"))
 }

@@ -180,17 +180,17 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) ->
         watched: RefCell::new(BTreeSet::new()),
         derived: RefCell::new(None),
     });
-    // Another process (the iPhone's notification extension) shares this store and session.
-    #[cfg(not(target_arch = "wasm32"))]
+    // The session is kept in the store, which the iPhone's notification extension shares
+    // (taking turns by a lock file); in the browser one engine has it at a time.
     {
         let weak = Rc::downgrade(&inner);
         api.share(api::Shared {
-            lock: format!("{prefix}/session.lock"),
+            lock: if cfg!(target_arch = "wasm32") { None } else { Some(format!("{prefix}/session.lock")) },
             stored: Rc::new(move || {
                 let weak = weak.clone();
                 Box::pin(async move {
-                    let c = weak.upgrade()?;
-                    c.store.meta::<Session>("session").await.ok().flatten()
+                    let c = weak.upgrade().ok_or(Error::Cancelled)?;
+                    c.store.meta::<Session>("session").await
                 })
             }),
             save: {
@@ -198,29 +198,15 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) ->
                 Rc::new(move |s: Session| {
                     let weak = weak.clone();
                     Box::pin(async move {
-                        let Some(c) = weak.upgrade() else { return };
+                        let c = weak.upgrade().ok_or(Error::Cancelled)?;
                         let mut b = Batch::default();
-                        if b.meta("session", &s).is_ok()
-                            && let Err(e) = c.store.commit(b, true).await
-                        {
-                            rt::error(&format!("[session] couldn't store refreshed tokens: {e}"));
-                        }
+                        b.meta("session", &s)?;
+                        c.store.commit(b, true).await.inspect_err(|e| rt::error(&format!("[session] couldn't store refreshed tokens: {e}")))
                     })
                 })
             },
         });
     }
-    // Tokens refreshed: kept at once (a refresh token is good once).
-    let weak = Rc::downgrade(&inner);
-    api.on_session(Rc::new(move |s: Session| {
-        let Some(c) = weak.upgrade() else { return };
-        rt::spawn(async move {
-            let mut b = Batch::default();
-            if b.meta("session", &s).is_ok() {
-                let _ = c.store.commit(b, true).await;
-            }
-        });
-    }));
     if sync {
         restore(&inner).await?;
         start(&inner);
@@ -252,6 +238,7 @@ pub fn wake(c: &Client) {
     if c.stopped.get() {
         return;
     }
+    timeline::send::resume(c);
     crypto::pump(c);
 }
 

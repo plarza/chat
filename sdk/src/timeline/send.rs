@@ -4,7 +4,9 @@
 //! hiccup) is tried again with growing waits and stays "sending"; one the server refuses is
 //! "failed", and the next one goes. The echo stays until the server's copy arrives by sync,
 //! whichever comes first of that and the send's answer: the row keeps its id throughout.
-//! Waiting sends are stored, so a reload sends them still.
+//! Waiting sends are stored, so a reload sends them still: a file's bytes too (up to
+//! `STORED_FILE`), as the iPhone closes the engine in the background and a browser may drop a
+//! tab, either in the middle of an upload.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -40,9 +42,12 @@ pub struct Echo {
     /// Uploading: (sent, total) bytes.
     #[serde(skip)]
     pub progress: Option<(u64, u64)>,
-    /// A file to upload first (not stored: it's gone after a reload).
+    /// A file to upload first. Its bytes are stored apart from it (`file`), when not too large.
     #[serde(skip)]
     pub upload: Option<Rc<media::Upload>>,
+    /// The stored file's details, to take it up again after a reload.
+    #[serde(default)]
+    pub file: Option<StoredFile>,
     #[serde(default)]
     pub attempts: u32,
 }
@@ -55,6 +60,23 @@ impl Echo {
     }
 }
 
+/// A file kept in the store for a send, its bytes under `upload:{local_id}` (and `#thumb`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StoredFile {
+    pub local_id: String,
+    pub mimetype: String,
+    pub filename: String,
+    #[serde(default)]
+    pub thumb_mime: Option<String>,
+}
+
+/// Files up to this size are kept with their send; a larger one is lost to a reload.
+const STORED_FILE: u64 = 128 * 1024 * 1024;
+
+fn file_key(local: &str) -> String {
+    format!("upload:{local}")
+}
+
 #[derive(Default)]
 pub struct Queue {
     pub echoes: Vec<Echo>,
@@ -64,6 +86,8 @@ pub struct Queue {
     /// Events redacted here, whose redaction the server hasn't sent back yet: one arriving
     /// meanwhile (a reaction taken back before sync brought it) arrives already gone.
     pub taken_back: BTreeSet<String>,
+    /// Sends' files in the store (their local ids).
+    pub stored_files: BTreeSet<String>,
 }
 
 impl Queue {
@@ -196,12 +220,29 @@ fn changed(c: &Client, room: &str) {
     c.refresh(&set);
 }
 
-async fn save(c: &Client) {
-    let stored: Vec<Echo> = c.sends.borrow().echoes.iter().filter(|e| e.upload.is_none() && !matches!(e.state, State::Sent { .. })).cloned().collect();
-    let mut b = crate::store::Batch::default();
-    if b.meta("sends", &stored).is_ok() {
-        let _ = c.store.commit(b, true).await;
+/// Stores what's waiting to go, `b` with it; and lets go of the files of sends that are done.
+async fn save_with(c: &Client, mut b: crate::store::Batch) {
+    let (stored, gone, files) = {
+        let mut q = c.sends.borrow_mut();
+        let stored: Vec<Echo> = q.echoes.iter().filter(|e| (e.upload.is_none() || e.file.is_some()) && !matches!(e.state, State::Sent { .. })).cloned().collect();
+        let keep: BTreeSet<String> = stored.iter().filter_map(|e| e.file.as_ref().map(|f| f.local_id.clone())).collect();
+        let gone: Vec<String> = q.stored_files.difference(&keep).cloned().collect();
+        q.stored_files = keep;
+        (stored, gone, q.stored_files.clone())
+    };
+    for id in gone {
+        b.del_media(&file_key(&id));
+        b.del_media(&format!("{}#thumb", file_key(&id)));
     }
+    if b.meta("sends", &stored).is_ok() && b.meta("send_files", &files).is_ok()
+        && let Err(e) = c.store.commit(b, true).await
+    {
+        rt::warn(&format!("[send] couldn't store the queue: {e}"));
+    }
+}
+
+async fn save(c: &Client) {
+    save_with(c, crate::store::Batch::default()).await;
 }
 
 /// Puts a send in its room's queue: shown now, sent when its turn comes. Answers its txn id.
@@ -226,12 +267,24 @@ pub async fn enqueue(c: &Client, room: &str, kind: &str, content: Value, thread:
         state: State::Sending,
         preview,
         progress: upload.as_ref().map(|u| (0, u.size())),
+        file: None,
         upload,
         attempts: 0,
     };
+    let mut b = crate::store::Batch::default();
+    let mut echo = echo;
+    if let Some(u) = &echo.upload
+        && u.size() <= STORED_FILE
+    {
+        b.media(&file_key(&u.local_id), u.data.as_ref().clone())?;
+        if let Some((t, _)) = &u.thumbnail {
+            b.media(&format!("{}#thumb", file_key(&u.local_id)), t.as_ref().clone())?;
+        }
+        echo.file = Some(StoredFile { local_id: u.local_id.clone(), mimetype: u.mimetype.clone(), filename: u.filename.clone(), thumb_mime: u.thumbnail.as_ref().map(|t| t.1.clone()) });
+    }
     c.sends.borrow_mut().echoes.push(echo);
     changed(c, room);
-    save(c).await;
+    save_with(c, b).await;
     drive(c, room);
     Ok(txn)
 }
@@ -306,11 +359,15 @@ pub fn drive(c: &Client, room: &str) {
 
 async fn send_one(c: &Client, echo: &Echo) -> Result<String> {
     let mut content = echo.content.clone();
-    if let Some(up) = &echo.upload {
+    // Uploaded already (before a failed send, or a reload): it isn't again.
+    let uploaded = content.get("url").is_some() || content.get("file").is_some();
+    if let Some(up) = echo.upload.as_ref().filter(|_| !uploaded) {
         content = media::upload_for_send(c, echo, up).await?;
         if let Some(e) = c.sends.borrow_mut().echoes.iter_mut().find(|e| e.txn == echo.txn) {
             e.content = content.clone();
+            e.progress = None;
         }
+        save(c).await;
     }
     let encrypted = c.with_room(&echo.room, |r| r.rec.is_encrypted()).unwrap_or(false);
     let (kind, body) = if encrypted { ("m.room.encrypted".to_owned(), crypto::encrypt(c, &echo.room, &echo.kind, &content).await?) } else { (echo.kind.clone(), content) };
@@ -354,10 +411,66 @@ pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
 
 /// Restores stored sends after a start: waiting ones go again.
 pub async fn restore(c: &Client) {
-    let stored: Vec<Echo> = c.store.meta("sends").await.ok().flatten().unwrap_or_default();
+    let mut stored: Vec<Echo> = c.store.meta("sends").await.ok().flatten().unwrap_or_default();
+    let files: BTreeSet<String> = c.store.meta("send_files").await.ok().flatten().unwrap_or_default();
+    for e in &mut stored {
+        // Stopped by the network (or a close) last time: it goes again.
+        if matches!(e.state, State::Failed { recoverable: true, .. }) {
+            e.state = State::Sending;
+            e.attempts = 0;
+        }
+        let Some(f) = e.file.clone() else { continue };
+        let data = c.store.media(&file_key(&f.local_id)).await.ok().flatten();
+        let uploaded = e.content.get("url").is_some() || e.content.get("file").is_some();
+        let Some(data) = data else {
+            e.file = None;
+            if !uploaded && e.state == State::Sending {
+                e.state = State::Failed { error: "The file has gone. Attach it again.".into(), recoverable: false };
+            }
+            continue;
+        };
+        let thumbnail = match &f.thumb_mime {
+            Some(m) => c.store.media(&format!("{}#thumb", file_key(&f.local_id))).await.ok().flatten().map(|t| (Rc::new(t), m.clone())),
+            None => None,
+        };
+        let data = Rc::new(data);
+        media::keep_local(&f.local_id, data.clone(), &f.mimetype);
+        if let Some((t, m)) = &thumbnail {
+            media::keep_local(&format!("{}#thumb", f.local_id), t.clone(), m);
+        }
+        let up = media::Upload { local_id: f.local_id.clone(), data, mimetype: f.mimetype.clone(), filename: f.filename.clone(), thumbnail, cancelled: std::cell::Cell::new(false) };
+        if !uploaded && e.state == State::Sending {
+            e.progress = Some((0, up.size()));
+        }
+        e.upload = Some(Rc::new(up));
+    }
     let rooms: BTreeSet<String> = stored.iter().map(|e| e.room.clone()).collect();
-    c.sends.borrow_mut().echoes = stored;
+    {
+        let mut q = c.sends.borrow_mut();
+        q.echoes = stored;
+        // Every file stored, so those of sends gone meanwhile go at the next save.
+        q.stored_files = files;
+    }
+    save(c).await;
     for r in rooms {
+        drive(c, &r);
+    }
+}
+
+/// Back online, or awake: sends the network stopped go again.
+pub fn resume(c: &Client) {
+    let rooms: BTreeSet<String> = {
+        let mut q = c.sends.borrow_mut();
+        let mut rooms = BTreeSet::new();
+        for e in q.echoes.iter_mut().filter(|e| matches!(e.state, State::Failed { recoverable: true, .. })) {
+            e.state = State::Sending;
+            e.attempts = 0;
+            rooms.insert(e.room.clone());
+        }
+        rooms
+    };
+    for r in rooms {
+        changed(c, &r);
         drive(c, &r);
     }
 }

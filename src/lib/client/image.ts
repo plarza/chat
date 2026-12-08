@@ -16,22 +16,44 @@ export interface Encoded {
 
 let worker: Worker | undefined;
 let jobs = 0;
-const waiting = new Map<number, { resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void }>();
+const waiting = new Map<number, { resolve: (b: ArrayBuffer) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
-/** AVIF from raw pixels, in a worker of its own: a photo takes it a second or two. */
+/** A photo takes the encoder a second or two; on a phone short of memory it can die instead. */
+const AVIF_TIMEOUT = 45_000;
+
+/** The encoder died (a phone out of memory) or stopped answering: everything it had fails, and the next starts over. */
+function encoderGone(why: string) {
+	worker?.terminate();
+	worker = undefined;
+	for (const [id, job] of waiting) {
+		clearTimeout(job.timer);
+		waiting.delete(id);
+		job.reject(new Error(why));
+	}
+}
+
+/** AVIF from raw pixels, in a worker of its own. */
 function avif(image: ImageData, quality: number): Promise<ArrayBuffer> {
 	if (!worker) {
 		worker = new Worker(new URL('./avif.worker.ts', import.meta.url), { type: 'module' });
 		worker.onmessage = (e: MessageEvent<{ id: number; data?: ArrayBuffer; error?: string }>) => {
 			const job = waiting.get(e.data.id);
+			if (!job) return;
 			waiting.delete(e.data.id);
-			if (e.data.data) job?.resolve(e.data.data);
-			else job?.reject(new Error(e.data.error ?? 'AVIF encoding failed'));
+			clearTimeout(job.timer);
+			if (e.data.data) job.resolve(e.data.data);
+			else job.reject(new Error(e.data.error ?? 'AVIF encoding failed'));
 		};
+		worker.onerror = (e) => {
+			e.preventDefault();
+			encoderGone(`The AVIF encoder failed: ${e.message || 'it stopped'}`);
+		};
+		worker.onmessageerror = () => encoderGone('The AVIF encoder failed');
 	}
 	const id = ++jobs;
 	return new Promise((resolve, reject) => {
-		waiting.set(id, { resolve, reject });
+		const timer = setTimeout(() => encoderGone('The AVIF encoder took too long'), AVIF_TIMEOUT);
+		waiting.set(id, { resolve, reject, timer });
 		worker!.postMessage({ id, image, quality }, [image.data.buffer]);
 	});
 }
@@ -54,8 +76,15 @@ export async function encode(blob: Blob, opts: { maxSide: number; type?: 'avif' 
 		const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: opts.quality ?? 0.85 });
 		return { data: await out.arrayBuffer(), mimetype: 'image/jpeg', width, height };
 	}
-	const data = await avif(ctx.getImageData(0, 0, width, height), opts.quality ?? 62);
-	return { data, mimetype: 'image/avif', width, height };
+	try {
+		const data = await avif(ctx.getImageData(0, 0, width, height), opts.quality ?? 62);
+		return { data, mimetype: 'image/avif', width, height };
+	} catch (e) {
+		// No AVIF (the encoder ran out of memory, as it can on a phone): JPEG, which the browser makes itself.
+		console.warn('[image] AVIF failed, making a JPEG', e);
+		const out = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 });
+		return { data: await out.arrayBuffer(), mimetype: 'image/jpeg', width, height };
+	}
 }
 
 /** A filename with another extension. */
