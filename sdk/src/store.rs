@@ -144,8 +144,10 @@ END;
 ";
 
 /// How rooms' histories are laid out (`timeline::chunks`). A store laid out otherwise has its
-/// rooms and events read in again from the server: sessions, keys and media stay.
-const LAYOUT: i64 = 2;
+/// rooms and events read in again from the server: sessions, keys and media stay. 3: stores
+/// from before sent messages were placed where the server has them (they could sit after
+/// newer ones).
+const LAYOUT: i64 = 3;
 
 /// Lays a store out as `LAYOUT` says, if it isn't: what's in it of rooms and their events goes,
 /// and sync starts over (keeping its place in to-device messages, which the server sends once).
