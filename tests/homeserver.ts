@@ -1,18 +1,29 @@
-// The homeserver the tests run against: matrix.aza.network's own vmhs, the same build with the same
-// patches, run on azalab-1 (aza/homelab's `vmhs-test`) where production's build already is. Each
+// The homeserver the tests run against: matrix.aza.network's own vmhs, the same build, run on
+// azalab-1 (aza/homelab's `vmhs-test`) where production's build already is. Each
 // one is a vmhs and a FoundationDB of its own in a directory on azalab-1, reached here through an
 // ssh tunnel; it stops when its ssh does. A stopped one's directory is a saved world: started
 // `from` it, each copy gets its own.
 //
-//   HOMELAB=<flake ref>   the homelab whose vmhs to run (default: its main branch on the forge)
+//   HOMELAB=<flake ref>    the homelab whose vmhs to run (default: its main branch on the forge)
+//   CHAT_TEST_HOST=local   run them on this machine instead (a NixOS host that can build the
+//                          homelab: azalab-0, say), with no ssh
+//   CHAT_VMHS_TEST=<path>  a vmhs-test already built there (a homelab change not yet pushed)
+//                          instead of the homelab's
 
 const HOMELAB = process.env.HOMELAB ?? 'git+https://git.aza.network/aza/homelab';
-const HOST = 'azalab-1';
+const HOST = process.env.CHAT_TEST_HOST ?? 'azalab-1';
+const LOCAL = HOST === 'local';
+/** A command run where the homeservers are: through ssh, or here (from the home directory, as ssh's are). */
+const there = (script: string) => (LOCAL ? ['bash', '-c', `cd && ${script}`] : ['ssh', HOST, script]);
 /** Where the homeservers' directories are on azalab-1. */
 const ROOT = '.cache/chat-tests';
 
-/** Runs `script` on azalab-1, able to fetch the forge's private repositories. */
+/** Runs `script` on azalab-1, able to fetch the forge's private repositories (here, with git's own credentials). */
 async function onHost(script: string) {
+	if (LOCAL) {
+		const out = await Bun.$`bash -c ${`cd && ${script}`}`.text();
+		return out.trim();
+	}
 	const token = (await Bun.$`security find-generic-password -s git.aza.network-api -w`.text()).trim();
 	const p = Bun.spawn(['ssh', HOST, `read -r t; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://claude:$t@git.aza.network/.insteadOf" GIT_CONFIG_VALUE_0=https://git.aza.network/; ${script}`], {
 		stdin: new Blob([`${token}\n`]),
@@ -25,8 +36,11 @@ async function onHost(script: string) {
 }
 
 let program: Promise<string> | undefined;
-/** vmhs-test on azalab-1, built there from the homelab if it isn't already. */
-const vmhsTest = () => (program ??= onHost(`nix build --refresh --no-link --print-out-paths '${HOMELAB}#vmhs-test'`).then((p) => `${p}/bin/vmhs-test`));
+/** vmhs-test on azalab-1, built there from the homelab if it isn't already (or `CHAT_VMHS_TEST`). */
+const vmhsTest = () =>
+	(program ??= process.env.CHAT_VMHS_TEST
+		? Promise.resolve(process.env.CHAT_VMHS_TEST)
+		: onHost(`nix build --refresh --no-link --print-out-paths '${HOMELAB}#vmhs-test'`).then((p) => `${p}/bin/vmhs-test`));
 
 /** A port nothing else is using here (other sessions run homeservers too). */
 export function freePort() {
@@ -120,7 +134,8 @@ export async function startHomeserver(name: string, hs: Homeserver | { from: str
 		// A port taken on azalab-1 ends the ssh (ExitOnForwardFailure only covers this side) or
 		// pasta: another is tried.
 		const remote = 20000 + Math.floor(Math.random() * 40000);
-		const ssh = Bun.spawn(['ssh', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, `${prepare} && ${env} exec ${program} ${dir} ${remote}`], {
+		const serve = `${prepare} && ${env} exec ${program} ${dir} ${LOCAL ? local : remote}`;
+		const ssh = Bun.spawn(LOCAL ? there(serve) : ['ssh', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, serve], {
 			stdin: 'pipe',
 			stdout: 'ignore',
 			stderr: 'pipe'
@@ -150,13 +165,13 @@ export async function stopHomeserver(name: string) {
 
 /** Keeps a stopped homeserver's directory as the saved world `as`. */
 export async function saveWorld(name: string, as: string) {
-	await Bun.$`ssh ${HOST} ${`rm -rf ${ROOT}/${as} && mv ${ROOT}/${name} ${ROOT}/${as}`}`.quiet();
+	await Bun.$`${there(`rm -rf ${ROOT}/${as} && mv ${ROOT}/${name} ${ROOT}/${as}`)}`.quiet();
 }
 
 /** Stops homeservers and deletes their directories on azalab-1. */
 export async function removeHomeservers(names: string[]) {
 	await Promise.all(names.map(stopHomeserver));
-	if (names.length) await Bun.$`ssh ${HOST} ${`cd ${ROOT} 2>/dev/null && rm -rf ${names.join(' ')}`}`.quiet().nothrow();
+	if (names.length) await Bun.$`${there(`cd ${ROOT} 2>/dev/null && rm -rf ${names.join(' ')}`)}`.quiet().nothrow();
 }
 
 // `bun tests/homeserver.ts <name> <server name> <registration token>`: one for the benchmark

@@ -34,7 +34,10 @@ export function serve(port: number, env: Record<string, string> | (() => Record<
 		})();
 		// Chrome where it's installed, else Playwright's own Chromium.
 		browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
-		page = await (await browser.newContext({ viewport: { width: 1280, height: 820 } })).newPage();
+		const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+		// What the app throws, in the test's output: a failure says why.
+		context.on('weberror', (e) => console.error(`[page] ${e.error().stack ?? e.error().message}`));
+		page = await context.newPage();
 	}, 90_000);
 	// The browser can take a while to close: the server goes regardless, and the wait is bounded.
 	afterAll(async () => {
