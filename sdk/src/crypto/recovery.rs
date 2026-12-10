@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::{api, crypto, rt};
+use matrix_sdk_crypto::types::requests::AnyOutgoingRequest;
 
 #[derive(Default, Clone)]
 pub struct State {
@@ -75,7 +76,9 @@ pub async fn show(c: &Client) {
         Ok(devs) => devs.devices().any(|d| d.device_id() != c.olm.device_id() && d.is_cross_signed_by_owner() && !d.is_dehydrated()),
         Err(_) => false,
     };
-    let mut v = json!({ "verification": verification, "recovery": recovery, "backup": backup, "hasOtherDevices": others });
+    // The room keys this device holds, and how many of them are in the backup.
+    let keys = c.olm.backup_machine().room_key_counts().await.map(|k| json!({ "total": k.total, "backedUp": k.backed_up })).unwrap_or(serde_json::Value::Null);
+    let mut v = json!({ "verification": verification, "recovery": recovery, "backup": backup, "hasOtherDevices": others, "keys": keys });
     if let Some(e) = &st.enabling {
         v["enabling"] = e.clone();
     }
@@ -272,10 +275,17 @@ pub async fn recover(c: &Client, input: &str) -> Result<()> {
     if master.is_none() && self_signing.is_none() && user_signing.is_none() {
         return Err(Error::invalid("That recovery key isn't right"));
     }
+    // The private keys only take against the identity the server has for us: on a device just
+    // signed in, sync may not have fetched it yet.
+    let me = me(c)?;
+    c.olm.update_tracked_users([me.as_ref()]).await?;
+    crypto::send_outgoing_of(c, |r| matches!(r, AnyOutgoingRequest::KeysQuery(_))).await?;
     let export = matrix_sdk_crypto::store::types::CrossSigningKeyExport { master_key: master, self_signing_key: self_signing, user_signing_key: user_signing };
     c.olm.import_cross_signing_keys(export).await.map_err(|e| Error::Crypto(e.to_string()))?;
+    if !c.olm.cross_signing_status().await.has_self_signing {
+        return Err(Error::invalid("That recovery key doesn't hold this account's keys"));
+    }
     // This device, signed by the identity it now holds.
-    let me = me(c)?;
     if let Some(device) = c.olm.get_device(&me, c.olm.device_id(), None).await? {
         let req = device.verify().await.map_err(|e| Error::Crypto(e.to_string()))?;
         crypto::send_request(c, &req.into()).await?;

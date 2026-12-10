@@ -358,7 +358,7 @@ pub async fn encrypt(c: &Client, room: &str, event_type: &str, content: &Value) 
     Ok(serde_json::from_str(out.content.json().get())?)
 }
 
-async fn send_outgoing_of(c: &Client, pick: impl Fn(&AnyOutgoingRequest) -> bool) -> Result<()> {
+pub(crate) async fn send_outgoing_of(c: &Client, pick: impl Fn(&AnyOutgoingRequest) -> bool) -> Result<()> {
     let requests = c.olm.outgoing_requests().await?;
     for r in requests.iter().filter(|r| pick(r.request())) {
         send_request(c, r).await?;
