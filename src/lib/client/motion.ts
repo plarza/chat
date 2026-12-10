@@ -20,6 +20,8 @@ export function vanish(_node: Element, { duration = 110, y = 0, scale = 0.97 }: 
 
 /** A dialog leaving: down off the screen on a phone, settling back on a wider one, its backdrop with it. */
 export function dialogOut(node: HTMLElement, { sheet }: { sheet?: boolean } = {}) {
+	// Closed: nothing in it answers a tap or a screen reader while it leaves.
+	node.inert = true;
 	const phone = sheet ?? matchMedia('(max-width: 767px)').matches;
 	const duration = reduced() ? 0 : phone ? 240 : 120;
 	if (duration) {
