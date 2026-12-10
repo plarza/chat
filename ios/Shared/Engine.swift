@@ -285,7 +285,7 @@ nonisolated final class EngineClient: @unchecked Sendable {
             Task { let e = await live(); try? await e.subscribe(topic: topic) }
         } else if Topics.isTimeline(topic) {
             // Its list as it is now, for this watcher too (and the others, who keep theirs).
-            Task { [weak self] in try? await self?.call("timelineSnapshot", ["topic": topic]) }
+            Task { [weak self] in _ = try? await self?.call("timelineSnapshot", ["topic": topic]) }
         }
         let (stream, continuation) = AsyncStream.makeStream(of: TopicUpdate.self)
         let reader = Task {
