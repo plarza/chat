@@ -4,5 +4,6 @@ xtask = "run --quiet --package xtask --"
 
 [target.wasm32-unknown-unknown]
 # Every browser Chat supports has had SIMD since 2023: let LLVM vectorize (JSON scanning, the
-# ciphers, memcpy). getrandom 0.3 reads the browser's crypto.getRandomValues only when asked.
-rustflags = ["-C", "target-feature=+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+reference-types,+multivalue", "--cfg", "getrandom_backend=\"wasm_js\""]
+# ciphers, memcpy). (getrandom reads the browser's crypto.getRandomValues through its `wasm_js`
+# feature, in Cargo.toml.)
+rustflags = ["-C", "target-feature=+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+reference-types,+multivalue"]
