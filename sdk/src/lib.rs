@@ -300,9 +300,10 @@ async fn restore(c: &Client) -> Result<()> {
             }
         }
     }
+    // What was on its way out when it closed, so the first list shows it where it was.
+    timeline::send::restore(c).await;
     let all: BTreeSet<String> = c.rooms.borrow().keys().cloned().collect();
     c.refresh(&all);
-    timeline::send::restore(c).await;
     rt::info(&format!("[engine] {} rooms from the store in {} ms", all.len(), (rt::monotonic() - t).round()));
     Ok(())
 }

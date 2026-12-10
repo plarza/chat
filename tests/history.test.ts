@@ -78,6 +78,9 @@ async function found(e: Engine, term: string, more: Record<string, unknown> = {}
 	throw new Error(`nothing found for ${term} in ${ms} ms`);
 }
 
+/** The last snapshot on a topic. */
+const snapshot = (e: Engine, topic: string) => e.events.findLast((ev) => ev.ev === topic)?.data as any;
+
 let recoveryKey = '';
 
 test("a long chat is read back to its first message, and search finds anything in it", async () => {
@@ -124,7 +127,7 @@ test("on a new device, an encrypted chat's history is read with keys from the ba
 	await ana.until(`timeline:${secretId}`, `secret number ${pad(29)}`);
 	// Ben's device reads them, and backs their keys up.
 	await found(ben, `secret number ${pad(0)}`);
-	await Bun.sleep(12_000);
+	await ben.when(() => { const k = snapshot(ben, 'crypto')?.keys; return k?.total > 0 && k.backedUp === k.total ? k : undefined; }, 'every key backed up', 120_000);
 
 	const fresh = new Engine();
 	engines.push(fresh);
@@ -144,7 +147,7 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	// Every event of every chat, its search index too, in a few hundred bytes an event (once
 	// closed, its write-ahead log folded in).
 	const events = LONG + 60;
-	await Bun.sleep(10_000);
+	await ben.when(() => (snapshot(ben, 'history')?.reading === false ? true : undefined), 'done reading', 120_000);
 	await ben.run('close');
 	const now = size();
 	console.log(`store: ${(now / 1e6).toFixed(2)} MB, ${Math.round(now / events)} bytes an event`);

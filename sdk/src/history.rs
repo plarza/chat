@@ -4,21 +4,21 @@
 //! - One page at a time, at low priority: a chat being searched first, then the most recently
 //!   active chat with more to read. Its holes first (a sync that skipped ahead leaves one), then
 //!   back from its oldest stored event to its first.
-//! - Pages go to the store only, not to memory: an open timeline loads them as it scrolls.
-//! - Where it is lives in each room's record (its holes and its token back), written with each
+//! - Pages go where the user's own scrolling back puts them (`paginate::fill`): into the room's
+//!   history, in memory only where memory already reaches.
+//! - Where it is lives in each room's record (its chunks, `timeline::chunks`), written with each
 //!   page, so it carries on where it stopped, after a reload or the app's next launch.
 //! - Keys for what it can't read come from the key backup as it goes, and what waited for them
 //!   is decrypted where it's stored.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::rc::Rc;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::client::Client;
 use crate::error::Result;
-use crate::model::{Event, Gap, Membership};
-use crate::timeline::paginate;
-use crate::{rt, sync};
+use crate::model::Membership;
+use crate::timeline::{chunks, paginate};
+use crate::rt;
 
 /// Events per page: as many as servers give at once.
 const PAGE: u32 = 500;
@@ -109,7 +109,7 @@ fn read(c: &Client, room: Option<&str>, ok: bool) {
 
 /// Whether a room has history left to read.
 fn unread(r: &crate::client::RoomState) -> bool {
-    !(r.rec.reached_start && r.rec.gaps.is_empty())
+    !chunks::complete(&r.rec)
 }
 
 fn next(c: &Client) -> Option<String> {
@@ -149,9 +149,9 @@ pub fn start(c: &Client) {
                 // more, and anything that failed is due again in a while.
                 let (tx, rx) = futures_channel::oneshot::channel();
                 WAKE.with(|w| *w.borrow_mut() = Some(tx));
-                c.history.borrow_mut().idle = true;
+                reading(&c, false);
                 let _ = futures_util::future::select(rx, Box::pin(rt::sleep(30_000))).await;
-                c.history.borrow_mut().idle = false;
+                reading(&c, true);
                 continue;
             };
             let result = page(&c, &room).await;
@@ -173,91 +173,25 @@ pub fn start(c: &Client) {
     });
 }
 
+/// Whether the reader is at work, as the "history" topic shows. Not reading is every chat's
+/// history in, the keys its events wait for asked of the backup, and the store compressed.
+fn reading(c: &Client, now: bool) {
+    c.history.borrow_mut().idle = !now;
+    c.emit("history", "snapshot", &serde_json::json!({ "reading": now }).to_string());
+}
+
 /// Reads one page of a room's history into the store; answers whether it has all of it now.
+/// The hole nearest the present first, then back from its oldest event (`timeline::chunks`).
 pub async fn page(c: &Client, room: &str) -> Result<bool> {
-    let Some((gap, prev, reached, first_seq)) = c.with_room(room, |r| (r.rec.gaps.iter().max_by_key(|g| g.before_seq).cloned(), r.rec.prev_batch.clone(), r.rec.reached_start, r.rec.first_seq)) else {
+    let Some((empty, target)) = c.with_room(room, |r| (r.rec.chunks.is_empty(), chunks::next_to_fill(&r.rec).map(|i| r.rec.chunks[i].id))) else {
         return Ok(true);
     };
-    let (from, below, gap) = match gap {
-        Some(g) => (g.token.clone(), g.before_seq, Some(g)),
-        None if reached => return Ok(true),
-        None => (prev, first_seq, None),
-    };
-    let Some(from) = from else {
-        // A hole with no way back into it, or no token at all: nothing more to read there.
-        c.with_room_mut(room, |r| {
-            match &gap {
-                Some(g) => r.rec.gaps.retain(|x| x != g),
-                None => r.rec.reached_start = true,
-            }
-            r.dirty = true;
-        });
-        c.persist(crate::store::Batch::default(), false).await?;
-        return Ok(c.with_room(room, |r| !unread(r)).unwrap_or(true));
-    };
-    let page = paginate::messages_with(c, room, Some(&from), "b", PAGE, true).await?;
-    let ids: Vec<String> = page.events.iter().filter_map(|e| sync::event_id_of(&e.raw)).collect();
-    let known = c.store.known(ids).await?;
-    // A hole closes where the page reaches the run before it.
-    let older: HashSet<String> = match &gap {
-        Some(g) => c.store.events_before(room, g.before_seq, 50).await?.iter().filter_map(|e| sync::event_id_of(&e.raw)).collect(),
-        None => HashSet::new(),
-    };
-    let mut closed = page.end.is_none();
-    let mut fresh = Vec::new();
-    let mut seq = below;
-    for mut rec in page.events {
-        let id = sync::event_id_of(&rec.raw).unwrap_or_default();
-        if older.contains(&id) {
-            closed = true;
-            break;
-        }
-        if known.contains(&id) {
-            continue;
-        }
-        seq -= 1;
-        rec.seq = seq;
-        fresh.push(rec);
+    if empty {
+        paginate::latest(c, room, PAGE, true).await?;
+    } else if let Some(chunk) = target {
+        paginate::fill(c, room, chunk, PAGE, true).await?;
     }
-    let shown = c.views.borrow().values().any(|v| v.room == room);
-    c.with_room_mut(room, |r| {
-        for e in &page.state {
-            if e["type"] == "m.room.member"
-                && let Some(k) = e["state_key"].as_str()
-                && !r.rec.state.get("m.room.member").is_some_and(|m| m.contains_key(k))
-            {
-                r.rec.set_state("m.room.member", k, e.to_string());
-            }
-        }
-        // A hole the loaded events span: what fills it goes in among them too.
-        let spans = gap.as_ref().is_some_and(|g| r.events.as_ref().is_some_and(|evs| evs.first().is_some_and(|f| f.rec.seq < g.before_seq)));
-        for rec in &fresh {
-            let Some(ev) = Event::parse(rec.clone()) else { continue };
-            if sync::bumps(&ev) {
-                r.rec.activity = r.rec.activity.max(ev.ts);
-            }
-            if spans && let Some(evs) = r.events.as_mut() {
-                paginate::insert_sorted(evs, Rc::new(ev));
-            }
-        }
-        match &gap {
-            Some(g) => {
-                r.rec.gaps.retain(|x| x != g);
-                if !closed {
-                    r.rec.gaps.push(Gap { before_seq: seq, token: page.end.clone() });
-                }
-            }
-            None => {
-                r.rec.first_seq = seq;
-                r.rec.prev_batch = page.end.clone();
-                r.rec.reached_start = page.end.is_none();
-            }
-        }
-        r.unsaved.extend(fresh);
-        r.dirty = true;
-    });
-    c.persist(crate::store::Batch::default(), false).await?;
-    if shown {
+    if c.views.borrow().values().any(|v| v.room == room) {
         c.refresh(&BTreeSet::from([room.to_owned()]));
     }
     Ok(c.with_room(room, |r| !unread(r)).unwrap_or(true))

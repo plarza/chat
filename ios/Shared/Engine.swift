@@ -50,7 +50,9 @@ nonisolated struct TopicUpdate: Sendable {
 
 /// What the engine emits, handed to whoever watches each topic. Updates on a topic nobody watches
 /// yet are kept for its first watcher (the room list arrives as the store opens, before the app's
-/// models listen); after that, only its latest snapshot is.
+/// models listen); after that, only its latest snapshot is. Not a timeline's: its diffs go from
+/// one version of its list to the next, so a snapshot kept from before would be the wrong list to
+/// apply them to. A timeline's watcher has its list from the engine (`EngineClient.watch`).
 nonisolated final class Topics: Listener, @unchecked Sendable {
     private let lock = NSLock()
     private var watchers: [String: [UUID: AsyncStream<TopicUpdate>.Continuation]] = [:]
@@ -61,10 +63,11 @@ nonisolated final class Topics: Listener, @unchecked Sendable {
 
     func emit(topic: String, kind: String, payload: String) {
         let update = TopicUpdate(kind: kind, data: Data(payload.utf8))
+        let kept = !Self.isTimeline(topic)
         let to: [AsyncStream<TopicUpdate>.Continuation] = lock.withLock {
-            if kind == "snapshot" { snapshots[topic] = update }
+            if kind == "snapshot", kept { snapshots[topic] = update }
             let list = watchers[topic].map { Array($0.values) } ?? []
-            if list.isEmpty, !watched.contains(topic), kind != "event" || topic == "signedOut" {
+            if kept, list.isEmpty, !watched.contains(topic), kind != "event" || topic == "signedOut" {
                 var w = waiting[topic, default: []]
                 if kind == "snapshot" { w = [] }
                 if w.count < 5000 { w.append(update) }
@@ -74,6 +77,8 @@ nonisolated final class Topics: Listener, @unchecked Sendable {
         }
         for c in to { c.yield(update) }
     }
+
+    static func isTimeline(_ topic: String) -> Bool { topic.hasPrefix("timeline:") }
 
     /// Every update on `topic` from now on, after what was kept for it.
     func stream(_ topic: String) -> AsyncStream<TopicUpdate> {
@@ -276,7 +281,12 @@ nonisolated final class EngineClient: @unchecked Sendable {
             started[topic, default: 0] += 1
             return started[topic] == 1
         }
-        if first { Task { let e = await live(); try? await e.subscribe(topic: topic) } }
+        if first {
+            Task { let e = await live(); try? await e.subscribe(topic: topic) }
+        } else if Topics.isTimeline(topic) {
+            // Its list as it is now, for this watcher too (and the others, who keep theirs).
+            Task { [weak self] in try? await self?.call("timelineSnapshot", ["topic": topic]) }
+        }
         let (stream, continuation) = AsyncStream.makeStream(of: TopicUpdate.self)
         let reader = Task {
             for await u in inner { continuation.yield(u) }

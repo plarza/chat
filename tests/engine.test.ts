@@ -7,7 +7,7 @@
 // sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, removeStores, type Ev } from './engine-driver';
-import { applyOps, type RoomsEvent, type TEvent, type TimelineEvent, type TItem } from '../src/lib/protocol.ts';
+import { applyOps, applyTimeline, type RoomsEvent, type TEvent, type TimelineEvent, type TimelineState, type TItem } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-engine-${process.pid}`;
@@ -115,6 +115,16 @@ function summary(e: Engine, id: string) {
 		if (ev.ev !== 'rooms') continue;
 		const r = (ev.data as { rooms: { id: string; unread: { messages: number; notifications: number } }[] }).rooms.find((r) => r.id === id);
 		if (r) return r;
+	}
+}
+
+/** What a room's summary last said was said there, and whether it's still going out. */
+function latest(e: Engine, id: string, events: Ev[] = e.events) {
+	for (let i = events.length - 1; i >= 0; i--) {
+		const ev = events[i];
+		if (ev.ev !== 'rooms') continue;
+		const r = (ev.data as { rooms: { id: string; latest?: { text?: string; sending?: boolean } | null }[] }).rooms.find((r) => r.id === id);
+		if (r) return r.latest ?? undefined;
 	}
 }
 
@@ -285,6 +295,8 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 	expect(source).toBeTruthy();
 	const media = await ben.run('media', JSON.parse(`"${source}"`));
 	expect(media.bytes).toBe(bytes.length);
+	// Back through sync, so nothing of this test is still going out when the next begins.
+	await ana.when(() => (latest(ana, roomId)?.text === 'note.txt' && !latest(ana, roomId)?.sending ? true : undefined), 'note.txt sent and back');
 }, 120_000);
 
 /** The room list as the iPhone app keeps it (Rooms.apply): the order it had, with each event since put on it. */
@@ -297,29 +309,101 @@ function roomOrder(events: Ev[], from: string[] = []) {
 	return order;
 }
 
-test('reopened, the store shows the chats before the network answers, each once', async () => {
-	const ana = engines[0];
-	const held = roomOrder(ana.events);
-	expect(held).toContain(roomId);
-	await ana.run('close');
+/** Closes `e` and opens it again on its store; answers the first room list it sends, and how soon. */
+async function reopen(e: Engine) {
+	await e.run('close');
 	// Closed, it holds nothing of the store open: iOS kills an app that's suspended holding a lock
 	// on a file it shares, and the app closes the engine when it goes to the background.
-	const open = (await Bun.$`lsof -p ${ana.pid}`.nothrow().text()).split('\n').filter((l) => l.includes(ana.dir));
+	const open = (await Bun.$`lsof -p ${e.pid}`.nothrow().text()).split('\n').filter((l) => l.includes(e.dir));
 	expect(open).toEqual([]);
-	ana.events.length = 0;
+	const before = e.events.length;
 	const t = performance.now();
-	await ana.run('open', ana.dir, ana.key, true);
-	const first = await ana.until('rooms', '"Native"', 5_000);
-	expect(performance.now() - t).toBeLessThan(2_000);
-	// From the store: the first the engine sent, before sync's first answer.
-	expect(ana.events.find((e) => e.ev === 'rooms')).toBe(first);
-	// The app still has the list from before it closed: the new one replaces it, not adds to it.
-	await ana.until('rooms', '"loaded":true', 30_000);
-	const order = roomOrder(ana.events, held);
-	expect(order.length).toBeGreaterThan(0);
+	await e.run('open', e.dir, e.key, true);
+	const first = await e.when(() => e.events.slice(before).find((x) => x.ev === 'rooms'), 'a room list', 5_000);
+	return { first, ms: performance.now() - t, since: before };
+}
+
+test('reopened, the chats show from the store before the network answers, as they were, each once', async () => {
+	// A device of its own, which says nothing: nothing of its own is on its way when it closes.
+	const ben = new Engine();
+	engines.push(ben);
+	await ben.signIn(HS, 'ben', PASSWORD);
+	await ben.until('rooms', '"loaded":true');
+	await ben.until('rooms', '"Native"');
+	const { first, ms, since } = await reopen(ben);
+	// The list as the engine last showed it before it closed.
+	const held = roomOrder(ben.events.slice(0, since));
+	expect(held).toContain(roomId);
+	expect(ms).toBeLessThan(2_000);
+	// From the store, before sync's first answer: the same chats in the same order.
+	expect(roomOrder([first])).toEqual(held);
+	// Sync's answers change that list, never add a second of any chat to it.
+	await ben.when(() => (ben.events.slice(since).some((x) => x.ev === 'rooms' && JSON.stringify(x.data).includes('"loaded":true')) ? true : undefined), 'loaded again', 30_000);
+	const order = roomOrder(ben.events.slice(since));
 	expect(new Set(order).size).toBe(order.length);
-	expect(order).toEqual(held);
-}, 30_000);
+	expect(new Set(order)).toEqual(new Set(held));
+	ben.stop();
+}, 120_000);
+
+test('a message sent just before the app closes is there when it opens again, its chat first, from the store', async () => {
+	const ana = engines[0];
+	const body = 'Said as it closed';
+	await ana.call('send', { roomId, body });
+	// The server has it: sent, or back through sync already.
+	await ana.when(() => (ana.events.some((x) => x.ev.startsWith(`timeline:${roomId}`) && JSON.stringify(x.data).includes(body) && JSON.stringify(x.data).includes('"state":"sent"')) || (latest(ana, roomId)?.text === body && !latest(ana, roomId)?.sending) ? true : undefined), 'sent');
+	const { first } = await reopen(ana);
+	// From the store alone, before any network: still there, its chat still first.
+	expect(roomOrder([first])[0]).toBe(roomId);
+	expect(latest(ana, roomId, [first])?.text).toBe(body);
+	// And once sync brings the server's copy, there once.
+	await ana.when(() => (latest(ana, roomId)?.text === body && !latest(ana, roomId)?.sending ? true : undefined), 'back through sync', 30_000);
+	await ana.run('subscribe', `timeline:${roomId}`);
+	await ana.call('timelineSnapshot', { topic: `timeline:${roomId}` });
+	const snap = await ana.when(() => [...ana.events].reverse().find((x) => x.ev === `timeline:${roomId}` && (x.data as TimelineEvent).kind === 'snapshot'), 'a timeline');
+	expect(JSON.stringify(snap.data).split(body).length - 1).toBe(1);
+}, 120_000);
+
+test('a long chat comes back whole and in order, its newest last, across the hole a sync skipped', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const [ana, ben] = [await account('ana'), await account('ben')];
+	const long = await ana.createRoom({ name: 'Long', invite: [ben.userId] });
+	await ben.join(long);
+	const sent: string[] = [];
+	const say = async (body: string) => {
+		sent.push(body);
+		await ana.send(long, { msgtype: 'm.text', body });
+	};
+	for (let i = 0; i < 60; i++) await say(`before ${i}`);
+	const e = new Engine();
+	engines.push(e);
+	await e.signIn(HS, 'ben', PASSWORD);
+	await e.until('rooms', 'before 59', 60_000);
+	await e.run('close');
+	// While it's closed, more than a sync's timeline brings: its next sync skips ahead, leaving a hole.
+	for (let i = 0; i < 150; i++) await say(`after ${i}`);
+	e.events.length = 0;
+	await e.run('open', e.dir, e.key, true);
+	const topic = `timeline:${long}`;
+	await e.run('subscribe', topic);
+	await e.until(topic, 'after 149', 60_000);
+	// The newest first: what opens is the latest of the chat, never an older run.
+	const opened = said(timelineOf(e, topic), /^(before|after) /);
+	expect(opened.at(-1)).toBe('after 149');
+	expect(opened).toEqual(sent.slice(sent.length - opened.length));
+	// Back to the start, a page at a time, as scrolling does (the history reader reads it in too).
+	for (let n = 0; n < 60; n++) if (await e.call('paginate', { roomId: long, count: 40 })) break;
+	expect(said(timelineOf(e, topic), /^(before|after) /)).toEqual(sent);
+
+	// A second subscriber (the same chat opened again before the first let go) gets the whole list,
+	// as a newer version, and diffs go on from it.
+	const was = timelineOf(e, topic).v;
+	await e.call('timelineSnapshot', { topic });
+	const again = timelineOf(e, topic);
+	expect(again.v).toBeGreaterThan(was);
+	await say('last');
+	await e.until(topic, '"last"', 30_000);
+	expect(said(timelineOf(e, topic), /^(before |after |last)/)).toEqual(sent);
+}, 900_000);
 
 /** The homeserver as a phone reaches it: every request `ms` later, each way. */
 function slowLink(ms: number) {
@@ -338,6 +422,29 @@ function slowLink(ms: number) {
 		}
 	});
 	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
+}
+
+/** The timeline on `topic` as the app holds it after every update the engine sent; a diff that doesn't follow on from the version before it fails the test. */
+function timelineOf(e: Engine, topic: string): TimelineState {
+	let s: TimelineState | undefined;
+	for (const x of e.events) {
+		if (x.ev !== topic) continue;
+		const t = x.data as TimelineEvent;
+		if (t.kind !== 'snapshot' && t.kind !== 'diff') continue;
+		const next = applyTimeline(s, t);
+		if (next === 'stale') throw new Error(`a diff on ${topic} that doesn't follow on from version ${s?.v}`);
+		s = next;
+	}
+	if (!s) throw new Error(`no timeline on ${topic}`);
+	return s;
+}
+
+/** What the text messages in `s` say, oldest first: those `which` matches. */
+function said(s: TimelineState, which: RegExp) {
+	return s.items
+		.filter((i): i is TEvent => i.kind === 'event')
+		.map((i) => (i.content.type === 'text' ? i.content.body : ''))
+		.filter((b) => which.test(b));
 }
 
 /** Whether my reaction with `key` is on the message `id`, after each of the timeline's updates from the `from`th event on. */

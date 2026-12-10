@@ -299,8 +299,12 @@ nonisolated enum Wire {
         }
     }
 
+    /// A timeline's list: a snapshot, then diffs on it, each from one version (`base`) to the
+    /// next (`v`). A diff applies only to the version it was made from (protocol.ts).
     struct TimelineEvent: Decodable, Sendable {
         var kind: String
+        var v: UInt64?
+        var base: UInt64?
         var items: [Item]?
         var ops: [ListOp<Item>]?
         var pagination: String?

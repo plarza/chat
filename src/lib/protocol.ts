@@ -340,10 +340,38 @@ export type ItemOp = ListOp<TItem>;
 
 export type PaginationState = 'idle' | 'loading' | 'start';
 
+/**
+ * A timeline's list: a snapshot, then diffs on it. Each version of the list has a number (`v`), and
+ * a diff goes from one (`base`) to the next: it applies only to the list it was made from. A diff
+ * that doesn't follow on from what a subscriber has means its copy is wrong, and it asks for the
+ * whole list again (`timelineSnapshot`), rather than showing what applying it would make.
+ */
 export type TimelineEvent =
-	| { kind: 'snapshot'; items: TItem[]; pagination: PaginationState }
-	| { kind: 'diff'; ops: ItemOp[] }
+	| { kind: 'snapshot'; v: number; items: TItem[]; pagination: PaginationState }
+	| { kind: 'diff'; base: number; v: number; ops: ItemOp[] }
 	| { kind: 'pagination'; state: PaginationState };
+
+/** A timeline as a subscriber holds it. */
+export type TimelineState = Extract<TimelineEvent, { kind: 'snapshot' }>;
+
+/**
+ * The timeline after `e`, as a copy: `stale` when `e` is a diff that doesn't follow on from `s` (or
+ * there's no `s` yet). A snapshot older than `s` changes nothing.
+ */
+export function applyTimeline(s: TimelineState | undefined, e: TimelineEvent): TimelineState | 'stale' {
+	switch (e.kind) {
+		case 'snapshot':
+			return s && s.v > e.v ? s : { ...e, items: e.items.slice() };
+		case 'diff':
+			if (!s) return 'stale';
+			// Already applied (a copy made after it): nothing to do.
+			if (s.v >= e.v) return s;
+			if (s.v !== e.base) return 'stale';
+			return { ...s, v: e.v, items: applyOps(s.items.slice(), e.ops) };
+		case 'pagination':
+			return s ? { ...s, pagination: e.state } : 'stale';
+	}
+}
 
 export interface Member {
 	userId: string;
@@ -512,6 +540,8 @@ export interface Api {
 	// timeline
 	/** Resolves true once the start of the room is reached. */
 	paginate(args: { roomId: string; threadRoot?: string; count: number }): boolean;
+	/** A timeline topic's whole list again, sent on it to every subscriber (see `TimelineEvent`). */
+	timelineSnapshot(args: { topic: string }): void;
 	/** For timelines around an event: load newer history. Resolves true at the live end. */
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;

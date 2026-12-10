@@ -204,7 +204,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Value {
             }
         }
         s.insert("latest".into(), l.clone());
-    } else if rec.reached_start && rec.gaps.is_empty() {
+    } else if crate::timeline::chunks::complete(rec) && events.is_empty() {
         s.insert("empty".into(), true.into());
     }
 
@@ -332,7 +332,7 @@ pub fn queue_backfills(c: &Client, changed: &BTreeSet<String>) {
         let mut q = c.backfills.borrow_mut();
         for id in changed {
             let Some(r) = rooms.get(id) else { continue };
-            if r.rec.membership != Membership::Joined || r.rec.is_space() || r.rec.reached_start || q.1.contains(id) {
+            if r.rec.membership != Membership::Joined || r.rec.is_space() || crate::timeline::chunks::at_start(&r.rec) || q.1.contains(id) {
                 continue;
             }
             let has = r.events().iter().any(|e| previewable(e) && e.thread_root().is_none());

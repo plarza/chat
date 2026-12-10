@@ -49,7 +49,10 @@ in aza/homelab).
 
 - The web app's Matrix engine is our own, in Rust (`sdk/`), compiled to WebAssembly. It sends the
   UI plain snapshots and diffs (`src/lib/protocol.ts`): the room list and every open timeline are
-  worked out in the engine, and only their changes cross to the tabs.
+  worked out in the engine, and only their changes cross to the tabs. Every version of a timeline's
+  list has a number, and a diff goes from one to the next: a subscriber applies it only to the
+  version it was made from, and otherwise asks for the whole list again, so no copy is ever a list
+  made by applying changes to the wrong one.
 - The engine runs in one tab's dedicated worker (its store needs OPFS's sync access handles,
   which only a dedicated worker has): the tab holding the engine lock, which every tab waits for
   in turn, and which keeps the browser from freezing that tab. A SharedWorker
@@ -61,6 +64,11 @@ in aza/homelab).
 - Sync is simplified sliding sync (MSC4186) only: one long-poll at a time, each response applied
   whole, its rooms, events and position committed in one transaction. The store is the cache: a
   start shows the last list at once.
+- A room's history is stored as chunks (`timeline/chunks.rs`): runs of events the server gave
+  without a hole, oldest first. A sync that skips ahead starts a new chunk; fetching back from it
+  joins it to the one before as soon as a page reaches any event that one has. Each chunk numbers
+  its events in a range of its own, so an event's place never changes, and a room shows its newest
+  chunk and those joined to it, never a run on the far side of a hole.
 - Every chat's whole history is read into the store in the background (`history.rs`), newest
   chats first and a chat being searched before any, resumable after a reload or relaunch.
 - Search is FTS5 (trigram: any part of a word, any script, accents and case aside) over every

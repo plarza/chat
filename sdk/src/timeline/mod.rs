@@ -7,6 +7,7 @@
 //! its id for good: a message sent here is `txn:<id>` from its local echo onwards, so the row
 //! the UI drew for it is the row it keeps.
 
+pub mod chunks;
 pub mod diff;
 pub mod paginate;
 pub mod relations;
@@ -683,8 +684,9 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
     let base: Vec<Ev> = match &detached {
         Some(d) => d.events.clone(),
         None => {
-            // The newest run: older runs show once the gap before them is filled.
-            let from = room.rec.gaps.iter().map(|g| g.before_seq).max().unwrap_or(i64::MIN);
+            // The newest run and those joined to it: an older run shows once the hole before it
+            // is filled (`chunks`).
+            let from = chunks::shown_from(&room.rec);
             let mut evs: Vec<Ev> = room.events().iter().filter(|e| e.rec.seq >= from).cloned().collect();
             // A thread's replies fetched from the server, beside the synced ones.
             if let Some(root) = &view.thread
@@ -746,9 +748,10 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
     let fully_read = room.rec.account_data.get("m.fully_read").and_then(|f| f["event_id"].as_str()).map(str::to_owned);
     let marker_after = fully_read.as_ref().and_then(|f| pos.get(f.as_str()).copied());
     let mut out: Vec<Item> = Vec::with_capacity(rows.len() + 8);
-    // The room's first event is loaded, not only stored (history is read in ahead of the timeline).
-    let first_loaded = room.events().first().is_none_or(|e| e.rec.seq <= room.rec.first_seq);
-    let at_start = view.thread.is_none() && view.special.is_none() && room.rec.reached_start && room.rec.gaps.is_empty() && first_loaded && rows.len() < view.window;
+    // The room's first event is in memory, not only stored (history is read in ahead of the
+    // timeline).
+    let first_loaded = room.floor <= chunks::shown_from(&room.rec);
+    let at_start = view.thread.is_none() && view.special.is_none() && chunks::at_start(&room.rec) && first_loaded && rows.len() < view.window;
     if at_start || detached.as_ref().is_some_and(|d| d.reached_start) {
         out.push(Item { id: "start".into(), json: r#"{"kind":"start","id":"start"}"#.into() });
     }
@@ -833,14 +836,24 @@ pub fn view_key(v: &View) -> String {
     }
 }
 
-/// Shows a view's changes to its subscribers.
+/// A new version of a view's items: versions rise across every view and every engine opened
+/// in this process, so one from before a view was opened again (or the engine was) never
+/// passes for one of now.
+fn next_version() -> u64 {
+    static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Shows a view's changes to its subscribers: the ops from the version they have to the next.
 pub fn refresh(c: &Client, key: &str) {
     let Some(view) = c.views.borrow_mut().remove(key) else { return };
     let mut view = view;
     let next = items(c, &view);
     let topic = format!("timeline:{key}");
     if let Some(ops) = diff::ops(&view.items, &next) {
-        c.emit(&topic, "delta", &format!(r#"{{"kind":"diff","ops":{ops}}}"#));
+        let base = view.version;
+        view.version = next_version();
+        c.emit(&topic, "delta", &format!(r#"{{"kind":"diff","base":{base},"v":{},"ops":{ops}}}"#, view.version));
     }
     view.items = next;
     // Anything quoted that isn't here yet: fetch it.
@@ -858,11 +871,14 @@ pub fn refresh(c: &Client, key: &str) {
     }
 }
 
+/// The whole of a view, as a new version: what a subscriber starts from, and starts again from
+/// when a diff doesn't follow on from what it has.
 pub fn snapshot(c: &Client, key: &str) {
     let json = {
-        let views = c.views.borrow();
-        let Some(v) = views.get(key) else { return };
-        format!(r#"{{"kind":"snapshot","items":{},"pagination":"{}"}}"#, diff::snapshot(&v.items), v.pagination)
+        let mut views = c.views.borrow_mut();
+        let Some(v) = views.get_mut(key) else { return };
+        v.version = next_version();
+        format!(r#"{{"kind":"snapshot","v":{},"items":{},"pagination":"{}"}}"#, v.version, diff::snapshot(&v.items), v.pagination)
     };
     c.emit(&format!("timeline:{key}"), "snapshot", &json);
 }

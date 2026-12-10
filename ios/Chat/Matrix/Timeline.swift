@@ -133,13 +133,39 @@ final class TimelineModel {
         return changed
     }
 
+    /// Which version of the engine's list `items` is: a diff applies only to the version it was
+    /// made from (`Wire.TimelineEvent`).
+    @ObservationIgnored private var version: UInt64?
+    /// Asked the engine for the whole list again: a diff didn't follow on from `items`.
+    @ObservationIgnored private var resyncing = false
+
+    /// The whole list again, from the engine: what's shown stays until it comes, never a list made
+    /// by applying a change to one it wasn't made from.
+    private func resync() {
+        guard !resyncing else { return }
+        resyncing = true
+        let client = client, topic = topic
+        Task { [weak self] in
+            try? await client.call("timelineSnapshot", ["topic": topic])
+            self?.resyncing = false
+        }
+    }
+
     private func apply(_ e: Wire.TimelineEvent) {
         var next = items
         switch e.kind {
         case "snapshot":
+            guard let v = e.v else { return }
+            // One from before the list this shows: nothing to do.
+            if let have = version, have > v { return }
+            version = v
             next = (e.items ?? []).map(\.app).map(named)
             if let p = e.pagination { pagination(p) }
         case "diff":
+            guard let v = e.v, let base = e.base else { return }
+            if let have = version, have >= v { return }
+            guard version == base else { return resync() }
+            version = v
             var list = items
             Wire.apply((e.ops ?? []).map { $0.map { self.named($0.app) } }, to: &list)
             next = list

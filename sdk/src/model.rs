@@ -226,13 +226,6 @@ pub struct Names {
     pub counts: std::collections::HashMap<String, usize>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct Gap {
-    pub before_seq: i64,
-    #[serde(default)]
-    pub token: Option<String>,
-}
-
 /// A room, as stored (its events live apart, in the events store).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RoomRecord {
@@ -268,21 +261,10 @@ pub struct RoomRecord {
     /// Read receipts by user: (m.read or m.read.private, the newest), main timeline and unthreaded.
     #[serde(default)]
     pub receipts: BTreeMap<String, Receipt>,
-    /// A /messages token for the events before the oldest stored one.
+    /// Its stored history: runs of events, oldest first, and the holes between them
+    /// (`timeline::chunks`).
     #[serde(default)]
-    pub prev_batch: Option<String>,
-    /// The oldest stored event is the room's first: nothing older to fetch.
-    #[serde(default)]
-    pub reached_start: bool,
-    /// The seq the next event appended gets; the oldest stored event's seq.
-    #[serde(default)]
-    pub next_seq: i64,
-    #[serde(default)]
-    pub first_seq: i64,
-    /// Holes in the stored timeline: the newer run starts at `before_seq`, and `token` fetches
-    /// back from there.
-    #[serde(default)]
-    pub gaps: Vec<Gap>,
+    pub chunks: Vec<crate::timeline::chunks::Chunk>,
     /// The whole member list has been fetched (and is kept current by the timeline since).
     #[serde(default)]
     pub members_synced: bool,

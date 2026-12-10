@@ -1,7 +1,7 @@
 //! Older history: the newest hole in a room's timeline first, then before its oldest event.
 //! Threads page through their replies, and windows around one event page both ways.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use serde_json::Value;
@@ -10,6 +10,7 @@ use crate::client::Client;
 use crate::error::Result;
 use crate::model::{EvRecord, Event, Ev};
 use crate::{api, crypto};
+use crate::timeline::chunks;
 
 pub struct Page {
     pub events: Vec<EvRecord>,
@@ -55,12 +56,73 @@ fn absorb_members(c: &Client, room: &str, state: &[Value]) {
     });
 }
 
-pub fn insert_sorted(events: &mut Vec<Ev>, ev: Ev) {
-    let i = events.partition_point(|e| e.rec.seq < ev.rec.seq);
-    events.insert(i, ev);
+/// Where these events already are in a room's history: stored, or placed and not yet stored.
+pub async fn positions(c: &Client, room: &str, ids: &[Option<String>]) -> Result<HashMap<String, i64>> {
+    let mut at = c.store.positions(room, ids.iter().flatten().cloned().collect()).await?;
+    let wanted: HashSet<&str> = ids.iter().flatten().map(String::as_str).collect();
+    c.with_room(room, |r| {
+        for (id, seq) in r.unsaved.iter().map(|e| (crate::sync::event_id_of(&e.raw), e.seq)).chain(r.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
+            if let Some(id) = id
+                && wanted.contains(id.as_str())
+            {
+                at.insert(id, seq);
+            }
+        }
+    });
+    Ok(at)
 }
 
-/// One page back in a room's main timeline, shown at once.
+/// What a page found counts for where the room sorts: a room whose newest events are reactions
+/// sorted as if nothing had been said in it.
+fn bump(r: &mut crate::client::RoomState, placed: &[Ev]) {
+    for ev in placed {
+        if crate::sync::bumps(ev) {
+            r.rec.activity = r.rec.activity.max(ev.ts);
+        }
+    }
+}
+
+/// A page back from a room's chunk (by id), placed in its history and stored: the hole before
+/// the chunk closes if the page reaches the run before it.
+pub async fn fill(c: &Client, room: &str, chunk: i64, limit: u32, low: bool) -> Result<()> {
+    let Some(token) = c.with_room(room, |r| r.rec.chunks.iter().find(|k| k.id == chunk).and_then(|k| k.back.clone())).flatten() else { return Ok(()) };
+    let page = messages_with(c, room, Some(&token), "b", limit, low).await?;
+    let ids: Vec<Option<String>> = page.events.iter().map(|e| crate::sync::event_id_of(&e.raw)).collect();
+    let stored = positions(c, room, &ids).await?;
+    absorb_members(c, room, &page.state);
+    c.with_room_mut(room, |r| {
+        let Some(i) = r.rec.chunks.iter().position(|k| k.id == chunk) else { return };
+        // Another page from here went in meanwhile: this one is stale.
+        if r.rec.chunks[i].back.as_deref() != Some(token.as_str()) {
+            return;
+        }
+        let recs = chunks::apply_back(&mut r.rec, i, page.events, &ids, page.end.as_deref(), &stored);
+        let placed = r.place(recs);
+        bump(r, &placed);
+        r.dirty = true;
+    });
+    c.persist(crate::store::Batch::default(), false).await
+}
+
+/// The latest page of a room with nothing stored: its history's first chunk.
+pub async fn latest(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
+    let page = messages_with(c, room, None, "b", limit, low).await?;
+    absorb_members(c, room, &page.state);
+    c.with_room_mut(room, |r| {
+        let recs = chunks::apply_latest(&mut r.rec, page.events, page.end.as_deref());
+        if r.events.is_none() {
+            r.events = Some(Vec::new());
+            r.floor = i64::MIN;
+        }
+        let placed = r.place(recs);
+        bump(r, &placed);
+        r.dirty = true;
+    });
+    c.persist(crate::store::Batch::default(), false).await
+}
+
+/// One page back in a room's main timeline, shown at once. Answers whether it reached the
+/// room's start.
 pub async fn back(c: &Client, room: &str, limit: u32) -> Result<bool> {
     back_with(c, room, limit, true, false).await
 }
@@ -80,129 +142,40 @@ fn show(c: &Client, room: &str, show: bool) {
 
 async fn back_with(c: &Client, room: &str, limit: u32, shown: bool, low: bool) -> Result<bool> {
     c.ensure_loaded(room).await?;
-    // Older events stored but not in memory: those first, so nothing is skipped.
+    // Stored events not in memory first, so nothing is skipped.
     if load_older(c, room).await? {
         show(c, room, shown);
         return Ok(false);
     }
-    let (gap, prev, reached) = c
-        .with_room(room, |r| (r.rec.gaps.iter().max_by_key(|g| g.before_seq).cloned(), r.rec.prev_batch.clone(), r.rec.reached_start))
-        .unwrap_or((None, None, true));
-    if let Some(gap) = gap {
-        fill_gap(c, room, gap, limit, shown, low).await?;
-        return Ok(false);
+    let (empty, target) = c.with_room(room, |r| (r.rec.chunks.is_empty(), chunks::shown_to_fill(&r.rec).map(|i| r.rec.chunks[i].id))).unwrap_or((false, None));
+    if empty {
+        latest(c, room, limit, low).await?;
+    } else if let Some(chunk) = target {
+        fill(c, room, chunk, limit, low).await?;
     }
-    if reached {
-        return Ok(true);
-    }
-    let page = messages_with(c, room, prev.as_deref(), "b", limit, low).await?;
-    absorb_members(c, room, &page.state);
-    let done = c
-        .with_room_mut(room, |r| {
-            let known: HashSet<String> = r.events().iter().map(|e| e.event_id.clone()).collect();
-            let mut seq = r.rec.first_seq;
-            let events = r.events.get_or_insert_with(Vec::new);
-            let mut fresh = Vec::new();
-            for mut rec in page.events {
-                if crate::sync::event_id_of(&rec.raw).is_some_and(|id| known.contains(&id)) {
-                    continue;
-                }
-                seq -= 1;
-                rec.seq = seq;
-                if let Some(ev) = Event::parse(rec.clone()) {
-                    // What it finds counts for where the room sorts: a room whose newest events
-                    // are reactions sorted as if nothing had been said in it.
-                    if crate::sync::bumps(&ev) {
-                        r.rec.activity = r.rec.activity.max(ev.ts);
-                    }
-                    insert_sorted(events, Rc::new(ev));
-                    fresh.push(rec);
-                }
-            }
-            r.rec.first_seq = seq;
-            r.rec.prev_batch = page.end.clone();
-            r.rec.reached_start = page.end.is_none();
-            r.unsaved.extend(fresh);
-            r.dirty = true;
-            r.rec.reached_start
-        })
-        .unwrap_or(true);
-    c.persist(crate::store::Batch::default(), false).await?;
     show(c, room, shown);
-    Ok(done)
+    Ok(c.with_room(room, |r| chunks::at_start(&r.rec)).unwrap_or(true))
 }
 
-/// Loads stored events older than those in memory; answers whether there were any.
+/// Loads the stored events of the shown history older than those in memory; answers whether
+/// there were any.
 pub async fn load_older(c: &Client, room: &str) -> Result<bool> {
-    let Some((first, stored_first)) = c.with_room(room, |r| r.events().first().map(|e| (e.rec.seq, r.rec.first_seq))).flatten() else { return Ok(false) };
-    if first <= stored_first {
-        return Ok(false);
-    }
-    let recs = c.store.events_before(room, first, 200).await?;
-    if recs.is_empty() {
-        return Ok(false);
-    }
+    let Some(floor) = c.with_room(room, |r| (r.events.is_some() && r.floor > chunks::shown_from(&r.rec)).then_some(r.floor)).flatten() else { return Ok(false) };
+    const PAGE: usize = 200;
+    let recs = c.store.events_before(room, floor, PAGE as u32).await?;
     c.with_room_mut(room, |r| {
+        if r.floor != floor {
+            return; // loaded meanwhile
+        }
+        let all = recs.len() < PAGE;
         let mut older: Vec<Ev> = recs.into_iter().filter_map(Event::parse).map(Rc::new).collect();
+        r.floor = if all { i64::MIN } else { older.first().map_or(i64::MIN, |e| e.rec.seq) };
         if let Some(evs) = r.events.as_mut() {
-            older.retain(|e| evs.first().is_none_or(|f| e.rec.seq < f.rec.seq));
             older.append(evs);
             *evs = older;
         }
     });
     Ok(true)
-}
-
-async fn fill_gap(c: &Client, room: &str, gap: crate::model::Gap, limit: u32, shown: bool, low: bool) -> Result<()> {
-    let page = match &gap.token {
-        Some(t) => Some(messages_with(c, room, Some(t), "b", limit, low).await?),
-        None => None,
-    };
-    // What the older run ends with, to tell when the page reaches it.
-    let older: HashSet<String> = c.store.events_before(room, gap.before_seq, 50).await?.iter().filter_map(|e| crate::sync::event_id_of(&e.raw)).collect();
-    c.with_room_mut(room, |r| {
-        let Some(page) = page else {
-            r.rec.gaps.retain(|g| *g != gap);
-            r.dirty = true;
-            return;
-        };
-        let known: HashSet<String> = r.events().iter().map(|e| e.event_id.clone()).collect();
-        let mut seq = gap.before_seq;
-        let mut closed = page.end.is_none();
-        let mut fresh = Vec::new();
-        for mut rec in page.events {
-            let id = crate::sync::event_id_of(&rec.raw).unwrap_or_default();
-            if older.contains(&id) {
-                closed = true;
-                break;
-            }
-            if known.contains(&id) {
-                continue;
-            }
-            seq -= 1;
-            rec.seq = seq;
-            fresh.push(rec);
-        }
-        let events = r.events.get_or_insert_with(Vec::new);
-        for rec in &fresh {
-            if let Some(ev) = Event::parse(rec.clone()) {
-                if crate::sync::bumps(&ev) {
-                    r.rec.activity = r.rec.activity.max(ev.ts);
-                }
-                insert_sorted(events, Rc::new(ev));
-            }
-        }
-        r.rec.gaps.retain(|g| *g != gap);
-        if !closed {
-            r.rec.gaps.push(crate::model::Gap { before_seq: seq, token: page.end.clone() });
-        }
-        r.unsaved.extend(fresh);
-        r.dirty = true;
-    });
-    absorb_members(c, room, &[]);
-    c.persist(crate::store::Batch::default(), false).await?;
-    show(c, room, shown);
-    Ok(())
 }
 
 /// A thread's replies, fetched (a page back from `from`).

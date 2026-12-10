@@ -15,6 +15,13 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
     let me = c.me.clone();
     Ok(Some(match method {
         "paginate" => json!(paginate_view(c, s(a, "roomId")?, opt(a, "threadRoot"), a["count"].as_u64().unwrap_or(30) as u32).await?),
+        // A timeline's whole list again, for a subscriber whose copy no longer matches.
+        "timelineSnapshot" => {
+            let topic = s(a, "topic")?;
+            let key = topic.strip_prefix("timeline:").ok_or_else(|| crate::error::Error::invalid(format!("Not a timeline: {topic}")))?;
+            timeline::snapshot(c, key);
+            Value::Null
+        }
         "paginateForward" => {
             let room = s(a, "roomId")?;
             let key = format!("{room}|{}", s(a, "threadRoot")?);
@@ -321,7 +328,7 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
                     let views = c.views.borrow();
                     let w = views.get(&key).map(|v| v.window).unwrap_or(0);
                     let stored = c.with_room(room, |r| {
-                        let from = r.rec.gaps.iter().map(|g| g.before_seq).max().unwrap_or(i64::MIN);
+                        let from = timeline::chunks::shown_from(&r.rec);
                         r.events().iter().filter(|e| e.rec.seq >= from && timeline::shown(e) && e.thread_root().is_none()).count()
                     }).unwrap_or(0);
                     (w, stored)

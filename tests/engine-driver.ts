@@ -77,6 +77,23 @@ export class Engine {
 		return this.run('call', method, arg ?? null);
 	}
 
+	/** Waits until `check`, run after each event, answers something; answers that. */
+	when<T>(check: () => T | undefined, what: string, ms = 60_000): Promise<T> {
+		return new Promise((ok, fail) => {
+			const found = check();
+			if (found !== undefined) return ok(found);
+			const timer = setTimeout(() => fail(new Error(`not ${what} in ${ms} ms`)), ms);
+			const w = () => {
+				const f = check();
+				if (f === undefined) return;
+				clearTimeout(timer);
+				this.watchers.splice(this.watchers.indexOf(w), 1);
+				ok(f);
+			};
+			this.watchers.push(w);
+		});
+	}
+
 	/** Waits until an event on `topic` (or a topic starting `topic:`) carries `text`. */
 	until(topic: string, text: string, ms = 60_000): Promise<Ev> {
 		const hit = () => this.events.find((e) => (e.ev === topic || e.ev.startsWith(`${topic}:`)) && JSON.stringify(e.data).includes(text));

@@ -224,7 +224,7 @@ fn changed(c: &Client, room: &str) {
 async fn save_with(c: &Client, mut b: crate::store::Batch) {
     let (stored, gone, files) = {
         let mut q = c.sends.borrow_mut();
-        let stored: Vec<Echo> = q.echoes.iter().filter(|e| (e.upload.is_none() || e.file.is_some()) && !matches!(e.state, State::Sent { .. })).cloned().collect();
+        let stored: Vec<Echo> = q.echoes.iter().filter(|e| e.upload.is_none() || e.file.is_some() || matches!(e.state, State::Sent { .. })).cloned().collect();
         let keep: BTreeSet<String> = stored.iter().filter_map(|e| e.file.as_ref().map(|f| f.local_id.clone())).collect();
         let gone: Vec<String> = q.stored_files.difference(&keep).cloned().collect();
         q.stored_files = keep;
@@ -316,18 +316,9 @@ pub fn drive(c: &Client, room: &str) {
                             e.progress = None;
                         }
                     }
-                    // Sync may not carry it back soon (a room you're not subscribed to): after a
-                    // while, the echo goes anyway, its event fetched into the timeline.
-                    let (c2, room2, txn) = (c.clone(), room.clone(), echo.txn.clone());
-                    rt::spawn(async move {
-                        rt::sleep(15_000).await;
-                        let still = c2.sends.borrow().echoes.iter().any(|e| e.txn == txn);
-                        if still {
-                            c2.sends.borrow_mut().drop_where(|e| e.txn == txn);
-                            let _ = crate::timeline::relations::fetch_into_timeline(&c2, &room2, &event_id, Some(&txn)).await;
-                            changed(&c2, &room2);
-                        }
-                    });
+                    // Stored as sent: closed before sync brings it, it stays where it was.
+                    save(&c).await;
+                    fetch_unless_synced(&c, &room, &echo.txn, &event_id);
                 }
                 Err(Error::Cancelled) => {
                     c.sends.borrow_mut().drop_where(|e| e.txn == echo.txn);
@@ -409,6 +400,22 @@ pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
     removed
 }
 
+/// Sync may not carry a sent event back soon (a room you're not subscribed to): after a while, its
+/// echo goes anyway, the event fetched into the timeline.
+fn fetch_unless_synced(c: &Client, room: &str, txn: &str, event_id: &str) {
+    let (c, room, txn, event_id) = (c.clone(), room.to_owned(), txn.to_owned(), event_id.to_owned());
+    rt::spawn(async move {
+        rt::sleep(15_000).await;
+        let still = c.sends.borrow().echoes.iter().any(|e| e.txn == txn);
+        if still {
+            c.sends.borrow_mut().drop_where(|e| e.txn == txn);
+            let _ = crate::timeline::relations::fetch_into_timeline(&c, &room, &event_id, Some(&txn)).await;
+            changed(&c, &room);
+            save(&c).await;
+        }
+    });
+}
+
 /// Restores stored sends after a start: waiting ones go again.
 pub async fn restore(c: &Client) {
     let mut stored: Vec<Echo> = c.store.meta("sends").await.ok().flatten().unwrap_or_default();
@@ -444,6 +451,20 @@ pub async fn restore(c: &Client) {
         }
         e.upload = Some(Rc::new(up));
     }
+    // Sent before the close: gone if sync stored it meanwhile, else waiting for it.
+    let mut sent = Vec::new();
+    let mut kept = Vec::with_capacity(stored.len());
+    for e in stored {
+        if let State::Sent { event_id } = &e.state {
+            let placed = crate::timeline::paginate::positions(c, &e.room, &[Some(event_id.clone())]).await.map(|p| !p.is_empty()).unwrap_or(false);
+            if placed {
+                continue;
+            }
+            sent.push((e.room.clone(), e.txn.clone(), event_id.clone()));
+        }
+        kept.push(e);
+    }
+    let stored = kept;
     let rooms: BTreeSet<String> = stored.iter().map(|e| e.room.clone()).collect();
     {
         let mut q = c.sends.borrow_mut();
@@ -452,6 +473,9 @@ pub async fn restore(c: &Client) {
         q.stored_files = files;
     }
     save(c).await;
+    for (room, txn, event_id) in sent {
+        fetch_unless_synced(c, &room, &txn, &event_id);
+    }
     for r in rooms {
         drive(c, &r);
     }

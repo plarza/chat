@@ -203,7 +203,19 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	// Some people chose a name colour (MSC4522); most didn't.
 	const tint = (on_light: string, on_dark: string) => ({ 'eu.she-a.color': { on_light, on_dark } });
 	const profiles: Record<string, Record<string, unknown>> = { [P.val.id]: tint('#b4237a', '#f27ab9'), [P.nadia.id]: tint('#1f7a54', '#5fd49b') };
-	const emit = (topic: string, data: unknown) => {
+	/** Each timeline's version (`TimelineEvent`): its snapshot's, then each diff's. */
+	const versions = new Map<string, number>();
+	let version = 1;
+	const stamp = (topic: string, data: unknown) => {
+		const d = data as { kind?: string };
+		if (!topic.startsWith('timeline:') || (d.kind !== 'snapshot' && d.kind !== 'diff')) return data;
+		const base = versions.get(topic) ?? 0;
+		const v = version++;
+		versions.set(topic, v);
+		return d.kind === 'snapshot' ? { ...d, v } : { ...d, base, v };
+	};
+	const emit = (topic: string, raw: unknown) => {
+		const data = stamp(topic, raw);
 		// Cloned, as postMessage would: the UI must never share the demo's own arrays.
 		if (subs.has(topic)) queueMicrotask(() => deliver({ data: { t: 'ev', topic, data: structuredClone(data) } } as MessageEvent<FromWorker>));
 	};
@@ -387,6 +399,11 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'paginate':
 			case 'paginateForward':
 				return true;
+			case 'timelineSnapshot': {
+				const data = initial(arg.topic);
+				if (data !== undefined) emit(arg.topic, data);
+				return;
+			}
 			case 'getAccountData':
 				return structuredClone(accountData.get(arg));
 			case 'setAccountData':

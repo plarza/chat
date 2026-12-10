@@ -3,33 +3,34 @@
 // The second part of a key picks which: a thread root, `pinned` or `at:<eventId>`.
 //
 // A timeline is opened by its first subscriber and closed by its last, across tabs. The engine
-// sends a snapshot, then ops on it; the worker keeps the list as it stands for late subscribers.
+// sends a snapshot, then diffs on it, each from one version of the list to the next; the worker
+// keeps the list as it stands for late subscribers, and asks the engine for the whole of it again
+// if a diff doesn't follow on from what it has (`TimelineEvent`).
 
-import type { OutgoingAttachment, OutgoingMessage, TItem, TimelineEvent } from '#lib/protocol.ts';
-import { applyOps } from '#lib/protocol.ts';
+import type { OutgoingAttachment, OutgoingMessage, TimelineEvent, TimelineState } from '#lib/protocol.ts';
+import { applyTimeline } from '#lib/protocol.ts';
 import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
 import { call, requireClient, route } from './session';
 
-interface Open {
-	items: TItem[];
-	pagination: TimelineEvent extends infer E ? (E extends { kind: 'snapshot'; pagination: infer P } ? P : never) : never;
+const open = new Map<string, TimelineState>();
+
+/** Asks the engine for a topic's whole list: it comes as a snapshot, to every subscriber. */
+function resync(topic: string) {
+	call('timelineSnapshot', { topic }).catch((e) => console.warn(`[timeline] ${topic}: no snapshot`, e));
 }
-const open = new Map<string, Open>();
 
 route('timeline', (topic, _kind, e: TimelineEvent) => {
-	let o = open.get(topic);
-	if (e.kind === 'snapshot') {
-		o = { items: e.items, pagination: e.pagination };
-		open.set(topic, o);
-		emit(topic, e);
-		return;
+	const next = applyTimeline(open.get(topic), e);
+	if (next === 'stale') return resync(topic);
+	open.set(topic, next);
+	if (e.kind === 'snapshot') emit(topic, e);
+	else {
+		emitDelta(topic, e);
+		setSnapshot(topic, next);
 	}
-	if (!o) return;
-	if (e.kind === 'diff') applyOps(o.items, e.ops);
-	else o.pagination = e.state;
-	emitDelta(topic, e);
-	setSnapshot(topic, { kind: 'snapshot', items: o.items, pagination: o.pagination } satisfies TimelineEvent);
 });
+
+handle('timelineSnapshot', (a: { topic: string }) => call('timelineSnapshot', a));
 
 topicStarter(
 	'timeline',

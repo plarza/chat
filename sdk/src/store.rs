@@ -143,6 +143,31 @@ CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE OF body ON events BEGIN
 END;
 ";
 
+/// How rooms' histories are laid out (`timeline::chunks`). A store laid out otherwise has its
+/// rooms and events read in again from the server: sessions, keys and media stay.
+const LAYOUT: i64 = 2;
+
+/// Lays a store out as `LAYOUT` says, if it isn't: what's in it of rooms and their events goes,
+/// and sync starts over (keeping its place in to-device messages, which the server sends once).
+fn lay_out(c: &mut Connection) -> rusqlite::Result<()> {
+    let layout: Option<i64> = c.query_row("SELECT v FROM meta WHERE k = 'layout'", [], |r| r.get::<_, Vec<u8>>(0)).optional()?.and_then(|v| unpack(&v).ok());
+    if layout == Some(LAYOUT) {
+        return Ok(());
+    }
+    let tx = c.transaction()?;
+    tx.execute("DELETE FROM events", [])?;
+    tx.execute("DELETE FROM edits", [])?;
+    tx.execute("DELETE FROM rooms", [])?;
+    tx.execute("INSERT INTO texts_fts (texts_fts) VALUES ('rebuild')", [])?;
+    let sync: Option<Vec<u8>> = tx.query_row("SELECT v FROM meta WHERE k = 'sync'", [], |r| r.get(0)).optional()?;
+    if let Some(pos) = sync.and_then(|v| unpack::<crate::client::SyncPos>(&v).ok()) {
+        let fresh = crate::client::SyncPos { to_device_since: pos.to_device_since, ..Default::default() };
+        tx.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('sync', ?1)", [rmp_serde::to_vec_named(&fresh).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?])?;
+    }
+    tx.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('layout', ?1)", [rmp_serde::to_vec_named(&LAYOUT).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?])?;
+    tx.commit()
+}
+
 /// An event id, as the store finds it: the first 64 bits of its SHA-256.
 pub fn hash(id: &str) -> i64 {
     use sha2::Digest;
@@ -202,7 +227,8 @@ impl Store {
             c.create_scalar_function("fold", 1, rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
                 Ok(crate::search::fold(&ctx.get::<String>(0)?))
             })?;
-            c.execute_batch(SCHEMA)
+            c.execute_batch(SCHEMA)?;
+            lay_out(c)
         })
         .await
         .map_err(|e| {
@@ -262,6 +288,31 @@ impl Store {
         .await
     }
 
+    /// Where these events are in a room's history, those of them it has: id → seq.
+    pub async fn positions(&self, room: &str, ids: Vec<String>) -> Result<std::collections::HashMap<String, i64>> {
+        let room = room.to_owned();
+        let codec = self.codec();
+        self.call(move |c| {
+            let mut out = std::collections::HashMap::new();
+            let Some(n) = room_n_of(c, &room)? else { return Ok(out) };
+            let mut st = c.prepare_cached("SELECT seq, v FROM events WHERE h = ?1 AND room = ?2")?;
+            for id in ids {
+                let rows: Vec<(i64, Vec<u8>)> = st.query_map(params![hash(&id), n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                // The hash finds it; its id says it's the one.
+                let found = match rows.len() {
+                    0 => None,
+                    1 => Some(rows[0].0),
+                    _ => rows.into_iter().find(|(_, v)| event_of(codec.as_deref(), v).and_then(|e| crate::sync::event_id_of(&e.raw)).as_deref() == Some(id.as_str())).map(|(s, _)| s),
+                };
+                if let Some(seq) = found {
+                    out.insert(id, seq);
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+
     /// Events by id, in whichever rooms they are: (room, event).
     pub async fn events_by_id(&self, ids: Vec<String>) -> Result<Vec<(String, EvRecord)>> {
         let codec = self.codec();
@@ -273,22 +324,6 @@ impl Store {
                 // The hash finds it; its id says it's the one.
                 if let Some((room, ev)) = rows.into_iter().filter_map(|(room, v)| Some((room, event_of(codec.as_deref(), &v)?))).find(|(_, e)| crate::sync::event_id_of(&e.raw).as_deref() == Some(id.as_str())) {
                     out.push((room, ev));
-                }
-            }
-            Ok(out)
-        })
-        .await
-    }
-
-    /// Which of these event ids are stored (by their hashes: 64 bits don't collide in any one
-    /// account's history).
-    pub async fn known(&self, ids: Vec<String>) -> Result<std::collections::HashSet<String>> {
-        self.call(move |c| {
-            let mut st = c.prepare_cached("SELECT 1 FROM events WHERE h = ?1")?;
-            let mut out = std::collections::HashSet::new();
-            for id in ids {
-                if st.exists([hash(&id)])? {
-                    out.insert(id);
                 }
             }
             Ok(out)

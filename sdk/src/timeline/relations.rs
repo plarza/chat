@@ -53,26 +53,28 @@ pub fn fetch_later(c: &Client, room: &str, event_id: &str) {
     });
 }
 
+/// The event is in the room's history already, or the room is gone.
+async fn placed_or_gone(c: &Client, room: &str, event_id: &str) -> Result<bool> {
+    Ok(!c.room_exists(room) || !crate::timeline::paginate::positions(c, room, &[Some(event_id.to_owned())]).await?.is_empty())
+}
+
 /// Puts an event this device sent into its room's timeline, when sync hasn't brought it.
 pub async fn fetch_into_timeline(c: &Client, room: &str, event_id: &str, txn: Option<&str>) -> Result<()> {
-    if c.with_room(room, |r| r.find(event_id).is_some()).unwrap_or(true) {
+    if placed_or_gone(c, room, event_id).await? {
         return Ok(());
     }
     let path = format!("/_matrix/client/v3/rooms/{}/event/{}", api::encode(room), api::encode(event_id));
     let v = c.api.get(&path).await?;
     let mut rec = EvRecord { seq: 0, raw: v.to_string(), clear: None, shield: None, utd: None, txn: txn.map(str::to_owned), redacted_by: None };
     crypto::decrypt_record(c, room, &mut rec).await;
+    // Sync may have brought it meanwhile.
+    if placed_or_gone(c, room, event_id).await? {
+        return Ok(());
+    }
     c.with_room_mut(room, |r| {
-        if r.find(event_id).is_some() {
-            return;
-        }
-        rec.seq = r.rec.next_seq;
-        r.rec.next_seq += 1;
-        if let Some(ev) = Event::parse(rec.clone()) {
+        let rec = crate::timeline::chunks::apply_own(&mut r.rec, rec);
+        for ev in r.place(vec![rec]) {
             r.rec.activity = r.rec.activity.max(ev.ts);
-            r.events.get_or_insert_with(Vec::new).push(Rc::new(ev));
-            r.unsaved.push(rec);
-            r.dirty = true;
         }
     });
     c.persist(crate::store::Batch::default(), false).await

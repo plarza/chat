@@ -21,8 +21,11 @@ pub const TAIL: usize = 100;
 /// A room in memory: its record, and its newest events once they're needed.
 pub struct RoomState {
     pub rec: RoomRecord,
-    /// The stored tail of its timeline, oldest first (`None` until loaded).
+    /// Every stored event from `floor` on, in the timeline's order (`None` until loaded).
     pub events: Option<Vec<Ev>>,
+    /// Where what's in memory starts: older events stay stored, and load as an open room scrolls
+    /// back. `i64::MIN` when all of them are in memory.
+    pub floor: i64,
     pub typing: Vec<String>,
     /// Its record changed since it was last stored.
     pub dirty: bool,
@@ -32,7 +35,7 @@ pub struct RoomState {
 
 impl RoomState {
     pub fn new(rec: RoomRecord) -> Self {
-        RoomState { rec, events: None, typing: vec![], dirty: false, unsaved: vec![] }
+        RoomState { rec, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![] }
     }
     pub fn events(&self) -> &[Ev] {
         self.events.as_deref().unwrap_or(&[])
@@ -48,6 +51,36 @@ impl RoomState {
         events[i] = ev.clone();
         self.unsaved.push(rec);
         Some(ev)
+    }
+    /// Events just placed in its history (`timeline::chunks`): stored with the next commit,
+    /// and in memory where memory covers them.
+    pub fn place(&mut self, recs: Vec<EvRecord>) -> Vec<Ev> {
+        let mut placed = Vec::with_capacity(recs.len());
+        for rec in recs {
+            let Some(ev) = Event::parse(rec.clone()) else { continue };
+            let ev = Rc::new(ev);
+            if rec.seq >= self.floor
+                && let Some(events) = self.events.as_mut()
+            {
+                let i = events.partition_point(|e| e.rec.seq < rec.seq);
+                if events.get(i).is_none_or(|e| e.rec.seq != rec.seq) {
+                    events.insert(i, ev.clone());
+                }
+            }
+            self.unsaved.push(rec);
+            placed.push(ev);
+        }
+        self.dirty = true;
+        placed
+    }
+    /// Lets go of all but the newest `keep` events in memory.
+    pub fn trim(&mut self, keep: usize) {
+        if let Some(events) = self.events.as_mut()
+            && events.len() > keep
+        {
+            events.drain(..events.len() - keep);
+            self.floor = events.first().map_or(i64::MAX, |e| e.rec.seq);
+        }
     }
 }
 
@@ -74,6 +107,9 @@ pub struct View {
     /// Around an event (`at:<id>`), or the room's pinned messages (`pinned`).
     pub special: Option<String>,
     pub items: Vec<diff::Item>,
+    /// Which `items` these are: a diff goes from one version to the next, and the UI applies
+    /// one only to the version it was made from (`timeline::refresh`).
+    pub version: u64,
     pub pagination: &'static str,
     /// How many of the room's newest timeline events it shows (grows as it paginates).
     pub window: usize,
@@ -220,21 +256,29 @@ impl Inner {
 
     /// Loads a room's newest stored events, once.
     pub async fn ensure_loaded(self: &Rc<Self>, id: &str) -> Result<()> {
-        let (need, next) = match self.with_room(id, |r| (r.events.is_none(), r.rec.next_seq)) {
-            Some(v) => v,
-            None => return Ok(()),
-        };
-        if !need {
+        if !self.with_room(id, |r| r.events.is_none()).unwrap_or(false) {
             return Ok(());
         }
-        let records = self.store.events_before(id, next, TAIL as u32).await?;
+        let records = self.store.events_before(id, i64::MAX, TAIL as u32).await?;
         let mut utds = Vec::new();
         self.with_room_mut(id, |r| {
             if r.events.is_some() {
                 return; // loaded meanwhile
             }
-            let evs: Vec<Ev> = records.into_iter().filter_map(|rec| Event::parse(rec).map(Rc::new)).collect();
+            let floor = if records.len() < TAIL { i64::MIN } else { records.first().map_or(i64::MIN, |e| e.seq) };
+            let mut evs: Vec<Ev> = records.into_iter().filter_map(|rec| Event::parse(rec).map(Rc::new)).collect();
+            // Placed while the store was read: not in what it answered yet.
+            for rec in r.unsaved.iter().filter(|e| e.seq >= floor) {
+                let i = evs.partition_point(|e| e.rec.seq < rec.seq);
+                if let Some(ev) = Event::parse(rec.clone()) {
+                    match evs.get(i) {
+                        Some(e) if e.rec.seq == rec.seq => evs[i] = Rc::new(ev),
+                        _ => evs.insert(i, Rc::new(ev)),
+                    }
+                }
+            }
             utds.extend(evs.iter().filter(|e| e.rec.utd.is_some()).map(|e| e.rec.seq));
+            r.floor = floor;
             r.events = Some(evs);
         });
         if !utds.is_empty() {

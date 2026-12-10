@@ -6,7 +6,6 @@
 //! between the two commits only means the server sends the same batch again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -27,9 +26,6 @@ pub const BUMP_TYPES: &[&str] = &["m.room.message", "m.room.encrypted", "m.stick
 pub fn bumps(ev: &crate::model::Event) -> bool {
     BUMP_TYPES.contains(&ev.kind.as_str()) || ev.encrypted
 }
-
-/// Events a stored timeline starts a new run after, when the response skipped some.
-pub const GAP: i64 = 1 << 24;
 
 fn required_state(full_members: bool) -> Value {
     let mut s = vec![
@@ -454,6 +450,16 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
     for rec in incoming.iter_mut() {
         crypto::decrypt_record(c, id, rec).await;
     }
+    // Where what it sends again already is: stored, or placed and not yet stored.
+    let ids: Vec<Option<String>> = incoming.iter().map(|e| event_id_of(&e.raw)).collect();
+    let mut stored = if incoming.is_empty() { Default::default() } else { c.store.positions(id, ids.iter().flatten().cloned().collect()).await? };
+    c.with_room(id, |room| {
+        for e in room.unsaved.iter().map(|e| (event_id_of(&e.raw), e.seq)).chain(room.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
+            if let (Some(i), s) = e {
+                stored.insert(i, s);
+            }
+        }
+    });
 
     let mut members_changed = false;
     let mut redactions: Vec<(String, String)> = Vec::new();
@@ -506,72 +512,16 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
             }
         }
 
-        // The timeline: skip what's stored already; decide whether it continues the stored one.
-        // A room opened with a longer timeline than the list's resends what's stored, with older
-        // events before it: those go before what's stored, never after it.
-        let known: std::collections::HashSet<String> = room.events().iter().map(|e| e.event_id.clone()).collect();
-        let ids: Vec<Option<String>> = incoming.iter().map(|e| event_id_of(&e.raw)).collect();
-        let is_known = |i: &Option<String>| i.as_ref().is_some_and(|i| known.contains(i));
-        let first_known = ids.iter().position(is_known);
-        let overlap = first_known.is_some();
-        let (older, fresh): (Vec<EvRecord>, Vec<EvRecord>) = match (first_known, ids.iter().rposition(is_known)) {
-            (Some(f), Some(l)) => {
-                let mut v = incoming;
-                let newer = v.split_off(l + 1);
-                v.truncate(f);
-                (v, newer)
-            }
-            _ => (Vec::new(), incoming),
-        };
-        if !older.is_empty()
-            && let Some(anchor) = first_known.and_then(|f| ids[f].as_deref()).and_then(|a| room.events().iter().find(|e| e.event_id == a).map(|e| e.rec.seq))
-        {
-            let at_start = anchor == room.rec.first_seq;
-            let gap = room.rec.gaps.iter().position(|g| g.before_seq == anchor);
-            if at_start || gap.is_some() {
-                let mut seq = anchor;
-                let events = room.events.get_or_insert_with(Vec::new);
-                for mut e in older.into_iter().rev() {
-                    seq -= 1;
-                    e.seq = seq;
-                    let Some(ev) = Event::parse(e.clone()) else { continue };
-                    if bumps(&ev) {
-                        room.rec.activity = room.rec.activity.max(ev.ts);
-                    }
-                    crate::timeline::paginate::insert_sorted(events, Rc::new(ev));
-                    room.unsaved.push(e);
-                }
-                match gap {
-                    Some(g) => {
-                        room.rec.gaps[g].before_seq = seq;
-                        room.rec.gaps[g].token = r.prev_batch.clone();
-                    }
-                    None => {
-                        room.rec.first_seq = seq;
-                        room.rec.prev_batch = r.prev_batch.clone();
-                        room.rec.reached_start = false;
-                    }
-                }
+        // The timeline: where each event goes in the room's history (`timeline::chunks`).
+        let (older, newer) = if incoming.is_empty() { Default::default() } else { crate::timeline::chunks::apply_sync(&mut room.rec, incoming, &ids, r.limited, r.prev_batch.as_deref(), &stored) };
+        for ev in room.place(older) {
+            // What it finds counts for where the room sorts.
+            if bumps(&ev) {
+                room.rec.activity = room.rec.activity.max(ev.ts);
             }
         }
-        let had_events = !room.events().is_empty();
-        if !fresh.is_empty() || (r.limited && had_events && !overlap) {
-            let rec = &mut room.rec;
-            if !had_events {
-                rec.prev_batch = r.prev_batch.clone();
-                rec.reached_start = false;
-                rec.first_seq = rec.next_seq;
-            } else if r.limited && !overlap {
-                // A hole between what's stored and this: a new run, the hole remembered.
-                let start = rec.next_seq + GAP;
-                rec.gaps.push(crate::model::Gap { before_seq: start, token: r.prev_batch.clone() });
-                rec.next_seq = start;
-            }
-        }
-        let events = room.events.get_or_insert_with(Vec::new);
-        for mut e in fresh {
-            e.seq = room.rec.next_seq;
-            room.rec.next_seq += 1;
+        let mut news = Vec::with_capacity(newer.len());
+        for mut e in newer {
             if event_id_of(&e.raw).is_some_and(|i| c.sends.borrow().taken_back.contains(&i)) {
                 e.redacted_by = Some("local".into());
                 e.clear = None;
@@ -606,14 +556,12 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
             if c.watched.borrow().contains(id) {
                 c.emit(&format!("roomEvent:{id}"), "event", &crate::ops::widget_json(id, &ev).to_string());
             }
-            room.unsaved.push(e.clone());
-            events.push(Rc::new(Event::parse(e).expect("parsed above")));
+            news.push(e);
         }
-        // Keep the loaded tail bounded; the rest stays stored.
-        let len = events.len();
-        let open = c.views.borrow().values().any(|v| v.room == id);
-        if !open && len > 2 * crate::client::TAIL {
-            events.drain(..len - crate::client::TAIL);
+        room.place(news);
+        // Keep what's in memory bounded while it isn't open; the rest stays stored.
+        if !c.views.borrow().values().any(|v| v.room == id) && room.events().len() > 2 * crate::client::TAIL {
+            room.trim(crate::client::TAIL);
         }
     }
     for (target, by) in redactions {

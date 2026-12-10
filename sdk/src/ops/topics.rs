@@ -31,7 +31,7 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
         None => (None, None),
     };
     // The view first, so what arrives meanwhile is shown in it.
-    c.views.borrow_mut().insert(key.to_owned(), View { room: room.clone(), thread: thread.clone(), special: special.clone(), items: vec![], pagination: "idle", window: 40, memo: Default::default() });
+    c.views.borrow_mut().insert(key.to_owned(), View { room: room.clone(), thread: thread.clone(), special: special.clone(), items: vec![], version: 0, pagination: "idle", window: 40, memo: Default::default() });
     c.ensure_loaded(&room).await?;
     match special.as_deref() {
         Some("pinned") => {
@@ -57,7 +57,7 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
                 c.subscribed.borrow_mut().insert(room.clone());
                 sync::wake();
                 // Nothing stored at all: a page now, rather than wait for sync.
-                let empty = c.with_room(&room, |r| !r.rec.reached_start && r.events().is_empty()).unwrap_or(false);
+                let empty = c.with_room(&room, |r| !timeline::chunks::at_start(&r.rec) && r.events().is_empty()).unwrap_or(false);
                 if empty {
                     let c2 = c.clone();
                     let r2 = room.clone();

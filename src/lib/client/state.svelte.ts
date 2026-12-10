@@ -12,7 +12,7 @@ import type {
 	TItem,
 	VerificationFlow
 } from '#lib/protocol.ts';
-import { applyOps } from '#lib/protocol.ts';
+import { applyOps, applyTimeline, type TimelineState } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
 import { forget, remembered, rememberedTimeline, rememberState, rememberTimeline, type Remembered } from './cache.ts';
 
@@ -355,8 +355,10 @@ export class TimelineView {
 	 * rather than by the SDK, which misplaces its divider when it fills a gap in the history.
 	 */
 	fullyRead = $state<string>();
-	/** The SDK's list while it's held back (see `diff`): later diffs apply to it. */
-	private held: TItem[] | undefined;
+	/** The engine's list as it stands, and which version it is: diffs apply to it (`TimelineEvent`). */
+	private state: TimelineState | undefined;
+	/** Asked the engine for the whole list again: a diff didn't follow on from `state`. */
+	private resyncing = false;
 	private stop: () => void;
 
 	constructor(
@@ -382,30 +384,30 @@ export class TimelineView {
 				}
 			});
 		this.stop = subscribe(key, (ev) => {
-			switch (ev.kind) {
-				case 'snapshot':
-					this.items = ev.items;
-					this.pagination = ev.pagination;
-					this.ready = true;
-					break;
-				case 'diff': {
-					const next = applyOps((this.held ?? this.items).slice(), ev.ops);
-					// The SDK empties its cache when the ignore list changes, then refills. Keep what's
-					// on screen until the refill arrives, instead of flashing an empty room.
-					if (!next.some((i) => i.kind === 'event') && this.items.some((i) => i.kind === 'event')) {
-						this.held = next;
-						this.paginate();
-						break;
-					}
-					this.held = undefined;
-					this.items = next;
-					break;
+			const next = applyTimeline(this.state, ev);
+			if (next === 'stale') {
+				// What's on screen stays until the whole list comes: never a list made by applying a
+				// change to one it wasn't made from.
+				if (!this.resyncing) {
+					this.resyncing = true;
+					sdk.timelineSnapshot({ topic: key }).catch(() => {}).finally(() => (this.resyncing = false));
 				}
-				case 'pagination':
-					this.pagination = ev.state;
-					break;
+				return;
 			}
-			if (live && ev.kind !== 'pagination') rememberTimeline(roomId, this.items);
+			const was = this.state;
+			this.state = next;
+			if (next === was) return;
+			if (ev.kind !== 'diff') this.pagination = next.pagination;
+			if (ev.kind === 'pagination') return;
+			// The engine empties a room's list when the ignore list changes, then refills it. Keep
+			// what's on screen until the refill arrives, instead of flashing an empty room.
+			if (ev.kind === 'diff' && !next.items.some((i) => i.kind === 'event') && this.items.some((i) => i.kind === 'event')) {
+				this.paginate();
+				return;
+			}
+			this.items = next.items;
+			this.ready = true;
+			if (live) rememberTimeline(roomId, this.items);
 		});
 	}
 

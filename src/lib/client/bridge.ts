@@ -1,6 +1,6 @@
 // The UI's end of the worker protocol: typed requests and topic subscriptions.
 
-import { applyOps, type Api, type ApiArg, type ApiMethod, type FromBroker, type FromEngine, type FromWorker, type TimelineEvent, type ToBroker, type ToEngine, type TopicData, type ToWorker } from '#lib/protocol.ts';
+import { applyTimeline, type Api, type ApiArg, type ApiMethod, type FromBroker, type FromEngine, type FromWorker, type TimelineEvent, type TimelineState, type ToBroker, type ToEngine, type TopicData, type ToWorker } from '#lib/protocol.ts';
 
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
 
@@ -17,22 +17,18 @@ const lastEvent = new Map<string, unknown>();
  * A timeline's events are a snapshot and then changes to it, so the state a late listener
  * needs (a room opened after hovering it warmed the timeline) is the snapshot with every change
  * since applied, not the last change. Kept as a copy of its own: the listeners' arrays aren't
- * touched.
+ * touched. A change that doesn't follow on from it drops it: the listener that sees the same asks
+ * for the whole list again.
  */
 function latest(topic: string, data: unknown, last: unknown): unknown {
 	if (!topic.startsWith('timeline:')) return data;
-	const ev = data as TimelineEvent;
-	if (ev.kind === 'snapshot') return { ...ev, items: ev.items.slice() };
-	const was = last as Extract<TimelineEvent, { kind: 'snapshot' }> | undefined;
-	if (!was) return undefined;
-	if (ev.kind === 'diff') applyOps(was.items, ev.ops);
-	else was.pagination = ev.state;
-	return was;
+	const next = applyTimeline(last as TimelineState | undefined, data as TimelineEvent);
+	return next === 'stale' ? undefined : next;
 }
 
 function replay(topic: string, last: unknown): unknown {
 	if (!topic.startsWith('timeline:')) return last;
-	const was = last as Extract<TimelineEvent, { kind: 'snapshot' }>;
+	const was = last as TimelineState;
 	return { ...was, items: was.items.slice() };
 }
 
