@@ -2,8 +2,9 @@
 //!
 //! A room's sends go one at a time, oldest first. One that can't go yet (offline, a server
 //! hiccup) is tried again with growing waits and stays "sending"; one the server refuses is
-//! "failed", and the next one goes. The echo stays until the server's copy arrives by sync,
-//! whichever comes first of that and the send's answer: the row keeps its id throughout.
+//! "failed", and the next one goes. The echo stays until the server's copy is placed in the
+//! room's history, where the server has it: by sync, or by a page back that fills a hole
+//! (`claim`). The row keeps its id throughout.
 //! Waiting sends are stored, so a reload sends them still: a file's bytes too (up to
 //! `STORED_FILE`), as the iPhone closes the engine in the background and a browser may drop a
 //! tab, either in the middle of an upload.
@@ -316,9 +317,10 @@ pub fn drive(c: &Client, room: &str) {
                             e.progress = None;
                         }
                     }
-                    // Stored as sent: closed before sync brings it, it stays where it was.
+                    // Stored as sent: it shows until the server's copy is in the room's history,
+                    // where the server has it (`claim`), whether sync brings it or a page back
+                    // does, and through a close.
                     save(&c).await;
-                    fetch_unless_synced(&c, &room, &echo.txn, &event_id);
                 }
                 Err(Error::Cancelled) => {
                     c.sends.borrow_mut().drop_where(|e| e.txn == echo.txn);
@@ -400,20 +402,25 @@ pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
     removed
 }
 
-/// Sync may not carry a sent event back soon (a room you're not subscribed to): after a while, its
-/// echo goes anyway, the event fetched into the timeline.
-fn fetch_unless_synced(c: &Client, room: &str, txn: &str, event_id: &str) {
-    let (c, room, txn, event_id) = (c.clone(), room.to_owned(), txn.to_owned(), event_id.to_owned());
-    rt::spawn(async move {
-        rt::sleep(15_000).await;
-        let still = c.sends.borrow().echoes.iter().any(|e| e.txn == txn);
-        if still {
-            c.sends.borrow_mut().drop_where(|e| e.txn == txn);
-            let _ = crate::timeline::relations::fetch_into_timeline(&c, &room, &event_id, Some(&txn)).await;
-            changed(&c, &room);
-            save(&c).await;
+/// Events about to be placed in `room`'s history: those this device sent take over their
+/// echoes, which go, so each shows once, in the row its echo had. Sync matches its own by
+/// transaction id; this also finds one that came another way (a page back filling a hole).
+pub fn claim(c: &Client, room: &str, recs: &mut [EvRecord]) {
+    let mut q = c.sends.borrow_mut();
+    if !q.echoes.iter().any(|e| e.room == room && matches!(e.state, State::Sent { .. })) {
+        return;
+    }
+    let mut gone = Vec::new();
+    for rec in recs.iter_mut() {
+        let Some(id) = crate::sync::event_id_of(&rec.raw) else { continue };
+        if let Some(e) = q.echoes.iter().find(|e| e.room == room && matches!(&e.state, State::Sent { event_id } if *event_id == id)) {
+            rec.txn.get_or_insert_with(|| e.txn.clone());
+            gone.push(e.txn.clone());
         }
-    });
+    }
+    if !gone.is_empty() {
+        q.drop_where(|e| e.room == room && gone.contains(&e.txn));
+    }
 }
 
 /// Restores stored sends after a start: waiting ones go again.
@@ -451,16 +458,15 @@ pub async fn restore(c: &Client) {
         }
         e.upload = Some(Rc::new(up));
     }
-    // Sent before the close: gone if sync stored it meanwhile, else waiting for it.
-    let mut sent = Vec::new();
+    // Sent before the close: gone if its chat is, or the server's copy was stored meanwhile;
+    // else it shows until that comes (`claim`).
     let mut kept = Vec::with_capacity(stored.len());
     for e in stored {
         if let State::Sent { event_id } = &e.state {
-            let placed = crate::timeline::paginate::positions(c, &e.room, &[Some(event_id.clone())]).await.map(|p| !p.is_empty()).unwrap_or(false);
+            let placed = !c.room_exists(&e.room) || crate::timeline::paginate::positions(c, &e.room, &[Some(event_id.clone())]).await.map(|p| !p.is_empty()).unwrap_or(false);
             if placed {
                 continue;
             }
-            sent.push((e.room.clone(), e.txn.clone(), event_id.clone()));
         }
         kept.push(e);
     }
@@ -473,9 +479,6 @@ pub async fn restore(c: &Client) {
         q.stored_files = files;
     }
     save(c).await;
-    for (room, txn, event_id) in sent {
-        fetch_unless_synced(c, &room, &txn, &event_id);
-    }
     for r in rooms {
         drive(c, &r);
     }

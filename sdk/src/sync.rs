@@ -454,7 +454,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
     let ids: Vec<Option<String>> = incoming.iter().map(|e| event_id_of(&e.raw)).collect();
     let mut stored = if incoming.is_empty() { Default::default() } else { c.store.positions(id, ids.iter().flatten().cloned().collect()).await? };
     c.with_room(id, |room| {
-        for e in room.unsaved.iter().map(|e| (event_id_of(&e.raw), e.seq)).chain(room.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
+        for e in room.pending().map(|e| (event_id_of(&e.raw), e.seq)).chain(room.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
             if let (Some(i), s) = e {
                 stored.insert(i, s);
             }
@@ -513,7 +513,10 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
         }
 
         // The timeline: where each event goes in the room's history (`timeline::chunks`).
-        let (older, newer) = if incoming.is_empty() { Default::default() } else { crate::timeline::chunks::apply_sync(&mut room.rec, incoming, &ids, r.limited, r.prev_batch.as_deref(), &stored) };
+        let (mut older, newer) = if incoming.is_empty() { Default::default() } else { crate::timeline::chunks::apply_sync(&mut room.rec, incoming, &ids, r.limited, r.prev_batch.as_deref(), &stored) };
+        // This device's sends among them take over their echoes (`send::claim`). The queue is
+        // stored with its next change; a start drops sends whose event is stored.
+        crate::timeline::send::claim(c, id, &mut older);
         for ev in room.place(older) {
             // What it finds counts for where the room sorts.
             if bumps(&ev) {
@@ -558,6 +561,8 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
             }
             news.push(e);
         }
+        // What `arrived` didn't match (a server that leaves out the transaction id).
+        crate::timeline::send::claim(c, id, &mut news);
         room.place(news);
         // Keep what's in memory bounded while it isn't open; the rest stays stored.
         if !c.views.borrow().values().any(|v| v.room == id) && room.events().len() > 2 * crate::client::TAIL {

@@ -324,15 +324,15 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
             Some(t) => paginate::thread_back(c, room, t, count).await,
             None => {
                 // Show more of what's stored before asking the server.
-                let (shown, stored) = {
-                    let views = c.views.borrow();
-                    let w = views.get(&key).map(|v| v.window).unwrap_or(0);
-                    let stored = c.with_room(room, |r| {
+                let window = || c.views.borrow().get(&key).map(|v| v.window).unwrap_or(0);
+                let rows = || {
+                    c.with_room(room, |r| {
                         let from = timeline::chunks::shown_from(&r.rec);
                         r.events().iter().filter(|e| e.rec.seq >= from && timeline::shown(e) && e.thread_root().is_none()).count()
-                    }).unwrap_or(0);
-                    (w, stored)
+                    })
+                    .unwrap_or(0)
                 };
+                let (shown, stored) = (window(), rows());
                 if let Some(v) = c.views.borrow_mut().get_mut(&key) {
                     v.window += count as usize;
                 }
@@ -341,7 +341,9 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
                     // Load older from the store if the loaded tail is all shown.
                     return Ok(false);
                 }
-                paginate::back(c, room, count.max(20)).await
+                // At the start only once all of it shows (as `timeline::items` marks it): the
+                // page that reached it may have brought more than the window grew by.
+                Ok(paginate::back(c, room, count.max(20)).await? && rows() < window())
             }
         }
     }

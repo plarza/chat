@@ -31,14 +31,22 @@ pub struct RoomState {
     pub dirty: bool,
     /// Events to store with the next commit.
     pub unsaved: Vec<EvRecord>,
+    /// Events in a commit that hasn't finished, by which commit: until it has, the store
+    /// doesn't have them yet either.
+    pub saving: Vec<(u64, EvRecord)>,
 }
 
 impl RoomState {
     pub fn new(rec: RoomRecord) -> Self {
-        RoomState { rec, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![] }
+        RoomState { rec, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![], saving: vec![] }
     }
     pub fn events(&self) -> &[Ev] {
         self.events.as_deref().unwrap_or(&[])
+    }
+    /// Events placed that the store may not have yet: being written, then waiting to be, the
+    /// newer version of one last.
+    pub fn pending(&self) -> impl Iterator<Item = &EvRecord> {
+        self.saving.iter().map(|(_, e)| e).chain(self.unsaved.iter())
     }
     pub fn find(&self, event_id: &str) -> Option<&Ev> {
         self.events().iter().rev().find(|e| e.event_id == event_id)
@@ -268,7 +276,7 @@ impl Inner {
             let floor = if records.len() < TAIL { i64::MIN } else { records.first().map_or(i64::MIN, |e| e.seq) };
             let mut evs: Vec<Ev> = records.into_iter().filter_map(|rec| Event::parse(rec).map(Rc::new)).collect();
             // Placed while the store was read: not in what it answered yet.
-            for rec in r.unsaved.iter().filter(|e| e.seq >= floor) {
+            for rec in r.pending().filter(|e| e.seq >= floor) {
                 let i = evs.partition_point(|e| e.rec.seq < rec.seq);
                 if let Some(ev) = Event::parse(rec.clone()) {
                     match evs.get(i) {
@@ -289,11 +297,16 @@ impl Inner {
 
     /// Writes what changed (rooms marked dirty, events not yet stored, and `extra`) as one.
     pub async fn persist(&self, mut batch: Batch, durable: bool) -> Result<()> {
+        static COMMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let commit = COMMIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         {
             let mut rooms = self.rooms.borrow_mut();
             for r in rooms.values_mut() {
-                for ev in r.unsaved.drain(..) {
+                // Still found as placed until the store has them (`pending`): what looks for an
+                // event meanwhile would otherwise find it nowhere, and place it again.
+                for ev in std::mem::take(&mut r.unsaved) {
                     batch.event(&r.rec.id, &ev)?;
+                    r.saving.push((commit, ev));
                 }
                 if r.dirty {
                     r.dirty = false;
@@ -304,7 +317,18 @@ impl Inner {
         if batch.is_empty() {
             return Ok(());
         }
-        self.store.commit(batch, durable).await
+        let done = self.store.commit(batch, durable).await;
+        for r in self.rooms.borrow_mut().values_mut() {
+            let (this, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut r.saving).into_iter().partition(|(c, _)| *c == commit);
+            r.saving = rest;
+            if done.is_err() && !this.is_empty() {
+                // Not stored: written with the next commit instead.
+                let mut again: Vec<EvRecord> = this.into_iter().map(|(_, e)| e).collect();
+                again.append(&mut r.unsaved);
+                r.unsaved = again;
+            }
+        }
+        done
     }
 
     /// Shows the UI what changed in these rooms: the room list and their open timelines.

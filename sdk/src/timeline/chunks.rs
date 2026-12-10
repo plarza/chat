@@ -155,7 +155,11 @@ pub fn apply_sync(rec: &mut RoomRecord, incoming: Vec<EvRecord>, ids: &[Option<S
         for ev in evs[..first].iter_mut().rev() {
             prepend(rec, i, ev.take().expect("once"), &mut out);
         }
-        rec.chunks[i].back = prev_batch.map(str::to_owned);
+        // Before them now: the server's token for that, or, without one, the chunk's own (a page
+        // from it brings these again, which are skipped, then what's before them).
+        if let Some(p) = prev_batch {
+            rec.chunks[i].back = Some(p.to_owned());
+        }
         out.reverse();
     }
     let older = std::mem::take(&mut out);
@@ -219,17 +223,6 @@ pub fn apply_latest(rec: &mut RoomRecord, page: Vec<EvRecord>, end: Option<&str>
     }
     rec.chunks[i].back = end.map(str::to_owned);
     out
-}
-
-/// An event this device sent that sync hasn't brought: after the newest.
-pub fn apply_own(rec: &mut RoomRecord, ev: EvRecord) -> EvRecord {
-    if rec.chunks.is_empty() {
-        new_chunk(rec, None);
-    }
-    let i = rec.chunks.len() - 1;
-    let mut out = Vec::new();
-    append(rec, i, ev, &mut out);
-    out.pop().expect("one")
 }
 
 #[cfg(test)]

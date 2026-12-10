@@ -61,7 +61,7 @@ pub async fn positions(c: &Client, room: &str, ids: &[Option<String>]) -> Result
     let mut at = c.store.positions(room, ids.iter().flatten().cloned().collect()).await?;
     let wanted: HashSet<&str> = ids.iter().flatten().map(String::as_str).collect();
     c.with_room(room, |r| {
-        for (id, seq) in r.unsaved.iter().map(|e| (crate::sync::event_id_of(&e.raw), e.seq)).chain(r.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
+        for (id, seq) in r.pending().map(|e| (crate::sync::event_id_of(&e.raw), e.seq)).chain(r.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
             if let Some(id) = id
                 && wanted.contains(id.as_str())
             {
@@ -96,7 +96,8 @@ pub async fn fill(c: &Client, room: &str, chunk: i64, limit: u32, low: bool) -> 
         if r.rec.chunks[i].back.as_deref() != Some(token.as_str()) {
             return;
         }
-        let recs = chunks::apply_back(&mut r.rec, i, page.events, &ids, page.end.as_deref(), &stored);
+        let mut recs = chunks::apply_back(&mut r.rec, i, page.events, &ids, page.end.as_deref(), &stored);
+        crate::timeline::send::claim(c, room, &mut recs);
         let placed = r.place(recs);
         bump(r, &placed);
         r.dirty = true;
@@ -109,7 +110,8 @@ pub async fn latest(c: &Client, room: &str, limit: u32, low: bool) -> Result<()>
     let page = messages_with(c, room, None, "b", limit, low).await?;
     absorb_members(c, room, &page.state);
     c.with_room_mut(room, |r| {
-        let recs = chunks::apply_latest(&mut r.rec, page.events, page.end.as_deref());
+        let mut recs = chunks::apply_latest(&mut r.rec, page.events, page.end.as_deref());
+        crate::timeline::send::claim(c, room, &mut recs);
         if r.events.is_none() {
             r.events = Some(Vec::new());
             r.floor = i64::MIN;
@@ -154,7 +156,9 @@ async fn back_with(c: &Client, room: &str, limit: u32, shown: bool, low: bool) -
         fill(c, room, chunk, limit, low).await?;
     }
     show(c, room, shown);
-    Ok(c.with_room(room, |r| chunks::at_start(&r.rec)).unwrap_or(true))
+    // At the start once the room's first event is in memory too (as `timeline::items` marks it):
+    // filling the hole before a chunk can join it to stored history that isn't loaded yet.
+    Ok(c.with_room(room, |r| chunks::at_start(&r.rec) && r.floor <= chunks::shown_from(&r.rec)).unwrap_or(true))
 }
 
 /// Loads the stored events of the shown history older than those in memory; answers whether
@@ -169,7 +173,19 @@ pub async fn load_older(c: &Client, room: &str) -> Result<bool> {
         }
         let all = recs.len() < PAGE;
         let mut older: Vec<Ev> = recs.into_iter().filter_map(Event::parse).map(Rc::new).collect();
-        r.floor = if all { i64::MIN } else { older.first().map_or(i64::MIN, |e| e.rec.seq) };
+        let from = if all { i64::MIN } else { older.first().map_or(i64::MIN, |e| e.rec.seq) };
+        // Placed below what was in memory but not stored yet: not in what the store answered.
+        let placed: Vec<EvRecord> = r.pending().filter(|e| e.seq >= from && e.seq < floor).cloned().collect();
+        for rec in placed {
+            let i = older.partition_point(|e| e.rec.seq < rec.seq);
+            if let Some(ev) = Event::parse(rec.clone()) {
+                match older.get(i) {
+                    Some(e) if e.rec.seq == rec.seq => older[i] = Rc::new(ev),
+                    _ => older.insert(i, Rc::new(ev)),
+                }
+            }
+        }
+        r.floor = from;
         if let Some(evs) = r.events.as_mut() {
             older.append(evs);
             *evs = older;

@@ -836,12 +836,16 @@ pub fn view_key(v: &View) -> String {
     }
 }
 
-/// A new version of a view's items: versions rise across every view and every engine opened
-/// in this process, so one from before a view was opened again (or the engine was) never
-/// passes for one of now.
+/// A new version of a view's items: versions rise across every view and every engine, in this
+/// process and the ones after it (a tab keeps the versions of an engine that a reload or another
+/// tab replaced), so one from before a view was opened again (or the engine was) never passes
+/// for one of now. They start from the clock, a thousand to the millisecond, well within what a
+/// JavaScript number holds exactly.
 fn next_version() -> u64 {
-    static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static VERSION: AtomicU64 = AtomicU64::new(0);
+    let _ = VERSION.compare_exchange(0, crate::rt::now_ms() * 1000, Ordering::Relaxed, Ordering::Relaxed);
+    VERSION.fetch_add(1, Ordering::Relaxed)
 }
 
 /// Shows a view's changes to its subscribers: the ops from the version they have to the next.
