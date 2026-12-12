@@ -1,6 +1,5 @@
 <script lang="ts">
-	import { canEdit } from '#lib/client/compose.svelte.ts';
-	import type { TEvent } from '#lib/protocol.ts';
+	import { lastEditable } from '#lib/client/compose.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms, shortName, TimelineView, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
@@ -11,14 +10,13 @@
 	import SearchPane from './SearchPane.svelte';
 	import SettingsPane from './SettingsPane.svelte';
 	import Timeline from './Timeline.svelte';
+	import { toast } from './Toast.svelte';
 	import CallView from './CallView.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { untrack } from 'svelte';
 	import { declineInvite, unignoreUser } from '#lib/client/actions.ts';
 	import { people } from '#lib/client/people.svelte.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
-	import { openRoomSettings, roomSettings } from './RoomSettings.svelte';
-	import { isChatTab } from '#lib/client/state.svelte.ts';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { touch } from '#lib/client/device.ts';
 
@@ -55,30 +53,57 @@
 	// around it takes its place until you go back to the present.
 	let focused = $state<TimelineView>();
 	let focus = $state<{ id: string; n: number }>();
+	let pending = $state<{ id: string; view: TimelineView }>();
+	let jumps = 0;
+	const contains = (v: TimelineView, id: string) => v.items.some((i) => i.kind === 'event' && i.eventId === id);
+	function show(id: string, around?: TimelineView) {
+		focused?.destroy();
+		focused = around;
+		focus = { id, n: ++jumps };
+	}
 	$effect(() => {
 		const f = ui.focus;
-		if (!f || f.roomId !== roomId || !view) return;
+		const live = view;
+		if (!f || f.roomId !== roomId || !live) return;
 		untrack(() => {
-			const loaded = view!.items.some((i) => i.kind === 'event' && i.eventId === f.eventId);
-			focused?.destroy();
-			focused = loaded ? undefined : new TimelineView(roomId, `at:${f.eventId}`);
-			focus = { id: f.eventId, n: f.n };
+			// Each jump belongs to this visit. Reopening the chat should show the live timeline.
+			ui.focus = undefined;
+			pending?.view.destroy();
+			pending = undefined;
+			if (contains(live, f.eventId)) show(f.eventId);
+			else pending = { id: f.eventId, view: new TimelineView(roomId, `at:${f.eventId}`) };
 		});
 	});
+	// Keep the current list and its scroll position until the requested message is available.
+	$effect(() => {
+		if (!pending?.view.ready) return;
+		const { id, view: next } = pending;
+		pending = undefined;
+		if (contains(next, id)) show(id, next);
+		else {
+			next.destroy();
+			toast('Couldn’t load that message', 'danger');
+		}
+	});
 	function present() {
+		pending?.view.destroy();
+		pending = undefined;
 		focused?.destroy();
 		focused = undefined;
 		focus = undefined;
 		ui.focus = undefined;
 	}
-	$effect(() => () => focused?.destroy());
+	$effect(() => () => {
+		pending?.view.destroy();
+		focused?.destroy();
+	});
 	// Sending while looking at old history goes back to the present.
 	let lastLive: string | undefined;
 	$effect(() => {
 		const last = view?.items.at(-1);
 		if (!last || last.id === lastLive) return;
 		const own = last.kind === 'event' && last.isOwn && last.isLocal;
-		if (lastLive && own && untrack(() => focused)) present();
+		if (lastLive && own && untrack(() => focused || pending)) present();
 		lastLive = last.id;
 	});
 
@@ -91,13 +116,7 @@
 		if (membership === 'joined') sdk.permissions(roomId).then((p) => (canSend = p.canSend)).catch(() => {});
 	});
 
-	function lastOwn(): TEvent | undefined {
-		const items = view?.items ?? [];
-		for (let i = items.length - 1; i >= 0; i--) {
-			const it = items[i];
-			if (it.kind === 'event' && canEdit(it)) return it;
-		}
-	}
+	const lastOwn = () => lastEditable(view?.items);
 
 	async function accept() {
 		joining = true;
@@ -124,9 +143,9 @@
 		const items: MenuItem[] = [
 			{ label: 'Video call', icon: 'icon-[lucide--video]', action: () => ui.call(roomId, false) },
 		];
-		if (!solo) items.push({ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.toggleMembers() });
+		if (!solo) items.push({ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.togglePane('members') });
 		if (room.pinned.length) items.push({ label: `Pinned messages (${room.pinned.length})`, icon: 'icon-[lucide--pin]', action: () => ui.togglePane('pins') });
-		items.push({ label: 'Settings', icon: 'icon-[lucide--settings]', action: () => openRoomSettings(roomId) });
+		items.push({ label: 'Settings', icon: 'icon-[lucide--settings]', action: () => ui.openRoomSettings(roomId) });
 		openMenu(e, items);
 	}
 	const inCall = $derived(ui.callRoom === roomId);
@@ -137,11 +156,14 @@
 	let roomy = $state(typeof innerWidth === 'number' ? innerWidth >= 1100 : true);
 	// A conversation between two people has no member list worth showing.
 	const solo = $derived(!!room?.isDm && room.memberCount <= 2);
+	const pane = $derived.by(() => {
+		const p = ui.pane;
+		if (p?.kind === 'members' && (solo || room?.membership !== 'joined')) return;
+		if (p?.kind === 'pins' && !room?.pinned.length) return;
+		return p;
+	});
 	// The tools group's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
-	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1) + (ui.threadRoot ? 1 : 0));
-	const pane = $derived(
-		roomSettings.roomId ? 'wide' : ui.threadRoot && view ? 'wide' : ui.settingsTab ? 'wide' : ui.search ? 'wide' : ui.pins && room?.pinned.length ? 'wide' : ui.members && !solo && room?.membership === 'joined' ? 'narrow' : undefined
-	);
+	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1) + (pane?.kind === 'thread' ? 1 : 0));
 	// Below 1100px a pane overlays the room rather than squeezing it.
 	const paneW = $derived(!roomy || !pane ? 0 : 344);
 </script>
@@ -172,7 +194,7 @@
 				: 'absolute inset-x-0 top-0 z-20 md:left-auto'} {room?.membership === 'joined' ? '' : 'md:hidden'}"
 		>
 			<button class="icon-btn -mr-0.5 w-8 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-			<button class="flex min-w-0 items-center gap-1 rounded-lg max-md:-my-1 max-md:py-1 max-md:pr-2 md:hidden" onclick={() => room && openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
+			<button class="flex min-w-0 items-center gap-1 rounded-lg max-md:-my-1 max-md:py-1 max-md:pr-2 md:hidden" onclick={() => room && ui.openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
 				<span class="mr-1 shrink-0">
 					{#if room?.isDm}
 						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presenceOf={dmPeer && room.heroes.length === 1 ? dmPeer.userId : undefined} />
@@ -195,26 +217,26 @@
 					</button>
 				</div>
 				<div class="tools max-md:contents" style="--cells: {toolCells}">
-					{#if ui.threadRoot}
+					{#if pane?.kind === 'thread'}
 						<!-- An open thread is a pane like the others: pressed here, and pressing it closes it. -->
-						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Close thread', side: 'bottom' }} aria-label="Close thread" aria-pressed="true" onclick={() => ui.openThread(undefined)}>
+						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Close thread', side: 'bottom' }} aria-label="Close thread" aria-pressed="true" onclick={() => ui.closePane()}>
 							<span class="icon-[lucide--messages-square] size-5"></span>
 						</button>
 					{/if}
-					<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={ui.pane === 'search'} onclick={() => ui.togglePane('search')}>
+					<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={pane?.kind === 'search'} onclick={() => ui.togglePane('search')}>
 						<span class="icon-[lucide--search] size-5"></span>
 					</button>
 					{#if room.pinned.length}
-						<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={ui.pane === 'pins'} onclick={() => ui.togglePane('pins')}>
+						<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={pane?.kind === 'pins'} onclick={() => ui.togglePane('pins')}>
 							<span class="icon-[lucide--pin] size-5"></span>
 						</button>
 					{/if}
 					{#if !solo}
-						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={ui.pane === 'members'} onclick={() => ui.togglePane('members')}>
+						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={pane?.kind === 'members'} onclick={() => ui.togglePane('members')}>
 							<span class="icon-[lucide--users] size-5"></span>
 						</button>
 					{/if}
-					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={ui.pane === 'settings' && isChatTab(ui.settingsTab)} onclick={() => ui.togglePane('settings')}>
+					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={pane?.kind === 'settings'} onclick={() => ui.openSettings('chat', true)}>
 						<span class="icon-[lucide--settings] size-5"></span>
 					</button>
 				</div>
@@ -270,17 +292,17 @@
 		{/if}
 	</section>
 
-	{#if ui.threadRoot && view}
-		<ThreadPane {roomId} root={ui.threadRoot} main={view} />
-	{:else if ui.settingsTab}
-		<SettingsPane {roomId} />
-	{:else if ui.search}
+	{#if pane?.kind === 'thread' && view}
+		<ThreadPane {roomId} root={pane.root} main={view} />
+	{:else if pane?.kind === 'settings'}
+		<SettingsPane {roomId} tab={pane.tab} />
+	{:else if pane?.kind === 'search'}
 		<SearchPane {roomId} />
-	{:else if ui.pins && room?.pinned.length}
+	{:else if pane?.kind === 'pins'}
 		<PinnedPane {roomId} />
-	{:else if ui.members && !solo && room?.membership === 'joined'}
+	{:else if pane?.kind === 'members'}
 		<MemberPane {roomId} />
 	{/if}
 </div>
 
-<svelte:window onresize={() => (roomy = innerWidth >= 1100)} onkeydown={(e) => e.key === 'Escape' && ui.threadRoot && !document.querySelector('dialog[open]') && ui.openThread(undefined)} />
+<svelte:window onresize={() => (roomy = innerWidth >= 1100)} onkeydown={(e) => e.key === 'Escape' && pane?.kind === 'thread' && !document.querySelector('dialog[open]') && ui.closePane()} />

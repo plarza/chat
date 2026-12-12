@@ -2,9 +2,8 @@
 //!
 //! A room's sends go one at a time, oldest first. One that can't go yet (offline, a server
 //! hiccup) is tried again with growing waits and stays "sending"; one the server refuses is
-//! "failed", and the next one goes. The echo stays until the server's copy is placed in the
-//! room's history, where the server has it: by sync, or by a page back that fills a hole
-//! (`claim`). The row keeps its id throughout.
+//! "failed", and the next one goes. The echo stays until the server's copy arrives, or the
+//! room's history has moved past it. The row keeps its id when the server's copy takes over.
 //! Waiting sends are stored, so a reload sends them still: a file's bytes too (up to
 //! `STORED_FILE`), as the iPhone closes the engine in the background and a browser may drop a
 //! tab, either in the middle of an upload.
@@ -82,8 +81,6 @@ fn file_key(local: &str) -> String {
 pub struct Queue {
     pub echoes: Vec<Echo>,
     pub running: BTreeSet<String>,
-    /// Sends that arrived by sync before their answer: (txn, event id).
-    pub arrived_early: Vec<(String, String)>,
     /// Events redacted here, whose redaction the server hasn't sent back yet: one arriving
     /// meanwhile (a reaction taken back before sync brought it) arrives already gone.
     pub taken_back: BTreeSet<String>,
@@ -92,11 +89,8 @@ pub struct Queue {
 }
 
 impl Queue {
-    pub fn echoes(&self, room: &str, thread: Option<&str>) -> Vec<Echo> {
-        self.echoes.iter().filter(|e| e.room == room && e.thread.as_deref() == thread).cloned().collect()
-    }
     /// Drops the echoes `gone` picks, and the files they were showing from.
-    pub fn drop_where(&mut self, gone: impl Fn(&Echo) -> bool) -> usize {
+    pub fn drop_where(&mut self, mut gone: impl FnMut(&Echo) -> bool) -> usize {
         let before = self.echoes.len();
         self.echoes.retain(|e| {
             let drop = gone(e);
@@ -107,10 +101,43 @@ impl Queue {
         });
         before - self.echoes.len()
     }
-    /// The server's copy of a send arrived: its echo is done.
-    pub fn arrived(&mut self, room: &str, txn: &str, event_id: &str) {
-        if self.drop_where(|e| e.room == room && e.txn == txn) == 0 {
-            self.arrived_early.push((txn.to_owned(), event_id.to_owned()));
+    /// A room sends one at a time. If sync skipped earlier confirmed messages, they
+    /// belong in the gap before this one. Their echoes mustn't follow it at the bottom.
+    fn arrived(&mut self, room: &str, txn: &str) {
+        let Some(found) = self.echoes.iter().find(|e| e.room == room && e.txn == txn) else { return };
+        let thread = found.thread.clone();
+        let mut before = found.is_message() && !matches!(found.state, State::Failed { .. });
+        self.drop_where(|e| {
+            if e.room != room || e.thread != thread {
+                return false;
+            }
+            if e.txn == txn {
+                before = false;
+                return true;
+            }
+            before && matches!(e.state, State::Sent { .. }) && e.is_message()
+        });
+    }
+
+    /// Retry after requests already dispatched, keeping the order of those still waiting.
+    fn retry(&mut self, index: usize) {
+        let room = &self.echoes[index].room;
+        let sent = self.echoes.iter().rposition(|e| e.room == *room && matches!(e.state, State::Sent { .. }));
+        let active = if self.running.contains(room) {
+            self.echoes.iter().position(|e| e.room == *room && e.state == State::Sending)
+        } else {
+            None
+        };
+        let e = &mut self.echoes[index];
+        e.state = State::Sending;
+        e.attempts = 0;
+        if let Some(last) = sent.max(active) && last > index {
+            self.echoes[index..=last].rotate_left(1);
+        }
+    }
+    fn recover(&mut self) {
+        while let Some(i) = self.echoes.iter().rposition(|e| matches!(e.state, State::Failed { recoverable: true, .. })) {
+            self.retry(i);
         }
     }
     /// When the room's newest waiting send was made (0: none).
@@ -221,23 +248,27 @@ fn changed(c: &Client, room: &str) {
     c.refresh(&set);
 }
 
-/// Stores what's waiting to go, `b` with it; and lets go of the files of sends that are done.
-async fn save_with(c: &Client, mut b: crate::store::Batch) {
-    let (stored, gone, files) = {
-        let mut q = c.sends.borrow_mut();
-        let stored: Vec<Echo> = q.echoes.iter().filter(|e| e.upload.is_none() || e.file.is_some() || matches!(e.state, State::Sent { .. })).cloned().collect();
-        let keep: BTreeSet<String> = stored.iter().filter_map(|e| e.file.as_ref().map(|f| f.local_id.clone())).collect();
-        let gone: Vec<String> = q.stored_files.difference(&keep).cloned().collect();
-        q.stored_files = keep;
-        (stored, gone, q.stored_files.clone())
-    };
-    for id in gone {
-        b.del_media(&file_key(&id));
-        b.del_media(&format!("{}#thumb", file_key(&id)));
+/// Save the queue in the same transaction as the event or attachment that changed it.
+pub fn write_queue(c: &Client, b: &mut crate::store::Batch) -> Result<()> {
+    let mut q = c.sends.borrow_mut();
+    let stored: Vec<_> = q.echoes.iter().filter(|e| e.upload.is_none() || e.file.is_some() || matches!(e.state, State::Sent { .. })).collect();
+    let files: BTreeSet<_> = stored.iter().filter_map(|e| e.file.as_ref().map(|f| f.local_id.clone())).collect();
+    b.meta("sends", &stored)?;
+    b.meta("send_files", &files)?;
+    for id in q.stored_files.difference(&files) {
+        b.del_media(&file_key(id));
+        b.del_media(&format!("{}#thumb", file_key(id)));
     }
-    if b.meta("sends", &stored).is_ok() && b.meta("send_files", &files).is_ok()
-        && let Err(e) = c.store.commit(b, true).await
-    {
+    q.stored_files = files;
+    Ok(())
+}
+
+async fn save_with(c: &Client, mut b: crate::store::Batch) {
+    let saved = match write_queue(c, &mut b) {
+        Ok(()) => c.store.commit(b, true).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = saved {
         rt::warn(&format!("[send] couldn't store the queue: {e}"));
     }
 }
@@ -306,21 +337,11 @@ pub fn drive(c: &Client, room: &str) {
             let Some(echo) = next else { break };
             match send_one(&c, &echo).await {
                 Ok(event_id) => {
-                    {
-                        let mut q = c.sends.borrow_mut();
-                        let early = q.arrived_early.iter().position(|(t, _)| *t == echo.txn);
-                        if let Some(i) = early {
-                            q.arrived_early.remove(i);
-                            q.drop_where(|e| e.txn == echo.txn);
-                        } else if let Some(e) = q.echoes.iter_mut().find(|e| e.txn == echo.txn) {
-                            e.state = State::Sent { event_id: event_id.clone() };
-                            e.progress = None;
-                        }
-                    }
-                    // Stored as sent: it shows until the server's copy is in the room's history,
-                    // where the server has it (`claim`), whether sync brings it or a page back
-                    // does, and through a close.
-                    save(&c).await;
+                    // Sync may already have claimed it by transaction id.
+                    let mut q = c.sends.borrow_mut();
+                    let Some(e) = q.echoes.iter_mut().find(|e| e.txn == echo.txn) else { continue };
+                    e.state = State::Sent { event_id };
+                    e.progress = None;
                 }
                 Err(Error::Cancelled) => {
                     c.sends.borrow_mut().drop_where(|e| e.txn == echo.txn);
@@ -343,8 +364,8 @@ pub fn drive(c: &Client, room: &str) {
                     }
                 }
             }
-            changed(&c, &room);
             save(&c).await;
+            changed(&c, &room);
         }
         c.sends.borrow_mut().running.remove(&room);
     });
@@ -373,9 +394,9 @@ async fn send_one(c: &Client, echo: &Echo) -> Result<String> {
 pub fn retry(c: &Client, room: &str, id: &str) -> Result<()> {
     {
         let mut q = c.sends.borrow_mut();
-        let e = q.echoes.iter_mut().find(|e| e.room == room && (e.id == id || e.txn == id)).ok_or_else(|| Error::invalid("Nothing to send again"))?;
-        e.state = State::Sending;
-        e.attempts = 0;
+        let i = q.echoes.iter().position(|e| e.room == room && (e.id == id || e.txn == id) && matches!(e.state, State::Failed { .. }))
+            .ok_or_else(|| Error::invalid("Nothing to send again"))?;
+        q.retry(i);
     }
     changed(c, room);
     drive(c, room);
@@ -405,34 +426,33 @@ pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
 /// Events about to be placed in `room`'s history: those this device sent take over their
 /// echoes, which go, so each shows once, in the row its echo had. Sync matches its own by
 /// transaction id; this also finds one that came another way (a page back filling a hole).
-pub fn claim(c: &Client, room: &str, recs: &mut [EvRecord]) {
+pub fn claim(c: &Client, room: &str, recs: &mut [EvRecord]) -> bool {
     let mut q = c.sends.borrow_mut();
-    if !q.echoes.iter().any(|e| e.room == room && matches!(e.state, State::Sent { .. })) {
-        return;
+    if recs.is_empty() || !q.echoes.iter().any(|e| e.room == room) {
+        return false;
     }
-    let mut gone = Vec::new();
+    // A page back is newest first. Match the entire page before retiring any echoes.
     for rec in recs.iter_mut() {
-        let Some(id) = crate::sync::event_id_of(&rec.raw) else { continue };
-        if let Some(e) = q.echoes.iter().find(|e| e.room == room && matches!(&e.state, State::Sent { event_id } if *event_id == id)) {
-            rec.txn.get_or_insert_with(|| e.txn.clone());
-            gone.push(e.txn.clone());
+        if rec.txn.is_none() && let Some(id) = crate::sync::event_id_of(&rec.raw) {
+            rec.txn = q.echoes.iter().find(|e| e.room == room && matches!(&e.state, State::Sent { event_id } if *event_id == id)).map(|e| e.txn.clone());
         }
     }
-    if !gone.is_empty() {
-        q.drop_where(|e| e.room == room && gone.contains(&e.txn));
+    let before = q.echoes.len();
+    for txn in recs.iter().filter_map(|r| r.txn.as_deref()) {
+        q.arrived(room, txn);
     }
+    q.echoes.len() != before
 }
 
 /// Restores stored sends after a start: waiting ones go again.
 pub async fn restore(c: &Client) {
-    let mut stored: Vec<Echo> = c.store.meta("sends").await.ok().flatten().unwrap_or_default();
-    let files: BTreeSet<String> = c.store.meta("send_files").await.ok().flatten().unwrap_or_default();
-    for e in &mut stored {
-        // Stopped by the network (or a close) last time: it goes again.
-        if matches!(e.state, State::Failed { recoverable: true, .. }) {
-            e.state = State::Sending;
-            e.attempts = 0;
-        }
+    let mut queue = Queue {
+        echoes: c.store.meta("sends").await.ok().flatten().unwrap_or_default(),
+        stored_files: c.store.meta("send_files").await.ok().flatten().unwrap_or_default(),
+        ..Default::default()
+    };
+    queue.recover();
+    for e in &mut queue.echoes {
         let Some(f) = e.file.clone() else { continue };
         let data = c.store.media(&file_key(&f.local_id)).await.ok().flatten();
         let uploaded = e.content.get("url").is_some() || e.content.get("file").is_some();
@@ -458,26 +478,20 @@ pub async fn restore(c: &Client) {
         }
         e.upload = Some(Rc::new(up));
     }
-    // Sent before the close: gone if its chat is, or the server's copy was stored meanwhile;
-    // else it shows until that comes (`claim`).
-    let mut kept = Vec::with_capacity(stored.len());
-    for e in stored {
-        if let State::Sent { event_id } = &e.state {
-            let placed = !c.room_exists(&e.room) || crate::timeline::paginate::positions(c, &e.room, &[Some(event_id.clone())]).await.map(|p| !p.is_empty()).unwrap_or(false);
-            if placed {
-                continue;
-            }
+    // Sync may have stored the server's copy since the queue was last saved.
+    let mut placed = Vec::new();
+    for e in &queue.echoes {
+        if let State::Sent { event_id } = &e.state
+            && (!c.room_exists(&e.room) || crate::timeline::paginate::positions(c, &e.room, &[Some(event_id.clone())]).await.is_ok_and(|p| !p.is_empty()))
+        {
+            placed.push((e.room.clone(), e.txn.clone()));
         }
-        kept.push(e);
     }
-    let stored = kept;
-    let rooms: BTreeSet<String> = stored.iter().map(|e| e.room.clone()).collect();
-    {
-        let mut q = c.sends.borrow_mut();
-        q.echoes = stored;
-        // Every file stored, so those of sends gone meanwhile go at the next save.
-        q.stored_files = files;
+    for (room, txn) in placed {
+        queue.arrived(&room, &txn);
     }
+    let rooms: BTreeSet<String> = queue.echoes.iter().filter(|e| e.state == State::Sending).map(|e| e.room.clone()).collect();
+    *c.sends.borrow_mut() = queue;
     save(c).await;
     for r in rooms {
         drive(c, &r);
@@ -488,13 +502,8 @@ pub async fn restore(c: &Client) {
 pub fn resume(c: &Client) {
     let rooms: BTreeSet<String> = {
         let mut q = c.sends.borrow_mut();
-        let mut rooms = BTreeSet::new();
-        for e in q.echoes.iter_mut().filter(|e| matches!(e.state, State::Failed { recoverable: true, .. })) {
-            e.state = State::Sending;
-            e.attempts = 0;
-            rooms.insert(e.room.clone());
-        }
-        rooms
+        q.recover();
+        q.echoes.iter().filter(|e| e.state == State::Sending).map(|e| e.room.clone()).collect()
     };
     for r in rooms {
         changed(c, &r);
@@ -518,4 +527,37 @@ pub async fn event_id_of(c: &Client, room: &str, id: &str) -> Result<String> {
     c.with_room(room, |r| r.events().iter().rev().find(|e| e.txn_id() == Some(txn)).map(|e| e.event_id.clone()))
         .flatten()
         .ok_or_else(|| Error::invalid("That message isn't there"))
+}
+
+#[test]
+fn a_skipped_send_does_not_follow_a_later_one() {
+    // All the messages say the same thing.
+    let echo = |txn: &str, state: State| -> Echo {
+        serde_json::from_value(json!({
+            "id": format!("txn:{txn}"), "txn": txn, "room": "chat", "ts": 1, "state": state,
+            "kind": "m.room.message", "content": { "body": "ok" }, "preview": "ok"
+        })).unwrap()
+    };
+    let sent = |txn: &str| echo(txn, State::Sent { event_id: format!("${txn}") });
+    let failed = |txn: &str, recoverable| echo(txn, State::Failed { error: "offline".into(), recoverable });
+    let echoes = vec![
+        sent("skipped"), failed("retry", true), failed("failed", false),
+        Echo { room: "elsewhere".into(), ..sent("other") },
+        Echo { thread: Some("thread".into()), ..sent("reply") },
+        Echo { kind: "m.reaction".into(), ..sent("reaction") },
+        sent("seen"), sent("later"), echo("pending", State::Sending),
+    ];
+    let mut q = Queue { echoes, running: BTreeSet::from(["chat".into()]), ..Default::default() };
+    q.recover();
+    q.arrived("chat", "seen");
+    q.arrived("chat", "skipped"); // Its server copy arrived late.
+    let ids = |q: &Queue| q.echoes.iter().map(|e| e.txn.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&q), ["failed", "other", "reply", "reaction", "later", "pending", "retry"]);
+    q.arrived("chat", "pending"); // Sync won the race with the HTTP response.
+    assert_eq!(ids(&q), ["failed", "other", "reply", "reaction", "retry"]);
+
+    let echoes = vec![failed("one", true), failed("two", true), echo("three", State::Sending)];
+    let mut q = Queue { echoes, ..Default::default() };
+    q.recover();
+    assert_eq!(ids(&q), ["one", "two", "three"]);
 }

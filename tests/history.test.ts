@@ -7,8 +7,9 @@
 // A long chat is read back to its first message, a page at a time; an encrypted chat's history is
 // read on a new device, its keys from the key backup; edits and redactions count; the store
 // compresses what it holds and still reads it; and it answers searches with the network gone.
+import type { ApiArg, MessageHit as Hit } from '../src/lib/protocol.ts';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { buildDriver, Engine, removeStores } from './engine-driver';
+import { buildDriver, Engine, proxyLink, removeStores } from './engine-driver';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-history-${process.pid}`;
@@ -21,19 +22,12 @@ let longId = '';
 let secretId = '';
 const engines: Engine[] = [];
 
-interface Hit {
-	roomId: string;
-	eventId: string;
-	senderId: string;
-	ts: number;
-	text: string;
-}
-
 const pad = (i: number) => String(i).padStart(4, '0');
 
 beforeAll(async () => {
 	const built = buildDriver();
-	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench' });
+	const { appservice } = await import('../bench/matrix.ts');
+	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench', appservice: appservice('test.local') });
 	await built;
 	process.env.BENCH_HS = HS;
 	process.env.BENCH_SERVER_NAME = 'test.local';
@@ -67,10 +61,20 @@ afterAll(async () => {
 	else removeStores();
 });
 
-const search = (e: Engine, term: string, more: Record<string, unknown> = {}) => e.call('searchMessages', { term, ...more }) as Promise<Hit[]>;
+const search = (e: Engine, term: string, more: Omit<ApiArg<'searchMessages'>, 'term'> = {}) => e.call('searchMessages', { term, ...more }) as Promise<Hit[]>;
+
+async function pages(e: Engine, term: string, room: string, limit: number) {
+	let all: Hit[] = [];
+	for (;;) {
+		const before = all.at(-1)?.cursor;
+		const page = await search(e, term, { roomIds: [room], limit, before, showing: all.length });
+		if (!page.length) return all;
+		all = before ? all.concat(page) : page;
+	}
+}
 
 /** Waits until a search finds something. */
-async function found(e: Engine, term: string, more: Record<string, unknown> = {}, ms = 120_000): Promise<Hit[]> {
+async function found(e: Engine, term: string, more: Omit<ApiArg<'searchMessages'>, 'term'> = {}, ms = 120_000): Promise<Hit[]> {
 	for (const until = Date.now() + ms; Date.now() < until; await Bun.sleep(500)) {
 		const hits = await search(e, term, more);
 		if (hits.length) return hits;
@@ -90,7 +94,7 @@ test("a long chat is read back to its first message, and search finds anything i
 	await ben.until('rooms', '"Long"');
 
 	// Its first message, three pages back, by what its edit says now (not what it said before).
-	const opener = await found(ben, 'rewritten opener', { roomId: longId });
+	const opener = await search(ben, 'rewritten opener', { roomIds: [longId] });
 	expect(opener).toHaveLength(1);
 	expect(await search(ben, 'very first')).toHaveLength(0);
 	// Taken back: not there. Any part of a word, accents and case aside.
@@ -98,17 +102,10 @@ test("a long chat is read back to its first message, and search finds anything i
 	expect((await search(ben, 'creme brulee'))[0]?.text).toBe('Crème brûlée at the café');
 	expect(await search(ben, 'BRÛL')).toHaveLength(1);
 	// Shorter than the index's trigrams: still found.
-	expect((await search(ben, 'é', { roomId: longId })).length).toBeGreaterThan(0);
+	expect((await search(ben, 'é', { roomIds: [longId] })).length).toBeGreaterThan(0);
 
 	// Every message, newest first, a page at a time.
-	const all: Hit[] = [];
-	let before: number | undefined;
-	for (;;) {
-		const page = await search(ben, 'message', { roomId: longId, limit: 400, before });
-		all.push(...page);
-		if (page.length < 400) break;
-		before = page.at(-1)!.ts;
-	}
+	const all = await pages(ben, 'message', longId, 400);
 	// Every "message NNNN" but the one taken back (the first now says something else).
 	expect(all.filter((h) => h.text.startsWith('message ')).length).toBe(LONG - 3);
 	for (let i = 1; i < all.length; i++) expect(all[i].ts).toBeLessThanOrEqual(all[i - 1].ts);
@@ -134,9 +131,9 @@ test("on a new device, an encrypted chat's history is read with keys from the ba
 	await fresh.signIn(HS, 'ben', PASSWORD);
 	await fresh.until('rooms', '"Secret"');
 	await fresh.call('recover', recoveryKey);
-	const hits = await found(fresh, `secret number ${pad(0)}`);
+	const hits = await search(fresh, `secret number ${pad(0)}`);
 	expect(hits[0].roomId).toBe(secretId);
-	expect((await search(fresh, 'secret number', { roomId: secretId, limit: 100 })).length).toBe(30);
+	expect((await search(fresh, 'secret number', { roomIds: [secretId], limit: 100 })).length).toBe(30);
 }, 300_000);
 
 test('the store compresses what it holds, and reopened, answers searches at once and reads its compressed events', async () => {
@@ -164,3 +161,39 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	for (let i = 0; i < 20 && !ben.events.some((e) => e.ev === `timeline:${longId}` && JSON.stringify(e.data).includes('Crème brûlée')); i++) await ben.call('paginate', { roomId: longId, count: 100 });
 	await ben.until(`timeline:${longId}`, 'Crème brûlée at the café', 30_000);
 }, 180_000);
+
+test('a page of older history can arrive between two search results', async () => {
+	const { account, Client, AS_TOKEN } = await import('../bench/matrix.ts');
+	const user = await account('ties');
+	const room = await user.createRoom({ name: 'Ties' });
+	const service = new Client('@showcase:test.local', AS_TOKEN);
+	const ids = new Set<string>();
+	for (let i = 0; i < 101; i++) {
+		const url = `/_matrix/client/v3/rooms/${encodeURIComponent(room)}/send/m.room.message/${i}?user_id=${encodeURIComponent(user.userId)}&ts=1796989200000`;
+		ids.add((await service.call('PUT', url, { msgtype: 'm.text', body: 'okay' })).event_id);
+	}
+	const gate = Promise.withResolvers<void>();
+	const link = proxyLink(HS, 0, async (url) => {
+		if (url.pathname.endsWith('/messages')) await gate.promise;
+		return undefined;
+	});
+	const e = new Engine();
+	engines.push(e);
+	try {
+		await e.signIn(link.url, 'ties', PASSWORD);
+		await e.until('rooms', '"Ties"');
+		const initial = await search(e, 'okay', { roomIds: [room] });
+		expect(initial.length).toBeGreaterThan(0);
+		expect(initial.length).toBeLessThan(101);
+		expect(initial.at(-1)?.cursor).toBeUndefined();
+		gate.resolve();
+		for (const term of ['okay', 'ok']) {
+			const all = await pages(e, term, room, 50);
+			expect(all.length).toBe(101);
+			expect(new Set(all.map(h => h.eventId))).toEqual(ids);
+		}
+	} finally {
+		gate.resolve();
+		link.stop();
+	}
+}, 120_000);

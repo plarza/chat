@@ -11,8 +11,6 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { freePort, removeHomeservers, startHomeserver } from './homeserver';
 import { page, serve } from './support';
 
-const PORT = 5397;
-const APP = `http://localhost:${PORT}/`;
 const name = `chat-test-members-${process.pid}`;
 
 /**
@@ -91,7 +89,7 @@ beforeAll(async () => {
 	await jakob.send(room, { msgtype: 'm.text', body: 'hi' });
 	proxy = sleepyProxy(new URL(HS));
 }, 600_000);
-serve(PORT, () => ({ VITE_HOMESERVER: proxy.url }));
+const APP = serve(() => ({ VITE_HOMESERVER: proxy.url }));
 
 afterAll(() => {
 	proxy?.stop();

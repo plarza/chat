@@ -7,10 +7,9 @@
 import { beforeAll, expect, test } from 'bun:test';
 import { page, serve } from './support';
 
-const PORT = 5399;
-serve(PORT);
+const APP = serve();
 beforeAll(async () => {
-	await page.goto(`http://localhost:${PORT}/`);
+	await page.goto(APP);
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
 }, 60_000);
 

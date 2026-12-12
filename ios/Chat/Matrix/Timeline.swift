@@ -75,31 +75,35 @@ final class TimelineModel {
             let named = self.items.map(self.named)
             if named != self.items { self.items = named }
         })
-        if focus != nil {
-            // A message that isn't there to load opens nothing.
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(8))
+        if focus != nil, !ready {
+            // A window waits for its first snapshot. A newer jump can cancel this
+            // wait immediately, even if the server never answers.
+            let timeout = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
                 guard let self, !self.ready else { return }
                 self.failed = true
-                self.isReady()
+                self.finishOpening()
             }
-            // Around a message: open once it's there, to go to it.
-            if !ready { await withCheckedContinuation { waiters.append($0) } }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { opening = $0 }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.finishOpening() }
+            }
+            timeout.cancel()
         }
     }
 
-    @ObservationIgnored private var waiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var opening: CheckedContinuation<Void, Never>?
 
-    private func isReady() {
-        ready = true
-        let w = waiters
-        waiters = []
-        for c in w { c.resume() }
+    private func finishOpening() {
+        opening?.resume()
+        opening = nil
     }
 
     func close() {
         for t in tasks { t.cancel() }
         tasks = []
+        finishOpening()
     }
 
     /// Members' display names and pictures, by user ID.
@@ -181,7 +185,8 @@ final class TimelineModel {
             items = next
         }
         failed = false
-        isReady()
+        ready = true
+        finishOpening()
         // A short history: more of it straight away.
         if e.kind == "snapshot", !pinned, focus == nil, !atStart, next.filter({ $0.event != nil }).count < 20 {
             Task { await paginate() }
@@ -190,7 +195,7 @@ final class TimelineModel {
 
     private func pagination(_ p: String) {
         paginating = p == "loading"
-        if p == "start" { atStart = true }
+        atStart = p == "start"
     }
 
     // MARK: Actions

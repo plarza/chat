@@ -284,6 +284,7 @@ struct RoomEvents {
 #[derive(Default)]
 pub struct Applied {
     pub changed: BTreeSet<String>,
+    sends_changed: bool,
     /// Rooms whose members changed, in encrypted rooms: their devices must be tracked.
     pub track: BTreeSet<String>,
 }
@@ -393,6 +394,10 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
     }
     let mut batch = Batch::default();
     batch.meta("sync", &*c.sync.borrow())?;
+    // Sync can win the race with the send response. A restart must never retry a stored event.
+    if applied.sends_changed {
+        crate::timeline::send::write_queue(c, &mut batch)?;
+    }
     if res.extensions.account_data.as_ref().is_some_and(|a| !a.global.is_empty()) {
         batch.meta("account", &*c.account.borrow())?;
     }
@@ -514,9 +519,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
 
         // The timeline: where each event goes in the room's history (`timeline::chunks`).
         let (mut older, newer) = if incoming.is_empty() { Default::default() } else { crate::timeline::chunks::apply_sync(&mut room.rec, incoming, &ids, r.limited, r.prev_batch.as_deref(), &stored) };
-        // This device's sends among them take over their echoes (`send::claim`). The queue is
-        // stored with its next change; a start drops sends whose event is stored.
-        crate::timeline::send::claim(c, id, &mut older);
+        applied.sends_changed |= crate::timeline::send::claim(c, id, &mut older);
         for ev in room.place(older) {
             // What it finds counts for where the room sorts.
             if bumps(&ev) {
@@ -549,20 +552,18 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
             if bumps(&ev) {
                 room.rec.activity = room.rec.activity.max(ev.ts);
             }
-            // Our own send arriving: its echo is done.
+            // A transaction id lets claim match this send before its HTTP response arrives.
             if ev.sender == c.me
                 && let Some(txn) = ev.unsigned.get("transaction_id").and_then(Value::as_str)
             {
                 e.txn = Some(txn.to_owned());
-                c.sends.borrow_mut().arrived(id, txn, &ev.event_id);
             }
             if c.watched.borrow().contains(id) {
                 c.emit(&format!("roomEvent:{id}"), "event", &crate::ops::widget_json(id, &ev).to_string());
             }
             news.push(e);
         }
-        // What `arrived` didn't match (a server that leaves out the transaction id).
-        crate::timeline::send::claim(c, id, &mut news);
+        applied.sends_changed |= crate::timeline::send::claim(c, id, &mut news);
         room.place(news);
         // Keep what's in memory bounded while it isn't open; the rest stays stored.
         if !c.views.borrow().values().any(|v| v.room == id) && room.events().len() > 2 * crate::client::TAIL {

@@ -385,16 +385,16 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'searchMessages': {
 				const words = String(arg.term).toLowerCase().split(/\s+/).filter(Boolean);
 				if (!words.length) return [];
-				return [...byId.keys()]
-					.filter((id) => !arg.roomId || id === arg.roomId)
+				const matches = [...byId.keys()]
+					.filter((id) => !arg.roomIds || arg.roomIds.includes(id))
 					.flatMap((roomId) =>
 						timelineOf(roomId)
 							.filter((i): i is TEvent => i.kind === 'event' && !!i.eventId && i.content.type === 'text' && words.every((w) => (i.content as { body: string }).body.toLowerCase().includes(w)))
-							.map((e) => ({ roomId, eventId: e.eventId!, senderId: e.senderId, senderName: e.senderName, senderAvatar: e.senderAvatar, ts: e.ts, text: (e.content as { body: string }).body }))
+							.map((e) => ({ roomId, cursor: e.eventId!, eventId: e.eventId!, senderId: e.senderId, senderName: e.senderName, senderAvatar: e.senderAvatar, ts: e.ts, text: (e.content as { body: string }).body }))
 					)
-					.filter((h) => arg.before === undefined || h.ts < arg.before)
-					.sort((a, b) => b.ts - a.ts)
-					.slice(0, arg.limit ?? 100);
+					.sort((a, b) => b.ts - a.ts);
+				const start = arg.before ? matches.findIndex((h) => h.cursor === arg.before) + 1 : 0;
+				return matches.slice(start, start + (arg.limit ?? 100));
 			}
 			case 'paginate':
 			case 'paginateForward':

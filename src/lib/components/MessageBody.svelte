@@ -49,7 +49,10 @@
 	async function onclick(e: MouseEvent) {
 		const t = e.target as HTMLElement;
 		const spoiler = t.closest<HTMLElement>('[data-mx-spoiler]');
-		if (spoiler) return spoiler.classList.toggle('shown');
+		if (spoiler) {
+			spoiler.classList.toggle('shown');
+			return;
+		}
 		const user = t.closest<HTMLElement>('a[data-user]');
 		if (user) {
 			e.preventDefault();

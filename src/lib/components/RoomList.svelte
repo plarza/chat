@@ -2,20 +2,20 @@
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { flip } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
-	import type { MessageHit, RoomSummary } from '#lib/protocol.ts';
+	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { api } from '#lib/client/api.ts';
+	import { MessageSearch } from '#lib/client/search.svelte.ts';
+	import SearchFooter from './SearchFooter.svelte';
 	import { crypto, prefetchRoom, rooms, shortName, ui } from '#lib/client/state.svelte.ts';
 	import { people } from '#lib/client/people.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
-	import { emotesIn, pieces } from '#lib/client/snippet.ts';
+	import { pieces } from '#lib/client/snippet.ts';
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
 	import Switcher from './Switcher.svelte';
 	import MoveToSpace, { moving } from './MoveToSpace.svelte';
 	import { toast } from './Toast.svelte';
-	import { openRoomSettings } from './RoomSettings.svelte';
 	import { openExplore } from './Explore.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
 	import Thumb from './Thumb.svelte';
@@ -111,46 +111,13 @@
 	}
 
 	// Then the messages that say it, in every chat (or this space's), from this device's index.
-	let messageHits = $state.raw<MessageHit[]>([]);
-	let asked = 0;
-	$effect(() => {
+	const messages = $derived.by(() => {
 		const q = filter.trim();
-		const place = ui.place;
-		const n = ++asked;
-		if (q.length < 2 || inSettings) return void (messageHits = []);
-		const t = setTimeout(async () => {
-			// This device's index (encrypted chats too, as far back as it's read) and the server's, for
-			// the chats it can read (their whole history), each message once, newest first.
-			const [mine, theirs] = await Promise.all([sdk.searchMessages({ term: q, limit: 50 }).catch(() => [] as MessageHit[]), serverSearch(q)]);
-			if (n !== asked) return;
-			const seen = new Map<string, MessageHit>();
-			for (const h of [...mine, ...theirs]) if (!seen.has(h.eventId)) seen.set(h.eventId, h);
-			const found = [...seen.values()].sort((a, b) => b.ts - a.ts).slice(0, 50);
-			const ids = place === 'chats' ? undefined : new Set(rooms.categories(place).flatMap((c) => c.rooms.map((r) => r.id)));
-			messageHits = ids ? found.filter((h) => ids.has(h.roomId)) : found;
-		}, 200);
-		return () => clearTimeout(t);
+		if (!q || inSettings) return;
+		const ids = ui.place === 'chats' ? undefined : rooms.space(ui.place)?.descendants ?? [];
+		return new MessageSearch(q, ids);
 	});
-	async function serverSearch(q: string): Promise<MessageHit[]> {
-		try {
-			const res = await api.post('/_matrix/client/v3/search', {
-				search_categories: { room_events: { search_term: q, keys: ['content.body'], order_by: 'recent', event_context: { before_limit: 0, after_limit: 0, include_profile: true } } }
-			});
-			return (res.search_categories.room_events.results ?? []).map((x: any) => ({
-				roomId: x.result.room_id,
-				eventId: x.result.event_id,
-				senderId: x.result.sender,
-				senderName: x.context?.profile_info?.[x.result.sender]?.displayname,
-				senderAvatar: x.context?.profile_info?.[x.result.sender]?.avatar_url,
-				ts: x.result.origin_server_ts,
-				text: x.result.content?.body ?? '',
-				emotes: emotesIn(x.result.content?.formatted_body)
-			}));
-		} catch {
-			return [];
-		}
-	}
-	/** The message, from a little before the first match when it's far in, with the matches marked. */
+	$effect(() => messages?.schedule());
 	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
 
 	const sections = $derived.by(() => {
@@ -207,6 +174,7 @@
 		if (r.notificationMode === 'mute') return undefined;
 		if (r.unread.mentions > 0 || (r.isDm && r.unread.notifications > 0)) return 'mention';
 		if (r.unread.marked || r.unread.notifications > 0 || (r.notificationMode !== 'mentions' && r.unread.messages > 0)) return 'unread';
+		return undefined;
 	}
 
 	function roomMenu(e: MouseEvent, r: RoomSummary) {
@@ -220,7 +188,7 @@
 			{ label: 'Mentions only', icon: 'icon-[lucide--at-sign]', checked: r.notificationMode === 'mentions', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mentions' }) },
 			{ label: 'Mute', icon: 'icon-[lucide--bell-off]', checked: r.notificationMode === 'mute', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mute' }) },
 			{ label: 'Default notifications', icon: 'icon-[lucide--bell]', checked: !r.notificationMode, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'default' }) },
-			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(r.id) }
+			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => ui.openRoomSettings(r.id) }
 		];
 		if (r.membership !== 'invited' && editable.size) {
 			items.push({ label: 'Move to space', icon: 'icon-[lucide--folder-input]', action: () => (moving.roomId = r.id) });
@@ -241,7 +209,7 @@
 			{ label: 'New room', icon: 'icon-[lucide--plus]', separator: true, action: () => (ui.go(id), (creating = 'room')) },
 			...(editable.has(id) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => (adding = id) }] : []),
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(id) },
-			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => openRoomSettings(id) },
+			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => ui.openRoomSettings(id) },
 			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: id })) },
 			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(id) }
 		]);
@@ -313,7 +281,7 @@
 			{/each}
 		{/if}
 
-		{#if rooms.loaded && filter && sections.length === 0 && messageHits.length === 0}
+		{#if rooms.loaded && messages?.status === 'done' && sections.length === 0 && !messages.hits.length}
 			<Empty icon="icon-[lucide--search-x]" title="No results" />
 		{:else if rooms.loaded && sections.length === 0 && !filter}
 			<!-- Nothing here yet: a new account, or an empty space. Show the way in. -->
@@ -386,10 +354,10 @@
 			{/if}
 		{/each}
 
-		{#if filter.trim() && messageHits.length}
+		{#if messages?.hits.length}
 			<div class="label mt-3.5 mb-0.5 flex h-7 items-center px-[12px]">Messages</div>
 			<ul class="space-y-0.5">
-				{#each messageHits as h (h.eventId)}
+				{#each messages.hits as h (h.eventId)}
 					{@const room = rooms.get(h.roomId)}
 					<li>
 						<button class="row w-full gap-3 rounded-[22px] py-2 pr-4 pl-[9px]" onclick={() => { filter = ''; ui.jump(h.roomId, h.eventId); }}>
@@ -408,6 +376,7 @@
 				{/each}
 			</ul>
 		{/if}
+		{#if messages}<SearchFooter {messages} />{/if}
 	</div>
 
 	{/if}

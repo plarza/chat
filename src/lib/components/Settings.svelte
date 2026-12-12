@@ -124,9 +124,7 @@
 	function setPrivacy(change: typeof privacy) {
 		privacy = { ...privacy, ...change };
 		sdk.setAccountData({ type: PRIVACY, content: privacy })
-			.then(() => {
-				if ('presence' in change) return sdk.presenceRefresh();
-			})
+			.then(() => 'presence' in change ? sdk.presenceRefresh() : undefined)
 			.catch((e) => toast(e.message, 'danger'));
 	}
 

@@ -21,7 +21,7 @@
 	const pins = $derived((view?.items.filter((i): i is TEvent => i.kind === 'event') ?? []).toReversed());
 
 	let paneEl = $state<HTMLElement>();
-	const closePane = () => (ui.pins = false);
+	const closePane = () => ui.closePane();
 </script>
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Pinned messages">

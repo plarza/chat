@@ -346,6 +346,7 @@ export function spotlight(root: HTMLElement, entry: SettingEntry) {
 			const row = [...root.querySelectorAll<HTMLElement>('.setting')].find((el) => text(el).startsWith(a));
 			if (row) return row;
 		}
+		return undefined;
 	};
 	const show = (el: HTMLElement) => {
 		// A heading points out what's under it.

@@ -46,6 +46,7 @@
 			if ((before.match(/`/g)?.length ?? 0) % 2 === 1) continue;
 			return url;
 		}
+		return undefined;
 	}
 </script>
 

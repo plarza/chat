@@ -1,225 +1,135 @@
-//! Where each of a room's events goes in its history, and what's missing from it.
+//! Chunks are stored oldest first. A sync that skips ahead starts a new chunk. Its backward
+//! token marks the gap before it until a page overlaps older history or runs out of pages.
+//! Without a token we read straight through to the preceding chunk.
 //!
-//! A room's stored history is a list of chunks, oldest first. A chunk is a run of events the
-//! server gave without a hole: a sync's timeline, then every page fetched back from its start.
-//! Between two chunks there's a hole, until fetching back from the newer one reaches an event of
-//! the older one: then the newer is `joined` to it, and the two read as one.
-//!
-//! - Every chunk numbers its events in a range of its own: `id << 32`, from the middle of it,
-//!   down as older events come and up as newer ones do. No chunk runs into another, whatever it
-//!   grows by, so an event's `seq` never changes.
-//! - A chunk is only ever made at the newest end (a sync that skipped ahead), so ids rise with
-//!   time, and ordering by `seq` is the timeline's order across every chunk.
-//! - An event is stored once: the store says where every event it holds is, and one the server
-//!   sends again stays where it is.
-//! - What a room shows is its newest chunk and every older one joined to it: an older run shows
-//!   once the hole before it is filled, never with a hole in between.
-//!
-//! The functions here only decide; their callers fetch, decrypt and store.
+//! Each chunk owns a range of sequence numbers centred at `(id << 32) + (1 << 31)`, growing
+//! down for history and up for live events. Existing events keep their positions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::model::{EvRecord, RoomRecord};
 
-/// A run of a room's history with no hole in it.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Chunk {
     pub id: i64,
-    /// Its oldest event's seq, and one past its newest's (equal while it has none).
+    /// The occupied range, oldest first. Equal bounds mean an empty chunk.
     pub lo: i64,
     pub hi: i64,
-    /// A `/messages` token for what's before its oldest event. `None` once there's nothing
-    /// to fetch: it's `joined`, or it starts the room.
     pub back: Option<String>,
-    /// Nothing is missing between it and the chunk before it.
-    pub joined: bool,
 }
 
-impl Chunk {
-    fn new(id: i64, back: Option<String>) -> Chunk {
-        let mid = (id << 32) | (1 << 31);
-        Chunk { id, lo: mid, hi: mid, back, joined: false }
-    }
-    pub fn contains(&self, seq: i64) -> bool {
-        seq >> 32 == self.id
-    }
-}
-
-/// The chunk a seq is in.
-pub fn chunk_of(rec: &RoomRecord, seq: i64) -> Option<usize> {
-    rec.chunks.iter().position(|k| k.contains(seq))
-}
-
-/// Where the shown history starts: the oldest seq of the newest chunk and those joined to it.
-pub fn shown_from(rec: &RoomRecord) -> i64 {
-    match shown_chunk(rec) {
-        Some(i) => rec.chunks[i].lo,
-        None => i64::MIN,
-    }
-}
-
-/// The oldest chunk of those shown: the newest, and back through every one joined to it.
-fn shown_chunk(rec: &RoomRecord) -> Option<usize> {
-    let mut i = rec.chunks.len().checked_sub(1)?;
-    while i > 0 && rec.chunks[i].joined {
-        i -= 1;
-    }
-    Some(i)
-}
-
-/// The shown history goes back to the room's first event.
-pub fn at_start(rec: &RoomRecord) -> bool {
-    match shown_chunk(rec) {
-        Some(i) => i == 0 && rec.chunks[0].back.is_none(),
-        // Nothing stored: there may be history to fetch, from the end.
-        None => false,
-    }
-}
-
-/// Every event of the room is stored: no holes, and back to its first.
-pub fn complete(rec: &RoomRecord) -> bool {
-    rec.chunks.first().is_some_and(|k| k.back.is_none()) && rec.chunks.iter().skip(1).all(|k| k.joined)
-}
-
-/// The chunk to fetch back from next: the newest with something before it to fetch. A hole
-/// nearest the present first, then before the oldest event.
+/// The newest gap is both the first one to fill and the start of what can be shown.
 pub fn next_to_fill(rec: &RoomRecord) -> Option<usize> {
-    rec.chunks.iter().rposition(|k| !k.joined && k.back.is_some())
+    rec.chunks.iter().rposition(|k| k.back.is_some())
 }
 
-/// The chunk to fetch back from for the shown history: `None` when it's all there.
-pub fn shown_to_fill(rec: &RoomRecord) -> Option<usize> {
-    shown_chunk(rec).filter(|i| rec.chunks[*i].back.is_some())
+pub fn shown_from(rec: &RoomRecord) -> i64 {
+    rec.chunks.get(next_to_fill(rec).unwrap_or(0)).map_or(i64::MIN, |k| k.lo)
 }
 
-fn new_chunk(rec: &mut RoomRecord, back: Option<String>) -> usize {
+/// An empty list still needs its first page.
+pub fn complete(rec: &RoomRecord) -> bool {
+    !rec.chunks.is_empty() && next_to_fill(rec).is_none()
+}
+
+fn chunk_of(rec: &RoomRecord, seq: i64) -> Option<usize> {
+    rec.chunks.iter().position(|k| k.id == seq >> 32)
+}
+
+fn new_chunk(rec: &mut RoomRecord, back: Option<&str>) -> usize {
     let id = rec.chunks.last().map_or(1, |k| k.id + 1);
-    rec.chunks.push(Chunk::new(id, back));
+    let mid = (id << 32) | (1 << 31);
+    rec.chunks.push(Chunk { id, lo: mid, hi: mid, back: back.map(str::to_owned) });
     rec.chunks.len() - 1
 }
 
-fn append(rec: &mut RoomRecord, i: usize, mut ev: EvRecord, out: &mut Vec<EvRecord>) {
-    let k = &mut rec.chunks[i];
-    ev.seq = k.hi;
-    k.hi += 1;
-    out.push(ev);
+/// Keep the first occurrence in wire order, including for a backwards page. A repeat within
+/// the page hasn't reached the store yet, so checking stored positions alone would miss it.
+fn unique<'a>(page: Vec<EvRecord>, ids: &'a [Option<String>], stored: &'a HashMap<String, i64>) -> impl Iterator<Item = (EvRecord, Option<i64>)> + 'a {
+    let mut seen = HashSet::with_capacity(page.len());
+    page.into_iter().zip(ids).filter_map(move |(ev, id)| {
+        let id = id.as_deref()?;
+        seen.insert(id).then(|| (ev, stored.get(id).copied()))
+    })
 }
 
-fn prepend(rec: &mut RoomRecord, i: usize, mut ev: EvRecord, out: &mut Vec<EvRecord>) {
-    let k = &mut rec.chunks[i];
-    k.lo -= 1;
-    ev.seq = k.lo;
-    out.push(ev);
-}
-
-/// A sync's timeline for a room, oldest first. `stored` says where each event already stored
-/// is. Answers the events to store, each with its seq: those before what's stored, and those
-/// after it (the room's news: their state is the room's now), each oldest first.
-///
-/// - Events after the last one stored continue the chunk that one is in.
-/// - Events before the first one stored go before it, when it starts its chunk (a room opened
-///   with a longer timeline sends what's stored again, with older events first).
-/// - With nothing stored, a timeline the server cut short (`limited`) starts a new chunk, the
-///   hole before it to fill from `prev_batch`; one it didn't continues the newest chunk.
+/// A sync is oldest first. Return earlier history separately from new events, since only the
+/// latter can update current room state.
 pub fn apply_sync(rec: &mut RoomRecord, incoming: Vec<EvRecord>, ids: &[Option<String>], limited: bool, prev_batch: Option<&str>, stored: &HashMap<String, i64>) -> (Vec<EvRecord>, Vec<EvRecord>) {
-    let at = |i: usize| ids[i].as_ref().and_then(|id| stored.get(id)).copied();
-    let first = (0..incoming.len()).find(|&i| at(i).is_some());
-    let last = (0..incoming.len()).rev().find(|&i| at(i).is_some());
-    let mut out = Vec::new();
-    if rec.chunks.is_empty() {
-        new_chunk(rec, prev_batch.map(str::to_owned));
-    }
-    let (Some(first), Some(last)) = (first, last) else {
-        // Nothing of it stored: on from the newest chunk, or after a hole.
-        let newest = rec.chunks.len() - 1;
-        let k = &rec.chunks[newest];
-        let i = if limited && k.hi > k.lo { new_chunk(rec, prev_batch.map(str::to_owned)) } else { newest };
-        if rec.chunks[i].hi == rec.chunks[i].lo && rec.chunks[i].back.is_none() {
-            rec.chunks[i].back = prev_batch.map(str::to_owned);
-        }
-        for ev in incoming {
-            append(rec, i, ev, &mut out);
-        }
-        return (Vec::new(), out);
-    };
-    let mut evs: Vec<Option<EvRecord>> = incoming.into_iter().map(Some).collect();
-    // Older than what's stored: before it, if nothing is stored before it.
-    let anchor = at(first).expect("stored");
-    if let Some(i) = chunk_of(rec, anchor)
-        && rec.chunks[i].lo == anchor
-        && !rec.chunks[i].joined
-        && first > 0
-    {
-        for ev in evs[..first].iter_mut().rev() {
-            prepend(rec, i, ev.take().expect("once"), &mut out);
-        }
-        // Before them now: the server's token for that, or, without one, the chunk's own (a page
-        // from it brings these again, which are skipped, then what's before them).
-        if let Some(p) = prev_batch {
-            rec.chunks[i].back = Some(p.to_owned());
-        }
-        out.reverse();
-    }
-    let older = std::mem::take(&mut out);
-    // Newer than what's stored: on from the last of it.
-    let tail = at(last).expect("stored");
-    if let Some(i) = chunk_of(rec, tail) {
-        // Not at its chunk's end: the server has events after it that this has too, in
-        // another order; what's new goes after them all.
-        let i = if rec.chunks[i].hi == tail + 1 { i } else { rec.chunks.len() - 1 };
-        for ev in evs[last + 1..].iter_mut() {
-            append(rec, i, ev.take().expect("once"), &mut out);
-        }
-    }
-    (older, out)
-}
-
-/// A page back from chunk `i` (`/messages`, newest first) and the token after it. Answers the
-/// events to store. The page closes the hole before the chunk where it reaches an event an
-/// older chunk has; events stored already are skipped.
-pub fn apply_back(rec: &mut RoomRecord, i: usize, page: Vec<EvRecord>, ids: &[Option<String>], end: Option<&str>, stored: &HashMap<String, i64>) -> Vec<EvRecord> {
-    let mut out = Vec::new();
-    let mut closed = false;
-    for (ev, id) in page.into_iter().zip(ids) {
-        if let Some(seq) = id.as_ref().and_then(|id| stored.get(id)) {
-            match chunk_of(rec, *seq) {
-                Some(j) if j < i => {
-                    // Reached the run before: everything between reads as one now.
-                    for k in &mut rec.chunks[j + 1..=i] {
-                        k.joined = true;
-                        k.back = None;
-                    }
-                    closed = true;
-                    break;
+    let mut older = Vec::new();
+    let mut fresh = Vec::new();
+    let mut last = None;
+    for (ev, position) in unique(incoming, ids, stored) {
+        let Some(anchor) = position else {
+            fresh.push(ev);
+            continue;
+        };
+        let Some(i) = chunk_of(rec, anchor) else { continue };
+        let k = &mut rec.chunks[i];
+        // New events before a stored chunk belong to its history. An earlier anchor
+        // means this sync itself bridges the gap, even if there was no backward token.
+        if anchor == k.lo {
+            if let Some((j, _)) = last {
+                if j < i {
+                    k.back = None;
                 }
-                _ => continue,
+            } else if !fresh.is_empty() && let Some(token) = prev_batch {
+                k.back = Some(token.to_owned());
+            }
+            k.lo -= fresh.len() as i64;
+            for (n, mut ev) in fresh.drain(..).enumerate() {
+                ev.seq = k.lo + n as i64;
+                older.push(ev);
             }
         }
-        prepend(rec, i, ev, &mut out);
+        fresh.clear();
+        last = Some((i, anchor));
     }
-    if !closed {
-        let k = &mut rec.chunks[i];
-        k.back = end.map(str::to_owned);
-        // A hole with no way into it: nothing more can be fetched, so the runs read on.
-        if k.back.is_none() && i > 0 {
-            k.joined = true;
-        }
-    }
-    out
+    let chunk = match last {
+        Some((i, tail)) if rec.chunks[i].hi == tail + 1 => i,
+        // If the server reordered known events, append the new ones after them all.
+        Some(_) => rec.chunks.len() - 1,
+        None => match rec.chunks.last_mut() {
+            Some(k) if k.lo == k.hi => {
+                if k.back.is_none() {
+                    k.back = prev_batch.map(str::to_owned);
+                }
+                rec.chunks.len() - 1
+            }
+            Some(_) if !limited => rec.chunks.len() - 1,
+            _ => new_chunk(rec, prev_batch),
+        },
+    };
+    let k = &mut rec.chunks[chunk];
+    let newer = fresh.into_iter().map(|mut ev| {
+        ev.seq = k.hi;
+        k.hi += 1;
+        ev
+    }).collect();
+    (older, newer)
 }
 
-/// A page from the end of a room that has nothing stored (`/messages` without a token, newest
-/// first): its first chunk.
-pub fn apply_latest(rec: &mut RoomRecord, page: Vec<EvRecord>, end: Option<&str>) -> Vec<EvRecord> {
-    if !rec.chunks.is_empty() {
-        return Vec::new();
+/// A page back, newest first. An overlap with an older chunk closes the intervening gaps.
+pub fn apply_back(rec: &mut RoomRecord, i: usize, page: Vec<EvRecord>, ids: &[Option<String>], end: Option<&str>, stored: &HashMap<String, i64>) -> Vec<EvRecord> {
+    if rec.chunks.is_empty() {
+        new_chunk(rec, None);
     }
-    let i = new_chunk(rec, None);
     let mut out = Vec::new();
-    for ev in page.into_iter().rev() {
-        append(rec, i, ev, &mut out);
+    for (mut ev, position) in unique(page, ids, stored) {
+        if let Some(seq) = position {
+            if let Some(j) = chunk_of(rec, seq) && j < i {
+                for k in &mut rec.chunks[j + 1..=i] {
+                    k.back = None;
+                }
+                return out;
+            }
+            continue;
+        }
+        rec.chunks[i].lo -= 1;
+        ev.seq = rec.chunks[i].lo;
+        out.push(ev);
     }
     rec.chunks[i].back = end.map(str::to_owned);
     out
@@ -279,12 +189,12 @@ mod tests {
     fn a_sync_then_pages_back_to_the_start() {
         let mut r = Room::default();
         r.sync(&["e4", "e5"], true, Some("t3"));
-        assert!(!at_start(&r.rec));
+        assert!(!complete(&r.rec));
         assert_eq!(next_to_fill(&r.rec), Some(0));
         r.back(0, &["e3", "e2"], Some("t1"));
         r.back(0, &["e1"], None);
         assert_eq!(r.order(), ["e1", "e2", "e3", "e4", "e5"]);
-        assert!(at_start(&r.rec) && complete(&r.rec));
+        assert!(complete(&r.rec));
         assert_eq!(next_to_fill(&r.rec), None);
     }
 
@@ -317,7 +227,7 @@ mod tests {
         // A page that starts below the old run's newest event (it was redacted, say).
         r.back(1, &["x1", "a2", "a1"], Some("t"));
         assert_eq!(r.order(), ["a1", "a2", "a3", "x1", "b1"]);
-        assert!(r.rec.chunks[1].joined);
+        assert!(r.rec.chunks[1].back.is_none());
     }
 
     #[test]
@@ -329,6 +239,19 @@ mod tests {
         assert_eq!(r.order(), ["e1", "e2", "e3", "e4", "e5", "e6"]);
         assert_eq!(r.rec.chunks.len(), 1);
         assert_eq!(r.rec.chunks[0].back.as_deref(), Some("t0"));
+    }
+
+    #[test]
+    fn a_longer_sync_fills_the_gaps_it_spans() {
+        let mut r = Room::default();
+        r.sync(&["a"], true, Some("earlier"));
+        r.sync(&["d"], true, Some("gap"));
+        r.sync(&["g"], true, None);
+        r.sync(&["a", "b", "c", "d", "e", "f", "g", "h"], true, Some("earlier"));
+        assert_eq!(r.shown(), ["a", "b", "c", "d", "e", "f", "g", "h"]);
+        assert_eq!(next_to_fill(&r.rec), Some(0));
+        r.back(0, &["first"], None);
+        assert_eq!(r.shown(), ["first", "a", "b", "c", "d", "e", "f", "g", "h"]);
     }
 
     #[test]
@@ -347,8 +270,57 @@ mod tests {
         r.sync(&["a1"], true, None);
         r.sync(&["b1"], true, Some("tb"));
         r.back(1, &["x1"], None);
-        assert!(r.rec.chunks[1].joined);
+        assert!(r.rec.chunks[1].back.is_none());
         assert_eq!(r.shown(), ["a1", "x1", "b1"]);
+    }
+
+    #[test]
+    fn a_limited_sync_without_a_token_does_not_block_older_history() {
+        let mut r = Room::default();
+        r.sync(&["a"], true, Some("older"));
+        r.sync(&["b"], true, None);
+        assert_eq!(r.shown(), ["a", "b"]);
+        assert_eq!(next_to_fill(&r.rec), Some(0));
+        r.back(0, &["first"], None);
+        assert_eq!(r.shown(), ["first", "a", "b"]);
+        assert_eq!(next_to_fill(&r.rec), None);
+        assert!(complete(&r.rec));
+    }
+
+    #[test]
+    fn an_already_stored_tokenless_gap_cannot_stall_the_reader() {
+        // The room store writes named MessagePack fields. Keep the old records and positions.
+        let bytes = rmp_serde::to_vec_named(&serde_json::json!([
+            {"id":1, "lo":6442450944_i64, "hi":6442450945_i64, "back":null, "joined":false},
+            {"id":2, "lo":10737418240_i64, "hi":10737418241_i64, "back":null, "joined":false}
+        ])).unwrap();
+        let rec = RoomRecord { chunks: rmp_serde::from_slice(&bytes).unwrap(), ..Default::default() };
+        assert_eq!(next_to_fill(&rec), None);
+        assert!(complete(&rec));
+        assert_eq!(shown_from(&rec), 6442450944);
+    }
+
+    #[test]
+    fn repeated_ids_in_a_sync_get_one_position_each_in_server_order() {
+        let mut r = Room::default();
+        r.sync(&["c", "d", "c"], true, Some("older"));
+        r.sync(&["a", "b", "a", "c", "d", "e", "d", "e"], true, None);
+        assert_eq!(r.order(), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn repeated_ids_in_a_back_page_get_one_position_each_in_server_order() {
+        let mut r = Room::default();
+        r.sync(&["d"], true, Some("older"));
+        r.back(0, &["d", "c", "b", "c", "a"], None);
+        assert_eq!(r.order(), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn repeated_ids_in_the_latest_page_get_one_position_each_in_server_order() {
+        let mut r = Room::default();
+        r.back(0, &["c", "b", "c", "a"], None);
+        assert_eq!(r.order(), ["a", "b", "c"]);
     }
 
     #[test]

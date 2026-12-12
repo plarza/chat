@@ -11,13 +11,12 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { removeHomeservers, startHomeserver } from './homeserver';
 import { browser, page, serve, setPage } from './support';
 
-const PORT = 5397;
-const APP = `http://localhost:${PORT}/`;
 const name = `chat-test-session-${process.pid}`;
 
 let HS = '';
 let tester: Awaited<ReturnType<typeof import('../bench/matrix.ts').account>>;
 let roomId = '';
+let needleId = '';
 beforeAll(async () => {
 	HS = await startHomeserver(name, { serverName: 'test.local', registrationToken: 'bench' });
 	process.env.BENCH_HS = HS;
@@ -26,10 +25,10 @@ beforeAll(async () => {
 	tester = await account('tester');
 	roomId = await tester.createRoom({ name: 'Hello' });
 	// Deep in its history, more than a page back.
-	await tester.send(roomId, { msgtype: 'm.text', body: 'a needle in the haystack' });
+	needleId = await tester.send(roomId, { msgtype: 'm.text', body: 'a needle in the haystack' });
 	for (let i = 0; i < 700; i++) await tester.send(roomId, { msgtype: 'm.text', body: `hay ${i}` });
 }, 600_000);
-serve(PORT, () => ({ VITE_HOMESERVER: HS }));
+const APP = serve(() => ({ VITE_HOMESERVER: HS }));
 
 afterAll(() => removeHomeservers([name]));
 
@@ -151,7 +150,24 @@ test('search results scroll back to the first message, loading as they go', asyn
 	await pane.locator('.animate-spin').waitFor({ state: 'detached', timeout: 10_000 });
 	expect(await pane.locator('button', { hasText: /^.*hay \d+/ }).count()).toBe(700);
 	expect(await pane.getByRole('button', { name: 'More', exact: true }).count()).toBe(0);
+	await first.click();
+	// A hit is only useful if the actual message scrolls into view.
+	await page.waitForFunction((id) => {
+		const row = document.querySelector(`article[data-event-id="${CSS.escape(id)}"]`);
+		if (!row) return false;
+		const rect = row.getBoundingClientRect();
+		return row.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+	}, needleId, { timeout: 15_000 });
 }, 120_000);
+
+test('a rejected context request leaves the previous search result open', async () => {
+	await page.evaluate(async (id) => {
+		const { ui } = await import('/src/lib/client/state.svelte.ts' as string);
+		ui.jump(ui.roomId, id);
+	}, '$missing');
+	await page.getByText('Couldn’t load that message').waitFor({ timeout: 15_000 });
+	expect(await page.locator('article[data-event-id]', { hasText: 'a needle in the haystack' }).isVisible()).toBe(true);
+}, 30_000);
 
 /**
  * Starts an engine of another version (at its own URL, as a deploy makes it) from a page that

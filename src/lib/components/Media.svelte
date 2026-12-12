@@ -28,6 +28,7 @@
 			return whole ? { source: m.source, opts: { mimetype: m.mimetype } } : { source: m.thumbnail ?? m.source, opts: { width: box.w, height: box.h, mimetype: m.mimetype } };
 		}
 		if (content.kind === 'video' && m.thumbnail) return { source: m.thumbnail, opts: {} };
+		return undefined;
 	});
 
 	// Already loaded (scrolling back, a room opened again): there on the first frame, no fade.

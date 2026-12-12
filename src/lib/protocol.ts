@@ -287,6 +287,8 @@ export type SendState =
 
 /** A message the search found. */
 export interface MessageHit {
+	/** Absent while history can still insert hits before this one. */
+	cursor?: string;
 	roomId: string;
 	eventId: string;
 	senderId: string;
@@ -355,13 +357,13 @@ export type TimelineEvent =
 export type TimelineState = Extract<TimelineEvent, { kind: 'snapshot' }>;
 
 /**
- * The timeline after `e`, as a copy: `stale` when `e` is a diff that doesn't follow on from `s` (or
+ * The timeline after `e`: `stale` when `e` is a diff that doesn't follow on from `s` (or
  * there's no `s` yet). A snapshot older than `s` changes nothing.
  */
 export function applyTimeline(s: TimelineState | undefined, e: TimelineEvent): TimelineState | 'stale' {
 	switch (e.kind) {
 		case 'snapshot':
-			return s && s.v > e.v ? s : { ...e, items: e.items.slice() };
+			return s && s.v > e.v ? s : e;
 		case 'diff':
 			if (!s) return 'stale';
 			// Already applied (a copy made after it): nothing to do.
@@ -546,8 +548,8 @@ export interface Api {
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
 	/** Every chat's messages (or one chat's), from this device's own index: the best matches first. */
-	/** Every chat's whole history on this device, newest first; `before` (ms) for older pages. */
-	searchMessages(args: { term: string; roomId?: string; before?: number; limit?: number }): MessageHit[];
+	/** Newest first. Continue with the last cursor, or recheck the visible prefix while history loads. */
+	searchMessages(args: { term: string; roomIds?: string[]; before?: string; showing?: number; limit?: number }): MessageHit[];
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	/** `caption`: the message is a photo or file, and the body its caption. */
@@ -599,7 +601,7 @@ export interface Topics {
 	rooms: RoomsEvent;
 	spaces: Space[];
 	/** `timeline:<roomId>` or `timeline:<roomId>|<threadRootId>` */
-	timeline: TimelineEvent;
+	timeline: TimelineState;
 	/** `typing:<roomId>`: user ids */
 	typing: string[];
 	/** `call:<callId>` */
@@ -611,7 +613,7 @@ export interface Topics {
 }
 
 export type TopicName = keyof Topics;
-type TopicKey = TopicName | `${TopicName}:${string}`;
+export type TopicKey = TopicName | `${TopicName}:${string}`;
 export type TopicData<K extends string> = K extends `${infer N}:${string}`
 	? N extends TopicName
 		? Topics[N]

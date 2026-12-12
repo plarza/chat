@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { canEdit } from '#lib/client/compose.svelte.ts';
+	import { lastEditable } from '#lib/client/compose.svelte.ts';
 	import { paneOut } from '#lib/client/motion.ts';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/device.ts';
@@ -23,16 +23,10 @@
 	const rootItem = $derived(main.items.find((i): i is TEvent => i.kind === 'event' && i.eventId === root));
 	const hasRootInThread = $derived(view?.items.some((i) => i.kind === 'event' && i.eventId === root) ?? false);
 
-	function lastOwn(): TEvent | undefined {
-		const items = view?.items ?? [];
-		for (let i = items.length - 1; i >= 0; i--) {
-			const it = items[i];
-			if (it.kind === 'event' && canEdit(it)) return it;
-		}
-	}
+	const lastOwn = () => lastEditable(view?.items);
 
 	let paneEl = $state<HTMLElement>();
-	const closePane = () => ui.openThread(undefined);
+	const closePane = () => ui.closePane();
 </script>
 
 {#snippet intro()}

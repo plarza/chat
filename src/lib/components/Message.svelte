@@ -5,7 +5,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { canEdit, composerFor, wordsOf } from '#lib/client/compose.svelte.ts';
 	import { fullTime, stamp, time } from '#lib/client/format.ts';
-	import { rooms, session, shortName, ui } from '#lib/client/state.svelte.ts';
+	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Media from './Media.svelte';
 	import MessageBody from './MessageBody.svelte';

@@ -141,7 +141,6 @@ export function rememberState(state: () => Remembered) {
 }
 
 export function rememberTimeline(roomId: string, items: TItem[]) {
-	if (!items.some((i) => i.kind === 'event')) return;
 	schedule(`tl:${roomId}`, () => items.slice(-ITEMS_KEPT));
 }
 

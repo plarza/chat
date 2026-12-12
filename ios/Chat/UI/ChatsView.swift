@@ -15,14 +15,15 @@ struct ChatsView: View {
     /// Messages that match what's typed, across every chat (or the space's).
     @State private var messages = MessageSearch()
 
-    private var list: [RoomSummary] {
-        let base = rooms.rooms(in: model.place).filter { !$0.isInvite }
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty ? base : base.filter { $0.name.lowercased().contains(q) }
-    }
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let list = list
+        let chats = rooms.rooms(in: model.place).filter { !$0.isInvite }
+        let q = term.lowercased()
+        let list = q.isEmpty ? chats : chats.filter { $0.name.lowercased().contains(q) }
+        // A new message reorders the chats without changing the search.
+        let ids = model.place != nil && !term.isEmpty ? chats.map(\.id).sorted() : nil
+        let search = MessageSearch.Query(term: term, roomIds: ids)
         ScrollView {
             LazyVStack(spacing: 2, pinnedViews: []) {
                 // In a space: which one, and the way back to every chat.
@@ -52,23 +53,25 @@ struct ChatsView: View {
                     ForEach(part.rooms) { r in row(r) }
                 }
                 // Then the messages that say it, in the chats searched.
-                let hits = messageHits
-                if !hits.isEmpty {
+                if !messages.hits.isEmpty {
                     label("Messages")
-                    ForEach(hits) { h in hitRow(h) }
+                    ForEach(messages.hits) { h in
+                        Button { model.open(h.roomId, at: h.id) } label: {
+                            MessageHitRow(hit: h, room: rooms.summary(h.roomId), match: term)
+                        }
+                        .buttonStyle(RowStyle())
+                    }
                 }
-                if list.isEmpty, hits.isEmpty, !query.isEmpty, messages.loading {
-                    ProgressView().padding(.top, 60)
-                } else if list.isEmpty, hits.isEmpty {
+                MessageSearchFooter(messages: messages, query: search)
+                if list.isEmpty, messages.hits.isEmpty, messages.state == .done {
                     if !rooms.loaded {
                         ProgressView().padding(.top, 100)
-                    } else if !query.isEmpty, let place = model.place {
+                    } else if !term.isEmpty, model.place != nil {
                         // Nothing in this space: the same search across every chat is one tap away.
-                        let name = rooms.spaces.first { $0.id == place }?.name ?? "this space"
                         EmptyState(icon: "search", title: "No results") {
                             Button("Search every chat") { model.place = nil; Haptics.selection() }.buttonStyle(PillButton())
                         }
-                    } else if !query.isEmpty {
+                    } else if !term.isEmpty {
                         EmptyState(icon: "search", title: "No results")
                     } else if let place = model.place {
                         EmptyState(icon: "layers-2", title: "Nothing here yet") {
@@ -88,8 +91,8 @@ struct ChatsView: View {
             .animation(.snappy(duration: 0.3), value: list.map(\.id))
         }
         .scrollDismissesKeyboard(.immediately)
-        .onChange(of: query) { _, q in messages.search(q, client: session.client) }
-        .safeAreaBar(edge: .top, spacing: 0) { header }
+        .onChange(of: search) { _, q in messages.search(q, client: session.client) }
+        .safeAreaBar(edge: .top, spacing: 0) { header(list) }
         .overlay(alignment: .bottom) { verifyPrompt }
         .background(theme.main)
         .toolbar(.hidden, for: .navigationBar)
@@ -134,22 +137,6 @@ struct ChatsView: View {
                     : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute) }))
     }
 
-    /// The message search's matches, in this space's chats when one's chosen.
-    private var messageHits: [MessageSearch.Hit] {
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        guard let place = model.place else { return messages.hits }
-        let ids = Set(rooms.rooms(in: place).map(\.id))
-        return messages.hits.filter { ids.contains($0.roomId) }
-    }
-
-    private func hitRow(_ h: MessageSearch.Hit) -> some View {
-        Button { model.open(h.roomId, at: h.id) } label: {
-            MessageHitRow(hit: h, room: rooms.summary(h.roomId), match: query.trimmingCharacters(in: .whitespaces))
-        }
-        .buttonStyle(RowStyle())
-        .onAppear { if h.id == messages.hits.last?.id { messages.more() } }
-    }
-
     private func label(_ text: String) -> some View {
         Text(text)
             .font(.ui(size: 13, weight: .semibold))
@@ -161,12 +148,12 @@ struct ChatsView: View {
             .padding(.bottom, 4)
     }
 
-    private var header: some View {
+    private func header(_ list: [RoomSummary]) -> some View {
         VStack(spacing: 8) {
             SpaceStrip()
             GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                searchField
+                searchField(list)
                 // While searching, a way out: clears it and puts the keyboard away.
                 if searching {
                     Button("Cancel") { query = ""; searching = false }
@@ -189,7 +176,7 @@ struct ChatsView: View {
         .padding(.bottom, 8)
     }
 
-    private var searchField: some View {
+    private func searchField(_ list: [RoomSummary]) -> some View {
         HStack(spacing: 10) {
             Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
             TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
@@ -198,7 +185,7 @@ struct ChatsView: View {
                 .submitLabel(.search)
                 // Search on the keyboard opens the best match: a name starting with it, else the first.
                 .onSubmit {
-                    let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+                    let q = term.lowercased()
                     guard !q.isEmpty, let best = list.first(where: { $0.name.lowercased().hasPrefix(q) }) ?? list.first else { return }
                     model.open(best.id)
                 }
@@ -503,16 +490,17 @@ struct RoomRow: View {
 /// A message the search found: who said it, in which chat and when, and the words, with what was
 /// searched for at full strength.
 struct MessageHitRow: View {
-    let hit: MessageSearch.Hit
+    let hit: Wire.Hit
     let room: RoomSummary?
     let match: String
     @Environment(\.theme) private var theme
 
     private var text: AttributedString {
-        let shown = Self.around(hit.text.replacingOccurrences(of: "\n", with: " "), match)
+        let words = match.split(whereSeparator: \.isWhitespace)
+        let shown = Self.around(hit.text.replacingOccurrences(of: "\n", with: " "), String(words.first ?? ""))
         var out = AttributedString(shown)
         out.foregroundColor = theme.subtle
-        for word in match.split(separator: " ") {
+        for word in words {
             var from = out.startIndex
             while from < out.endIndex, let r = out[from...].range(of: String(word), options: [.caseInsensitive, .diacriticInsensitive]) {
                 out[r].foregroundColor = theme.fg
@@ -520,9 +508,9 @@ struct MessageHitRow: View {
             }
         }
         // Its custom emoji drawn as themselves (MessageText), not their :shortcode:.
-        for (code, url) in hit.emotes {
+        for (code, url) in hit.emotes ?? [:] where !code.isEmpty {
             var from = out.startIndex
-            while from < out.endIndex, let r = out[from...].range(of: ":\(code):") {
+            while from < out.endIndex, let r = out[from...].range(of: code) {
                 // One run, so it's drawn once: a match inside the shortcode would split it.
                 out[r].foregroundColor = theme.subtle
                 out[r][EmoteKey.self] = url
@@ -541,20 +529,16 @@ struct MessageHitRow: View {
         return "…" + text[start...]
     }
 
-    private var title: String {
-        guard let room else { return hit.senderName }
-        return room.isDM ? hit.senderName : "\(hit.senderName) in \(room.name)"
-    }
-
     var body: some View {
+        let sender = hit.senderName ?? shortName(hit.senderId)
         HStack(spacing: 12) {
-            Avatar(url: hit.avatar, name: hit.senderName, id: hit.sender, size: 48)
+            Avatar(url: hit.senderAvatar, name: sender, id: hit.senderId, size: 48)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(title)
+                    Text(room.flatMap { $0.isDM ? nil : "\(sender) in \($0.name)" } ?? sender)
                         .font(.ui(size: 16, weight: .medium)).tracking(-0.15).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Format.listTime(hit.date))
+                    Text(Format.listTime(Wire.date(hit.ts)))
                         .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(theme.subtle)
                 }

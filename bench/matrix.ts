@@ -29,7 +29,7 @@ export class Client {
 		this.token = token;
 	}
 
-	async call<T = any>(method: string, path: string, body?: unknown, raw?: { data: Uint8Array; type: string }): Promise<T> {
+	async call<T = any>(method: string, path: string, body?: unknown, raw?: { data: Uint8Array<ArrayBuffer>; type: string }): Promise<T> {
 		for (let attempt = 0; ; attempt++) {
 			const res = await fetch(`${hs()}${path}`, {
 				method,
@@ -70,7 +70,7 @@ export class Client {
 	accountData(type: string, content: unknown) {
 		return this.call('PUT', `/_matrix/client/v3/user/${encodeURIComponent(this.userId)}/account_data/${type}`, content);
 	}
-	upload(data: Uint8Array, type: string): Promise<string> {
+	upload(data: Uint8Array<ArrayBuffer>, type: string): Promise<string> {
 		return this.call<{ content_uri: string }>('POST', '/_matrix/media/v3/upload', undefined, { data, type }).then((r) => r.content_uri);
 	}
 	profile(displayname: string, avatar_url?: string) {

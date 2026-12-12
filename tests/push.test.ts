@@ -7,7 +7,7 @@
 // for it to fetch; a count with no event only sets the badge; a token Apple has given up on, or
 // an app id it doesn't know, goes back as rejected so the homeserver drops the pusher.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { createServer, constants, type Http2Server } from 'node:http2';
+import { createServer, constants, type Http2Server, type ServerHttp2Stream } from 'node:http2';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,7 +25,7 @@ interface Received {
 }
 const received: Received[] = [];
 let apple: Http2Server;
-let gateway: Subprocess;
+let gateway: Subprocess<'ignore', 'pipe', 'inherit'>;
 let publicKey: CryptoKey;
 
 beforeAll(async () => {
@@ -36,7 +36,7 @@ beforeAll(async () => {
 	publicKey = await crypto.subtle.importKey('spki', pair.publicKey.export({ type: 'spki', format: 'der' }), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
 
 	apple = createServer();
-	apple.on('stream', (stream, headers) => {
+	apple.on('stream', (stream: ServerHttp2Stream, headers) => {
 		let data = '';
 		stream.setEncoding('utf8');
 		stream.on('data', (c: string) => (data += c));
@@ -65,6 +65,7 @@ beforeAll(async () => {
 			APNS_PRODUCTION: origin,
 			APNS_SANDBOX: origin
 		},
+		stdin: 'ignore',
 		stdout: 'pipe',
 		stderr: 'inherit'
 	});

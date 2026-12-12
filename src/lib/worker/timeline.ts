@@ -9,10 +9,8 @@
 
 import type { OutgoingAttachment, OutgoingMessage, TimelineEvent, TimelineState } from '#lib/protocol.ts';
 import { applyTimeline } from '#lib/protocol.ts';
-import { emit, emitDelta, handle, setSnapshot, topicStarter } from './hub';
+import { emit, emitDelta, handle, setSnapshot, snapshot, topicStarter } from './hub';
 import { call, requireClient, route } from './session';
-
-const open = new Map<string, TimelineState>();
 
 /** Asks the engine for a topic's whole list: it comes as a snapshot, to every subscriber. */
 function resync(topic: string) {
@@ -20,9 +18,10 @@ function resync(topic: string) {
 }
 
 route('timeline', (topic, _kind, e: TimelineEvent) => {
-	const next = applyTimeline(open.get(topic), e);
+	const previous = snapshot(topic) as TimelineState | undefined;
+	const next = applyTimeline(previous, e);
 	if (next === 'stale') return resync(topic);
-	open.set(topic, next);
+	if (next === previous) return;
 	if (e.kind === 'snapshot') emit(topic, e);
 	else {
 		emitDelta(topic, e);
@@ -36,9 +35,16 @@ topicStarter(
 	'timeline',
 	async (topic) => {
 		const client = requireClient();
-		await client.subscribe(topic);
+		try {
+			await client.subscribe(topic);
+		} catch (e) {
+			if (!topic.includes('|at:')) throw e;
+			// A failed /context has no target. Resolve this jump as unavailable so the
+			// room can keep its current timeline and the hub won't retry it forever.
+			emit(topic, { kind: 'snapshot', v: 0, items: [], pagination: 'start' } satisfies TimelineState);
+			return;
+		}
 		return () => {
-			open.delete(topic);
 			try {
 				client.unsubscribe(topic);
 			} catch {}

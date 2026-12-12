@@ -46,7 +46,7 @@ struct RoomScreen: View {
                             },
                             media: media, jump: $jump,
                             replying: $replying, editing: $editing, draft: $draft,
-                            onFar: { open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
+                            onFar: { await open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
                     viewing = Viewing(items: shown.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
                 }
                 // A fresh list for the window, and again for the present: each opens on its own place.
@@ -91,14 +91,20 @@ struct RoomScreen: View {
         // Opened by a notification, this can be up before the chats have loaded: again once this one has.
         .task(id: room != nil) {
             await model.session.awake()
+            guard !Task.isCancelled else { return }
             let t = model.timeline(room: roomId, thread: threadRoot)
             timeline = t
             await t?.open()
+            guard !Task.isCancelled else { return }
+            // Returning from a thread or the media viewer also restores the search window.
+            await around?.open()
+            guard !Task.isCancelled else { return }
             t?.markRead(whole: true)
             // Opened at a message (a search result): go to it, however far back.
             if threadRoot == nil, let event = model.jumps.removeValue(forKey: roomId) { jump = event }
         }
         .onDisappear {
+            jump = nil
             around?.close()
             let draft = stash ?? draft
             model.drafts[draftKey] = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
@@ -107,20 +113,25 @@ struct RoomScreen: View {
         }
     }
 
-    /// Opens the window around a message, then goes to it there.
-    private func open(around id: String) {
-        guard let client = model.session.client else { return }
+    /// Keep the current list until the requested message is ready. The new list takes
+    /// over the same jump, so an older request can never replace a newer selection.
+    private func open(around id: String) async {
+        guard let client = model.session.client else { jump = nil; return }
         let t = TimelineModel(roomId: roomId, client: client, focus: id)
-        Task {
-            await t.open()
-            guard !t.failed else { t.close(); toast("That message isn’t available", danger: true); return }
-            around?.close()
-            around = t
-            jump = id
+        await t.open()
+        guard !Task.isCancelled, jump == id else { t.close(); return }
+        guard !t.failed, t.items.contains(where: { $0.event?.eventId == id }) else {
+            t.close()
+            jump = nil
+            toast("Couldn’t load that message", danger: true)
+            return
         }
+        around?.close()
+        around = t
     }
 
     private func present() {
+        jump = nil
         guard let t = around else { return }
         around = nil
         t.close()
@@ -256,7 +267,7 @@ struct MessageList: View {
     @Binding var editing: TEvent?
     @Binding var draft: String
     /// A message that isn't loaded: the screen opens the history around it.
-    let onFar: (String) -> Void
+    let onFar: (String) async -> Void
     /// Showing history around a message: back to the present.
     let onPresent: (() -> Void)?
     let onView: (MediaItem) -> Void
@@ -391,9 +402,13 @@ struct MessageList: View {
             guard timeline.ready, !nearBottom, let e = timeline.items.last?.event, e.isOwn, e.sending else { return }
             withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) }
         }
-        .onChange(of: jump) { _, id in if let id { Task { await go(to: id) } } }
-        // A window opened around a message arrives with it to go to: onChange only sees changes.
-        .task { if let id = jump { await Task.yield(); await go(to: id) } }
+        // A new selection, returning to the present or leaving the screen cancels
+        // both the wait for the live list and any outstanding context request.
+        .task(id: jump) { [jump] in
+            guard let jump else { return }
+            await Task.yield()
+            await go(to: jump)
+        }
         // Pin is offered only where you're allowed to pin.
         .task(id: timeline.roomId) { canPin = (try? await model.session.client?.call("permissions", timeline.roomId, as: Wire.Permissions.self))?.canPin ?? false }
         .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
@@ -408,7 +423,7 @@ struct MessageList: View {
         .sheet(isPresented: Binding(get: { reacting != nil }, set: { if !$0 { reacting = nil } })) {
             EmojiPicker(roomId: timeline.roomId) { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
         }
-        .overlay(alignment: .bottomTrailing) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let onPresent {
                 // Reading old history: the way back to the chat as it is now.
                 Button { onPresent(); Haptics.tap() } label: {
@@ -419,9 +434,14 @@ struct MessageList: View {
                         .glassEffect(.regular.interactive(), in: .capsule)
                 }
                 .buttonStyle(.plain)
-                .padding(Spacing.margin)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-            } else if !nearBottom {
+                .padding(.horizontal, Spacing.margin)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .background { Fade(color: theme.main, toward: .bottom).padding(.vertical, -Fade.tail) }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if onPresent == nil, !nearBottom {
                 Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) }; Haptics.tap() } label: {
                     Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
@@ -462,20 +482,23 @@ struct MessageList: View {
         }
     }
 
-    /// Scroll to a message (paging back for it if need be) and flash it.
-    /// To a message: scrolled to where it's loaded; otherwise (as the web app does) the history
-    /// around it opens in the chat's place, however far back it is.
+    /// Scroll to a loaded message, or open a window around it.
     private func go(to eventId: String) async {
-        jump = nil
-        // A window just opened around it fills a moment after it's shown: waited for, rather than
-        // taken for a message too far back (which opened the window again, and again).
+        guard !Task.isCancelled, jump == eventId else { return }
+        highlighted = nil
         var found = timeline.items.first(where: { $0.event?.eventId == eventId })
-        for _ in 0..<20 where found == nil {
-            try? await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<20 where found == nil && (!timeline.ready || inThread) {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             found = timeline.items.first(where: { $0.event?.eventId == eventId })
         }
+        guard !Task.isCancelled, jump == eventId else { return }
         guard let item = found else {
-            if inThread { toast("That message isn’t available", danger: true) } else { onFar(eventId) }
+            if inThread || timeline.focus == eventId {
+                jump = nil
+                toast("Couldn’t load that message", danger: true)
+            } else {
+                await onFar(eventId)
+            }
             return
         }
         withAnimation(.snappy(duration: 0.35)) { position.scrollTo(id: item.id, anchor: .center) }
@@ -483,6 +506,7 @@ struct MessageList: View {
         Haptics.tap()
         try? await Task.sleep(for: .seconds(1.4))
         if highlighted == eventId { highlighted = nil }
+        if !Task.isCancelled, jump == eventId { jump = nil }
     }
 
     static func name(of id: String, in timeline: TimelineModel) -> String {

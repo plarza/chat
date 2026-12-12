@@ -2,7 +2,6 @@
 	import type { LoginDetails } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session } from '#lib/client/state.svelte.ts';
-	import mark from '../../../static/favicon.svg?raw';
 
 	const autofocus = (el: HTMLInputElement) => el.focus();
 
@@ -153,7 +152,7 @@
 				<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
 			</div>
 		{:else}
-			<div class="rise mark size-14" style="--i: 0" aria-hidden="true">{@html mark}</div>
+			<img class="rise mark size-14" style="--i: 0" src="/favicon.svg" alt="" draggable="false" />
 			<h1 class="rise mt-8 text-[36px] leading-[1.05] font-bold tracking-[-0.035em]" style="--i: 1">{details && !details.supportsOAuth ? 'Sign in' : 'Sign in to Chat'}</h1>
 			{#if details && !details.supportsOAuth}
 				<button class="rise -my-1.5 mt-0 flex min-h-11 items-center gap-1.5 rounded-full text-[15px] text-muted transition-colors hover:text-fg" style="--i: 2" onclick={() => ((details = undefined), (error = undefined))}>
@@ -231,10 +230,7 @@
 	.login > div {
 		position: relative;
 	}
-	.mark :global(svg) {
-		display: block;
-		width: 100%;
-		height: 100%;
+	.mark {
 		filter: drop-shadow(0 6px 16px color-mix(in oklch, #7c3aed 35%, transparent));
 	}
 	/* The same round field as the sidebar's search, a size up. */

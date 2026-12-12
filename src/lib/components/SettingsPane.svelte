@@ -12,13 +12,12 @@
 	import SettingsHeader from './SettingsHeader.svelte';
 	import SettingsList from './SettingsList.svelte';
 
-	let { roomId = '' }: { roomId?: string } = $props();
+	let { roomId, tab }: { roomId: string; tab: ChatSettingsTab } = $props();
 
 	let paneEl = $state<HTMLElement>();
-	const closePane = () => (ui.settingsTab = undefined);
+	const closePane = () => ui.closePane();
 	const back = () => slideAway(paneEl, closePane);
 	const room = $derived(rooms.get(roomId));
-	const tab = $derived(ui.settingsTab ?? 'chat');
 
 	const CHAT: Record<Exclude<ChatSettingsTab, 'chat'>, { label: string; icon: string }> = {
 		'room-notifications': { label: 'Notifications', icon: 'icon-[lucide--bell]' },
@@ -28,7 +27,7 @@
 		'room-emoji': { label: 'Emoji', icon: 'icon-[lucide--smile]' }
 	};
 	// Name, topic and picture open from the card at the top, which shows them.
-	const chatItems = $derived(Object.entries(CHAT).filter(([id]) => id !== 'room').map(([id, t]) => ({ id, ...t, run: () => (ui.settingsTab = id as ChatSettingsTab) })));
+	const chatItems = $derived(Object.entries(CHAT).filter(([id]) => id !== 'room').map(([id, t]) => ({ id, ...t, run: () => ui.openSettings(id as ChatSettingsTab) })));
 
 	const MODES = [
 		{ id: 'default', label: 'Default' },
@@ -48,14 +47,14 @@
 {/snippet}
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
-		<SettingsHeader title={tab === 'chat' ? 'Chat settings' : CHAT[tab].label} onback={tab === 'chat' ? (narrow() ? back : undefined) : () => (ui.settingsTab = 'chat')} />
+		<SettingsHeader title={tab === 'chat' ? 'Chat settings' : CHAT[tab].label} onback={tab === 'chat' ? (narrow() ? back : undefined) : () => ui.openSettings('chat')} />
 		<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
 			{#key tab}
 				<div class="section">
 					{#if tab === 'chat'}
 						<!-- The chat as a card, like you at the top of your settings: its picture, name and topic,
 						     which it opens to change. -->
-						<button class="mb-5 flex w-full items-center gap-3.5 rounded-[26px] bg-sunken p-4 text-left transition-[background-color,transform] duration-100 hover:bg-active active:scale-[0.985]" onclick={() => (ui.settingsTab = 'room')}>
+						<button class="mb-5 flex w-full items-center gap-3.5 rounded-[26px] bg-sunken p-4 text-left transition-[background-color,transform] duration-100 hover:bg-active active:scale-[0.985]" onclick={() => ui.openSettings('room')}>
 							<Avatar mxc={room?.avatarUrl} name={room?.name ?? ''} id={room?.isDm ? (room.heroes[0]?.userId ?? roomId) : roomId} size={60} />
 							<div class="min-w-0 flex-1">
 								<p class="truncate text-[21px] leading-tight font-bold tracking-[-0.025em]">{room?.name}</p>

@@ -12,8 +12,6 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { removeHomeservers, startHomeserver } from './homeserver';
 import { page, serve } from './support';
 
-const PORT = 5396;
-const APP = `http://localhost:${PORT}/`;
 const name = `chat-test-spaces-${process.pid}`;
 
 let HS = '';
@@ -34,7 +32,7 @@ beforeAll(async () => {
 	lounge = await me.createRoom({ name: 'Lounge' });
 	friend = (await account('friend')).userId;
 }, 600_000);
-serve(PORT, () => ({ VITE_HOMESERVER: HS }));
+const APP = serve(() => ({ VITE_HOMESERVER: HS }));
 
 afterAll(() => removeHomeservers([name]));
 

@@ -13,6 +13,7 @@
 //! it with LLVM's `ar` (Apple's can't index wasm objects): the `llvm-tools` of the Rust in use,
 //! fetched once into target/ when it isn't installed.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -86,25 +87,44 @@ fn llvm_ar(sdk: &Path) -> Result<PathBuf> {
     let dir = sdk.join("target/llvm-tools");
     let ar = dir.join(&name).join(format!("llvm-tools-preview/lib/rustlib/{host}/bin/llvm-ar"));
     if !ar.exists() {
-        std::fs::create_dir_all(&dir)?;
+        fs::create_dir_all(&dir)?;
         eprintln!("==> fetching {name}");
         let tarball = dir.join(format!("{name}.tar.xz"));
         run(Command::new("curl").args(["-sfL", "-o"]).arg(&tarball).arg(format!("https://static.rust-lang.org/dist/{name}.tar.xz")))?;
         run(Command::new("tar").arg("-xf").arg(&tarball).arg("-C").arg(&dir))?;
-        std::fs::remove_file(&tarball)?;
+        fs::remove_file(&tarball)?;
     }
     Ok(ar)
 }
 
+/// Generate under target so a failed build leaves the working client intact.
+/// Cargo's lock ends when compilation does, before bindings and packaging start.
+fn staging(sdk: &Path, name: &str) -> Result<(fs::File, PathBuf)> {
+    let lock = fs::File::create(sdk.join(format!("target/{name}.lock")))?;
+    lock.lock()?;
+    let dir = sdk.join("target").join(name);
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    Ok((lock, dir))
+}
+
+fn publish(generated: &Path, dest: &Path) -> Result<()> {
+    if dest.exists() {
+        fs::remove_dir_all(dest)?;
+    }
+    fs::rename(generated, dest)?;
+    Ok(())
+}
+
 fn web(dev: bool) -> Result<()> {
     let (sdk, root) = roots();
-    let out = root.join("src/lib/engine");
+    let (_lock, out) = staging(&sdk, "web-bindings")?;
     let ar = llvm_ar(&sdk)?;
     cargo_build(&sdk, dev, &["wasm32-unknown-unknown"], &[("AR_wasm32_unknown_unknown", ar.to_str().context("a UTF-8 path")?)])?;
     let wasm = sdk.join(format!("target/wasm32-unknown-unknown/{}/chat_sdk.wasm", profile(dev).1));
 
     eprintln!("==> wasm-bindgen");
-    let _ = std::fs::remove_dir_all(&out);
     wasm_bindgen_cli_support::Bindgen::new()
         .input_path(&wasm)
         .web(true)?
@@ -120,7 +140,7 @@ fn web(dev: bool) -> Result<()> {
             eprintln!("==> wasm-opt");
             let tmp = out.join("engine_bg.wasm.tmp");
             run(Command::new("wasm-opt").args(["-O3", "--enable-simd", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]).arg(&bin).arg("-o").arg(&tmp))?;
-            std::fs::rename(&tmp, &bin)?;
+            fs::rename(&tmp, &bin)?;
         } else {
             eprintln!("==> no wasm-opt: the wasm ships as wasm-bindgen left it");
         }
@@ -128,22 +148,18 @@ fn web(dev: bool) -> Result<()> {
     // Generated code: not type-checked as the app's own. And for Vite, the wasm is a URL to fetch.
     for p in files(&out)? {
         if p.extension().is_some_and(|e| e == "js") {
-            let mut js = std::fs::read_to_string(&p)?;
+            let mut js = fs::read_to_string(&p)?;
             js = js.replace("new URL('engine_bg.wasm', import.meta.url)", "new URL('./engine_bg.wasm', import.meta.url)");
-            std::fs::write(&p, format!("// @ts-nocheck\n{js}"))?;
+            fs::write(&p, format!("// @ts-nocheck\n{js}"))?;
         }
     }
-    let bytes = std::fs::read(&bin)?;
-    let mut compressed = Vec::new();
-    brotli::BrotliCompress(&mut bytes.as_slice(), &mut compressed, &brotli::enc::BrotliEncoderParams { quality: 11, ..Default::default() })?;
-    eprintln!("==> {:.1} MB of wasm, {:.2} MB brotli", bytes.len() as f64 / 1048576.0, compressed.len() as f64 / 1048576.0);
-    Ok(())
+    publish(&out, &root.join("src/lib/engine"))
 }
 
 /// Every file under `dir`.
 fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
+    for entry in fs::read_dir(dir)? {
         let p = entry?.path();
         if p.is_dir() {
             out.extend(files(&p)?);
@@ -156,13 +172,12 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>> {
 
 fn ios(dev: bool) -> Result<()> {
     let (sdk, root) = roots();
-    let out = root.join("ios/build/ChatEngine");
+    let (_lock, generated) = staging(&sdk, "swift")?;
+    let out = generated.join("ChatEngine");
     cargo_build(&sdk, dev, &IOS, &[("IPHONEOS_DEPLOYMENT_TARGET", "27.0")])?;
     let lib = |t: &str| sdk.join(format!("target/{t}/{}/libchat_sdk.a", profile(dev).1));
 
     eprintln!("==> Swift bindings");
-    let generated = sdk.join("target/swift");
-    let _ = std::fs::remove_dir_all(&generated);
     uniffi_bindgen::bindings::generate(uniffi_bindgen::bindings::GenerateOptions {
         languages: vec![uniffi_bindgen::bindings::TargetLanguage::Swift],
         source: Utf8PathBuf::from_path_buf(lib(IOS[0])).map_err(|p| anyhow::anyhow!("not UTF-8: {}", p.display()))?,
@@ -182,13 +197,12 @@ fn ios(dev: bool) -> Result<()> {
     // libraries' module maps go in the same include folder.
     let headers = generated.join("headers");
     let module = headers.join("ChatEngineFFI");
-    std::fs::create_dir_all(&module)?;
-    std::fs::copy(generated.join("ChatEngineFFI.h"), module.join("ChatEngineFFI.h"))?;
-    std::fs::copy(generated.join("ChatEngineFFI.modulemap"), module.join("module.modulemap"))?;
+    fs::create_dir_all(&module)?;
+    fs::copy(generated.join("ChatEngineFFI.h"), module.join("ChatEngineFFI.h"))?;
+    fs::copy(generated.join("ChatEngineFFI.modulemap"), module.join("module.modulemap"))?;
 
     eprintln!("==> xcframework");
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(out.join("Sources/ChatEngine"))?;
+    fs::create_dir_all(out.join("Sources/ChatEngine"))?;
     let mut x = Command::new("xcodebuild");
     x.arg("-create-xcframework");
     for t in IOS {
@@ -197,8 +211,8 @@ fn ios(dev: bool) -> Result<()> {
     x.arg("-output").arg(out.join("ChatEngineFFI.xcframework"));
     run(x.stdout(std::process::Stdio::null()))?;
 
-    std::fs::copy(generated.join("ChatEngine.swift"), out.join("Sources/ChatEngine/ChatEngine.swift"))?;
-    std::fs::write(
+    fs::copy(generated.join("ChatEngine.swift"), out.join("Sources/ChatEngine/ChatEngine.swift"))?;
+    fs::write(
         out.join("Package.swift"),
         r#"// swift-tools-version: 6.0
 // Made by `cargo xtask ios` (sdk/xtask): Chat's engine, for the app and its notification extension.
@@ -215,8 +229,11 @@ let package = Package(
 )
 "#,
     )?;
-    let size = std::fs::metadata(lib(IOS[0]))?.len();
-    eprintln!("==> {:.0} MB engine library (device), into {}", size as f64 / 1048576.0, out.display());
+    let dest = root.join("ios/build/ChatEngine");
+    fs::create_dir_all(root.join("ios/build"))?;
+    publish(&out, &dest)?;
+    let size = fs::metadata(lib(IOS[0]))?.len();
+    eprintln!("==> {:.0} MB engine library (device), into {}", size as f64 / 1048576.0, dest.display());
 
     eprintln!("==> xcodegen");
     run(Command::new("xcodegen").arg("generate").current_dir(root.join("ios")).stdout(std::process::Stdio::null()))?;

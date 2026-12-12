@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "target": "ES2024",
+    "module": "Preserve",
+    "allowImportingTsExtensions": true,
+    "types": ["bun"]
+  },
+  "include": ["../tests"]
+}

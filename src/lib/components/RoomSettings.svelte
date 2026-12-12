@@ -1,23 +1,13 @@
 <script lang="ts" module>
 	import { AVATAR_SIDE, forProfile } from '#lib/client/image.ts';
-	import { rooms as roomStore, ui, type SettingsTab } from '#lib/client/state.svelte.ts';
 	export type RoomSettingsTab = 'home' | 'general' | 'access' | 'roles' | 'rooms' | 'emoji' | 'banned' | 'advanced';
-	export const roomSettings = $state<{ roomId?: string; tab: RoomSettingsTab }>({ tab: 'home' });
-	const PANE: Partial<Record<RoomSettingsTab, SettingsTab>> = { home: 'chat', general: 'room', advanced: 'room', access: 'access', roles: 'roles', banned: 'roles', emoji: 'room-emoji' };
-	export function openRoomSettings(roomId: string, tab: RoomSettingsTab = 'home') {
-		// The open room's settings live in the right sidebar; a space's, or another room's, take its place there.
-		if (roomId === ui.roomId && PANE[tab] && !roomStore.get(roomId)?.isSpace) return ui.openSettings(PANE[tab]);
-		ui.settingsTab = undefined;
-		roomSettings.roomId = roomId;
-		roomSettings.tab = tab;
-	}
 </script>
 
 <script lang="ts">
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { api, roomState, serverOf, setState, type StateEvent } from '#lib/client/api.ts';
-	import { personMatches, rooms, session, shortName } from '#lib/client/state.svelte.ts';
+	import { personMatches, rooms, session, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { paneOut } from '#lib/client/motion.ts';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
@@ -33,11 +23,10 @@
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { emotes, ROOM_PACK } from '#lib/client/emotes.svelte.ts';
 
-	let { embedded = false, roomId: fixed, show = [] }: { embedded?: boolean; roomId?: string; show?: RoomSettingsTab[] } = $props();
-	const roomId = $derived(fixed ?? roomSettings.roomId!);
+	let { embedded = false, roomId, show = [] }: { embedded?: boolean; roomId: string; show?: RoomSettingsTab[] } = $props();
 	const room = $derived(rooms.get(roomId));
-	const close = () => (roomSettings.roomId = undefined);
-	const at = $derived(roomSettings.tab);
+	const close = () => ui.closePane();
+	let at = $state<RoomSettingsTab>('home');
 	let paneEl = $state<HTMLElement>();
 	const enc = encodeURIComponent;
 
@@ -509,7 +498,7 @@
 	{/if}
 {:else}
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: close }} out:paneOut class="pane room-settings animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
-		<SettingsHeader title={at === 'home' ? (isSpace || room?.isSpace ? 'Space settings' : 'Chat settings') : (tabs.find((t) => t.id === at)?.label ?? '')} onback={at === 'home' ? (narrow() ? () => slideAway(paneEl, close) : undefined) : () => (roomSettings.tab = 'home')} onclose={narrow() ? undefined : close} />
+		<SettingsHeader title={at === 'home' ? (isSpace || room?.isSpace ? 'Space settings' : 'Chat settings') : (tabs.find((t) => t.id === at)?.label ?? '')} onback={at === 'home' ? (narrow() ? () => slideAway(paneEl, close) : undefined) : () => (at = 'home')} onclose={narrow() ? undefined : close} />
 		<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
 			{#key at}
 				<div class="section">
@@ -518,7 +507,7 @@
 							<Avatar mxc={room?.avatarUrl} name={room?.name ?? '?'} id={roomId} size={88} shape={room?.isSpace ? 'squircle' : 'circle'} />
 							<p class="text-[22px] leading-tight font-bold tracking-[-0.02em]">{room?.name}</p>
 						</div>
-						<SettingsList items={tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon, run: () => (roomSettings.tab = t.id) }))} />
+						<SettingsList items={tabs.map((t) => ({ id: t.id, label: t.label, icon: t.icon, run: () => (at = t.id) }))} />
 					{:else}
 						<section class="settings-embedded">{@render body(at)}</section>
 					{/if}

@@ -31,7 +31,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             pin(c, s(a, "roomId")?, s(a, "eventId")?, a["pinned"].as_bool().unwrap_or(true)).await?;
             Value::Null
         }
-        "searchMessages" => search::search_messages(c, s(a, "term")?, opt(a, "roomId"), a["before"].as_u64(), a["limit"].as_u64().unwrap_or(100) as usize).await?,
+        "searchMessages" => search::search_messages(c, serde_json::from_value(a.clone())?).await?,
         "send" => {
             let room = s(a, "roomId")?;
             let mut content = markdown::of_message(a);
@@ -317,6 +317,7 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
         Some(t) => format!("{room}|{t}"),
         None => room.to_owned(),
     };
+    let subscription = c.subscription(&key);
     timeline::set_pagination(c, &key, "loading");
     let out: Result<bool> = async {
         match thread {
@@ -324,26 +325,23 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
             Some(t) => paginate::thread_back(c, room, t, count).await,
             None => {
                 // Show more of what's stored before asking the server.
-                let window = || c.views.borrow().get(&key).map(|v| v.window).unwrap_or(0);
-                let rows = || {
-                    c.with_room(room, |r| {
-                        let from = timeline::chunks::shown_from(&r.rec);
-                        r.events().iter().filter(|e| e.rec.seq >= from && timeline::shown(e) && e.thread_root().is_none()).count()
-                    })
-                    .unwrap_or(0)
-                };
-                let (shown, stored) = (window(), rows());
-                if let Some(v) = c.views.borrow_mut().get_mut(&key) {
+                let Some(shown) = c.views.borrow_mut().get_mut(&key).map(|v| {
+                    let shown = v.window;
                     v.window += count as usize;
-                }
-                if stored > shown {
+                    shown
+                }) else {
+                    return Ok(true);
+                };
+                let more_loaded = c.with_room(room, |r| {
+                    let from = timeline::chunks::shown_from(&r.rec);
+                    r.events().iter().filter(|e| e.rec.seq >= from && timeline::shown(e) && e.thread_root().is_none()).nth(shown).is_some()
+                }).unwrap_or(false);
+                if more_loaded {
                     changed(c, room);
-                    // Load older from the store if the loaded tail is all shown.
-                    return Ok(false);
+                } else {
+                    paginate::back(c, room, count.max(20)).await?;
                 }
-                // At the start only once all of it shows (as `timeline::items` marks it): the
-                // page that reached it may have brought more than the window grew by.
-                Ok(paginate::back(c, room, count.max(20)).await? && rows() < window())
+                Ok(c.views.borrow().get(&key).is_none_or(|view| view.at_start()))
             }
         }
     }
@@ -352,7 +350,9 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
         Ok(true) => "start",
         _ => "idle",
     };
-    timeline::set_pagination(c, &key, state);
+    if c.subscription(&key) == subscription {
+        timeline::set_pagination(c, &key, state);
+    }
     out
 }
 

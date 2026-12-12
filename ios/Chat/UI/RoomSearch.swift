@@ -6,31 +6,23 @@ struct RoomSearch: View {
     let onPick: (String) -> Void
     @Environment(Session.self) private var session
     @Environment(\.theme) private var theme
-    @State private var messages: MessageSearch
+    @State private var messages = MessageSearch()
     @State private var query = ""
     @FocusState private var focused: Bool
 
-    init(roomId: String, onPick: @escaping (String) -> Void) {
-        self.roomId = roomId
-        self.onPick = onPick
-        _messages = State(initialValue: MessageSearch(roomId: roomId))
-    }
-
-    private var match: String { query.trimmingCharacters(in: .whitespaces) }
-
     var body: some View {
+        let search = MessageSearch.Query(term: query.trimmingCharacters(in: .whitespacesAndNewlines), roomIds: [roomId])
         VStack(spacing: 0) {
             field
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(messages.hits) { h in
-                        Button { onPick(h.id) } label: { MessageHitRow(hit: h, room: nil, match: match) }
+                        Button { onPick(h.id) } label: { MessageHitRow(hit: h, room: nil, match: search.term) }
                             .buttonStyle(RowStyle())
-                            .onAppear { if h.id == messages.hits.last?.id { messages.more() } }
                     }
-                    if !match.isEmpty, messages.hits.isEmpty {
-                        if messages.loading { PatientSpinner().padding(.top, 40) }
-                        else { EmptyState(icon: "search", title: "No results").padding(.top, 24) }
+                    MessageSearchFooter(messages: messages, query: search)
+                    if !search.term.isEmpty, messages.hits.isEmpty, messages.state == .done {
+                        EmptyState(icon: "search", title: "No results").padding(.top, 24)
                     }
                 }
                 .padding(.horizontal, Spacing.margin - ChatsView.rowInset)
@@ -41,9 +33,8 @@ struct RoomSearch: View {
         .background(theme.main)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .onChange(of: query) { _, q in messages.search(q, client: session.client) }
+        .onChange(of: search) { _, q in messages.search(q, client: session.client) }
         .onAppear { focused = true }
-        .onDisappear { messages.stop() }
     }
 
     private var field: some View {
@@ -63,5 +54,27 @@ struct RoomSearch: View {
         .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 4).frame(minHeight: 44)
         .glassEffect(.regular.interactive(), in: .capsule)
         .padding(.horizontal, Spacing.margin).padding(.top, Spacing.sheetTop).padding(.bottom, 8)
+    }
+}
+
+/// Only fetch the next page when the end of the list is visible.
+struct MessageSearchFooter: View {
+    let messages: MessageSearch
+    let query: MessageSearch.Query
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        switch messages.state {
+        case .loading, .more:
+            PatientSpinner().padding(.vertical, 20)
+                .task(id: messages.state == .more ? messages.hits.count : -1) {
+                    if messages.state == .more { messages.fetch(query, client: session.client) }
+                }
+        case .failed:
+            Button("Search failed. Try again") { messages.fetch(query, client: session.client) }
+                .buttonStyle(PillButton())
+        case .done:
+            EmptyView()
+        }
     }
 }

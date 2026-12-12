@@ -4,7 +4,7 @@
 // shows whichever is current (`text`), so starting an edit never overwrites your draft, and
 // finishing or cancelling it brings the draft back as you left it.
 
-import type { TContent, TEvent } from '#lib/protocol.ts';
+import type { TContent, TEvent, TItem } from '#lib/protocol.ts';
 import type { Pending } from './attachments.ts';
 
 /** What a message says in words, if anything: its text, or the caption on its photo or file. */
@@ -12,6 +12,10 @@ export const wordsOf = (c: TContent): string | undefined => (c.type === 'text' ?
 
 /** Yours, and with words to change. */
 export const canEdit = (e: TEvent): boolean => e.isOwn && e.editable && wordsOf(e.content) !== undefined;
+
+export function lastEditable(items?: readonly TItem[]) {
+	return items?.findLast((item): item is TEvent => item.kind === 'event' && canEdit(item));
+}
 
 class ComposerState {
 	replyTo = $state<TEvent | undefined>();

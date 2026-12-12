@@ -108,12 +108,21 @@ pub struct Status {
     pub error: Option<String>,
 }
 
-/// An open timeline (a room's, or a thread's) and the items it last showed.
+/// A view owns the history it opened. Only the main room and threads show live sends.
+pub enum ViewKind {
+    Opening,
+    Room,
+    Thread(String),
+    Pinned(Vec<Ev>),
+    Around(timeline::paginate::Context),
+}
+
+/// An open timeline and the items it last showed.
 pub struct View {
+    /// Each opening is distinct, even a quick close and reopen of the same search result.
+    pub subscription: u64,
     pub room: String,
-    pub thread: Option<String>,
-    /// Around an event (`at:<id>`), or the room's pinned messages (`pinned`).
-    pub special: Option<String>,
+    pub kind: ViewKind,
     pub items: Vec<diff::Item>,
     /// Which `items` these are: a diff goes from one version to the next, and the UI applies
     /// one only to the version it was made from (`timeline::refresh`).
@@ -124,6 +133,12 @@ pub struct View {
     /// Each shown event's item as last drawn, with what it was drawn from: an unchanged event
     /// isn't drawn again.
     pub memo: RefCell<HashMap<String, (u64, diff::Item)>>,
+}
+
+impl View {
+    pub fn at_start(&self) -> bool {
+        self.items.first().is_some_and(|item| item.id == "start")
+    }
 }
 
 /// What the room list works out from global account data, for every room alike.
@@ -194,8 +209,6 @@ pub struct Inner {
     /// Events fetched outside the timelines (quotes, thread roots, pins); `None`: not there.
     pub fetched: RefCell<HashMap<String, Option<Ev>>>,
     pub fetching: RefCell<BTreeSet<String>>,
-    /// Windows around an event, and pinned messages, by view key.
-    pub detached: RefCell<HashMap<String, crate::timeline::paginate::Detached>>,
     /// Threads' replies fetched from the server, by root.
     pub threads: RefCell<HashMap<String, crate::timeline::paginate::ThreadPages>>,
     /// One encryption at a time: room keys are shared in order.
@@ -244,6 +257,10 @@ impl Inner {
             "error": s.error,
         });
         self.emit("session", "snapshot", &v.to_string());
+    }
+
+    pub fn subscription(&self, key: &str) -> Option<u64> {
+        self.views.borrow().get(key).map(|v| v.subscription)
     }
 
     pub fn room_exists(&self, id: &str) -> bool {
@@ -337,7 +354,7 @@ impl Inner {
             return;
         }
         room::refresh_list(self, changed);
-        let keys: Vec<String> = self.views.borrow().iter().filter(|(_, v)| changed.contains(&v.room)).map(|(k, _)| k.clone()).collect();
+        let keys: Vec<String> = self.views.borrow().iter().filter(|(_, v)| !matches!(v.kind, ViewKind::Opening) && changed.contains(&v.room)).map(|(k, _)| k.clone()).collect();
         for k in keys {
             timeline::refresh(self, &k);
         }

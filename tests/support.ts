@@ -1,5 +1,6 @@
 // What the end-to-end tests share: the app on a Vite dev server, opened in Chrome.
 import { afterAll, beforeAll } from 'bun:test';
+import { freePort } from './homeserver';
 import { chromium, type Browser, type Page } from '../bench/node_modules/playwright-core';
 
 export let browser: Browser;
@@ -10,21 +11,23 @@ export function setPage(p: Page) {
 }
 
 /**
- * Serves the app on `port` for the calling file's tests (the demo, unless `env` says otherwise).
+ * Serve this file's app at its own URL. By default it opens the demo.
  * `env` can be a function, for what's only known once an earlier `beforeAll` has run.
  */
-export function serve(port: number, env: Record<string, string> | (() => Record<string, string>) = { VITE_DEMO: '1' }) {
-	let server: Bun.Subprocess<'ignore', 'pipe', 'ignore'>;
+export function serve(env: Record<string, string> | (() => Record<string, string>) = { VITE_DEMO: '1' }) {
+	const port = freePort();
+	const url = `http://localhost:${port}/`;
+	let server: Bun.Subprocess<'ignore', 'pipe', 'inherit'>;
 	beforeAll(async () => {
 		server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
 			cwd: new URL('..', import.meta.url).pathname,
 			env: { ...process.env, ...(typeof env === 'function' ? env() : env) },
 			stdout: 'pipe',
-			stderr: 'ignore'
+			stderr: 'inherit'
 		});
 		// Up once it says where; what it says after that is read and dropped.
 		const lines = server.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
-		for (let out = ''; !out.includes(`localhost:${port}`); ) {
+		for (let out = ''; !out.includes(url); ) {
 			const next = await lines.next();
 			if (next.done) throw new Error(`Vite exited: ${out}`);
 			out += next.value;
@@ -44,4 +47,5 @@ export function serve(port: number, env: Record<string, string> | (() => Record<
 		server?.kill();
 		await Promise.race([browser?.close(), Bun.sleep(4000)]);
 	}, 10_000);
+	return url;
 }

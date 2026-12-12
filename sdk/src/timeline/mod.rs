@@ -13,11 +13,11 @@ pub mod paginate;
 pub mod relations;
 pub mod send;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Map, Value, json};
 
-use crate::client::{Client, Inner, RoomState, View};
+use crate::client::{Client, Inner, RoomState, View, ViewKind};
 use diff::Item;
 use crate::model::{Ev, Event, RoomRecord};
 
@@ -384,7 +384,8 @@ fn ev_fp(ev: &Event) -> u64 {
 /// Folds a room's events: edits, reactions, poll votes and thread replies, by target.
 pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
     let mut out: HashMap<String, Agg> = HashMap::new();
-    let senders: HashMap<&str, &str> = events.iter().chain(extra).map(|e| (e.event_id.as_str(), e.sender.as_str())).collect();
+    let mut originals: HashMap<_, _> = events.iter().chain(extra)
+        .map(|e| (e.event_id.as_str(), (e, None::<(u64, &str)>))).collect();
     for e in events.iter().chain(extra) {
         if e.redacted {
             continue;
@@ -395,12 +396,17 @@ pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
         a.fp = mix(a.fp, folded);
         match rel {
             "m.replace" => {
-                // Only the original sender may edit it.
-                if senders.get(target).is_some_and(|s| *s != e.sender) {
+                let Some((original, latest)) = originals.get_mut(target) else { continue };
+                if original.sender != e.sender || original.kind != e.kind || original.is_state() || e.is_state() || is_edit(original) {
                     continue;
                 }
-                if let Some(nc) = e.content.get("m.new_content") {
-                    out.entry(target.to_owned()).or_default().edit = Some(nc.clone());
+                // Matrix orders revisions by server timestamp, then by event ID for ties.
+                let order = (e.ts, e.event_id.as_str());
+                if let Some(nc) = e.content.get("m.new_content").filter(|v| v.is_object())
+                    && latest.is_none_or(|prev| order > prev)
+                {
+                    *latest = Some(order);
+                    a.edit = Some(nc.clone());
                 }
             }
             "m.annotation" if e.kind == "m.reaction" => {
@@ -680,24 +686,24 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
     let Some(room) = rooms.get(&view.room) else { return vec![] };
     let derived = c.derived();
     let ignored = &derived.ignored;
-    let detached = view.special.as_ref().and_then(|_| c.detached.borrow().get(&view_key(view)).cloned());
-    let base: Vec<Ev> = match &detached {
-        Some(d) => d.events.clone(),
-        None => {
+    let main = matches!(view.kind, ViewKind::Room);
+    let thread = match &view.kind {
+        ViewKind::Thread(root) => Some(root.as_str()),
+        _ => None,
+    };
+    let base: Vec<Ev> = match &view.kind {
+        ViewKind::Opening => return vec![],
+        ViewKind::Pinned(events) => events.clone(),
+        ViewKind::Around(window) => window.events.clone(),
+        ViewKind::Room | ViewKind::Thread(_) => {
             // The newest run and those joined to it: an older run shows once the hole before it
             // is filled (`chunks`).
             let from = chunks::shown_from(&room.rec);
             let mut evs: Vec<Ev> = room.events().iter().filter(|e| e.rec.seq >= from).cloned().collect();
-            // A thread's replies fetched from the server, beside the synced ones.
-            if let Some(root) = &view.thread
+            if let Some(root) = thread
                 && let Some(t) = c.threads.borrow().get(root)
             {
-                let known: HashSet<String> = evs.iter().map(|e| e.event_id.clone()).collect();
-                let mut extra: Vec<Ev> = t.events.iter().filter(|e| !known.contains(&e.event_id)).cloned().collect();
-                if !extra.is_empty() {
-                    evs.append(&mut extra);
-                    evs.sort_by_key(|e| e.ts);
-                }
+                t.merge(root, &mut evs);
             }
             evs
         }
@@ -711,18 +717,20 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
     let mut rows: Vec<&Ev> = base
         .iter()
         .filter(|e| shown(e) && !ignored.contains(&e.sender))
-        .filter(|e| match (&view.thread, view.special.as_deref()) {
-            (Some(root), _) => e.event_id == *root || e.thread_root() == Some(root.as_str()),
-            (None, Some("pinned")) => true,
-            (None, _) => e.thread_root().is_none(),
+        .filter(|e| match &view.kind {
+            ViewKind::Opening => false,
+            ViewKind::Room => e.thread_root().is_none(),
+            ViewKind::Thread(root) => e.event_id == *root || e.thread_root() == Some(root.as_str()),
+            ViewKind::Pinned(_) => true,
+            ViewKind::Around(window) => e.thread_root().is_none() || e.event_id == window.target,
         })
         .collect();
-    let thread_root_missing = view.thread.as_ref().is_some_and(|r| !rows.iter().any(|e| e.event_id == *r));
-    let fetched_root = view.thread.as_ref().and_then(|r| c.fetched.borrow().get(r).cloned().flatten());
-    if thread_root_missing && let Some(root) = &fetched_root {
+    let fetched_root = thread.and_then(|r| room.find(r).cloned().or_else(|| c.fetched.borrow().get(r).cloned().flatten()));
+    if let Some(root) = &fetched_root && !ignored.contains(&root.sender) && !rows.iter().any(|e| e.event_id == root.event_id) {
         rows.insert(0, root);
     }
-    if view.special.is_none() && rows.len() > view.window {
+    let clipped = main && rows.len() > view.window;
+    if clipped {
         rows.drain(..rows.len() - view.window);
     }
 
@@ -751,8 +759,8 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
     // The room's first event is in memory, not only stored (history is read in ahead of the
     // timeline).
     let first_loaded = room.floor <= chunks::shown_from(&room.rec);
-    let at_start = view.thread.is_none() && view.special.is_none() && chunks::at_start(&room.rec) && first_loaded && rows.len() < view.window;
-    if at_start || detached.as_ref().is_some_and(|d| d.reached_start) {
+    let at_start = main && chunks::complete(&room.rec) && first_loaded && !clipped;
+    if at_start || matches!(&view.kind, ViewKind::Around(d) if d.start.is_none()) {
         out.push(Item { id: "start".into(), json: r#"{"kind":"start","id":"start"}"#.into() });
     }
     // What every item is drawn from alike: the room's state, and who you ignore.
@@ -791,8 +799,7 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
         out.push(item);
         // The "New" marker: after what you'd read, when someone else wrote after it.
         if !marker_placed
-            && view.thread.is_none()
-            && view.special.is_none()
+            && main
             && let Some(m) = marker_after
             && row_pos[k] >= m
             && rows[k + 1..].iter().any(|e| e.sender != c.me)
@@ -802,8 +809,8 @@ pub fn items(c: &Inner, view: &View) -> Vec<Item> {
             out.push(Item { id: "readMarker".into(), json: r#"{"kind":"readMarker","id":"readMarker"}"#.into() });
         }
     }
-    if view.special.is_none() || view.special.as_deref() != Some("pinned") {
-        let echoes = c.sends.borrow().messages(&view.room, view.thread.as_deref());
+    if main || thread.is_some() {
+        let echoes = c.sends.borrow().messages(&view.room, thread);
         for e in echoes {
             if out.iter().any(|i| i.id == e.id) {
                 continue;
@@ -828,20 +835,12 @@ fn push_day(out: &mut Vec<Item>, days: &mut HashMap<String, usize>, day: &str, m
     out.push(Item { id: id.clone(), json: json!({ "kind": "day", "id": id, "ts": midnight }).to_string() });
 }
 
-pub fn view_key(v: &View) -> String {
-    match (&v.thread, &v.special) {
-        (Some(t), _) => format!("{}|{t}", v.room),
-        (None, Some(s)) => format!("{}|{s}", v.room),
-        (None, None) => v.room.clone(),
-    }
-}
-
 /// A new version of a view's items: versions rise across every view and every engine, in this
 /// process and the ones after it (a tab keeps the versions of an engine that a reload or another
 /// tab replaced), so one from before a view was opened again (or the engine was) never passes
 /// for one of now. They start from the clock, a thousand to the millisecond, well within what a
 /// JavaScript number holds exactly.
-fn next_version() -> u64 {
+pub(crate) fn next_version() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static VERSION: AtomicU64 = AtomicU64::new(0);
     let _ = VERSION.compare_exchange(0, crate::rt::now_ms() * 1000, Ordering::Relaxed, Ordering::Relaxed);
@@ -868,8 +867,13 @@ pub fn refresh(c: &Client, key: &str) {
         .filter_map(|i| serde_json::from_str::<Value>(&i.json).ok())
         .filter_map(|v| v["replyTo"]["eventId"].as_str().filter(|_| v["replyTo"]["state"] == "pending").map(str::to_owned))
         .collect();
+    // Live arrivals can push the first message out of the visible window again.
+    let reopen = view.pagination == "start" && matches!(view.kind, ViewKind::Room) && !view.at_start();
     let room = view.room.clone();
     c.views.borrow_mut().insert(key.to_owned(), view);
+    if reopen {
+        set_pagination(c, key, "idle");
+    }
     for id in missing {
         crate::timeline::relations::fetch_later(c, &room, &id);
     }
@@ -881,6 +885,7 @@ pub fn snapshot(c: &Client, key: &str) {
     let json = {
         let mut views = c.views.borrow_mut();
         let Some(v) = views.get_mut(key) else { return };
+        if matches!(v.kind, ViewKind::Opening) { return; }
         v.version = next_version();
         format!(r#"{{"kind":"snapshot","v":{},"items":{},"pagination":"{}"}}"#, v.version, diff::snapshot(&v.items), v.pagination)
     };

@@ -9,6 +9,12 @@
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
 		<title>Chat</title>
 		<script>
+			// A truncated room link must be cleared before the router decodes it.
+			try {
+				decodeURIComponent(location.hash);
+			} catch {
+				history.replaceState(history.state, '', location.pathname + location.search);
+			}
 			try {
 				const r = document.documentElement;
 				const t = localStorage.getItem('theme');

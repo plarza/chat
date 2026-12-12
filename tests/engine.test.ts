@@ -6,7 +6,7 @@
 //
 // sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { buildDriver, Engine, removeStores, type Ev } from './engine-driver';
+import { buildDriver, Engine, proxyLink, removeStores, type Ev } from './engine-driver';
 import { applyOps, applyTimeline, type RoomsEvent, type TEvent, type TimelineEvent, type TimelineState, type TItem } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
@@ -405,24 +405,165 @@ test('a long chat comes back whole and in order, its newest last, across the hol
 	expect(said(timelineOf(e, topic), /^(before |after |last)/)).toEqual(sent);
 }, 900_000);
 
-/** The homeserver as a phone reaches it: every request `ms` later, each way. */
-function slowLink(ms: number) {
-	const server = Bun.serve({
-		port: 0,
-		idleTimeout: 0,
-		async fetch(req) {
-			const url = new URL(req.url);
-			await Bun.sleep(ms);
-			const headers = new Headers(req.headers);
-			headers.delete('host');
-			const res = await fetch(`${HS}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body ? await req.arrayBuffer() : undefined, decompress: false });
-			const body = await res.arrayBuffer();
-			await Bun.sleep(ms);
-			return new Response(body, { status: res.status, headers: res.headers });
+test('new messages unlock scrolling when the beginning of a chat leaves the window', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const sender = await account('scroll');
+	const roomId = await sender.createRoom({ name: 'Scroll' });
+	const topic = `timeline:${roomId}`;
+	const say = (body: string) => sender.send(roomId, { msgtype: 'm.text', body });
+	await say('first');
+	const e = new Engine();
+	engines.push(e);
+	await e.signIn(HS, 'scroll', PASSWORD);
+	await e.until('rooms', '"first"');
+	await e.run('subscribe', topic);
+	const beginning = async (count: number) => {
+		let start = false;
+		for (let i = 0; i < 4 && !start; i++) start = await e.call('paginate', { roomId, count });
+		expect(start).toBe(true);
+		const state = timelineOf(e, topic);
+		expect(state.pagination).toBe('start');
+		expect(state.items[0]?.kind).toBe('start');
+		expect(said(state, /./)[0]).toBe('first');
+	};
+	await beginning(10);
+	const since = e.events.length;
+	for (let i = 1; i <= 90; i++) await say(`live ${i}`);
+	await e.until(topic, '"live 90"');
+	const tail = timelineOf(e, topic);
+	expect(said(tail, /./)).not.toContain('first');
+	expect(tail.items.some((i) => i.kind === 'start')).toBe(false);
+	expect(tail.pagination).toBe('idle');
+	expect(e.events.slice(since).filter((x) => x.ev === topic).map((x) => x.data)).toContainEqual({ kind: 'pagination', state: 'idle' });
+	await beginning(100);
+}, 60_000);
+
+test('leaving a search result cancels its pending window, even when reopened', async () => {
+	const requested = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	let calls = 0;
+	const link = proxyLink(HS, 0, async (url) => {
+		if (!url.pathname.includes('/context/')) return;
+		const stale = ++calls === 1;
+		if (stale) {
+			requested.resolve();
+			await resume.promise;
+		}
+		return Response.json({ event: message('hit'), events_after: stale ? [] : [message('new')] });
+	});
+	const e = new Engine();
+	engines.push(e);
+	try {
+		await e.signIn(link.url, 'ana', PASSWORD);
+		await e.until('rooms', '"Read"');
+		const topic = `timeline:${readId}|at:$hit`;
+		const first = e.run('subscribe', topic);
+		await requested.promise;
+		await e.run('unsubscribe', topic);
+		await e.run('subscribe', topic);
+		resume.resolve();
+		await first;
+		expect(said(timelineOf(e, topic), /./)).toEqual(['hit', 'new']);
+	} finally {
+		resume.resolve();
+		link.stop();
+	}
+}, 60_000);
+
+function message(body: string) {
+	return { type: 'm.room.message', event_id: '$' + body, sender: '@ana:test.local', origin_server_ts: 1, content: { msgtype: 'm.text', body } };
+}
+
+test('thread replies follow the server across pages, even when clocks disagree', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const ana = await account('ana');
+	const roomId = await ana.createRoom({ name: 'Long thread' });
+	const threadRoot = await ana.send(roomId, { msgtype: 'm.text', body: 'root' });
+	await ana.state(roomId, 'm.room.pinned_events', '', { pinned: [threadRoot] });
+	const reply = (body: string) => ana.send(roomId, { msgtype: 'm.text', body, 'm.relates_to': { rel_type: 'm.thread', event_id: threadRoot } });
+	for (let i = 1; i <= 55; i++) await reply(`reply ${i}`);
+	const expected: string[] = [];
+	let rootRequests = 0;
+	const link = proxyLink(HS, 0, async (url) => {
+		if (decodeURIComponent(url.pathname).endsWith('/event/' + threadRoot)) rootRequests++;
+		// Keep the root out of local history. The thread must fetch it separately.
+		if (url.pathname.endsWith('/messages')) return Response.json({ chunk: [] });
+		if (!url.pathname.endsWith('/m.thread')) return;
+		const page = await ana.call<{ chunk: { content: { body: string }; origin_server_ts: number }[] }>('GET', url.pathname + url.search);
+		for (const event of page.chunk) {
+			expected.unshift(event.content.body);
+			event.origin_server_ts = expected.length % 3;
+		}
+		return Response.json(page);
+	});
+	const e = new Engine();
+	engines.push(e);
+	try {
+		await e.signIn(link.url, 'ana', PASSWORD);
+		await e.until('rooms', '"Long thread"');
+		const topic = `timeline:${roomId}|${threadRoot}`;
+		await e.run('subscribe', topic);
+		await e.until(topic, '"reply 20"');
+		expect(rootRequests).toBe(1);
+		for (let n = 0; n < 5; n++) if (await e.call('paginate', { roomId, threadRoot })) break;
+		expect(expected).toHaveLength(55);
+		expect(said(timelineOf(e, topic), /./)).toEqual(['root', ...expected]);
+		const pins = `timeline:${roomId}|pinned`;
+		await e.run('subscribe', pins);
+		await reply('live reply');
+		await e.until(topic, '"live reply"');
+		expect(said(timelineOf(e, topic), /./)).toEqual(['root', ...expected, 'live reply']);
+		expect(said(timelineOf(e, pins), /./)).toEqual(['root']);
+	} finally {
+		link.stop();
+	}
+}, 60_000);
+
+test('paging both ways from a search result preserves both ends and skips duplicate events', async () => {
+	const requested = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const sent = Promise.withResolvers<void>();
+	const reply = (body: string) => ({
+		...message(body),
+		content: { ...message(body).content, 'm.relates_to': { rel_type: 'm.thread', event_id: '$root' } }
+	});
+	const link = proxyLink(HS, 0, async (url) => {
+		if (url.pathname.includes('/send/')) await sent.promise;
+		if (url.pathname.includes('/context/')) return Response.json({ event: reply('hit'), events_after: [reply('unrelated')], start: 'before', end: 'after' });
+		if (!url.pathname.endsWith('/messages')) return;
+		switch (url.searchParams.get('from')) {
+			case 'before': return Response.json({ chunk: [message('hit')], end: 'earlier' });
+			case 'earlier': return Response.json({ chunk: [message('first'), message('first')] });
+			case 'after':
+				requested.resolve();
+				await resume.promise;
+				return Response.json({ chunk: [message('last'), message('last')] });
 		}
 	});
-	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
-}
+	const e = new Engine();
+	engines.push(e);
+	try {
+		await e.signIn(link.url, 'ana', PASSWORD);
+		await e.until('rooms', '"Read"');
+		const topic = `timeline:${readId}|at:$hit`;
+		const args = { roomId: readId, threadRoot: 'at:$hit' };
+		await e.run('subscribe', topic);
+		const forward = e.call('paginateForward', args);
+		await requested.promise;
+		const start = await e.call('paginate', args);
+		resume.resolve();
+		expect([start, await forward]).toEqual([true, true]);
+		// The selected reply belongs in this window. Today's outgoing message only belongs in the live room.
+		await e.run('subscribe', `timeline:${readId}`);
+		await e.call('send', { roomId: readId, body: 'outgoing' });
+		await e.until(`timeline:${readId}`, '"outgoing"');
+		expect(said(timelineOf(e, topic), /./)).toEqual(['first', 'hit', 'last']);
+	} finally {
+		resume.resolve();
+		sent.resolve();
+		link.stop();
+	}
+}, 60_000);
 
 /** The timeline on `topic` as the app holds it after every update the engine sent; a diff that doesn't follow on from the version before it fails the test. */
 function timelineOf(e: Engine, topic: string): TimelineState {
@@ -430,7 +571,7 @@ function timelineOf(e: Engine, topic: string): TimelineState {
 	for (const x of e.events) {
 		if (x.ev !== topic) continue;
 		const t = x.data as TimelineEvent;
-		if (t.kind !== 'snapshot' && t.kind !== 'diff') continue;
+		if (!s && t.kind === 'pagination') continue;
 		const next = applyTimeline(s, t);
 		if (next === 'stale') throw new Error(`a diff on ${topic} that doesn't follow on from version ${s?.v}`);
 		s = next;
@@ -465,7 +606,7 @@ function mineAfterEach(e: Engine, id: string, key: string, from: number) {
 }
 
 test('over a slow link, a reaction shows at once and stays, and taken back, stays gone', async () => {
-	const link = slowLink(400);
+	const link = proxyLink(HS, 400);
 	const ana = new Engine();
 	engines.push(ana);
 	try {
@@ -474,7 +615,7 @@ test('over a slow link, a reaction shows at once and stays, and taken back, stay
 		await ana.run('subscribe', `timeline:${roomId}`);
 		await ana.call('send', { roomId, body: 'react to this' });
 		await ana.until(`timeline:${roomId}`, '"state":"sent"');
-		const target = await ana.call('searchMessages', { term: 'react to this', limit: 1 }).then((h: { eventId: string }[]) => h[0]?.eventId);
+		const target = await ana.call('searchMessages', { term: 'react to this', roomIds: [roomId], limit: 1 }).then((h: { eventId: string }[]) => h[0]?.eventId);
 		expect(target).toBeTruthy();
 
 		// Added: there in the next update, and in every one after, through the send and sync's copy.

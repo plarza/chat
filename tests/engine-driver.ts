@@ -22,6 +22,28 @@ export function removeStores() {
 	for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 }
 
+/** Intercept a request or hold its real response while other requests keep going. */
+export function proxyLink(hs: string, ms: number, intercept?: (url: URL, forward: () => Promise<Response>) => Promise<Response | undefined>) {
+	const server = Bun.serve({
+		port: 0,
+		idleTimeout: 0,
+		async fetch(req) {
+			const url = new URL(req.url);
+			const forward = async () => {
+				if (ms) await Bun.sleep(ms);
+				const headers = new Headers(req.headers);
+				headers.delete('host');
+				const res = await fetch(`${hs}${url.pathname}${url.search}`, { method: req.method, headers, body: req.body ? await req.arrayBuffer() : undefined, decompress: false });
+				const body = await res.arrayBuffer();
+				if (ms) await Bun.sleep(ms);
+				return new Response(body, { status: res.status, headers: res.headers });
+			};
+			return (await intercept?.(url, forward)) ?? forward();
+		}
+	});
+	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
+}
+
 export interface Ev {
 	ev: string;
 	kind: string;
@@ -40,13 +62,14 @@ export class Engine {
 	readonly pid: number;
 	constructor(opts: { bin?: string; dir?: string; key?: string } = {}) {
 		this.p = Bun.spawn([opts.bin ?? process.env.CHAT_DRIVER ?? `${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
-		this.pid = this.p.pid;
+		const { pid, stdout } = this.p;
+		this.pid = pid;
 		this.dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'chat-engine-'));
 		this.key = opts.key ?? crypto.getRandomValues(new Uint8Array(32)).toHex();
 		dirs.push(this.dir);
 		(async () => {
 			let rest = '';
-			for await (const chunk of this.p.stdout.pipeThrough(new TextDecoderStream())) {
+			for await (const chunk of stdout.pipeThrough(new TextDecoderStream())) {
 				rest += chunk;
 				let nl: number;
 				while ((nl = rest.indexOf('\n')) >= 0) {

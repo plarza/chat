@@ -9,10 +9,9 @@ import { beforeAll, expect, test } from 'bun:test';
 import { browser, page, serve } from './support';
 import type { Page } from '../bench/node_modules/playwright-core';
 
-const PORT = 5399;
-serve(PORT);
+const APP = serve();
 beforeAll(async () => {
-	await page.goto(`http://localhost:${PORT}/`);
+	await page.goto(APP);
 	await page.evaluate(() => localStorage.clear());
 	await page.reload();
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
@@ -138,7 +137,7 @@ test('⌘, opens them, and again closes them', async () => {
 
 test('on a phone, the avatar is over the + too, and settings fill the list', async () => {
 	const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-	await phone.goto(`http://localhost:${PORT}/`);
+	await phone.goto(APP);
 	await phone.waitForSelector('text=paradoxes', { timeout: 60_000 });
 	await phone.locator('aside').first().getByRole('button', { name: /^Settings/ }).click();
 	await placeholder(phone, 'Search settings');

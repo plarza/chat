@@ -4,117 +4,61 @@
 
 <p align="center">A Matrix client for the web and iPhone.</p>
 
-<p align="center"><img src="docs/showcase.webp" alt="Chat in a browser, and on iPhone: the chat list and a conversation"></p>
+<p align="center"><img src="docs/showcase.webp" alt="The chat list and a conversation on web and iPhone"></p>
 
-## Features
+Open a chat, read its latest messages or search back to the first one. Chat keeps an encrypted
+copy on each device. Search works offline for messages the device has already read and decrypted.
 
-- Spaces, DMs, threads, replies, reactions, edits, pins, mentions, read receipts and typing
-- End-to-end encryption, with verification by emoji or QR code and a recovery key
-- Voice and video calls through Element Call
-- Light and dark themes based on vim and VS Code themes, with custom accent and bubble colours
-- Messages in bubbles or rows
-- Every chat's whole history on the device, and instant search across all of it, encrypted chats
-  too
-- Everything you do shows at once: sent, reacted, edited, deleted, renamed, moved
-- Sign-in with OAuth, or with a password on servers that don't offer OAuth
-
-## Running it
-
-Chat needs a homeserver with simplified sliding sync (MSC4186), such as Synapse or Tuwunel.
+## Run the web app
 
 ```sh
 bun install
-bun run dev                 # http://localhost:5280
-VITE_DEMO=1 bun run dev     # made-up data, no account needed
-bun run build               # a static site in build/
-bun run compress            # .br and .gz copies, for servers that serve them
+VITE_DEMO=1 bun run dev    # sample chats, no account
+bun run dev                # http://localhost:5280
+bun run build              # static site in build/
+bun run compress           # optional .br and .gz files
 ```
 
-`VITE_HOMESERVER` sets the server suggested at sign-in. Serve `build/` with every route falling
-back to `index.html`. Files under `_app/immutable/` never change and can be cached forever.
+For a real account, use a homeserver with simplified sliding sync (MSC4186).
+`VITE_HOMESERVER` sets the server suggested at sign-in. Serve unknown routes from
+`index.html` and cache `_app/immutable/` indefinitely.
 
-`push/gateway.ts` is the iPhone app's push gateway (the Matrix Push Gateway API, in front of
-Apple's): `nix build .#push`, with `APNS_KEY_FILE`, `APNS_KEY_ID` and `APNS_TEAM_ID` set. Pushers
-ask for event ids only, so no message passes through it.
+## How a message gets to the screen
 
-`bun test tests/` runs the end-to-end tests in Chrome (or Playwright's Chromium), after
-`cd bench && bun install`: most against the demo, and `tests/session.test.ts` against a homeserver
-it starts: matrix.aza.network's own vmhs, run on azalab-1 (`tests/homeserver.ts`, and `vmhs-test`
-in aza/homelab).
+1. **Send.** Chat shows a pending message immediately. Each chat sends in order. The engine
+   saves the server's copy and removes the pending send in the same transaction. Attachments
+   up to 128 MiB can resume after a restart.
+2. **Read.** The server gives Chat ordered runs of events. A backward page token marks a gap.
+   Scrolling and background history use the same code to fill it. The message ID identifies a
+   repeat, even when several messages say “ok” at the same time.
+3. **Search.** The encrypted SQLite store indexes the current text of each message. While
+   older messages are arriving, a new match can land between two results already on screen.
+   Chat rechecks those results until history is complete, then continues from the exact last row.
+4. **Display.** A view shows a room, a thread, pins or the messages around a selected result.
+   The engine numbers each version. A client missing a change asks for a fresh snapshot.
 
-`bench/` measures the production build against a real homeserver over a simulated slow link
-(see [`bench/README.md`](bench/README.md)). The iPhone app is in [`ios/`](ios/README.md).
+Both apps use [the Rust engine](sdk/src/). On the web, [one worker](src/lib/worker/) owns
+the store. Tabs share it through a SharedWorker where available. Each tab keeps one list per
+open view and passes it to [Svelte](src/lib/components/). The [iPhone app](ios/README.md)
+uses the same engine through Swift bindings. Calls use Element Call.
 
-## Architecture
+## Build and test
 
-- The web app's Matrix engine is our own, in Rust (`sdk/`), compiled to WebAssembly. It sends the
-  UI plain snapshots and diffs (`src/lib/protocol.ts`): the room list and every open timeline are
-  worked out in the engine, and only their changes cross to the tabs. Every version of a timeline's
-  list has a number, and a diff goes from one to the next: a subscriber applies it only to the
-  version it was made from, and otherwise asks for the whole list again, so no copy is ever a list
-  made by applying changes to the wrong one.
-- The engine runs in one tab's dedicated worker (its store needs OPFS's sync access handles,
-  which only a dedicated worker has): the tab holding the engine lock, which every tab waits for
-  in turn, and which keeps the browser from freezing that tab. A SharedWorker
-  (`src/lib/worker/broker.ts`) gives every tab a MessagePort to it, and new ones when another tab
-  takes it over (the one running it closed, or its engine broke).
-- The store is SQLite, the whole file encrypted (SQLCipher), on OPFS in the browser and a file on
-  iPhone: the same Rust on both (`store.rs`). Events are compressed with zstd and a dictionary
-  trained on the account's own; with the search index, an event takes about 300 bytes.
-- Sync is simplified sliding sync (MSC4186) only: one long-poll at a time, each response applied
-  whole, its rooms, events and position committed in one transaction. The store is the cache: a
-  start shows the last list at once.
-- A room's history is stored as chunks (`timeline/chunks.rs`): runs of events the server gave
-  without a hole, oldest first. A sync that skips ahead starts a new chunk; fetching back from it
-  joins it to the one before as soon as a page reaches any event that one has. Each chunk numbers
-  its events in a range of its own, so an event's place never changes, and a room shows its newest
-  chunk and those joined to it, never a run on the far side of a hole.
-- Every chat's whole history is read into the store in the background (`history.rs`), newest
-  chats first and a chat being searched before any, resumable after a reload or relaunch.
-- Search is FTS5 (trigram: any part of a word, any script, accents and case aside) over every
-  message stored, newest first: rows are numbered by time, so the index stops at a page. A chat
-  of ordinary size is searched by reading its messages newest first.
-- End-to-end encryption is matrix-sdk-crypto's OlmMachine with its IndexedDB store (the one
-  Element Web runs on). Late room keys decrypt exactly the events that waited for them, wherever
-  they're stored; keys missing from this device come from the key backup as history is read.
-- Changes you make are made locally first and sent after (`optimistic.rs`, and the send queue):
-  put back only if the server refuses.
-- Timelines are reference-counted across tabs: the first subscriber opens one, and the last one
-  closes it.
-- Where SharedWorker isn't available (Chrome on Android), only the tab holding the engine lock
-  has Chat.
-- The engine holds a Web Lock on the store, since two clients on one store corrupt it. After a
-  deploy, the new version's engine waits for it and has the old version's tabs reload.
-- The engine fetches and decrypts media, which the UI keeps as blob URLs in an LRU cache.
-- Calls are Element Call in an iframe, answered over the widget API by `src/lib/worker/calls.ts`.
-- The iPhone app is SwiftUI over the same engine, built natively (`cargo xtask ios`) and called
-  through its Swift bindings.
-- `sdk/` is the engine, `src/lib/worker/` hosts it, `src/lib/client/` holds the UI's state, and
-  `src/lib/components/` holds the UI. In `sdk/src/`:
-  - `lib.rs`: sign-in, opening an account, and its calls; `web.rs` exports them to the worker
-    (wasm-bindgen) and `ffi.rs` to Swift (uniffi).
-  - `sync.rs`, `store.rs`, `api.rs`, `auth.rs`: sync, storage and HTTP.
-  - `rt/`: where it runs. `web.rs` is the browser (fetch, SQLite on OPFS); `native.rs` is the
-    iPhone (one engine thread on tokio, reqwest, SQLite off it).
-  - `markdown.rs`: a message's Markdown as Matrix content.
-  - `room/`: the room list, members, spaces and push rules.
-  - `timeline/`: items and their diffs, pagination, relations and the send queue.
-  - `crypto/`: the OlmMachine, verification, and recovery and key backup.
-  - `media.rs`, `search.rs`, `history.rs`: media, message search on this device, and reading
-    every chat's history in.
-  - `ops/`: every request of the UI, by area, and the topics it subscribes to.
+The web bindings in `src/lib/engine/` are checked in. Rebuild after changing Rust.
 
-## Building the engine
+```sh
+(cd sdk && cargo xtask web)            # or bun run sdk
+(cd sdk && cargo xtask ios --dev)      # Swift package and Xcode project
+(cd sdk && cargo test --lib)
+(cd bench && bun install)
+bun run check
+bun run test
+```
 
-`sdk/xtask` builds it. wasm-bindgen and uniffi run inside it as libraries, at the versions
-Cargo.lock pins, so there's no command-line tool to install or keep in step.
+The web build needs the Rust `wasm32-unknown-unknown` target, clang and LLVM's `ar`.
+The build tool can fetch `llvm-tools` and uses Binaryen's `wasm-opt` for release builds
+when installed. Pass `--dev` to either engine build for development.
 
-- `cargo xtask web` (or `bun run sdk`), in `sdk/`: the browser's build and its bindings, committed
-  (`src/lib/engine/`) so building the site needs only Bun. Needs the `wasm32-unknown-unknown`
-  target, and binaryen's wasm-opt for the release build: under 3 minutes cold. SQLCipher is
-  compiled to wasm with the system's clang, and archived with the Rust toolchain's `llvm-ar`
-  (fetched into `target/` when `llvm-tools` isn't installed).
-- `cargo xtask ios`: the iPhone's and the simulator's, built together, with their Swift bindings,
-  as the Swift package `ios/build/ChatEngine`.
-- `--dev` on either is a quicker, unoptimized build.
-- `bun test tests/engine.test.ts` runs the native engine end to end against the test homeserver.
+The [tests](tests/) use Chrome or Playwright Chromium. Server tests start isolated vmhs
+instances on `azalab-1` over SSH. See [test setup](tests/homeserver.ts) for local options
+and [benchmarks](bench/README.md) for measurements on a slow connection.

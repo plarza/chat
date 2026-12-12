@@ -1,6 +1,6 @@
 // The UI's end of the worker protocol: typed requests and topic subscriptions.
 
-import { applyTimeline, type Api, type ApiArg, type ApiMethod, type FromBroker, type FromEngine, type FromWorker, type TimelineEvent, type TimelineState, type ToBroker, type ToEngine, type TopicData, type ToWorker } from '#lib/protocol.ts';
+import { applyTimeline, type Api, type ApiArg, type ApiMethod, type FromBroker, type FromEngine, type FromWorker, type TimelineEvent, type TimelineState, type ToBroker, type ToEngine, type TopicData, type TopicKey, type ToWorker } from '#lib/protocol.ts';
 
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
 
@@ -12,25 +12,6 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 const listeners = new Map<string, Set<(data: any) => void>>();
 /** What a listener joining a topic late gets: its state as of the latest event. */
 const lastEvent = new Map<string, unknown>();
-
-/**
- * A timeline's events are a snapshot and then changes to it, so the state a late listener
- * needs (a room opened after hovering it warmed the timeline) is the snapshot with every change
- * since applied, not the last change. Kept as a copy of its own: the listeners' arrays aren't
- * touched. A change that doesn't follow on from it drops it: the listener that sees the same asks
- * for the whole list again.
- */
-function latest(topic: string, data: unknown, last: unknown): unknown {
-	if (!topic.startsWith('timeline:')) return data;
-	const next = applyTimeline(last as TimelineState | undefined, data as TimelineEvent);
-	return next === 'stale' ? undefined : next;
-}
-
-function replay(topic: string, last: unknown): unknown {
-	if (!topic.startsWith('timeline:')) return last;
-	const was = last as TimelineState;
-	return { ...was, items: was.items.slice() };
-}
 
 export const tabId = crypto.randomUUID();
 
@@ -82,10 +63,22 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 				if (status !== 'restoring' && status !== 'booting') notReadySince = 0;
 				else notReadySince ||= Date.now();
 			}
-			const last = latest(msg.topic, msg.data, lastEvent.get(msg.topic));
-			if (last === undefined) lastEvent.delete(msg.topic);
-			else lastEvent.set(msg.topic, last);
-			for (const fn of listeners.get(msg.topic) ?? []) fn(msg.data);
+			const subs = listeners.get(msg.topic);
+			if (!subs) return;
+			let data = msg.data;
+			// Reduce each change once per tab. Current and future views share this snapshot.
+			if (msg.topic.startsWith('timeline:')) {
+				const previous = lastEvent.get(msg.topic) as TimelineState | undefined;
+				const next = applyTimeline(previous, data as TimelineEvent);
+				if (next === 'stale') {
+					void sdk.timelineSnapshot({ topic: msg.topic }).catch((e) => console.warn('[timeline] refresh failed', e));
+					return;
+				}
+				if (next === previous) return;
+				data = next;
+			}
+			lastEvent.set(msg.topic, data);
+			for (const fn of subs) fn(data);
 			return;
 		}
 		case 'log':
@@ -135,6 +128,7 @@ function attach(next: MessagePort) {
 	next.onmessage = onMessage;
 	next.start();
 	port = next;
+	lastEvent.clear();
 	ready = false;
 	for (const [id, p] of pending) {
 		pending.delete(id);
@@ -327,7 +321,7 @@ export const sdk = new Proxy({} as { [M in ApiMethod]: Caller<M> }, {
 });
 
 /** Subscribe to a topic. The current state arrives straight away if the worker has it. */
-export function subscribe<K extends string>(topic: K, fn: (data: TopicData<K>) => void): () => void {
+export function subscribe<K extends TopicKey>(topic: K, fn: (data: TopicData<K>) => void): () => void {
 	let set = listeners.get(topic);
 	if (!set) {
 		set = new Set();
@@ -339,7 +333,7 @@ export function subscribe<K extends string>(topic: K, fn: (data: TopicData<K>) =
 	else if (lastEvent.has(topic))
 		queueMicrotask(() => {
 			// Unless it left again, or the state went (the worker restarted) in the meantime.
-			if (set.has(fn) && lastEvent.has(topic)) fn(replay(topic, lastEvent.get(topic)) as TopicData<K>);
+			if (set.has(fn) && lastEvent.has(topic)) fn(lastEvent.get(topic) as TopicData<K>);
 		});
 	return () => {
 		set!.delete(fn);

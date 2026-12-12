@@ -10,7 +10,6 @@
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { membersOf } from './Composer.svelte';
 	import { verifyUser } from './Verification.svelte';
-	import { tip } from '#lib/client/tooltip.ts';
 	import { toast } from './Toast.svelte';
 	import { openProfile } from './ProfileCard.svelte';
 	import { banMember, ignoreUser, removeMember, unignoreUser } from '#lib/client/actions.ts';
@@ -114,7 +113,7 @@
 	}
 
 	let paneEl = $state<HTMLElement>();
-	const closePane = () => ui.toggleMembers();
+	const closePane = () => ui.closePane();
 </script>
 
 <aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex shrink-0 flex-col bg-sidebar max-xl:fixed max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:border-l max-xl:border-line" aria-label="Members">

@@ -1,10 +1,9 @@
 // UI state, fed by the worker's topics.
 
+import { goto } from '$app/navigation';
 import { untrack } from 'svelte';
 import type {
 	CryptoState,
-	ItemOp,
-	ListOp,
 	PaginationState,
 	RoomSummary,
 	SessionState,
@@ -12,7 +11,7 @@ import type {
 	TItem,
 	VerificationFlow
 } from '#lib/protocol.ts';
-import { applyOps, applyTimeline, type TimelineState } from '#lib/protocol.ts';
+import { applyOps } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
 import { forget, remembered, rememberedTimeline, rememberState, rememberTimeline, type Remembered } from './cache.ts';
 
@@ -172,11 +171,17 @@ export type SettingsTab = ChatSettingsTab | AccountSettingsTab;
 const CHAT_TABS: readonly ChatSettingsTab[] = ['chat', 'room', 'access', 'roles', 'room-emoji', 'room-notifications'];
 export const isChatTab = (t: SettingsTab | undefined): t is ChatSettingsTab => !!t && (CHAT_TABS as readonly string[]).includes(t);
 
+/** Only one pane can cover the conversation. Its selection belongs to that pane. */
+type Pane =
+	| { kind: 'members' | 'search' | 'pins' }
+	| { kind: 'thread'; root: string }
+	| { kind: 'settings'; tab: ChatSettingsTab }
+	| { kind: 'manage'; roomId: string };
+
 class Ui {
 	place = $state<Place>(load('ui.place', 'chats'));
 	roomId = $state<string | undefined>(undefined);
-	threadRoot = $state<string | undefined>(undefined);
-	members = $state<boolean>(load('ui.members', true));
+	pane = $state.raw<Pane>();
 	/** Last room opened in each place. */
 	lastRoom = $state<Record<string, string>>(load('ui.lastRoom', {}));
 	/** Rooms in the order you last opened them, the latest first: ⌘K lists them so. */
@@ -187,12 +192,6 @@ class Ui {
 	private travelling = false;
 	/** On narrow screens: which column shows. */
 	mobileView = $state<'list' | 'room'>('list');
-	/** The pinned messages pane is open. */
-	pins = $state(false);
-	/** The search pane is open. */
-	search = $state(false);
-	/** The open chat's settings, in the right sidebar, on this section (its gear). */
-	settingsTab = $state<ChatSettingsTab | undefined>(undefined);
 	/** Your settings, in the left sidebar in place of the chats, on this page (your avatar). */
 	account = $state<AccountSettingsTab | undefined>(undefined);
 	/** A setting to bring into view and point out once its page shows: a settings search's pick. */
@@ -202,7 +201,7 @@ class Ui {
 
 	constructor() {
 		// Narrow screens show members over the conversation: start with them closed.
-		if (typeof innerWidth === 'number' && innerWidth < 1280) this.members = false;
+		if (innerWidth >= 1280 && load('ui.members', true)) this.pane = { kind: 'members' };
 		const fromHash = decodeURIComponent(location.hash.slice(1));
 		if (fromHash.startsWith('!')) this.roomId = fromHash;
 		else this.roomId = this.lastRoom[this.place];
@@ -213,10 +212,11 @@ class Ui {
 	}
 
 	/** A message to show: the open room scrolls to it, loading history around it if needed. */
-	focus = $state<{ roomId: string; eventId: string; n: number }>();
+	focus = $state<{ roomId: string; eventId: string }>();
 	jump(roomId: string, eventId: string) {
 		this.reveal(roomId);
-		this.focus = { roomId, eventId, n: (this.focus?.n ?? 0) + 1 };
+		this.uncoverRoom();
+		this.focus = { roomId, eventId };
 	}
 
 	go(place: Place) {
@@ -232,7 +232,7 @@ class Ui {
 			this.place = opts.place;
 			save('ui.place', opts.place);
 		}
-		if (this.roomId !== roomId) this.threadRoot = undefined;
+		if (this.roomId !== roomId && (this.pane?.kind === 'thread' || this.pane?.kind === 'manage')) this.closePane();
 		this.roomId = roomId;
 		if (roomId) {
 			this.lastRoom = { ...this.lastRoom, [this.place]: roomId };
@@ -247,7 +247,7 @@ class Ui {
 				this.trailAt = this.trail.length - 1;
 			}
 		}
-		history.replaceState(history.state, '', roomId ? `#${encodeURIComponent(roomId)}` : location.pathname);
+		void goto(roomId ? `#${encodeURIComponent(roomId)}` : location.pathname, { shallow: true, replace: true });
 	}
 
 	/** Back (`by` -1) or forward (1) through the rooms opened in this tab. */
@@ -273,20 +273,12 @@ class Ui {
 	}
 
 	openThread(root: string | undefined) {
-		if (root) {
-			this.closePanes();
-			save('ui.members', false);
-		}
-		this.threadRoot = root;
+		if (root) this.showPane({ kind: 'thread', root });
 	}
 
-	toggleMembers() {
-		this.togglePane('members');
-	}
-
-	/** The side pane on show: one at a time, a thread first. */
-	get pane(): 'thread' | 'settings' | 'search' | 'pins' | 'members' | undefined {
-		return this.threadRoot ? 'thread' : this.settingsTab ? 'settings' : this.search ? 'search' : this.pins ? 'pins' : this.members ? 'members' : undefined;
+	openRoomSettings(roomId: string) {
+		if (roomId === this.roomId && !rooms.get(roomId)?.isSpace) this.openSettings('chat');
+		else this.showPane({ kind: 'manage', roomId });
 	}
 
 	/**
@@ -299,10 +291,8 @@ class Ui {
 			if (this.account) this.mobileView = 'list';
 			return;
 		}
-		const showing = this.pane === 'settings';
-		this.closePanes();
-		if (!(toggle && showing)) this.settingsTab = tab;
-		save('ui.members', this.members);
+		if (toggle && this.pane?.kind === 'settings') this.closePane();
+		else this.showPane({ kind: 'settings', tab });
 	}
 
 	/** A setting found by search: its page, then the setting itself, pointed out. */
@@ -312,29 +302,29 @@ class Ui {
 		if (id) this.spotlight = { id, n: (this.spotlight?.n ?? 0) + 1 };
 	}
 
-	/** Its button: shows that pane in place of any other, or closes it if it's the one showing. */
-	togglePane(p: 'search' | 'pins' | 'members' | 'settings') {
-		if (p === 'settings') return this.openSettings('chat', true);
-		const showing = this.pane === p;
-		this.closePanes();
-		if (!showing) this[p === 'members' ? 'members' : p] = true;
-		save('ui.members', this.members);
+	togglePane(kind: 'search' | 'pins' | 'members') {
+		if (this.pane?.kind === kind) this.closePane();
+		else this.showPane({ kind });
 	}
 
-	/** A call in a room. Where a pane would cover it (below 1100px, panes float over the room), the pane goes. */
+	private showPane(pane: Pane | undefined) {
+		this.pane = pane;
+		save('ui.members', pane?.kind === 'members');
+	}
+
+	closePane() {
+		this.showPane(undefined);
+	}
+
+	/** Below 1100px the pane covers the message or call being opened. */
+	private uncoverRoom() {
+		if (innerWidth < 1100 && this.pane) this.closePane();
+	}
+
 	call(roomId: string, voice: boolean) {
-		if (typeof innerWidth === 'number' && innerWidth < 1100) this.closePanes();
+		this.uncoverRoom();
 		this.callVoice = voice;
 		this.callRoom = roomId;
-	}
-
-	/** One pane at a time: closing it leaves none, rather than revealing one underneath. */
-	private closePanes() {
-		this.threadRoot = undefined;
-		this.settingsTab = undefined;
-		this.search = false;
-		this.pins = false;
-		this.members = false;
 	}
 }
 
@@ -355,10 +345,6 @@ export class TimelineView {
 	 * rather than by the SDK, which misplaces its divider when it fills a gap in the history.
 	 */
 	fullyRead = $state<string>();
-	/** The engine's list as it stands, and which version it is: diffs apply to it (`TimelineEvent`). */
-	private state: TimelineState | undefined;
-	/** Asked the engine for the whole list again: a diff didn't follow on from `state`. */
-	private resyncing = false;
 	private stop: () => void;
 
 	constructor(
@@ -383,28 +369,9 @@ export class TimelineView {
 					this.ready = true;
 				}
 			});
-		this.stop = subscribe(key, (ev) => {
-			const next = applyTimeline(this.state, ev);
-			if (next === 'stale') {
-				// What's on screen stays until the whole list comes: never a list made by applying a
-				// change to one it wasn't made from.
-				if (!this.resyncing) {
-					this.resyncing = true;
-					sdk.timelineSnapshot({ topic: key }).catch(() => {}).finally(() => (this.resyncing = false));
-				}
-				return;
-			}
-			const was = this.state;
-			this.state = next;
-			if (next === was) return;
-			if (ev.kind !== 'diff') this.pagination = next.pagination;
-			if (ev.kind === 'pagination') return;
-			// The engine empties a room's list when the ignore list changes, then refills it. Keep
-			// what's on screen until the refill arrives, instead of flashing an empty room.
-			if (ev.kind === 'diff' && !next.items.some((i) => i.kind === 'event') && this.items.some((i) => i.kind === 'event')) {
-				this.paginate();
-				return;
-			}
+		this.stop = subscribe(key, (next) => {
+			this.pagination = next.pagination;
+			if (this.items === next.items) return;
 			this.items = next.items;
 			this.ready = true;
 			if (live) rememberTimeline(roomId, this.items);
@@ -437,7 +404,7 @@ export class TimelineView {
 		return sdk.markRead({ roomId: this.roomId, fully: true }).catch(() => {});
 	}
 
-		paginateForward(count = 40) {
+	paginateForward(count = 40) {
 		if (this.forward !== 'idle' || !this.threadRoot) return;
 		this.forward = 'loading';
 		sdk.paginateForward({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(

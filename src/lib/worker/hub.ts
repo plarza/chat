@@ -95,6 +95,11 @@ export function setSnapshot(topic: string, data: unknown | (() => unknown)) {
 	t.last = data;
 }
 
+export function snapshot(topic: string): unknown {
+	const last = topics.get(topic)?.last;
+	return typeof last === 'function' ? last() : last;
+}
+
 export function hasSubscribers(topic: string) {
 	return (topics.get(topic)?.subscribers.size ?? 0) > 0;
 }
@@ -117,7 +122,7 @@ async function subscribe(peer: Peer, name: string) {
 		topics.set(name, t);
 	}
 	t.subscribers.add(peer);
-	if (t.last !== undefined) peer.post({ t: 'ev', topic: name, data: typeof t.last === 'function' ? t.last() : t.last });
+	if (t.last !== undefined) peer.post({ t: 'ev', topic: name, data: snapshot(name) });
 	if (t.subscribers.size === 1 && !t.stop && !t.starting && t.retry === undefined) start(t);
 }
 

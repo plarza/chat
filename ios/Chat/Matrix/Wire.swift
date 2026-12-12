@@ -332,7 +332,9 @@ nonisolated enum Wire {
         var canChangeTopic: Bool
     }
 
-    struct Hit: Decodable, Sendable {
+    struct Hit: Decodable, Sendable, Identifiable {
+        var id: String { eventId }
+        var cursor: String?
         var roomId: String
         var eventId: String
         var senderId: String

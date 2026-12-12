@@ -6,6 +6,7 @@
 //! - `events`: every event of every room, by room and position; its id's 64-bit hash, to find
 //!   it by; while it can't be read, the Megolm session it waits for; and for a message, what it
 //!   says (`body`: an edit's text, if it was edited), who said it and when, for search.
+//! - `message_links`: where the edits and redactions of a message are in its room.
 //! - `texts_fts`: the search index over those bodies (FTS5, trigram: any part of a word matches,
 //!   in any script, accents and case aside). An edit's text replaces what it edits, even when it
 //!   arrives first (history is read newest first); a redaction takes it out.
@@ -18,12 +19,14 @@
 //! A write is one transaction: a sync response's rooms, events, their text and the position it
 //! moved to commit together or not at all.
 
+use std::rc::Rc;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
-use crate::model::{EvRecord, RoomRecord};
+use crate::model::{EvRecord, Event, RoomRecord};
 use crate::rt;
 
 /// What a message adds to, or takes from, the search index.
@@ -31,10 +34,8 @@ use crate::rt;
 pub enum Text {
     /// A message's own text.
     Put { sender: String, ts: u64, body: String, emotes: Option<String> },
-    /// An edit: its text replaces the message's, if it's newer than what replaced it before.
-    Edit { target: String, ts: u64, body: String },
-    /// Gone (redacted): nothing of it stays searchable.
-    Remove { id: String },
+    /// An edit or a redaction. Its event is the source of truth.
+    Relation { target: String },
 }
 
 enum Write {
@@ -101,7 +102,10 @@ fn decode(codec: Option<&Codec>, row: &[u8]) -> Option<Vec<u8>> {
         (&ZSTD, rest) => {
             let c = codec?;
             let mut d = zstd::bulk::Decompressor::with_prepared_dictionary(&c.dec).ok()?;
-            d.decompress(rest, 64 * rest.len() + 4096).ok()
+            // Our one-shot compressor records the original size. Repetitive messages
+            // can shrink by orders of magnitude, so no fixed ratio bounds it.
+            let size = zstd::zstd_safe::get_frame_content_size(rest).ok()??;
+            d.decompress(rest, usize::try_from(size).ok()?).ok()
         }
         _ => None,
     }
@@ -125,9 +129,12 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE UNIQUE INDEX IF NOT EXISTS events_at ON events (room, seq);
 CREATE INDEX IF NOT EXISTS events_h ON events (h);
 CREATE INDEX IF NOT EXISTS events_utd ON events (utd) WHERE utd IS NOT NULL;
-CREATE INDEX IF NOT EXISTS events_said ON events (room, ts) WHERE body IS NOT NULL;
+DROP INDEX IF EXISTS events_said;
+CREATE INDEX IF NOT EXISTS events_by_room ON events (room, n) WHERE body IS NOT NULL;
 CREATE TABLE IF NOT EXISTS media (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS edits (target INTEGER PRIMARY KEY, ts INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS message_links (
+    room INTEGER NOT NULL, target TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (room, target, seq)
+) WITHOUT ROWID;
 CREATE VIRTUAL TABLE IF NOT EXISTS texts_fts USING fts5(
     body, content = 'events', content_rowid = 'n', tokenize = 'trigram remove_diacritics 1'
 );
@@ -158,7 +165,8 @@ fn lay_out(c: &mut Connection) -> rusqlite::Result<()> {
     }
     let tx = c.transaction()?;
     tx.execute("DELETE FROM events", [])?;
-    tx.execute("DELETE FROM edits", [])?;
+    tx.execute("DELETE FROM message_links", [])?;
+    tx.execute("DROP TABLE IF EXISTS edits", [])?;
     tx.execute("DELETE FROM rooms", [])?;
     tx.execute("INSERT INTO texts_fts (texts_fts) VALUES ('rebuild')", [])?;
     let sync: Option<Vec<u8>> = tx.query_row("SELECT v FROM meta WHERE k = 'sync'", [], |r| r.get(0)).optional()?;
@@ -212,6 +220,7 @@ pub fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 
 /// One search hit, as stored.
 pub struct Hit {
+    pub cursor: i64,
     pub id: String,
     pub room: String,
     pub sender: String,
@@ -238,7 +247,10 @@ impl Store {
         })?;
         let dict: Option<Vec<u8>> = rt::db_call(&db, |c| c.query_row("SELECT v FROM meta WHERE k = 'zdict'", [], |r| r.get(0)).optional()).await.map_err(store_err)?;
         let codec = std::sync::Arc::new(std::sync::RwLock::new(dict.map(|d| std::sync::Arc::new(Codec::new(&d)))));
-        Ok(Store { db, name, codec })
+        let store = Store { db, name, codec };
+        let codec = store.codec();
+        store.call(move |c| upgrade_edits(c, codec.as_deref())).await?;
+        Ok(store)
     }
 
     pub fn close(&self) {
@@ -315,6 +327,20 @@ impl Store {
         .await
     }
 
+    /// Edits can be much newer than the small window around a search hit.
+    pub async fn message_edits(&self, room: &str, targets: Vec<String>) -> Result<Vec<Event>> {
+        let codec = self.codec();
+        let room = room.to_owned();
+        self.call(move |c| {
+            let Some(n) = room_n_of(c, &room)? else { return Ok(vec![]) };
+            let mut edits = Vec::new();
+            for id in targets {
+                edits.extend(linked(c, codec.as_deref(), n, &id)?.into_iter().filter(|e| !e.redacted && crate::timeline::is_edit(e)));
+            }
+            Ok(edits)
+        }).await
+    }
+
     /// Events by id, in whichever rooms they are: (room, event).
     pub async fn events_by_id(&self, ids: Vec<String>) -> Result<Vec<(String, EvRecord)>> {
         let codec = self.codec();
@@ -357,31 +383,37 @@ impl Store {
         self.call(|c| c.prepare_cached("SELECT DISTINCT r.id, e.utd FROM events e JOIN rooms r ON r.n = e.room WHERE e.utd IS NOT NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()).await
     }
 
-    /// Messages whose text has every one of `words` in it (each already folded), newest first:
-    /// in one room, or all; older than `before` (ms), when paging on.
-    pub async fn search(&self, words: Vec<String>, room: Option<String>, before: Option<u64>, limit: u32) -> Result<Vec<Hit>> {
+    /// All searches page by the same unique, time-ordered row number. Room and sender
+    /// restrictions apply before LIMIT, even if a whole page would have been filtered out.
+    pub async fn search(&self, words: Vec<String>, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32) -> Result<Vec<Hit>> {
         let codec = self.codec();
         self.call(move |c| {
-            let room_n = match &room {
-                Some(r) => match room_n_of(c, r)? {
-                    Some(n) => Some(n),
-                    None => return Ok(vec![]),
-                },
-                None => None,
-            };
-            // A chat of ordinary size: its messages, newest first, read until a page matches
-            // (any part of a word, as the index matches). A big one, or every chat: the index,
-            // whose matches come newest first (rows are numbered by time) and stop at a page.
-            let scan = match room_n {
-                Some(n) => c.prepare_cached("SELECT count(*) FROM events WHERE room = ?1 AND body IS NOT NULL")?.query_row([n], |r| r.get::<_, i64>(0))? <= SCAN_UP_TO,
-                None => false,
-            };
+            let mut args: Vec<rusqlite::types::Value> = Vec::new();
+            let mut cond: Vec<String> = vec!["e.body IS NOT NULL".into()];
+            let mut scan = false;
+            match rooms.as_deref() {
+                Some([]) => return Ok(vec![]),
+                Some([room]) => {
+                    let Some(n) = room_n_of(c, room)? else { return Ok(vec![]) };
+                    cond.push("e.room = ?".into());
+                    args.push(n.into());
+                    // Bound the size check even for rooms with millions of messages.
+                    scan = !c.prepare_cached("SELECT 1 FROM events WHERE room = ? AND body IS NOT NULL LIMIT 1 OFFSET ?")?.exists([n, SCAN_UP_TO])?;
+                }
+                Some(ids) => {
+                    cond.push("e.room IN (SELECT n FROM rooms WHERE id IN (SELECT value FROM json_each(?)))".into());
+                    args.push(serde_json::json!(ids).to_string().into());
+                }
+                None => {}
+            }
+            if !ignored.is_empty() {
+                cond.push("e.sender NOT IN (SELECT value FROM json_each(?))".into());
+                args.push(serde_json::json!(ignored).to_string().into());
+            }
             // Three characters make a trigram: shorter words can't use the index, and are matched
             // in the text itself, among what the longer ones found.
             let (long, short): (Vec<&String>, Vec<&String>) = words.iter().partition(|w| !scan && w.chars().count() >= 3);
-            let mut args: Vec<rusqlite::types::Value> = Vec::new();
-            let mut cond: Vec<String> = vec!["e.body IS NOT NULL".into()];
-            let mut sql = String::from("SELECT r.id, e.sender, e.ts, e.body, e.emotes, e.v FROM ");
+            let mut sql = String::from("SELECT r.id, e.sender, e.ts, e.body, e.emotes, e.v, e.n FROM ");
             if long.is_empty() {
                 sql.push_str("events e JOIN rooms r ON r.n = e.room");
             } else {
@@ -394,19 +426,11 @@ impl Store {
                 cond.push("instr(fold(e.body), ?) > 0".into());
                 args.push((*w).clone().into());
             }
-            if let Some(n) = room_n {
-                cond.push("e.room = ?".into());
-                args.push(n.into());
-            }
-            // Newest first: a chat's by its (room, ts) index; otherwise by row number, which is time.
-            let (by, key) = match (long.is_empty(), room_n.is_some()) {
-                (true, true) => ("e.ts", None),
-                (true, false) => ("e.n", Some(())),
-                (false, _) => ("f.rowid", Some(())),
-            };
+            // Name the FTS row directly so SQLite streams matches without sorting them.
+            let by = if long.is_empty() { "e.n" } else { "f.rowid" };
             if let Some(b) = before {
                 cond.push(format!("{by} < ?"));
-                args.push(if key.is_some() { order_key(b, 0).into() } else { (b as i64).into() });
+                args.push(b.into());
             }
             sql.push_str(" WHERE ");
             sql.push_str(&cond.join(" AND "));
@@ -414,14 +438,14 @@ impl Store {
             args.push((limit as i64).into());
             let mut st = c.prepare_cached(&sql)?;
             let rows = st.query_map(rusqlite::params_from_iter(args), |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Vec<u8>>(5)?))
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?, r.get::<_, Vec<u8>>(5)?, r.get::<_, i64>(6)?))
             })?;
             let mut out = Vec::new();
             for row in rows {
-                let (room, sender, ts, body, emotes, v) = row?;
+                let (room, sender, ts, body, emotes, v, cursor) = row?;
                 // Its id, from the event itself (only the hits are read).
                 let Some(id) = event_of(codec.as_deref(), &v).and_then(|e| crate::sync::event_id_of(&e.raw)) else { continue };
-                out.push(Hit { id, room, sender, ts: ts as u64, body, emotes });
+                out.push(Hit { cursor, id, room, sender, ts: ts as u64, body, emotes });
             }
             Ok(out)
         })
@@ -523,12 +547,8 @@ fn apply(tx: &Transaction, w: Write, codec: Option<&Codec>) -> rusqlite::Result<
         Write::Event { room, seq, id, ts: sent, utd, v, text } => {
             let n = room_n(tx, &room)?;
             let h = hash(&id);
-            // What it says, if it's a message (an edit that came first says it instead).
             let (body, sender, ts, emotes) = match &text {
-                Some(Text::Put { body, sender, ts, emotes, .. }) => {
-                    let edited: Option<String> = tx.prepare_cached("SELECT body FROM edits WHERE target = ?1")?.query_row([h], |r| r.get(0)).optional()?;
-                    (Some(edited.unwrap_or_else(|| body.clone())), Some(sender.clone()), Some(*ts as i64), emotes.clone())
-                }
+                Some(Text::Put { body, sender, ts, emotes }) => (Some(body), Some(sender), Some(*ts as i64), emotes.as_ref()),
                 _ => (None, None, None, None),
             };
             let at: Option<i64> = tx.prepare_cached("SELECT n FROM events WHERE room = ?1 AND seq = ?2")?.query_row(params![n, seq], |r| r.get(0)).optional()?;
@@ -547,15 +567,12 @@ fn apply(tx: &Transaction, w: Write, codec: Option<&Codec>) -> rusqlite::Result<
                         .execute(params![key, n, seq, h, utd, body, sender, ts, emotes, encode(codec, v)])?
                 }
             };
-            match text {
-                Some(Text::Edit { target, ts, body }) => edit(tx, hash(&target), ts, &body)?,
-                Some(Text::Remove { id }) => {
-                    let h = hash(&id);
-                    tx.prepare_cached("DELETE FROM edits WHERE target = ?1")?.execute([h])?;
-                    tx.prepare_cached("UPDATE events SET body = NULL, sender = NULL, ts = NULL, emotes = NULL WHERE h = ?1 AND body IS NOT NULL")?.execute([h])?
-                }
-                _ => 0,
+            // History may have brought the edit or redaction before its target.
+            refresh_message(tx, codec, n, &id)?;
+            if let Some(Text::Relation { target }) = text {
+                link(tx, codec, n, &target, seq)?;
             }
+            1
         }
         Write::DelEvent(room, seq) => tx.prepare_cached("DELETE FROM events WHERE room = (SELECT n FROM rooms WHERE id = ?1) AND seq = ?2")?.execute(params![room, seq])?,
         Write::ClearEvents(room) => clear_events(tx, &room)?,
@@ -566,19 +583,85 @@ fn apply(tx: &Transaction, w: Write, codec: Option<&Codec>) -> rusqlite::Result<
 }
 
 fn clear_events(tx: &Transaction, room: &str) -> rusqlite::Result<usize> {
+    tx.prepare_cached("DELETE FROM message_links WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])?;
     tx.prepare_cached("DELETE FROM events WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])
 }
 
-/// An edit's text, for what it edits: kept if it's the newest, and searched instead of the
-/// message's own once the message is stored (now, or when history reaches it).
-fn edit(tx: &Transaction, target: i64, ts: u64, body: &str) -> rusqlite::Result<usize> {
-    let newer = tx
-        .prepare_cached("INSERT INTO edits (target, ts, body) VALUES (?1, ?2, ?3) ON CONFLICT (target) DO UPDATE SET ts = excluded.ts, body = excluded.body WHERE excluded.ts >= edits.ts")?
-        .execute(params![target, ts as i64, body])?;
-    if newer == 0 {
-        return Ok(0);
+fn link(tx: &Transaction, codec: Option<&Codec>, room: i64, target: &str, seq: i64) -> rusqlite::Result<()> {
+    tx.prepare_cached("INSERT OR IGNORE INTO message_links (room, target, seq) VALUES (?1, ?2, ?3)")?.execute(params![room, target, seq])?;
+    refresh_message(tx, codec, room, target)
+}
+
+fn linked(c: &Connection, codec: Option<&Codec>, room: i64, id: &str) -> rusqlite::Result<Vec<Event>> {
+    let mut links = c.prepare_cached("SELECT e.v FROM message_links l JOIN events e ON e.room = l.room AND e.seq = l.seq WHERE l.room = ?1 AND l.target = ?2 ORDER BY l.seq")?;
+    let mut related = Vec::new();
+    for v in links.query_map(params![room, id], |r| r.get::<_, Vec<u8>>(0))? {
+        // Keep redacted edits here: removing the only edit restores the original.
+        if let Some(ev) = event_of(codec, &v?).and_then(Event::parse) {
+            related.push(ev);
+        }
     }
-    tx.prepare_cached("UPDATE events SET body = ?2 WHERE h = ?1 AND body IS NOT NULL")?.execute(params![target, body])
+    Ok(related)
+}
+
+/// The same replacement events as the timeline, including its sender and ordering rules.
+/// A redaction changes the stored event itself, even outside the loaded room tail.
+fn refresh_message(tx: &Transaction, codec: Option<&Codec>, room: i64, id: &str) -> rusqlite::Result<()> {
+    let related: Vec<_> = linked(tx, codec, room, id)?.into_iter().map(Rc::new).collect();
+    if related.is_empty() {
+        return Ok(());
+    }
+    let row = tx.prepare_cached("SELECT n, v FROM events WHERE room = ?1 AND h = ?2")?
+        .query_row(params![room, hash(id)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))).optional()?;
+    let Some((key, v)) = row else { return Ok(()) };
+    let Some(ev) = event_of(codec, &v).and_then(Event::parse).filter(|e| e.event_id == id && !e.redacted) else { return Ok(()) };
+    if let Some(redaction) = related.iter().find(|e| e.kind == "m.room.redaction" && !e.redacted) {
+        let mut rec = ev.rec.clone();
+        rec.redacted_by = Some(redaction.event_id.clone());
+        rec.clear = None;
+        rec.utd = None;
+        let data = rmp_serde::to_vec_named(&rec).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        tx.prepare_cached("UPDATE events SET body = NULL, sender = NULL, ts = NULL, emotes = NULL, utd = NULL, v = ?2 WHERE n = ?1")?
+            .execute(params![key, encode(codec, data)])?;
+        if let Some(("m.replace", original)) = ev.relates_to() {
+            refresh_message(tx, codec, room, original)?;
+        }
+    } else if !crate::timeline::is_edit(&ev) {
+        let ev = Rc::new(ev);
+        let edits = crate::timeline::aggregate(std::slice::from_ref(&ev), &related);
+        let content = edits.get(id).and_then(|a| a.edit.as_ref()).unwrap_or(&ev.content);
+        let (body, emotes) = crate::search::indexed(&ev.kind, content).map_or((None, None), |(b, e)| (Some(b), e));
+        tx.prepare_cached("UPDATE events SET body = ?2, emotes = ?3, sender = ?4, ts = ?5 WHERE n = ?1")?
+            .execute(params![key, body, emotes, ev.sender, ev.ts as i64])?;
+    }
+    Ok(())
+}
+
+/// Old stores kept only the last replacement's timestamp and body. The event row number
+/// includes that timestamp, so inspect just that millisecond for each legacy edit.
+fn upgrade_edits(c: &mut Connection, codec: Option<&Codec>) -> rusqlite::Result<()> {
+    if !c.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'edits'")?.exists([])? {
+        return Ok(());
+    }
+    let tx = c.transaction()?;
+    {
+        let mut stmt = tx.prepare("SELECT old.target, e.room, e.seq, e.v FROM edits old CROSS JOIN events e WHERE e.n BETWEEN (old.ts << 10) AND (old.ts << 10) + 1023")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let Some(mut rec) = event_of(codec, &row.get::<_, Vec<u8>>(3)?) else { continue };
+            // Find what a later-redacted edit used to point to. The normal lookup
+            // reads its redacted copy, so the old text cannot become searchable.
+            rec.redacted_by = None;
+            if let Some(ev) = Event::parse(rec)
+                && let Some(("m.replace", target)) = ev.relates_to()
+                && hash(target) == row.get::<_, i64>(0)?
+            {
+                link(&tx, codec, row.get(1)?, target, row.get(2)?)?;
+            }
+        }
+    }
+    tx.execute("DROP TABLE edits", [])?;
+    tx.commit()
 }
 
 /// Writes collected to commit as one.
@@ -628,4 +711,45 @@ impl Batch {
         self.writes.push(Write::Media(key.to_owned(), bytes));
         Ok(())
     }
+}
+
+#[test]
+fn compressed_messages_round_trip_even_when_highly_repetitive() {
+    let codec = Codec::new(b"hello");
+    let text = "test ".repeat(8_000).into_bytes();
+    let stored = encode(Some(&codec), text.clone());
+    assert_eq!(stored[0], ZSTD);
+    assert_eq!(decode(Some(&codec), &stored), Some(text));
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn search_pages_do_not_skip_messages_sent_in_the_same_millisecond() {
+    tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+        let dir = std::env::temp_dir().join(format!("chat-search-{}", std::process::id()));
+        let store = Store::open(dir.to_str().unwrap(), &[0; 32]).await.unwrap();
+        let mut batch = Batch::default();
+        for seq in 0..101 {
+            let raw = serde_json::json!({
+                "event_id": format!("${seq}"), "type": "m.room.message", "sender": "@a:x",
+                "origin_server_ts": 1796989200000_u64, "content": { "msgtype": "m.text", "body": "okay" }
+            }).to_string();
+            batch.event("!a:x", &EvRecord { seq, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None }).unwrap();
+        }
+        store.commit(batch, false).await.unwrap();
+        for scope in [None, Some(vec!["!a:x".to_owned()]), Some(vec!["!a:x".to_owned(), "!b:x".to_owned()])] {
+            for term in ["ok", "okay"] {
+                let mut rows = store.search(vec![term.into()], scope.clone(), Default::default(), None, 100).await.unwrap();
+                assert_eq!(rows.len(), 100);
+                let cursor = rows.last().unwrap().cursor;
+                rows.extend(store.search(vec![term.into()], scope.clone(), Default::default(), Some(cursor), 100).await.unwrap());
+                assert_eq!(rows.len(), 101);
+                assert_eq!(rows.iter().map(|h| &h.id).collect::<std::collections::HashSet<_>>().len(), 101);
+            }
+        }
+        assert!(store.search(vec!["okay".into()], None, ["@a:x".into()].into(), None, 100).await.unwrap().is_empty());
+        assert!(store.search(vec!["okay".into()], Some(vec![]), Default::default(), None, 100).await.unwrap().is_empty());
+        store.close();
+        std::fs::remove_dir_all(dir).unwrap();
+    });
 }

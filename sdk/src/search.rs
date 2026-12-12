@@ -21,9 +21,8 @@ pub fn words(term: &str) -> Vec<String> {
 }
 
 /// What a message says, to search: its body, a caption, a poll's question.
-fn text(ev: &Event) -> Option<String> {
-    let c = &ev.content;
-    let text = match ev.kind.as_str() {
+fn text(kind: &str, c: &Value) -> Option<String> {
+    let text = match kind {
         "m.room.message" => {
             let body = c["body"].as_str()?;
             match c["msgtype"].as_str() {
@@ -47,29 +46,28 @@ fn text(ev: &Event) -> Option<String> {
 
 /// What storing this event does to the search index.
 pub fn text_of(rec: &EvRecord, ev: &Event) -> Option<Text> {
-    if ev.event_id.is_empty() {
+    if ev.event_id.is_empty() || ev.redacted {
         return None;
     }
     if ev.kind == "m.room.redaction" {
         let target = ev.content["redacts"].as_str().or_else(|| ev.unsigned.get("redacts").and_then(Value::as_str));
         let target = target.map(str::to_owned).or_else(|| serde_json::from_str::<Value>(&rec.raw).ok()?["redacts"].as_str().map(str::to_owned))?;
-        return Some(Text::Remove { id: target });
-    }
-    if ev.redacted {
-        return Some(Text::Remove { id: ev.event_id.clone() });
+        return Some(Text::Relation { target });
     }
     if let Some(("m.replace", target)) = ev.relates_to() {
-        let nc = ev.content.get("m.new_content")?;
-        let body = nc["body"].as_str()?.trim();
-        return (!body.is_empty()).then(|| Text::Edit { target: target.to_owned(), ts: ev.ts, body: body.to_owned() });
+        return Some(Text::Relation { target: target.to_owned() });
     }
-    let body = text(ev)?;
-    let c = &ev.content;
+    let (body, emotes) = indexed(&ev.kind, &ev.content)?;
+    Some(Text::Put { sender: ev.sender.clone(), ts: ev.ts, body, emotes })
+}
+
+pub fn indexed(kind: &str, c: &Value) -> Option<(String, Option<String>)> {
+    let body = text(kind, c)?;
     let emotes = (c["format"] == "org.matrix.custom.html")
         .then(|| c["formatted_body"].as_str().filter(|h| h.contains("data-mx-emoticon")).and_then(emotes_in))
         .flatten()
         .map(|e| e.to_string());
-    Some(Text::Put { sender: ev.sender.clone(), ts: ev.ts, body, emotes })
+    Some((body, emotes))
 }
 
 /// Custom emoji in a message's HTML, by shortcode (":box:") to mxc.
@@ -97,44 +95,60 @@ pub fn emotes_in(html: &str) -> Option<Value> {
     if out.is_empty() { None } else { Some(Value::Object(out)) }
 }
 
-/// Messages with every word of `term`, newest first: in one chat or all, older than `before`
-/// (ms) for the next page. What's stored answers at once; with nothing there, it waits for the
-/// history still to be read (that chat's first) until some turns up, so none means there are
-/// no more.
-pub async fn search_messages(c: &Client, term: &str, room: Option<&str>, before: Option<u64>, limit: usize) -> Result<Value> {
-    let words = words(term);
-    if words.is_empty() {
+/// The cursor is opaque to both clients. A string preserves all 64 bits in JavaScript.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Query {
+    term: String,
+    room_ids: Option<Vec<String>>,
+    before: Option<String>,
+    /// Visible results to recheck while history is still arriving.
+    #[serde(default)]
+    showing: u32,
+    limit: Option<u32>,
+}
+
+pub async fn search_messages(c: &Client, query: Query) -> Result<Value> {
+    let words = words(&query.term);
+    let before = query.before.map(|s| s.parse::<i64>().map_err(|_| crate::error::Error::invalid("Invalid search cursor"))).transpose()?;
+    let limit = query.limit.unwrap_or(100);
+    if words.is_empty() || limit == 0 {
         return Ok(json!([]));
     }
-    if let Some(r) = room {
-        crate::history::first(c, r);
-    }
     let ignored = c.derived().ignored.clone();
-    let mut before = before;
-    let found = loop {
-        // Ignored people's messages are left out after the query: asked for a little more.
-        let found = c.store.search(words.clone(), room.map(str::to_owned), before, (limit + ignored.len().min(limit)) as u32).await?;
-        let oldest = found.iter().map(|h| h.ts).min();
-        let found: Vec<_> = found.into_iter().filter(|h| !ignored.contains(&h.sender)).collect();
-        if !found.is_empty() {
-            break found;
+    // Until the scope is complete, return a growing prefix. A newly filled gap may
+    // contribute rows *between* earlier hits. Only then is it safe to page by position.
+    let showing = if before.is_some() { 0 } else { query.showing };
+    // Retained history from a left or superseded room has no destination in the list.
+    let rooms = query.room_ids.or_else(|| {
+        let list = c.list.borrow();
+        (list.0.len() != c.rooms.borrow().len()).then(|| list.0.iter().map(|r| r.id.clone()).collect())
+    });
+    let scope = rooms.as_deref();
+    let (found, stable) = loop {
+        let reading = crate::history::pending(c, scope).is_some();
+        let hits = c.store.search(words.clone(), rooms.clone(), ignored.clone(), before, limit.saturating_add(showing)).await?;
+        if !reading || before.is_some() {
+            break (hits, true);
         }
-        match oldest {
-            // Only ignored people's: on past them.
-            Some(ts) => before = Some(ts),
-            None if crate::history::more(c, room).await => {}
-            None => break found,
+        if hits.len() > showing as usize {
+            break (hits, false);
+        }
+        if let Some(room) = crate::history::pending(c, scope) {
+            crate::history::more(c, room).await?;
         }
     };
     let hits: Vec<Value> = found
         .into_iter()
-        .take(limit)
         .map(|h| {
             let (name, avatar) = c.with_room(&h.room, |r| {
                 let (n, a, _) = timeline::profile(&r.rec, &h.sender);
                 (n, a)
             }).unwrap_or((None, None));
             let mut v = json!({ "roomId": h.room, "eventId": h.id, "senderId": h.sender, "ts": h.ts, "text": h.body });
+            if stable {
+                v["cursor"] = h.cursor.to_string().into();
+            }
             if let Some(n) = name {
                 v["senderName"] = n.into();
             }

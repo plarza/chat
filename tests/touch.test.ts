@@ -6,8 +6,7 @@ import { afterEach, beforeAll, expect, test } from 'bun:test';
 import type { CDPSession, Page } from '../bench/node_modules/playwright-core';
 import { browser, serve } from './support';
 
-const PORT = 5402;
-serve(PORT);
+const APP = serve();
 
 let phone: Page;
 let cdp: CDPSession;
@@ -17,7 +16,7 @@ beforeAll(async () => {
 	phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 	cdp = await phone.context().newCDPSession(phone);
 	phone.on('pageerror', (e) => errors.push(e.message));
-	await phone.goto(`http://localhost:${PORT}/`);
+	await phone.goto(APP);
 	await phone.waitForSelector('text=paradoxes', { timeout: 60_000 });
 	await phone.locator('aside li button.row', { hasText: 'general' }).first().click();
 	await phone.locator('article[data-can-react]').last().waitFor();

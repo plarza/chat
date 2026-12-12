@@ -7,7 +7,6 @@ description = "Builds the engine for where it runs: `cargo xtask web` (the brows
 
 [dependencies]
 anyhow = "1"
-brotli = "8"
 uniffi_bindgen = { version = "0.33", default-features = false, features = ["cargo-metadata"] }
 camino = "1"
 wasm-bindgen-cli-support = "=0.2.130"

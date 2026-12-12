@@ -168,7 +168,6 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) ->
         backfills: RefCell::new((Vec::new(), BTreeSet::new(), false)),
         fetched: RefCell::new(HashMap::new()),
         fetching: RefCell::new(BTreeSet::new()),
-        detached: RefCell::new(HashMap::new()),
         threads: RefCell::new(HashMap::new()),
         encrypting: async_lock::Mutex::new(()),
         verification: RefCell::new(Default::default()),
@@ -228,6 +227,7 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) ->
 /// Stops everything and lets go of the store.
 pub fn close(c: &Inner) {
     c.stopped.set(true);
+    history::stop(c);
     sync::wake();
     c.store.close();
 }
@@ -245,6 +245,7 @@ pub fn wake(c: &Client) {
 /// Signs out: tells the server, and deletes this account's stores.
 pub async fn logout(c: &Inner, prefix: &str) -> Result<()> {
     c.stopped.set(true);
+    history::stop(c);
     sync::wake();
     let session = c.api.session();
     c.api.revoke();

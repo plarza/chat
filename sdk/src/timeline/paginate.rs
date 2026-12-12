@@ -6,24 +6,20 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::client::Client;
+use crate::client::{Client, ViewKind};
 use crate::error::Result;
 use crate::model::{EvRecord, Event, Ev};
 use crate::{api, crypto};
 use crate::timeline::chunks;
 
-pub struct Page {
-    pub events: Vec<EvRecord>,
-    pub end: Option<String>,
-    pub state: Vec<Value>,
+struct Page {
+    events: Vec<EvRecord>,
+    end: Option<String>,
+    state: Vec<Value>,
 }
 
 /// One `/messages` page from `from` (newest first going back), decrypted.
-pub async fn messages(c: &Client, room: &str, from: Option<&str>, dir: &str, limit: u32) -> Result<Page> {
-    messages_with(c, room, from, dir, limit, false).await
-}
-
-pub async fn messages_with(c: &Client, room: &str, from: Option<&str>, dir: &str, limit: u32, low: bool) -> Result<Page> {
+async fn messages(c: &Client, room: &str, from: Option<&str>, dir: &str, limit: u32, low: bool) -> Result<Page> {
     let mut path = format!("/_matrix/client/v3/rooms/{}/messages?dir={dir}&limit={limit}", api::encode(room));
     if let Some(f) = from {
         path.push_str(&format!("&from={}", api::encode(f)));
@@ -72,53 +68,39 @@ pub async fn positions(c: &Client, room: &str, ids: &[Option<String>]) -> Result
     Ok(at)
 }
 
-/// What a page found counts for where the room sorts: a room whose newest events are reactions
-/// sorted as if nothing had been said in it.
-fn bump(r: &mut crate::client::RoomState, placed: &[Ev]) {
-    for ev in placed {
-        if crate::sync::bumps(ev) {
-            r.rec.activity = r.rec.activity.max(ev.ts);
+/// Scroll and background search both fill the newest gap, or start at the end of a new room.
+pub async fn page(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
+    let target = c.with_room(room, |r| {
+        if r.rec.chunks.is_empty() {
+            return Some((0, None));
         }
-    }
-}
-
-/// A page back from a room's chunk (by id), placed in its history and stored: the hole before
-/// the chunk closes if the page reaches the run before it.
-pub async fn fill(c: &Client, room: &str, chunk: i64, limit: u32, low: bool) -> Result<()> {
-    let Some(token) = c.with_room(room, |r| r.rec.chunks.iter().find(|k| k.id == chunk).and_then(|k| k.back.clone())).flatten() else { return Ok(()) };
-    let page = messages_with(c, room, Some(&token), "b", limit, low).await?;
-    let ids: Vec<Option<String>> = page.events.iter().map(|e| crate::sync::event_id_of(&e.raw)).collect();
-    let stored = positions(c, room, &ids).await?;
+        let i = chunks::next_to_fill(&r.rec)?;
+        Some((i, r.rec.chunks[i].back.clone()))
+    }).flatten();
+    let Some((i, token)) = target else { return Ok(()) };
+    let page = messages(c, room, token.as_deref(), "b", limit, low).await?;
+    let ids: Vec<_> = page.events.iter().map(|e| crate::sync::event_id_of(&e.raw)).collect();
+    let stored = if token.is_some() { positions(c, room, &ids).await? } else { HashMap::new() };
     absorb_members(c, room, &page.state);
     c.with_room_mut(room, |r| {
-        let Some(i) = r.rec.chunks.iter().position(|k| k.id == chunk) else { return };
-        // Another page from here went in meanwhile: this one is stale.
-        if r.rec.chunks[i].back.as_deref() != Some(token.as_str()) {
+        // Chunks only append. A different token means a sync or another page got here first.
+        if let Some(token) = token {
+            if r.rec.chunks.get(i).and_then(|k| k.back.as_ref()) != Some(&token) {
+                return;
+            }
+        } else if !r.rec.chunks.is_empty() {
             return;
-        }
-        let mut recs = chunks::apply_back(&mut r.rec, i, page.events, &ids, page.end.as_deref(), &stored);
-        crate::timeline::send::claim(c, room, &mut recs);
-        let placed = r.place(recs);
-        bump(r, &placed);
-        r.dirty = true;
-    });
-    c.persist(crate::store::Batch::default(), false).await
-}
-
-/// The latest page of a room with nothing stored: its history's first chunk.
-pub async fn latest(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
-    let page = messages_with(c, room, None, "b", limit, low).await?;
-    absorb_members(c, room, &page.state);
-    c.with_room_mut(room, |r| {
-        let mut recs = chunks::apply_latest(&mut r.rec, page.events, page.end.as_deref());
-        crate::timeline::send::claim(c, room, &mut recs);
-        if r.events.is_none() {
+        } else if r.events.is_none() {
             r.events = Some(Vec::new());
             r.floor = i64::MIN;
         }
-        let placed = r.place(recs);
-        bump(r, &placed);
-        r.dirty = true;
+        let mut recs = chunks::apply_back(&mut r.rec, i, page.events, &ids, page.end.as_deref(), &stored);
+        crate::timeline::send::claim(c, room, &mut recs);
+        for ev in r.place(recs) {
+            if crate::sync::bumps(&ev) {
+                r.rec.activity = r.rec.activity.max(ev.ts);
+            }
+        }
     });
     c.persist(crate::store::Batch::default(), false).await
 }
@@ -126,39 +108,26 @@ pub async fn latest(c: &Client, room: &str, limit: u32, low: bool) -> Result<()>
 /// One page back in a room's main timeline, shown at once. Answers whether it reached the
 /// room's start.
 pub async fn back(c: &Client, room: &str, limit: u32) -> Result<bool> {
-    back_with(c, room, limit, true, false).await
+    back_with(c, room, limit, false).await
 }
 
 /// A page back for background work (a preview to find), shown, at low priority.
 pub async fn back_low(c: &Client, room: &str, limit: u32) -> Result<bool> {
-    back_with(c, room, limit, true, true).await
+    back_with(c, room, limit, true).await
 }
 
-fn show(c: &Client, room: &str, show: bool) {
-    if show || c.views.borrow().values().any(|v| v.room == room) {
-        let mut set = BTreeSet::new();
-        set.insert(room.to_owned());
-        c.refresh(&set);
-    }
-}
-
-async fn back_with(c: &Client, room: &str, limit: u32, shown: bool, low: bool) -> Result<bool> {
+async fn back_with(c: &Client, room: &str, limit: u32, low: bool) -> Result<bool> {
     c.ensure_loaded(room).await?;
     // Stored events not in memory first, so nothing is skipped.
     if load_older(c, room).await? {
-        show(c, room, shown);
+        c.refresh(&BTreeSet::from([room.to_owned()]));
         return Ok(false);
     }
-    let (empty, target) = c.with_room(room, |r| (r.rec.chunks.is_empty(), chunks::shown_to_fill(&r.rec).map(|i| r.rec.chunks[i].id))).unwrap_or((false, None));
-    if empty {
-        latest(c, room, limit, low).await?;
-    } else if let Some(chunk) = target {
-        fill(c, room, chunk, limit, low).await?;
-    }
-    show(c, room, shown);
+    page(c, room, limit, low).await?;
+    c.refresh(&BTreeSet::from([room.to_owned()]));
     // At the start once the room's first event is in memory too (as `timeline::items` marks it):
     // filling the hole before a chunk can join it to stored history that isn't loaded yet.
-    Ok(c.with_room(room, |r| chunks::at_start(&r.rec) && r.floor <= chunks::shown_from(&r.rec)).unwrap_or(true))
+    Ok(c.with_room(room, |r| chunks::complete(&r.rec) && r.floor <= chunks::shown_from(&r.rec)).unwrap_or(true))
 }
 
 /// Loads the stored events of the shown history older than those in memory; answers whether
@@ -194,13 +163,28 @@ pub async fn load_older(c: &Client, room: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Merge a server page into a timeline that always reads oldest first.
+fn extend(events: &mut Vec<Ev>, page: Vec<EvRecord>, forward: bool) {
+    let mut seen: HashSet<String> = events.iter().map(|e| e.event_id.clone()).collect();
+    let fresh = page.into_iter().filter_map(Event::parse)
+        .filter(|e| seen.insert(e.event_id.clone())).map(Rc::new);
+    if forward {
+        events.extend(fresh);
+    } else {
+        let mut older: Vec<_> = fresh.collect();
+        older.reverse();
+        older.append(events);
+        *events = older;
+    }
+}
+
 /// A thread's replies, fetched (a page back from `from`).
 pub async fn thread_back(c: &Client, room: &str, root: &str, limit: u32) -> Result<bool> {
-    let from = c.threads.borrow().get(root).and_then(|t| t.next.clone());
-    if c.threads.borrow().get(root).is_some_and(|t| t.done) {
-        return Ok(true);
-    }
-    crate::timeline::relations::fetch_event(c, room, root).await.ok();
+    let from = match c.threads.borrow().get(root) {
+        Some(t) if t.next.is_none() => return Ok(true),
+        Some(t) => t.next.clone(),
+        None => None,
+    };
     let mut path = format!("/_matrix/client/v1/rooms/{}/relations/{}/m.thread?dir=b&limit={limit}", api::encode(room), api::encode(root));
     if let Some(f) = &from {
         path.push_str(&format!("&from={}", api::encode(f)));
@@ -210,48 +194,55 @@ pub async fn thread_back(c: &Client, room: &str, root: &str, limit: u32) -> Resu
     for e in v["chunk"].as_array().into_iter().flatten() {
         let mut rec = EvRecord { seq: 0, raw: e.to_string(), clear: None, shield: None, utd: None, txn: None, redacted_by: None };
         crypto::decrypt_record(c, room, &mut rec).await;
-        if let Some(ev) = Event::parse(rec) {
-            evs.push(Rc::new(ev));
-        }
+        evs.push(rec);
     }
     let next = v["next_batch"].as_str().map(str::to_owned).filter(|n| Some(n) != from.as_ref());
     let done = next.is_none();
     {
         let mut threads = c.threads.borrow_mut();
-        let t = threads.entry(root.to_owned()).or_default();
-        for e in evs {
-            if !t.events.iter().any(|x| x.event_id == e.event_id) {
-                t.events.push(e);
-            }
+        if let Some(t) = threads.get(root) && (t.next.is_none() || t.next != from) {
+            return Ok(t.next.is_none());
         }
-        t.events.sort_by_key(|e| e.ts);
+        let t = threads.entry(root.to_owned()).or_default();
+        extend(&mut t.events, evs, false);
         t.next = next;
-        t.done = done;
     }
-    let mut set = BTreeSet::new();
-    set.insert(room.to_owned());
-    c.refresh(&set);
+    c.refresh(&BTreeSet::from([room.to_owned()]));
     Ok(done)
 }
 
 #[derive(Default)]
 pub struct ThreadPages {
-    pub events: Vec<Ev>,
-    pub next: Option<String>,
-    pub done: bool,
+    events: Vec<Ev>,
+    next: Option<String>,
 }
 
-/// A window of a room's history around one event, or its pinned messages.
-#[derive(Clone, Default)]
-pub struct Detached {
+impl ThreadPages {
+    /// Insert the fetched replies where they overlap the synced tail. Respect /relations
+    /// order but keep synced copies (redactions, transaction IDs) and later live replies.
+    pub fn merge(&self, root: &str, events: &mut Vec<Ev>) {
+        let pos: HashMap<_, _> = self.events.iter().enumerate().map(|(i, e)| (e.event_id.as_str(), i)).collect();
+        let start = events.iter().position(|e| pos.contains_key(e.event_id.as_str()))
+            .or_else(|| events.iter().position(|e| e.thread_root() == Some(root))).unwrap_or(events.len());
+        let mut replies = self.events.clone();
+        events.retain(|e| {
+            let Some(&i) = pos.get(e.event_id.as_str()) else { return true };
+            replies[i] = e.clone();
+            false
+        });
+        events.splice(start..start, replies);
+    }
+}
+
+/// A window of room history centered on a search result.
+pub struct Context {
+    pub target: String,
     pub events: Vec<Ev>,
     pub start: Option<String>,
     pub end: Option<String>,
-    pub reached_start: bool,
-    pub reached_end: bool,
 }
 
-pub async fn context(c: &Client, room: &str, event: &str) -> Result<Detached> {
+pub async fn context(c: &Client, room: &str, event: &str) -> Result<Context> {
     let path = format!("/_matrix/client/v3/rooms/{}/context/{}?limit=30&filter=%7B%22lazy_load_members%22%3Atrue%7D", api::encode(room), api::encode(event));
     let v = c.api.get(&path).await?;
     let mut raws: Vec<Value> = v["events_before"].as_array().cloned().unwrap_or_default();
@@ -260,49 +251,70 @@ pub async fn context(c: &Client, room: &str, event: &str) -> Result<Detached> {
     raws.extend(v["events_after"].as_array().cloned().unwrap_or_default());
     absorb_members(c, room, v["state"].as_array().map(Vec::as_slice).unwrap_or(&[]));
     let mut events = Vec::new();
-    for (k, e) in raws.into_iter().enumerate() {
+    let mut seen = HashSet::new();
+    for (k, e) in raws.iter().enumerate() {
+        if !e["event_id"].as_str().is_some_and(|id| seen.insert(id)) {
+            continue;
+        }
         let mut rec = EvRecord { seq: k as i64, raw: e.to_string(), clear: None, shield: None, utd: None, txn: None, redacted_by: None };
         crypto::decrypt_record(c, room, &mut rec).await;
         if let Some(ev) = Event::parse(rec) {
             events.push(Rc::new(ev));
         }
     }
-    Ok(Detached {
+    // Fold in the same edits search knows, even if /context ends before them.
+    let targets = events.iter().filter(|e| super::shown(e)).map(|e| e.event_id.clone()).collect();
+    for edit in c.store.message_edits(room, targets).await? {
+        if !seen.contains(edit.event_id.as_str()) {
+            events.push(Rc::new(edit));
+        }
+    }
+    Ok(Context {
+        target: event.to_owned(),
         events,
         start: v["start"].as_str().map(str::to_owned),
         end: v["end"].as_str().map(str::to_owned),
-        reached_start: v["start"].is_null(),
-        reached_end: v["end"].is_null(),
     })
 }
 
 /// Pages a detached window back (`forward` false) or forward; answers whether it reached that end.
 pub async fn detached(c: &Client, room: &str, key: &str, forward: bool, limit: u32) -> Result<bool> {
-    let Some(d) = c.detached.borrow().get(key).cloned() else { return Ok(true) };
-    let from = if forward { d.end.clone() } else { d.start.clone() };
-    if from.is_none() {
-        return Ok(true);
+    let Some(subscription) = c.subscription(key) else { return Ok(true) };
+    let mut visited = HashSet::new();
+    loop {
+        let from = {
+            let views = c.views.borrow();
+            let Some(ViewKind::Around(d)) = views.get(key).map(|v| &v.kind) else { return Ok(true) };
+            let Some(from) = (if forward { &d.end } else { &d.start }) else { return Ok(true) };
+            from.clone()
+        };
+        if !visited.insert(from.clone()) {
+            return Err(crate::error::Error::invalid("History page repeated"));
+        }
+        let page = messages(c, room, Some(&from), if forward { "f" } else { "b" }, limit, false).await?;
+        if c.subscription(key) != Some(subscription) {
+            return Ok(true);
+        }
+        absorb_members(c, room, &page.state);
+        let reached = page.end.is_none();
+        let added = {
+            // The other direction may have loaded while we waited.
+            let mut views = c.views.borrow_mut();
+            let Some(ViewKind::Around(d)) = views.get_mut(key).map(|v| &mut v.kind) else { return Ok(true) };
+            let cursor = if forward { &mut d.end } else { &mut d.start };
+            if cursor.as_ref() != Some(&from) {
+                return Ok(cursor.is_none());
+            }
+            *cursor = page.end;
+            let old = d.events.len();
+            extend(&mut d.events, page.events, forward);
+            let fresh = if forward { &d.events[old..] } else { &d.events[..d.events.len() - old] };
+            fresh.iter().any(|e| super::shown(e) && e.thread_root().is_none() && !c.derived().ignored.contains(&e.sender))
+        };
+        c.refresh(&BTreeSet::from([room.to_owned()]));
+        // A duplicate-only page doesn't move the scroll edge, so no new scroll fires.
+        if added || reached {
+            return Ok(reached);
+        }
     }
-    let page = messages(c, room, from.as_deref(), if forward { "f" } else { "b" }, limit).await?;
-    absorb_members(c, room, &page.state);
-    let mut next = d.clone();
-    let known: HashSet<String> = d.events.iter().map(|e| e.event_id.clone()).collect();
-    let mut fresh: Vec<Ev> = page.events.into_iter().filter_map(Event::parse).filter(|e| !known.contains(&e.event_id)).map(Rc::new).collect();
-    let reached = page.end.is_none() || fresh.is_empty();
-    if forward {
-        next.events.extend(fresh);
-        next.end = page.end;
-        next.reached_end = reached;
-    } else {
-        fresh.reverse();
-        fresh.extend(next.events);
-        next.events = fresh;
-        next.start = page.end;
-        next.reached_start = reached;
-    }
-    c.detached.borrow_mut().insert(key.to_owned(), next);
-    let mut set = BTreeSet::new();
-    set.insert(room.to_owned());
-    c.refresh(&set);
-    Ok(reached)
 }

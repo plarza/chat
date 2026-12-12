@@ -5,7 +5,6 @@
 	import { held } from '#lib/client/keys.svelte.ts';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { tick } from 'svelte';
-	import { touch } from '#lib/client/device.ts';
 	import Empty from './Empty.svelte';
 	import { openMenu } from './Menu.svelte';
 	import MxcImage from './MxcImage.svelte';

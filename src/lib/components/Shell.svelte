@@ -8,7 +8,7 @@
 	import RoomView from './RoomView.svelte';
 	import Switcher, { switcher } from './Switcher.svelte';
 	import MessageDialogs from './MessageDialogs.svelte';
-	import RoomSettings, { roomSettings } from './RoomSettings.svelte';
+	import RoomSettings from './RoomSettings.svelte';
 	import Explore, { explore } from './Explore.svelte';
 	import LeftRooms, { leftRooms } from './LeftRooms.svelte';
 	import ProfileCard from './ProfileCard.svelte';
@@ -20,7 +20,6 @@
 	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { trackPresence } from '#lib/client/presence.ts';
 	import Empty from './Empty.svelte';
-	import { isMac } from '#lib/client/shortcuts.svelte.ts';
 
 
 	/** The next room up or down the sidebar's list; with `unread`, the next unread one. */
@@ -111,31 +110,15 @@
 	let leaving = $state(false);
 	let wasStacked = false;
 	$effect(() => {
-		if (wasStacked && !stacked) {
-			leaving = true;
-			// The chat's settings go with it: they're its pane, not the list's.
-			if (layout.narrow) untrack(() => (ui.settingsTab = undefined));
-			const t = setTimeout(() => (leaving = false), DURATION);
-			wasStacked = stacked;
-			return () => clearTimeout(t);
-		}
+		const popping = wasStacked && !stacked;
 		wasStacked = stacked;
+		if (!popping) return;
+		leaving = true;
+		// The chat's settings go with it: they're its pane, not the list's.
+		if (layout.narrow) untrack(() => ui.closePane());
+		const t = setTimeout(() => (leaving = false), DURATION);
+		return () => clearTimeout(t);
 	});
-	// One thing in the sidebar at a time: opening a pane, or another chat, puts these settings away.
-	let before = ui.pane;
-	let beforeRoom = ui.roomId;
-	$effect(() => {
-		const pane = ui.pane;
-		const room = ui.roomId;
-		untrack(() => {
-			if ((pane && pane !== before) || room !== beforeRoom) roomSettings.roomId = undefined;
-			before = pane;
-			beforeRoom = room;
-		});
-	});
-
-	const panelOpen = () => !!(ui.threadRoot || ui.search || ui.pins || (ui.members && innerWidth < 1280));
-
 	onMount(trackPresence);
 </script>
 
@@ -160,14 +143,14 @@
 		class="flex min-w-0 flex-1 max-md:absolute max-md:inset-0 max-md:z-20 max-md:shadow-[-8px_0_24px_oklch(0_0_0/0.18)] max-md:transition-[transform,visibility] max-md:duration-[420ms] max-md:ease-[cubic-bezier(0.32,0.72,0,1)] {stacked
 			? ''
 			: 'max-md:invisible max-md:translate-x-full max-md:shadow-none'}"
-		use:swipeBack={{ enabled: () => narrow() && stacked && !panelOpen(), onback: () => (ui.mobileView = 'list'), under: () => list }}
+		use:swipeBack={{ enabled: () => narrow() && stacked && !ui.pane, onback: () => (ui.mobileView = 'list'), under: () => list }}
 	>
 		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !narrow())}
 			{#key ui.roomId}
 				<RoomView roomId={ui.roomId} />
 			{/key}
 		{:else}
-			<div class="grid flex-1 place-items-center bg-main p-6 text-center {roomSettings.roomId ? 'md:pr-[368px]' : ''}">
+			<div class="grid flex-1 place-items-center bg-main p-6 text-center {ui.pane?.kind === 'manage' ? 'md:pr-[368px]' : ''}">
 				{#if !rooms.loaded}
 					<span class="icon-[lucide--loader-circle] size-6 animate-spin text-subtle"></span>
 				{:else}
@@ -179,8 +162,8 @@
 
 	<!-- The right sidebar where the open chat hasn't one of its own: a space's or another chat's
 	     settings. On a phone it fills the screen. -->
-	{#if roomSettings.roomId}
-		<RoomSettings />
+	{#if ui.pane?.kind === 'manage'}
+		{#key ui.pane.roomId}<RoomSettings roomId={ui.pane.roomId} />{/key}
 	{/if}
 </div>
 
