@@ -4,15 +4,15 @@
 import { sdk } from './bridge.ts';
 
 interface Entry {
-	url: string;
-	size: number;
+	blob: Blob;
+	url?: string;
 }
 
 // Decoded images are what costs memory; these are the encoded bytes behind them. Enough for a
 // few hundred photos and every avatar on screen.
 const MAX_BYTES = 96 * 1024 * 1024;
 const cache = new Map<string, Entry>();
-const inflight = new Map<string, Promise<string>>();
+const inflight = new Map<string, Promise<Entry>>();
 let total = 0;
 
 function touch(key: string, e: Entry) {
@@ -23,33 +23,47 @@ function touch(key: string, e: Entry) {
 function evict() {
 	for (const [key, e] of cache) {
 		if (total <= MAX_BYTES) break;
-		URL.revokeObjectURL(e.url);
+		if (e.url) URL.revokeObjectURL(e.url);
 		cache.delete(key);
-		total -= e.size;
+		total -= e.blob.size;
 	}
 }
 
-async function load(key: string, fetcher: () => Promise<{ data: ArrayBuffer; mimetype?: string } | Blob>, mimetype?: string): Promise<string> {
+async function fetchEntry(key: string, fetcher: () => Promise<{ data: ArrayBuffer; mimetype?: string } | Blob>, mimetype?: string): Promise<Entry> {
 	const hit = cache.get(key);
 	if (hit) {
 		touch(key, hit);
-		return hit.url;
+		return hit;
 	}
 	let p = inflight.get(key);
 	if (!p) {
 		p = fetcher()
 			.then((got) => {
-				const blob = got instanceof Blob ? got : new Blob([got.data], { type: got.mimetype ?? mimetype ?? '' });
-				const url = URL.createObjectURL(blob);
-				cache.set(key, { url, size: blob.size });
-				total += blob.size;
-				evict();
-				return url;
+				const type = got instanceof Blob ? got.type : got.mimetype;
+				const mime = !type || type === 'application/octet-stream' ? mimetype ?? type : type;
+				const blob = got instanceof Blob ? got : new Blob([got.data], { type: mime });
+				const entry = { blob };
+				// A large movie must neither flush all avatars nor be revoked before playback.
+				if (blob.size <= MAX_BYTES) {
+					cache.set(key, entry);
+					total += blob.size;
+					evict();
+				}
+				return entry;
 			})
 			.finally(() => inflight.delete(key));
 		inflight.set(key, p);
 	}
 	return p;
+}
+
+function urlOf(entry: Entry): string {
+	if (!entry.url) {
+		const url = (entry.url = URL.createObjectURL(entry.blob));
+		// Oversized stills bypass the cache. Give the image time to consume the URL.
+		if (entry.blob.size > MAX_BYTES) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+	}
+	return entry.url;
 }
 
 type MediaOpts = { width?: number; height?: number; mimetype?: string; animated?: boolean };
@@ -62,9 +76,18 @@ function mediaKey(source: string, opts: MediaOpts) {
 }
 
 /** A media file (or a thumbnail of it, when a size is given). */
-export function mediaUrl(source: string, opts: MediaOpts = {}): Promise<string> {
+function mediaEntry(source: string, opts: MediaOpts): Promise<Entry> {
 	const { key, w, h } = mediaKey(source, opts);
-	return load(key, () => sdk.media({ source, width: w, height: h, animated: opts.animated }), opts.mimetype);
+	return fetchEntry(key, () => sdk.media({ source, width: w, height: h, animated: opts.animated }), opts.mimetype);
+}
+
+export async function mediaUrl(source: string, opts: MediaOpts = {}): Promise<string> {
+	return urlOf(await mediaEntry(source, opts));
+}
+
+/** Players own their URL until unmount, including across cache eviction and seeks. */
+export async function mediaBlob(source: string, opts: MediaOpts = {}): Promise<Blob> {
+	return (await mediaEntry(source, opts)).blob;
 }
 
 /** The media file's URL if it's already loaded: shown on the first frame, without a flash. */
@@ -72,7 +95,7 @@ export function mediaNow(source: string, opts: MediaOpts = {}): string | undefin
 	const { key } = mediaKey(source, opts);
 	const hit = cache.get(key);
 	if (hit) touch(key, hit);
-	return hit?.url;
+	return hit && urlOf(hit);
 }
 
 // Avatars are kept on this device too (Cache Storage), so a visit shows them without waiting for
@@ -95,13 +118,13 @@ export function avatarNow(mxc: string, size: number): string | undefined {
 	const key = `${mxc}|${bucketOf(size)}`;
 	const hit = cache.get(key);
 	if (hit) touch(key, hit);
-	return hit?.url;
+	return hit && urlOf(hit);
 }
 
 /** A square thumbnail of an mxc:// URL (avatars). */
 export function avatarUrl(mxc: string, size: number): Promise<string> {
 	const bucket = bucketOf(size);
-	return load(
+	return fetchEntry(
 		`${mxc}|${bucket}`,
 		async () => {
 			const store = await avatars();
@@ -123,14 +146,15 @@ export function avatarUrl(mxc: string, size: number): Promise<string> {
 			return got;
 		},
 		'image/jpeg'
-	);
+	).then(urlOf);
 }
 
 /** Save a media file to disk. */
 export async function download(source: string, filename: string, mimetype?: string) {
-	const url = await mediaUrl(source, { mimetype });
+	const url = URL.createObjectURL(await mediaBlob(source, { mimetype }));
 	const a = document.createElement('a');
 	a.href = url;
 	a.download = filename;
 	a.click();
+	setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

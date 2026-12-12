@@ -2,7 +2,7 @@
 
 import type { OutgoingAttachment } from '#lib/protocol.ts';
 import { roomState } from './api.ts';
-import type { MadeVideo } from './video.ts';
+import { compatibleVideo, measure } from './video.ts';
 import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable, type Encoded } from './image.ts';
 
 const bridgedRooms = new Map<string, Promise<boolean>>();
@@ -12,7 +12,7 @@ export function bridged(roomId: string): Promise<boolean> {
 	if (!known) {
 		known = roomState(roomId).then(
 			(state) => state.some((e) => e.type === 'm.bridge' || e.type === 'uk.half-shot.bridge'),
-			() => false
+			() => { bridgedRooms.delete(roomId); return false; }
 		);
 		bridgedRooms.set(roomId, known);
 	}
@@ -46,18 +46,6 @@ export function smaller(file: Blob, type: 'avif' | 'jpeg' = 'avif'): Promise<Enc
 	return p;
 }
 
-const videos = new WeakMap<Blob, Promise<MadeVideo | undefined>>();
-/** A video made AV1 for sending, made once: started when it's picked, awaited when it's sent. */
-function av1Video(file: Blob): Promise<MadeVideo | undefined> {
-	let p = videos.get(file);
-	if (!p) {
-		// Loaded only for a video: the encoder's library stays out of everyone else's download.
-		p = import('./video.ts').then((m) => m.av1(file)).catch((e) => (console.warn('[attachments] AV1 failed', e), undefined));
-		videos.set(file, p);
-	}
-	return p;
-}
-
 export const compresses = (p: Pending) => p.kind === 'image' && compressible(p.file.type);
 /** Whether the original's metadata can be taken out without drawing it again. */
 export const canStrip = (p: Pending) => p.kind === 'image' && strippable(p.file.type);
@@ -76,10 +64,16 @@ async function readable(file: File): Promise<File> {
 }
 
 export function pending(file: File): Pending {
+	if (!file.type || file.type === 'application/octet-stream') {
+		const types: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska' };
+		const type = types[file.name.split('.').pop()!.toLowerCase()];
+		if (type) file = new File([file], file.name, { type, lastModified: file.lastModified });
+	}
 	const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'file';
-	if (file.size <= COPY_UP_TO) copies.set(file, file.arrayBuffer().then((b) => new File([b], file.name, { type: file.type, lastModified: file.lastModified })));
-	// Made AV1 from now, so it's usually ready by Send.
-	if (kind === 'video') void av1Video(file);
+	// Only WebKit needs an eager copy. Ordinary desktop picks stay disk-backed until send.
+	if (/AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium/.test(navigator.userAgent) && file.size <= COPY_UP_TO) {
+		copies.set(file, file.arrayBuffer().then((b) => new File([b], file.name, { type: file.type, lastModified: file.lastModified })).catch(() => file));
+	}
 	return {
 		localId: crypto.randomUUID(),
 		file,
@@ -100,25 +94,6 @@ async function thumbnail(source: CanvasImageSource, w: number, h: number) {
 	return { data: await blob.arrayBuffer(), mimetype: 'image/jpeg', width: tw, height: th };
 }
 
-/** How long a video or a sound may take to say what it is: some never do (Safari, on a phone). */
-const MEASURE_TIMEOUT = 10_000;
-
-function videoMeta(url: string): Promise<{ width: number; height: number; durationMs: number; frame?: HTMLVideoElement }> {
-	return new Promise((resolve) => {
-		setTimeout(() => resolve({ width: 0, height: 0, durationMs: 0 }), MEASURE_TIMEOUT);
-		const v = document.createElement('video');
-		v.muted = true;
-		v.preload = 'metadata';
-		v.src = url;
-		// The frame a second in (or halfway through a shorter one): the first is often black.
-		v.onloadedmetadata = () => {
-			v.currentTime = Math.min(1, v.duration / 2);
-		};
-		v.onseeked = () => resolve({ width: v.videoWidth, height: v.videoHeight, durationMs: Math.round(v.duration * 1000), frame: v });
-		v.onerror = () => resolve({ width: 0, height: 0, durationMs: 0 });
-	});
-}
-
 /**
  * Ready to send. A photo is made small (AVIF; JPEG in a bridged chat, since WhatsApp and the like
  * take nothing else), unless it goes as the original, which can go without its metadata.
@@ -126,46 +101,45 @@ function videoMeta(url: string): Promise<{ width: number; height: number; durati
 export async function prepare(
 	p: Pending,
 	target: Pick<OutgoingAttachment, 'roomId' | 'threadRoot' | 'replyTo' | 'caption' | 'mentions' | 'emotes'>,
-	opts: { bridged?: boolean } = {}
+	opts: { bridged?: boolean; progress?: (fraction: number) => void } = {}
 ): Promise<OutgoingAttachment> {
 	const file = await readable(p.file);
-	const base: OutgoingAttachment = {
-		...target,
-		localId: p.localId,
-		filename: file.name || `file-${Date.now()}`,
-		mimetype: file.type || 'application/octet-stream',
-		kind: p.kind,
-		data: await file.arrayBuffer()
-	};
+	const filename = file.name || `file-${Date.now()}`;
+	const common = { ...target, localId: p.localId, filename, mimetype: file.type || 'application/octet-stream', kind: p.kind };
+	if (p.kind === 'video') {
+		const converted = !p.original && await compatibleVideo(file, opts.progress).catch(() => undefined);
+		if (converted && converted.byteLength) {
+			const meta = await measure(new Blob([converted], { type: 'video/mp4' }), thumbnail);
+			if (meta.width && meta.height && meta.thumbnail) {
+				return { ...common, ...meta, data: converted, filename: renamed(filename, 'mp4'), mimetype: 'video/mp4' };
+			}
+		}
+		return { ...common, ...await measure(file, thumbnail), data: await file.arrayBuffer() };
+	}
 	const type = opts.bridged ? 'jpeg' : 'avif';
-	/** The video as it goes, when it was made AV1. */
-	let video: MadeVideo | undefined;
+	let encoded: Encoded | undefined;
+	let original: Blob = file;
 	if (compresses(p) && !p.original) {
 		try {
 			// Made already if its details were asked for; otherwise from the copy read as it was picked.
 			const small = await (made.get(p.file)?.get(type)?.catch(() => smaller(file, type)) ?? smaller(file, type));
 			// Never larger than what was picked: a small, already well-compressed picture stays as it is.
-			if (small.data.byteLength < base.data.byteLength || file.type === 'image/heic' || file.type === 'image/heif') {
-				base.data = small.data;
-				base.mimetype = small.mimetype;
-				base.filename = renamed(base.filename, small.mimetype === 'image/jpeg' ? 'jpg' : 'avif');
+			if (small.data.byteLength < file.size || file.type === 'image/heic' || file.type === 'image/heif') {
+				encoded = small;
+				common.mimetype = small.mimetype;
+				common.filename = renamed(filename, small.mimetype === 'image/jpeg' ? 'jpg' : 'avif');
+				// The SDK transfers ownership of the buffer. Never reuse it on a retry.
+				made.delete(p.file);
+				made.delete(file);
 			}
 		} catch (e) {
 			console.warn('[attachments] could not compress', e);
 		}
-	} else if (p.kind === 'video' && !p.original && !opts.bridged) {
-		// AV1, unless the original's asked for or the chat is bridged (WhatsApp and the like can't play it).
-		const av1 = await av1Video(p.file);
-		if (av1 && av1.data.byteLength < base.data.byteLength) {
-			video = av1;
-			base.data = av1.data;
-			base.mimetype = av1.mimetype;
-			base.filename = renamed(base.filename, 'mp4');
-		}
 	} else if (p.original && p.strip && canStrip(p)) {
 		const clean = await strip(file);
-		if (clean) base.data = await clean.arrayBuffer();
+		if (clean) original = clean;
 	}
+	const base: OutgoingAttachment = { ...common, data: encoded?.data ?? await original.arrayBuffer() };
 	try {
 		if (p.kind === 'image' && file.type !== 'image/svg+xml') {
 			const bmp = await createImageBitmap(new Blob([base.data], { type: base.mimetype }), { imageOrientation: 'from-image' });
@@ -177,21 +151,8 @@ export async function prepare(
 				base.thumbnail = small ?? (await thumbnail(bmp, bmp.width, bmp.height));
 			}
 			bmp.close();
-		} else if (p.kind === 'video' && p.preview) {
-			const meta = await videoMeta(p.preview);
-			base.width = video?.width ?? (meta.width || undefined);
-			base.height = video?.height ?? (meta.height || undefined);
-			base.durationMs = meta.durationMs || undefined;
-			if (meta.frame && meta.width) base.thumbnail = await thumbnail(meta.frame, meta.width, meta.height);
 		} else if (p.kind === 'audio') {
-			const url = URL.createObjectURL(file);
-			const a = new Audio(url);
-			base.durationMs = await new Promise((r) => {
-				setTimeout(() => r(undefined), MEASURE_TIMEOUT);
-				a.onloadedmetadata = () => r(Math.round(a.duration * 1000));
-				a.onerror = () => r(undefined);
-			});
-			URL.revokeObjectURL(url);
+			Object.assign(base, await measure(file));
 		}
 	} catch (e) {
 		console.warn('[attachments] could not measure', e);

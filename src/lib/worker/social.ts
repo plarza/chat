@@ -12,7 +12,11 @@ topicStarter('typing', async (topic) => {
 
 whenStopped(() => emit('spaces', []));
 
-const asBuffer = (bytes: Uint8Array): ArrayBuffer => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+// web.rs already made a standalone JS copy. Transfer that allocation directly to the tab.
+function asBuffer(bytes: Uint8Array): ArrayBuffer {
+	if (bytes.buffer instanceof ArrayBuffer && !bytes.byteOffset && bytes.byteLength === bytes.buffer.byteLength) return bytes.buffer;
+	return bytes.slice().buffer;
+}
 
 handle('media', async (a: { source: string; width?: number; height?: number; animated?: boolean }) => {
 	const w = a.width && a.height ? Math.round(a.width) : undefined;

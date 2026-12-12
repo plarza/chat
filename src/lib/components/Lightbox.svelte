@@ -6,7 +6,8 @@
 
 <script lang="ts">
 	import { vanish } from '#lib/client/motion.ts';
-	import { download, mediaUrl } from '#lib/client/media.ts';
+	import { download } from '#lib/client/media.ts';
+	import { loadPicture } from '#lib/client/picture.ts';
 	import { fullTime, stamp } from '#lib/client/format.ts';
 	import Avatar from './Avatar.svelte';
 
@@ -19,11 +20,18 @@
 		failed = false;
 		if (!o) return;
 		let live = true;
-		mediaUrl(o.source, { mimetype: o.mimetype }).then(
-			(u) => live && (full = u),
+		let url: string | undefined;
+		loadPicture({ source: o.source, opts: { mimetype: o.mimetype } }).then(
+			(loaded) => {
+				if (!live) URL.revokeObjectURL(loaded);
+				else full = url = loaded;
+			},
 			() => live && (failed = true)
 		);
-		return () => (live = false);
+		return () => {
+			live = false;
+			if (url) URL.revokeObjectURL(url);
+		};
 	});
 
 	const close = () => {

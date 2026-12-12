@@ -5,11 +5,6 @@ import { defineConfig } from 'vite';
 import { cp } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
-const isolate = (req: { url?: string }, res: { setHeader(k: string, v: string): void }, next: () => void) => {
-	if (req.url?.split('?')[0] === '/encode.html') res.setHeader('Document-Isolation-Policy', 'isolate-and-credentialless');
-	next();
-};
-
 const elementCall = fileURLToPath(
 	new URL('./node_modules/@element-hq/element-call-embedded/dist', import.meta.url)
 );
@@ -30,16 +25,11 @@ export default defineConfig({
 					filter: (src) => !src.endsWith('.map')
 				});
 			}
-		},
-		{
-			// Where videos are made AV1, isolated so SVT-AV1's threads have SharedArrayBuffer
-			// (src/lib/client/video.ts). The front door sends the same header in production.
-			name: 'encode-isolation',
-			enforce: 'pre',
-			configureServer: (server) => void server.middlewares.use(isolate),
-			configurePreviewServer: (server) => void server.middlewares.use(isolate)
 		}
 	],
+	// These workers load on first use. Discovering their dependencies then would reload
+	// the page in the middle of sending a file on a fresh dev server.
+	optimizeDeps: { include: ['@jsquash/avif/encode.js', '@jsquash/avif/decode.js', 'mediabunny'] },
 	worker: { format: 'es' },
 	build: { target: 'es2024' },
 	server: { port: 5280, strictPort: true },

@@ -18,6 +18,15 @@ export function lastEditable(items?: readonly TItem[]) {
 }
 
 class ComposerState {
+	// Enqueue at submit time, before any preparation awaits. The SDK then owns delivery.
+	private tail = Promise.resolve();
+	preparing = $state('');
+	enqueue(job: () => Promise<void>) {
+		const next = this.tail.then(job);
+		this.tail = next.catch(() => {});
+		return next;
+	}
+
 	replyTo = $state<TEvent | undefined>();
 	editing = $state<TEvent | undefined>();
 	/** The message you're writing. */

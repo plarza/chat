@@ -57,6 +57,15 @@
 			<img src={p.preview} alt="" class="mx-auto block max-h-[320px] max-w-full rounded-[18px]" />
 		{/if}
 
+		{#if p.kind === 'video'}
+			<div class="settings-group">
+				<label class="setting cursor-pointer">
+					<span class="flex-auto text-[15px]">Original file</span>
+					<Toggle label="Original file" checked={!!p.original} onchange={(on) => onchange({ ...p, original: on })} />
+				</label>
+			</div>
+		{/if}
+
 		{#if p.kind === 'image' && (small || strips)}
 			<div class="settings-group">
 				{#if small}

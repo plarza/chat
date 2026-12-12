@@ -24,7 +24,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
-	import { bridged, pending, prepare } from '#lib/client/attachments.ts';
+	import { bridged, compresses, pending, prepare } from '#lib/client/attachments.ts';
 	import AttachmentInfo from './AttachmentInfo.svelte';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
@@ -48,25 +48,12 @@
 
 	const cs = $derived(composerFor(roomId, threadRoot));
 	let textarea = $state<HTMLTextAreaElement>();
-	let sending = $state(false);
 	/** Display names inserted by mention autocomplete, to turn back into links on send. */
 	let mentioned = new Map<string, string>();
 	/** Custom emoji picked here, by shortcode: two packs can have one of the same name. */
 	let picked = new Map<string, string>();
 	let setAside: Map<string, string> | undefined;
 	const pickedCode = (e: Emote) => (picked.set(e.shortcode, e.url), `:${e.shortcode}:`);
-
-	// The text and files belong to the conversation (compose.svelte.ts): switching conversations
-	// shows theirs. Mentions picked here are for this one only.
-	let current = '';
-	$effect.pre(() => {
-		const key = threadRoot ? `${roomId}|${threadRoot}` : roomId;
-		if (key === current) return;
-		current = key;
-		mentioned = new Map();
-		picked = new Map();
-		setAside = undefined;
-	});
 
 	// The custom emoji a message being edited already has are the ones it keeps; what was picked
 	// for the draft is set aside with it.
@@ -111,8 +98,9 @@
 		if (textarea && matchMedia('(pointer: fine)').matches) textarea.focus({ preventScroll: true });
 	});
 
-	// Autosize.
+	// Native sizing avoids a synchronous layout on every keystroke.
 	$effect(() => {
+		if (CSS.supports('field-sizing', 'content')) return;
 		void cs.text;
 		if (!textarea) return;
 		textarea.style.height = 'auto';
@@ -120,6 +108,15 @@
 	});
 
 	// ---- typing notices ---------------------------------------------------------------------
+	$effect(() => {
+		const room = roomId;
+		const thread = threadRoot;
+		return () => {
+			clearTimeout(typingTimer);
+			if (!thread && typingSent) sdk.typing({ roomId: room, typing: false }).catch(() => {});
+			typingSent = 0;
+		};
+	});
 	let typingSent = 0;
 	let typingTimer: ReturnType<typeof setTimeout>;
 	function typing(on: boolean) {
@@ -146,11 +143,26 @@
 	/** Counts member lookups, so a slow one can't overwrite a newer one's list. */
 	let lookup = 0;
 
+	// Late autocomplete results belong to the previous conversation.
+	let current = '';
+	$effect.pre(() => {
+		const key = threadRoot ? `${roomId}|${threadRoot}` : roomId;
+		if (key === current) return;
+		current = key;
+		lookup++;
+		suggestions = [];
+		token = undefined;
+		mentioned = new Map();
+		picked = new Map();
+		setAside = undefined;
+	});
+
 	async function updateSuggestions() {
 		const el = textarea;
 		if (!el) return;
 		const caret = el.selectionStart;
-		const before = cs.text.slice(0, caret);
+		const asked = ++lookup;
+		const before = el.value.slice(0, caret);
 		const cmd = before.match(/^\/(\w*)$/);
 		if (cmd && !cs.editing) {
 			const q = cmd[1].toLowerCase();
@@ -169,7 +181,6 @@
 		const q = m[2].toLowerCase();
 		token = { start: caret - q.length - 1, end: caret, trigger };
 		if (trigger === '@') {
-			const asked = ++lookup;
 			const members = (await membersOf(roomId)).filter((x) => x.membership === 'join');
 			// A newer keystroke has asked since: its answer wins.
 			if (asked !== lookup) return;
@@ -199,6 +210,7 @@
 				return;
 			}
 			if (!emoji.length) emoji = await loadEmoji();
+			if (asked !== lookup) return;
 			const custom = emotes.emoticons(roomId).filter((e) => e.shortcode.toLowerCase().includes(q)).slice(0, 4);
 			suggestions = [...custom.map((e): Suggestion => ({ kind: 'custom', e })), ...searchEmoji(emoji, q, 8 - custom.length).map((e): Suggestion => ({ kind: 'emoji', e }))];
 		}
@@ -273,19 +285,23 @@
 
 	async function send() {
 		const body = cs.text.trim();
-		if ((!body && (cs.editing || !cs.files.length)) || sending) return;
+		if (!body && (cs.editing || !cs.files.length)) return;
 		// Moving to another conversation while this goes out: what fails comes back to this one.
+		lookup++;
+		suggestions = [];
 		const state = cs;
 		const target = { roomId, threadRoot };
-		sending = true;
 		typing(false);
-		const replyTo = cs.replyTo?.eventId;
+		const reply = cs.replyTo;
+		const replyTo = reply?.eventId;
+		const wasMentioned = mentioned;
 		const editing = cs.editing;
 		const { body: md, mentions } = withMentions(body);
 		// An edit leaves the files where they are, for the message they're part of.
 		let queued = editing ? [] : cs.files;
 		const used = usedEmotes(md);
 		const wasPicked = picked;
+		const initialCount = queued.length;
 		let unsent = body;
 		// Sent: the box empties (an edit ends, which brings your draft back).
 		if (editing) cs.stopEditing();
@@ -297,64 +313,77 @@
 		mentioned = new Map();
 		// After an edit, what was picked for the draft comes back with it.
 		if (!editing) picked = new Map();
-		try {
-			if (editing) {
-				await sdk.edit({ ...target, itemId: editing.id, body: md, caption: editing.content.type === 'media', mentions, emotes: used });
-			} else {
-				const isCommand = md.startsWith('/') && !md.startsWith('//');
-				const text = md.startsWith('//') ? md.slice(1) : md;
-				if (isCommand) {
-					if (!(await command(md, mentions, replyTo))) {
-						state.draft = body;
-						state.files = queued;
-						return;
-					}
-					unsent = '';
-				} else if (md && !queued.length) {
-					await sdk.send({ ...target, body: text, mentions, replyTo, emotes: used });
-					unsent = '';
-				}
-				// One message: the first carries the text (and the reply); any others follow it.
-				for (let first = true; queued.length; first = false) {
-					const p = queued[0];
-					const withText = first && !isCommand && !!text;
-					await sdk.sendAttachment(
-						await prepare(
-							p,
-							{
-								...target,
-								replyTo: first && !isCommand ? replyTo : undefined,
-								...(withText ? { caption: text, mentions, emotes: used } : {})
-							},
-							{ bridged: await bridged(target.roomId) }
-						)
-					);
-					unsent = '';
-					queued = queued.slice(1);
-					if (p.preview) URL.revokeObjectURL(p.preview);
-				}
+		function restoreDraft() {
+			state.draft = [unsent, state.draft].filter(Boolean).join('\n');
+			state.files = [...queued, ...state.files];
+			if (queued.length === initialCount && !state.editing) state.replyTo ??= reply;
+			if (cs === state) {
+				picked = new Map([...wasPicked, ...picked]);
+				mentioned = new Map([...wasMentioned, ...mentioned]);
 			}
-		} catch (e) {
-			console.error('[composer] send failed', e);
-			// Back in the box to try again: as the edit it was, or as the draft.
-			toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
-			if (cs === state) picked = new Map([...wasPicked, ...picked]);
-			if (editing) {
-				state.edit(editing);
-				state.editBody = body;
-			} else {
-				// Ahead of anything written meanwhile.
-				state.draft = [unsent, state.draft].filter(Boolean).join('\n');
-				state.files = [...queued, ...state.files];
-			}
-		} finally {
-			sending = false;
-			textarea?.focus();
 		}
+		textarea?.focus();
+		await state.enqueue(async () => {
+			try {
+				if (editing) {
+					await sdk.edit({ ...target, itemId: editing.id, body: md, caption: editing.content.type === 'media', mentions, emotes: used });
+				} else {
+					const isCommand = md.startsWith('/') && !md.startsWith('//');
+					const text = md.startsWith('//') ? md.slice(1) : md;
+					if (isCommand) {
+						if (!(await command(md, mentions, target, replyTo, used))) {
+							restoreDraft();
+							return;
+						}
+						unsent = '';
+					} else if (md && !queued.length) {
+						await sdk.send({ ...target, body: text, mentions, replyTo, emotes: used });
+						unsent = '';
+					}
+					// One message: the first carries the text (and the reply); any others follow it.
+					for (let first = true; queued.length; first = false) {
+						const p = queued[0];
+						const label = `Preparing ${p.file.name}`;
+						state.preparing = label;
+						const withText = first && !isCommand && !!text;
+						await sdk.sendAttachment(
+							await prepare(
+								p,
+								{
+									...target,
+									replyTo: first && !isCommand ? replyTo : undefined,
+									...(withText ? { caption: text, mentions, emotes: used } : {})
+								},
+								{
+									bridged: compresses(p) && !p.original && await bridged(target.roomId),
+									progress: (n) => (state.preparing = n ? `${label} · ${Math.round(n * 100)}%` : label)
+								}
+							)
+						);
+						unsent = '';
+						queued = queued.slice(1);
+						if (p.preview) URL.revokeObjectURL(p.preview);
+					}
+				}
+			} catch (e) {
+				console.error('[composer] send failed', e);
+				// Back in the box to try again: as the edit it was, or as the draft.
+				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
+
+				if (editing && !state.editing) {
+					state.edit(editing);
+					state.editBody = body;
+				} else {
+					restoreDraft();
+				}
+			} finally {
+				state.preparing = '';
+			}
+		});
 	}
 
 	/** Run a slash command. False leaves the text in the box (unknown command or bad arguments). */
-	async function command(input: string, mentions: { userIds: string[]; room: boolean }, replyTo?: string): Promise<boolean> {
+	async function command(input: string, mentions: { userIds: string[]; room: boolean }, { roomId, threadRoot }: { roomId: string; threadRoot?: string }, replyTo?: string, emotes?: Record<string, string>): Promise<boolean> {
 		const [, name, rest = ''] = input.match(/^\/(\w+)\s*([\s\S]*)$/) ?? [];
 		const c = COMMANDS.find((x) => x.name === name);
 		if (!c) {
@@ -373,7 +402,7 @@
 			switch (c.name) {
 				case 'me':
 					if (!need(arg)) return false;
-					await sdk.send({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo, emotes: usedEmotes(arg) });
+					await sdk.send({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo, emotes });
 					break;
 				case 'plain':
 					if (!need(arg)) return false;
@@ -545,6 +574,9 @@
 		{/if}
 	{/if}
 
+	{#if cs.preparing}
+		<p role="status" class="truncate px-3 pb-1 text-xs text-muted">{cs.preparing}</p>
+	{/if}
 	{#if cs.files.length && !cs.editing}
 		<!-- Each attachment floats on its own; nothing behind them. -->
 		<div class="-mx-1 mb-1 flex gap-2.5 overflow-x-auto px-1 pt-1.5 pb-2">
@@ -556,7 +588,7 @@
 						<img src={f.preview} alt={f.file.name} class="size-[72px] rounded-[14px] object-cover shadow-[var(--shadow-float)]" />
 					{:else if f.preview && f.kind === 'video'}
 						<!-- svelte-ignore a11y_media_has_caption -->
-						<video src={f.preview} class="size-[72px] rounded-[14px] bg-black object-cover shadow-[var(--shadow-float)]" muted></video>
+						<video src={f.preview} preload="metadata" playsinline class="size-[72px] rounded-[14px] bg-black object-cover shadow-[var(--shadow-float)]" muted></video>
 					{:else}
 						<div class="floating flex h-[72px] max-w-56 items-center gap-2.5 rounded-[14px] pr-4 pl-3.5">
 							<span class="icon-[lucide--file-text] size-5 shrink-0 text-muted"></span>
@@ -593,19 +625,20 @@
 			bind:this={textarea}
 			bind:value={cs.text}
 			rows="1"
-			class="max-h-80 min-h-9 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none"
+			class="field-sizing-content max-h-80 min-h-9 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[15px] leading-6 text-fg outline-none"
 			aria-label={disabled ? 'Read only' : placeholder}
 			enterkeyhint={touch ? 'enter' : 'send'}
 			autocapitalize="sentences"
 			{disabled}
 			{onkeydown}
 			{onpaste}
-			oninput={() => {
-				typing(cs.text.length > 0);
+			oninput={(e) => {
+				typing(e.currentTarget.value.length > 0);
 				void updateSuggestions();
 			}}
 			onclick={() => void updateSuggestions()}
 			onblur={() => {
+				lookup++;
 				suggestions = [];
 				typing(false);
 			}}

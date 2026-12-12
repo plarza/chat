@@ -37,8 +37,22 @@ For a real account, use a homeserver with simplified sliding sync (MSC4186).
 4. **Display.** A view shows a room, a thread, pins or the messages around a selected result.
    The engine numbers each version. A client missing a change asks for a fresh snapshot.
 
+### Web attachments
+
+Each conversation queues submissions before preparing files. A video starts processing on Send.
+H.264 MP4 with AAC or no audio passes through unchanged. A dedicated worker remuxes compatible
+tracks and uses WebCodecs for other formats when available. Chat checks for a readable frame
+before switching to the converted file. If conversion fails or would lose the primary audio
+track, it sends the original. Choose **Original file** in attachment details to skip conversion.
+
+The player owns its object URL while open, so cache eviction cannot interrupt a seek.
+Uploads update one local timeline row per view. The browser tests cover playback beyond the
+96 MiB cache, decoding failures and a Matrix upload followed immediately by another message.
+
+### Engine
+
 Both apps use [the Rust engine](sdk/src/). On the web, [one worker](src/lib/worker/) owns
-the store. Tabs share it through a SharedWorker where available. Each tab keeps one list per
+the store. A SharedWorker connects tabs to the dedicated worker that holds the store lock where available. Each tab keeps one list per
 open view and passes it to [Svelte](src/lib/components/). The [iPhone app](ios/README.md)
 uses the same engine through Swift bindings. Calls use Element Call.
 

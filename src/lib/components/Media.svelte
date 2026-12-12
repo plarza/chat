@@ -1,9 +1,10 @@
 <script lang="ts">
 	import type { TContent } from '#lib/protocol.ts';
 	import { bytes, duration } from '#lib/client/format.ts';
-	import { download, mediaNow, mediaUrl } from '#lib/client/media.ts';
+	import { download, mediaBlob, mediaNow } from '#lib/client/media.ts';
+	import { loadPicture, pictures } from '#lib/client/picture.ts';
 	import { whenNear } from '#lib/client/near.ts';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { lightbox } from './Lightbox.svelte';
 
 	let { content, progress, from }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number }; from?: { id: string; name: string; avatar?: string; ts?: number } } = $props();
@@ -20,20 +21,22 @@
 		return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)) };
 	});
 
-	/** What's shown before it's opened: a picture whole or as a thumbnail, a video's still. */
-	const still = $derived.by(() => {
-		if (content.kind === 'image' || content.kind === 'sticker') {
-			// Animated images and small files load whole; others as a server-side thumbnail.
-			const whole = m.animated || (m.size !== undefined && m.size < 200_000) || m.mimetype === 'image/svg+xml';
-			return whole ? { source: m.source, opts: { mimetype: m.mimetype } } : { source: m.thumbnail ?? m.source, opts: { width: box.w, height: box.h, mimetype: m.mimetype } };
-		}
-		if (content.kind === 'video' && m.thumbnail) return { source: m.thumbnail, opts: {} };
-		return undefined;
-	});
+	// Progress ticks replace the message object without changing the attachments.
+	const source = $derived(m.source);
+	const mime = $derived(m.mimetype);
+	const thumb = $derived(m.thumbnail);
+	const size = $derived(m.size);
+	const animated = $derived(m.animated);
+	const width = $derived(box.w);
+	const height = $derived(box.h);
+	const video = $derived(content.kind === 'video');
+	const choices = $derived(pictures({ source, mimetype: mime, thumbnail: thumb, size, animated }, { width, height }, video));
+	const still = $derived(choices[0]);
 
 	// Already loaded (scrolling back, a room opened again): there on the first frame, no fade.
 	const cached = untrack(() => (still ? mediaNow(still.source, still.opts) : undefined));
 	let src = $state<string | undefined>(cached);
+	let attempt = $state(0);
 	let visible = $state(!!cached);
 	let playing = $state<string>();
 	let failed = $state(false);
@@ -44,25 +47,69 @@
 		return { destroy: stop };
 	}
 
+	let owned: string | undefined;
+	function replacePicture(url?: string) {
+		if (owned) URL.revokeObjectURL(owned);
+		src = owned = url;
+	}
+	onDestroy(() => {
+		if (owned) URL.revokeObjectURL(owned);
+	});
+
 	$effect(() => {
-		if (!visible || !still) return;
+		if (!visible) return;
+		void attempt;
+		const candidates = choices;
+		failed = false;
 		let live = true;
-		mediaUrl(still.source, still.opts)
-			.then((u) => live && (src = u))
-			.catch(() => live && (failed = true));
+		void (async () => {
+			for (const pic of candidates) {
+				try {
+					const url = await loadPicture(pic);
+					if (!live) URL.revokeObjectURL(url);
+					else replacePicture(url);
+					return;
+				} catch {
+					if (!live) return;
+				}
+			}
+			replacePicture();
+			failed = candidates.length > 0;
+		})();
 		return () => (live = false);
 	});
 
-	async function play() {
-		loadingFull = true;
-		try {
-			playing = await mediaUrl(m.source, { mimetype: m.mimetype });
-		} catch {
-			failed = true;
-		} finally {
-			loadingFull = false;
-		}
+	let requested = $state(false);
+	let playbackError = $state(false);
+	function play() {
+		playbackError = false;
+		requested = true;
 	}
+	function playbackFailed() {
+		playbackError = true;
+		requested = false;
+	}
+
+	$effect(() => {
+		if (!requested) return;
+		let live = true;
+		let url: string | undefined;
+		loadingFull = true;
+		mediaBlob(source, { mimetype: mime }).then(
+			(blob) => {
+				if (!live) return;
+				playing = url = URL.createObjectURL(blob);
+				loadingFull = false;
+			},
+			() => live && playbackFailed()
+		);
+		return () => {
+			live = false;
+			loadingFull = false;
+			playing = undefined;
+			if (url) URL.revokeObjectURL(url);
+		};
+	});
 
 	function open() {
 		lightbox.open = { source: m.source, mimetype: m.mimetype, filename: content.filename, preview: src, width: m.width, height: m.height, from };
@@ -70,6 +117,14 @@
 
 	const pct = $derived(progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : undefined);
 </script>
+
+{#snippet recovery()}
+	<div class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm">
+		<span>Can’t play this file</span>
+		<button class="underline" onclick={play}>Retry</button>
+		<button class="underline" onclick={() => download(m.source, content.filename, m.mimetype).catch(playbackFailed)}>Download</button>
+	</div>
+{/snippet}
 
 {#snippet uploading()}
 	{#if pct !== undefined && pct < 100}
@@ -87,13 +142,13 @@
 		use:lazy
 		class="relative mt-1 block overflow-hidden rounded-[18px] {content.kind === 'sticker' ? '' : 'bg-raised'}"
 		style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%"
-		onclick={open}
-		aria-label="Open {content.filename}"
+		onclick={() => failed ? attempt++ : open()}
+		aria-label="{failed ? 'Retry' : 'Open'} {content.filename}"
 	>
 		{#if src}
 			<img {src} alt={content.caption ?? content.filename} class="{src === cached ? '' : 'animate-fade'} size-full object-contain" draggable="false" decoding="async" />
 		{:else if failed}
-			<span class="grid size-full place-items-center text-subtle"><span class="icon-[lucide--image-off] size-6"></span></span>
+			<span class="flex size-full items-center justify-center gap-2 text-sm text-subtle"><span class="icon-[lucide--refresh-cw] size-4"></span>Retry image</span>
 		{:else}
 			<span class="block size-full animate-pulse bg-hover"></span>
 		{/if}
@@ -103,7 +158,9 @@
 	<div use:lazy class="relative mt-1 overflow-hidden rounded-[18px] bg-black" style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%">
 		{#if playing}
 			<!-- svelte-ignore a11y_media_has_caption -->
-			<video src={playing} controls autoplay class="size-full" playsinline></video>
+			<video src={playing} poster={src} controls autoplay class="size-full" playsinline onerror={playbackFailed}></video>
+		{:else if playbackError}
+			<div class="grid size-full place-items-center text-white">{@render recovery()}</div>
 		{:else}
 			{#if src}<img {src} alt="" class="size-full object-cover opacity-80" />{/if}
 			<button class="absolute inset-0 grid place-items-center" onclick={play} aria-label="Play video">
@@ -118,7 +175,9 @@
 {:else if content.kind === 'audio' || content.kind === 'voice'}
 	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-full border border-line pr-4 pl-2.5">
 		{#if playing}
-			<audio src={playing} controls autoplay class="h-9 w-full"></audio>
+			<audio src={playing} controls autoplay class="h-9 w-full" onerror={playbackFailed}></audio>
+		{:else if playbackError}
+			{@render recovery()}
 		{:else}
 			<button class="grid size-9 shrink-0 place-items-center rounded-full bg-fg text-main transition-transform hover:scale-105" onclick={play} aria-label="Play">
 				{#if loadingFull}<span class="icon-[lucide--loader-circle] size-4 animate-spin"></span>{:else}<span class="icon-[lucide--play] ml-0.5 size-4"></span>{/if}
