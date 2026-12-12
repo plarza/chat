@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
-	import { flip } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -121,14 +120,15 @@
 	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
 
 	const sections = $derived.by(() => {
-		const q = filter.toLowerCase();
+		const q = filter.trim().toLowerCase();
 		const match = (r: RoomSummary) => !q || r.name.toLowerCase().includes(q);
 		if (ui.place === 'chats') {
 			// Every conversation, most recent first, pinned ones on top.
-			const all = rooms.joined.filter(match);
-			const pinned = all.filter((r) => r.isFavourite);
-			const low = all.filter((r) => r.isLowPriority && !r.isFavourite);
-			const rest = all.filter((r) => !r.isFavourite && !r.isLowPriority);
+			const pinned: RoomSummary[] = [], low: RoomSummary[] = [], rest: RoomSummary[] = [];
+			for (const room of rooms.joined) {
+				if (!match(room)) continue;
+				(room.isFavourite ? pinned : room.isLowPriority ? low : rest).push(room);
+			}
 			const invites = rooms.invites.filter(match);
 			return [
 				{ id: 'invites', name: 'Invites', rooms: invites },
@@ -311,7 +311,7 @@
 						<!-- On a phone the list is all there is: nothing in it is open. -->
 						{@const active = ui.roomId === room.id && !(layout.narrow && ui.mobileView === 'list')}
 						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
-						<li animate:flip style="content-visibility:auto;contain-intrinsic-size:auto 62px">
+						<li style="content-visibility:auto;contain-intrinsic-size:auto 60px">
 							<button
 								class="row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}

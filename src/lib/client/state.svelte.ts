@@ -94,7 +94,8 @@ class Rooms {
 	categories(spaceId: string): { id: string; name: string; rooms: RoomSummary[] }[] {
 		const top = this.space(spaceId);
 		if (!top) return [];
-		const subspaces = this.spaces.filter((s) => s.id !== spaceId && top.descendants.includes(s.id));
+		const wanted = new Set(top.descendants);
+		const subspaces = this.spaces.filter((s) => s.id !== spaceId && wanted.has(s.id));
 		// A room belongs to the deepest subspace containing it.
 		const owner = new Map<string, Space>();
 		for (const s of [...subspaces].sort((a, b) => a.level - b.level)) {
@@ -102,7 +103,6 @@ class Rooms {
 		}
 		const own: RoomSummary[] = [];
 		const bySpace = new Map<string, RoomSummary[]>();
-		const wanted = new Set(top.descendants);
 		for (const r of this.joined) {
 			if (!wanted.has(r.id)) continue;
 			const s = owner.get(r.id);
@@ -136,8 +136,7 @@ class Rooms {
 	spaceBadge(spaceId: string) {
 		const s = this.space(spaceId);
 		if (!s) return { mentions: 0, unread: false };
-		const set = new Set(s.descendants);
-		return this.badge(this.joined.filter((r) => set.has(r.id)));
+		return this.badge(s.descendants.map((id) => this.byId[id]).filter((r) => r && !r.isSpace && r.membership !== 'invited'));
 	}
 }
 
@@ -382,9 +381,12 @@ export class TimelineView {
 
 	/** A page failed: not before then again (offline, the view would ask every frame). */
 	private retryAt = 0;
+	private paging = false;
+	private retry?: ReturnType<typeof setTimeout>;
 
 	paginate(count = 40) {
-		if (this.pagination !== 'idle' || Date.now() < this.retryAt) return;
+		if (this.stopped || this.paging || this.pagination !== 'idle' || Date.now() < this.retryAt) return;
+		this.paging = true;
 		this.pagination = 'loading';
 		sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(
 			(hitStart) => (this.pagination = hitStart ? 'start' : 'idle'),
@@ -392,9 +394,9 @@ export class TimelineView {
 				console.warn('[timeline] paginate failed', e);
 				this.retryAt = Date.now() + 2000;
 				this.pagination = 'idle';
-				setTimeout(() => !this.stopped && this.paginate(count), 2000);
+				if (!this.stopped) this.retry = setTimeout(() => this.paginate(count), 2000);
 			}
-		);
+		).finally(() => (this.paging = false));
 	}
 
 	/** Mark everything read, and move the divider out of the way. */
@@ -415,6 +417,7 @@ export class TimelineView {
 
 	destroy() {
 		this.stopped = true;
+		clearTimeout(this.retry);
 		this.stop();
 	}
 }
@@ -472,17 +475,14 @@ export function start() {
 			remembering = true;
 			$effect.root(() => {
 				$effect(() => {
-					const snapshot: Remembered = {
-						userId: session.value.userId ?? '',
-						homeserver: session.value.homeserver,
-						displayName: session.value.displayName,
-						avatarUrl: session.value.avatarUrl,
-						order: rooms.order,
-						rooms: rooms.order.map((id) => rooms.byId[id]).filter((r): r is RoomSummary => !!r),
-						spaces: rooms.spaces,
-						spaceOrder: rooms.spaceOrder
-					};
-					if (rooms.loaded && snapshot.userId) rememberState(() => snapshot);
+					// Capture references now, materialize the room array only on an idle write.
+					const { userId, homeserver, displayName, avatarUrl } = session.value;
+					if (!rooms.loaded || !userId) return;
+					const { order, byId, spaces, spaceOrder } = rooms;
+					rememberState(() => ({
+						userId, homeserver, displayName, avatarUrl, order, spaces, spaceOrder,
+						rooms: order.map((id) => byId[id]).filter((r): r is RoomSummary => !!r)
+					}));
 				});
 			});
 		}
@@ -520,10 +520,15 @@ export function start() {
 			liveById = {};
 			for (const r of ev.rooms) liveById[r.id] = r;
 		} else {
+			const previous = liveOrder;
 			if (ev.ops.length) liveOrder = applyOps(liveOrder.slice(), ev.ops);
-			if (ev.rooms.length) {
+			if (ev.rooms.length || ev.ops.length) {
 				liveById = { ...liveById };
 				for (const r of ev.rooms) liveById[r.id] = r;
+				if (previous !== liveOrder && ev.ops.some((op) => ['reset', 'clear', 'truncate', 'remove', 'set', 'popBack', 'popFront'].includes(op.op))) {
+					const current = new Set(liveOrder);
+					for (const id of previous) if (!current.has(id)) delete liveById[id];
+				}
 			}
 		}
 		rooms.live = liveById;

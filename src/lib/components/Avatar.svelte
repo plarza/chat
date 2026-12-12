@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { avatarNow, avatarUrl } from '#lib/client/media.ts';
-	import { whenNear } from '#lib/client/near.ts';
+	import { observeNear, whenNear } from '#lib/client/near.ts';
 	import { untrack } from 'svelte';
 	import { avatarTint, people } from '#lib/client/people.svelte.ts';
 
@@ -29,7 +29,6 @@
 		ring?: string;
 	} = $props();
 	const dot = $derived(Math.max(8, Math.round(size * 0.3)));
-	$effect(() => (presenceOf ? people.watchPresence(presenceOf) : undefined));
 	const presence = $derived(given ?? (presenceOf ? people.presence(presenceOf) : undefined));
 
 	// Already loaded: on the first frame. Otherwise once it's near the screen.
@@ -39,9 +38,12 @@
 	let near = $state(false);
 
 	$effect(() => {
-		if (!el || near) return;
+		if (!el) return;
+		if (presenceOf) return observeNear(el, (inRange) => (near = inRange));
 		return whenNear(el, () => (near = true));
 	});
+
+	$effect(() => (near && presenceOf ? people.watchPresence(presenceOf) : undefined));
 
 	$effect(() => {
 		failed = false;

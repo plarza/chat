@@ -3,7 +3,8 @@
 	import { vanish } from '#lib/client/motion.ts';
 	import { toast } from './Toast.svelte';
 	import type { Snippet } from 'svelte';
-	import type { TEvent, TItem } from '#lib/protocol.ts';
+	import { timelineRows } from '#lib/client/timeline-rows.ts';
+	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { day, time } from '#lib/client/format.ts';
 	import { rooms, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
@@ -36,92 +37,16 @@
 	let atBottom = $state(true);
 	let typing = $state<string[]>([]);
 
-	type Row = { item: TItem; grouped: boolean; tail?: boolean; gap?: boolean; at?: number } | { run: TEvent[]; id: string };
-
-	// Three or more room events in a row (joins, name changes, settings) fold into one line.
 	let expanded = $state<Record<string, boolean>>({});
-	const rows = $derived.by(() => {
-		// The SDK's own divider is dropped; ours goes after your fully-read event, if anyone else
-		// has written since.
-		const items = visible(view.items.filter((i) => i.kind !== 'readMarker'));
-		const readAt = view.fullyRead ? items.findIndex((i) => i.kind === 'event' && i.eventId === view.fullyRead) : -1;
-		const newSince = readAt >= 0 && items.slice(readAt + 1).some((i) => i.kind === 'event' && !i.isOwn && isMessage(i));
-		const out: Row[] = [];
-		for (let i = 0; i < items.length; i++) {
-			if (newSince && i === readAt + 1) out.push({ item: { kind: 'readMarker', id: 'read-marker' }, grouped: false });
-			const item = items[i];
-			if (item.kind === 'event' && item.content.type === 'notice') {
-				let j = i;
-				while (j + 1 < items.length && items[j + 1].kind === 'event' && (items[j + 1] as TEvent).content.type === 'notice') j++;
-				if (j - i >= 2) {
-					const run = items.slice(i, j + 1) as TEvent[];
-					out.push({ run, id: `run:${run[0].id}` });
-					i = j;
-					continue;
-				}
-			}
-			let grouped = false;
-			if (item.kind === 'event') {
-				const prev = items[i - 1];
-				grouped =
-					!(newSince && i === readAt + 1) &&
-					prev?.kind === 'event' &&
-					prev.senderId === item.senderId &&
-					item.ts - prev.ts < 7 * 60_000 &&
-					!item.replyTo &&
-					isMessage(prev) &&
-					isMessage(item);
-			}
-			out.push({ item, grouped });
-		}
-		// Bubbles carry no times: a quiet time goes above a message after a pause. After a day
-		// divider, the divider says it: the day and the first message's time on one line.
-		let lastTs = 0;
-		let dayRow: (typeof out)[number] | undefined;
-		for (const r of out) {
-			if (!('item' in r)) continue;
-			if (r.item.kind === 'day') dayRow = r;
-			if (r.item.kind !== 'event') continue;
-			if (dayRow && 'item' in dayRow) dayRow.at = r.item.ts;
-			r.gap = !dayRow && r.item.ts - lastTs >= 15 * 60_000;
-			dayRow = undefined;
-			lastTs = r.item.ts;
-		}
-		// The last message of a run from one sender: where bubbles put the avatar.
-		for (let i = 0; i < out.length; i++) {
-			const r = out[i];
-			if ('item' in r) {
-				const next = out[i + 1];
-				r.tail = !(next && 'item' in next && next.grouped);
-			}
-		}
-		return out;
-	});
-
-	/**
-	 * Without the deleted messages and chat updates, where they're hidden: except a message that
-	 * starts a thread, which is the way into it. A day with nothing left in it loses its divider.
-	 */
-	function visible(items: TItem[]): TItem[] {
-		if (prefs.showDeleted && prefs.showUpdates) return items;
-		const kept = items.filter(
-			(i) =>
-				i.kind !== 'event' ||
-				!!i.thread ||
-				(!!threadRoot && i.eventId === threadRoot) ||
-				(i.content.type === 'redacted' ? prefs.showDeleted : i.content.type === 'notice' && i.content.update ? prefs.showUpdates : true)
-		);
-		return kept.filter((i, n) => i.kind !== 'day' || (kept[n + 1] !== undefined && kept[n + 1].kind !== 'day'));
-	}
+	const project = timelineRows();
+	const rows = $derived(project(view.items, {
+		fullyRead: view.fullyRead, threadRoot, showDeleted: prefs.showDeleted, showUpdates: prefs.showUpdates
+	}));
 
 	const noticeText = (e: TEvent) => (e.content.type === 'notice' ? e.content.text : '');
 	function summary(run: TEvent[]) {
 		const shown = run.slice(0, 2).map(noticeText).join(', ');
 		return `${shown} and ${run.length - 2} more`;
-	}
-
-	function isMessage(e: TEvent) {
-		return e.content.type !== 'notice' && e.content.type !== 'call';
 	}
 
 	// Scroll position is kept by hand rather than left to the browser. At the bottom, it stays at
@@ -158,12 +83,13 @@
 	}
 
 	/** The "New" marker is above the view: offer to jump up to it. */
+	let marker = $state<HTMLDivElement>();
 	let markerAbove = $state(false);
 	/** The divider has been on screen: no need to point at it any more. */
 	let markerSeen = $state(false);
 	/** `byUser`: the view moved because you scrolled, so a divider on screen has been seen. */
 	function checkMarker(byUser = false) {
-		const m = list?.querySelector('[data-marker]');
+		const m = marker;
 		if (!m || !scroller) return void (markerAbove = false);
 		const r = m.getBoundingClientRect();
 		const s = scroller.getBoundingClientRect();
@@ -182,7 +108,7 @@
 	});
 	function toMarker() {
 		ours = -1;
-		list?.querySelector('[data-marker]')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		marker?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 	}
 
 	function restore() {
@@ -352,10 +278,12 @@
 		el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 	}
 	$effect(() => {
-		void rows;
 		const id = selectedId;
-		for (const el of list?.querySelectorAll('[data-selected]') ?? []) el.removeAttribute('data-selected');
-		if (id) list?.querySelector(`article[data-item-id="${CSS.escape(id)}"]`)?.setAttribute('data-selected', '');
+		if (!id) return;
+		void rows;
+		const el = list?.querySelector(`article[data-item-id="${CSS.escape(id)}"]`);
+		el?.setAttribute('data-selected', '');
+		return () => el?.removeAttribute('data-selected');
 	});
 	const composerEl = () => scroller?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea');
 	function backToComposer() {
@@ -458,7 +386,7 @@
 					{:else if row.item.kind === 'event'}
 						{@const item = row.item}
 						{@const grouped = row.grouped}
-						<div data-event="1"><Message {item} {grouped} tail={row.tail ?? true} gap={row.gap} {roomId} {threadRoot} /></div>
+						<div data-event="1"><Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} /></div>
 						{#if threadRoot && item.eventId === threadRoot}
 							{@const n = view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length}
 							<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">
@@ -475,7 +403,7 @@
 							<span class="h-px flex-1 bg-line"></span>
 						</div>
 					{:else if row.item.kind === 'readMarker'}
-						<div class="mx-4 my-1.5 flex items-center gap-2 select-none" role="separator" aria-label="New messages" data-marker>
+						<div class="mx-4 my-1.5 flex items-center gap-2 select-none" role="separator" aria-label="New messages" bind:this={marker} data-marker>
 							<span class="h-px flex-1 bg-accent/60"></span>
 							<span class="text-[11px] font-semibold text-accent">New</span>
 						</div>

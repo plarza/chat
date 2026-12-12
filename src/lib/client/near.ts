@@ -1,25 +1,29 @@
-// "Do this once the element comes near the screen": one IntersectionObserver for the whole app,
-// so a list of hundreds of rooms loads the avatars you can see, not all of them.
-
-const waiting = new Map<Element, () => void>();
+// All lists share one observer. Images need the first intersection only, while presence
+// subscriptions should stop when a row scrolls out of range.
+const watching = new Map<Element, (near: boolean) => void>();
 let io: IntersectionObserver | undefined;
 
-export function whenNear(el: Element, fn: () => void): () => void {
+export function observeNear(el: Element, change: (near: boolean) => void): () => void {
 	io ??= new IntersectionObserver(
 		(entries) => {
-			for (const e of entries) {
-				if (!e.isIntersecting) continue;
-				const go = waiting.get(e.target);
-				waiting.delete(e.target);
-				io!.unobserve(e.target);
-				go?.();
-			}
+			for (const e of entries) watching.get(e.target)?.(e.isIntersecting);
 		},
 		{ rootMargin: '600px' }
 	);
-	waiting.set(el, fn);
+	watching.set(el, change);
 	io.observe(el);
 	return () => {
-		if (waiting.delete(el)) io?.unobserve(el);
+		if (watching.get(el) !== change) return;
+		watching.delete(el);
+		io?.unobserve(el);
 	};
+}
+
+export function whenNear(el: Element, fn: () => void): () => void {
+	const stop = observeNear(el, (near) => {
+		if (!near) return;
+		stop();
+		fn();
+	});
+	return stop;
 }

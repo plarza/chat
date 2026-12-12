@@ -25,7 +25,8 @@ const EARLY = new Set(['session', 'crypto', 'verification', 'rooms', 'spaces', '
 /** Requests that don't need a signed-in client. */
 const UNGATED = new Set<ApiMethod>(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus']);
 let ready = false;
-let waiting: (() => void)[] = [];
+const waiting = new Set<{ resume: () => void; reject: (error: Error) => void }>();
+let signedOut = false;
 /** Subscribed here, not yet sent to the worker. */
 const held = new Set<string>();
 
@@ -42,7 +43,8 @@ function setReady(now: boolean) {
 		held.delete(topic);
 		sendSub(topic);
 	}
-	for (const go of waiting.splice(0)) go();
+	for (const request of waiting) request.resume();
+	waiting.clear();
 }
 
 function onMessage(ev: MessageEvent<FromWorker>) {
@@ -59,6 +61,11 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 		case 'ev': {
 			if (msg.topic === 'session') {
 				const status = (msg.data as { status?: string }).status;
+				signedOut = status === 'signedOut' || status === 'error';
+				if (signedOut) {
+					for (const request of waiting) request.reject(new Error('Sign in to continue'));
+					waiting.clear();
+				}
 				setReady(status === 'ready');
 				if (status !== 'restoring' && status !== 'booting') notReadySince = 0;
 				else notReadySince ||= Date.now();
@@ -136,11 +143,8 @@ function attach(next: MessagePort) {
 	}
 	next.postMessage({ t: 'hello', tabId });
 	next.postMessage({ t: 'ping' });
+	held.clear();
 	for (const topic of listeners.keys()) sendSub(topic);
-	for (const topic of [...held]) {
-		held.delete(topic);
-		sendSub(topic);
-	}
 }
 
 /** Starts this tab's engine (again), and has every tab connect to it. */
@@ -306,11 +310,19 @@ async function call<M extends ApiMethod>(method: M, arg: ApiArg<M>): Promise<Awa
 	// Copied now: the caller's state may change while this waits.
 	arg = plain(arg) as ApiArg<M>;
 	if (!port) await whenConnected;
-	if (!ready && !UNGATED.has(method)) await new Promise<void>((r) => waiting.push(r));
+	while (!ready && !UNGATED.has(method)) {
+		if (signedOut) throw new Error('Sign in to continue');
+		await new Promise<void>((resume, reject) => waiting.add({ resume, reject }));
+	}
 	const id = nextId++;
 	return new Promise<Awaited<ReturnType<Api[M]>>>((resolve, reject) => {
 		pending.set(id, { resolve: resolve as (v: unknown) => void, reject, method, at: Date.now() });
-		port!.postMessage({ t: 'req', id, method, arg }, transferablesOf(arg));
+		try {
+			port!.postMessage({ t: 'req', id, method, arg }, transferablesOf(arg));
+		} catch (error) {
+			pending.delete(id);
+			reject(error);
+		}
 	});
 }
 

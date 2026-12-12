@@ -93,6 +93,8 @@ const idle = (fn: () => void) => ('requestIdleCallback' in globalThis ? requestI
 const dirty = new Map<string, () => unknown>();
 let scheduled: ReturnType<typeof setTimeout> | undefined;
 let cleared = false;
+let generation = 0;
+let writes = Promise.resolve();
 
 function schedule(name: string, value: () => unknown) {
 	if (cleared) return;
@@ -111,23 +113,31 @@ if (typeof addEventListener === 'function') {
 	addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && now());
 }
 
-async function flush() {
+function flush() {
 	scheduled = undefined;
 	const jobs = [...dirty];
 	dirty.clear();
+	const current = generation;
+	writes = writes.then(() => persist(jobs, current));
+	return writes;
+}
+
+async function persist(jobs: [string, () => unknown][], current: number) {
 	for (const [name, value] of jobs) {
+		if (generation !== current) return;
 		try {
 			const sealed = await seal(value());
-			if (!cleared) await op('readwrite', (s) => s.put(sealed, name));
+			if (generation === current) await op('readwrite', (s) => s.put(sealed, name));
 		} catch (e) {
 			console.warn('[cache] write failed', e);
 		}
 	}
 	// Keep the most recently viewed rooms' messages; forget the rest.
 	const viewed = jobs.filter(([name]) => name.startsWith('tl:')).map(([name]) => name.slice(3));
-	if (!viewed.length || cleared) return;
+	if (!viewed.length || generation !== current) return;
 	try {
 		const recent = (await op<string[] | undefined>('readonly', (s) => s.get('recent'))) ?? [];
+		if (generation !== current) return;
 		const next = [...viewed.reverse(), ...recent.filter((id) => !viewed.includes(id))];
 		const dropped = next.splice(ROOMS_KEPT);
 		await op('readwrite', (s) => s.put(next, 'recent'));
@@ -147,11 +157,14 @@ export function rememberTimeline(roomId: string, items: TItem[]) {
 /** Forget everything: signed out, or someone else signed in. */
 export async function forget() {
 	cleared = true;
+	generation++;
+	clearTimeout(scheduled);
+	scheduled = undefined;
 	dirty.clear();
+	keyp = undefined;
 	try {
 		await op('readwrite', (s) => s.clear());
 	} catch {}
-	keyp = undefined;
 	// And the avatars kept beside it (media.ts).
 	try {
 		for (const k of await caches.keys()) if (k.startsWith('chat-avatars-')) await caches.delete(k);
