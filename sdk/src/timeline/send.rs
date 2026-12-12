@@ -283,9 +283,8 @@ pub async fn enqueue(c: &Client, room: &str, kind: &str, content: Value, thread:
     let txn = new_txn();
     let preview = {
         let raw = json!({ "type": kind, "content": content, "sender": c.me, "origin_server_ts": rt::now_ms(), "event_id": "" }).to_string();
-        let rec = c.with_room(room, |r| r.rec.clone()).unwrap_or_default();
         Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None })
-            .map(|ev| timeline::preview_of(&timeline::content(&rec, &ev, None, &c.me)))
+            .and_then(|ev| c.with_room(room, |r| timeline::preview_of(&timeline::content(&r.rec, &ev, None, &c.me))))
             .unwrap_or_default()
     };
     let echo = Echo {
@@ -308,9 +307,9 @@ pub async fn enqueue(c: &Client, room: &str, kind: &str, content: Value, thread:
     if let Some(u) = &echo.upload
         && u.size() <= STORED_FILE
     {
-        b.media(&file_key(&u.local_id), u.data.as_ref().clone())?;
+        b.media(&file_key(&u.local_id), u.data.clone())?;
         if let Some((t, _)) = &u.thumbnail {
-            b.media(&format!("{}#thumb", file_key(&u.local_id)), t.as_ref().clone())?;
+            b.media(&format!("{}#thumb", file_key(&u.local_id)), t.clone())?;
         }
         echo.file = Some(StoredFile { local_id: u.local_id.clone(), mimetype: u.mimetype.clone(), filename: u.filename.clone(), thumb_mime: u.thumbnail.as_ref().map(|t| t.1.clone()) });
     }
@@ -464,10 +463,10 @@ pub async fn restore(c: &Client) {
             continue;
         };
         let thumbnail = match &f.thumb_mime {
-            Some(m) => c.store.media(&format!("{}#thumb", file_key(&f.local_id))).await.ok().flatten().map(|t| (Rc::new(t), m.clone())),
+            Some(m) => c.store.media(&format!("{}#thumb", file_key(&f.local_id))).await.ok().flatten().map(|t| (std::sync::Arc::new(t), m.clone())),
             None => None,
         };
-        let data = Rc::new(data);
+        let data = std::sync::Arc::new(data);
         media::keep_local(&f.local_id, data.clone(), &f.mimetype);
         if let Some((t, m)) = &thumbnail {
             media::keep_local(&format!("{}#thumb", f.local_id), t.clone(), m);

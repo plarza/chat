@@ -387,7 +387,7 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
     let thumb = match (thumbnail, a.get("thumbnail")) {
         (Some(bytes), Some(t)) => {
             info["thumbnail_info"] = json!({ "mimetype": t["mimetype"], "size": bytes.len(), "w": t["width"], "h": t["height"] });
-            Some((Rc::new(bytes), t["mimetype"].as_str().unwrap_or("image/jpeg").to_owned()))
+            Some((std::sync::Arc::new(bytes), t["mimetype"].as_str().unwrap_or("image/jpeg").to_owned()))
         }
         _ => None,
     };
@@ -406,7 +406,7 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
         content["m.relates_to"] = rel;
     }
     mention_quoted(c, &room, reply, &mut content);
-    let data = Rc::new(data);
+    let data = std::sync::Arc::new(data);
     media::keep_local(&local, data.clone(), &mimetype);
     if let Some((b, m)) = &thumb {
         media::keep_local(&format!("{local}#thumb"), b.clone(), m);

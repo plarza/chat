@@ -25,6 +25,10 @@ const STORE = 'kv';
 const ROOMS_KEPT = 12;
 /** Items kept per room: enough to fill a tall screen. */
 const ITEMS_KEPT = 60;
+/** One screen while the worker sends its snapshot. The disk cache can fill
+ * a larger screen on cold start, when loading the engine takes longer. */
+const PREVIEW_ITEMS = 24;
+const PREVIEW_ROOMS = Math.floor(ROOMS_KEPT * ITEMS_KEPT / PREVIEW_ITEMS);
 
 let dbp: Promise<IDBDatabase> | undefined;
 function db(): Promise<IDBDatabase> {
@@ -52,8 +56,16 @@ function key(): Promise<CryptoKey> {
 		const k = await op<CryptoKey | undefined>('readonly', (s) => s.get('key'));
 		if (k) return k;
 		const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-		await op('readwrite', (s) => s.put(made, 'key'));
-		return made;
+		// Two tabs can see an empty database. Only one key may win.
+		try {
+			await op('readwrite', (s) => s.add(made, 'key'));
+			return made;
+		} catch (e) {
+			if (!(e instanceof DOMException && e.name === 'ConstraintError')) throw e;
+			const winner = await op<CryptoKey | undefined>('readonly', (s) => s.get('key'));
+			if (!winner) throw e;
+			return winner;
+		}
 	})();
 	return keyp;
 }
@@ -81,6 +93,8 @@ export async function remembered(): Promise<Remembered | undefined> {
 
 /** A room's remembered last messages. */
 export async function rememberedTimeline(roomId: string): Promise<TItem[] | undefined> {
+	const pending = recentItems.get(roomId);
+	if (pending) return pending;
 	try {
 		return await open<TItem[]>(await op('readonly', (s) => s.get(`tl:${roomId}`)));
 	} catch {
@@ -150,13 +164,36 @@ export function rememberState(state: () => Remembered) {
 	schedule('state', state);
 }
 
-export function rememberTimeline(roomId: string, items: TItem[]) {
-	schedule(`tl:${roomId}`, () => items.slice(-ITEMS_KEPT));
+// Retain a bounded tail, never the whole scrolled history. Paging backwards
+// usually leaves the tail identical and needs no new encryption or disk I/O.
+const recentItems = new Map<string, TItem[]>();
+export function rememberTimeline(roomId: string, items: TItem[], previous: TItem[]) {
+	if (cleared) return;
+	const old = recentItems.get(roomId);
+	const start = Math.max(0, items.length - ITEMS_KEPT);
+	const prior = Math.max(0, previous.length - ITEMS_KEPT);
+	if (old && items.length - start === previous.length - prior) {
+		let same = true;
+		for (let i = start; i < items.length; i++) {
+			if (items[i] !== previous[prior + i - start]) { same = false; break; }
+		}
+		if (same) return;
+	}
+	recentItems.delete(roomId);
+	recentItems.set(roomId, items.slice(-PREVIEW_ITEMS));
+	if (recentItems.size > PREVIEW_ROOMS) recentItems.delete(recentItems.keys().next().value!);
+	const tail = items.slice(start);
+	schedule(`tl:${roomId}`, () => tail);
 }
+
+/** In-memory data that belongs to this account, such as link previews. */
+export const onForget = new Set<() => void>();
 
 /** Forget everything: signed out, or someone else signed in. */
 export async function forget() {
 	cleared = true;
+	recentItems.clear();
+	for (const clear of onForget) clear();
 	generation++;
 	clearTimeout(scheduled);
 	scheduled = undefined;

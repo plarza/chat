@@ -8,7 +8,7 @@ import SvtAv1Enc
 ///
 /// 10 bits even for an 8-bit picture: at 8, a dark, smooth gradient (a wall at night) breaks into
 /// blocks at any bitrate worth sending.
-enum VideoEncoding {
+nonisolated enum VideoEncoding {
     struct Made {
         let url: URL
         let width: Int
@@ -64,6 +64,8 @@ enum VideoEncoding {
         defer { encoder.close() }
 
         let out = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        var saved = false
+        defer { if !saved { try? FileManager.default.removeItem(at: out) } }
         let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
         let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: try encoder.format())
         videoIn.expectsMediaDataInRealTime = false
@@ -80,6 +82,7 @@ enum VideoEncoding {
             }
         }
 
+        guard sound == nil || audioIn != nil else { throw Failure.writer("MP4 won't take the audio track") }
         guard reader.startReading() else { throw Failure.writer(reader.error?.localizedDescription ?? "reader") }
         guard writer.startWriting() else { throw Failure.writer(writer.error?.localizedDescription ?? "writer") }
         writer.startSession(atSourceTime: .zero)
@@ -88,7 +91,7 @@ enum VideoEncoding {
         // pictures that run too far ahead of the sound.
         var heldSound: CMSampleBuffer?
         var soundDone = sound == nil || audioIn == nil
-        func pumpSound(until t: CMTime) {
+        func pumpSound(until t: CMTime) throws {
             guard let sound, let audioIn, !soundDone else { return }
             while audioIn.isReadyForMoreMediaData {
                 guard let next = heldSound ?? sound.copyNextSampleBuffer() else { soundDone = true; audioIn.markAsFinished(); return }
@@ -97,17 +100,17 @@ enum VideoEncoding {
                 // everything, even +infinity) would otherwise be held for ever.
                 let at = CMSampleBufferGetPresentationTimeStamp(next)
                 if at.isValid, at > t { heldSound = next; return }
-                audioIn.append(next)
+                guard audioIn.append(next) else { throw Failure.writer(writer.error?.localizedDescription ?? "audio") }
             }
         }
 
         // Pictures in, packets out, written as they come.
         func write(_ packets: [Encoder.Packet]) async throws {
             for p in packets {
-                pumpSound(until: p.pts + CMTime(value: 1, timescale: 2))
+                try pumpSound(until: p.pts + CMTime(value: 1, timescale: 2))
                 while !videoIn.isReadyForMoreMediaData {
                     if writer.status == .failed { throw Failure.writer(writer.error?.localizedDescription ?? "failed") }
-                    pumpSound(until: .positiveInfinity)
+                    try pumpSound(until: .positiveInfinity)
                     try await Task.sleep(for: .milliseconds(5))
                 }
                 guard let sample = p.sample(format: try encoder.format()), videoIn.append(sample) else {
@@ -129,11 +132,13 @@ enum VideoEncoding {
 
         while !soundDone {
             if writer.status == .failed { throw Failure.writer(writer.error?.localizedDescription ?? "failed") }
-            pumpSound(until: .positiveInfinity)
+            try pumpSound(until: .positiveInfinity)
             if !soundDone { try await Task.sleep(for: .milliseconds(5)) }
         }
+        guard reader.status == .completed else { throw Failure.writer(reader.error?.localizedDescription ?? "incomplete input") }
         await writer.finishWriting()
         if writer.status != .completed { throw Failure.writer(writer.error?.localizedDescription ?? "finish") }
+        saved = true
         progress(1)
         return Made(url: out, width: width, height: height, duration: duration)
     }
@@ -305,7 +310,7 @@ enum VideoEncoding {
 }
 
 /// The av1C box's contents (AV1 in ISOBMFF, section 2.3), from the stream's sequence header OBU.
-enum AV1Config {
+nonisolated enum AV1Config {
     /// `tenBit`: as the encoder was told, which is what the sequence header's colour config says.
     static func box(_ obus: Data, tenBit: Bool) -> Data {
         var profile: UInt8 = 0, level: UInt8 = 0, tier: UInt8 = 0, high = false, twelve = false, mono = false

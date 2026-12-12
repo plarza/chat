@@ -12,7 +12,7 @@ struct AddToSpace: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         let space = rooms.spaces.first { $0.id == spaceId }
         let here = Set(space?.descendants ?? [])
-        let list = rooms.rooms(in: nil).filter { !$0.isInvite && !$0.isSpace && !here.contains($0.id) && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
+        let list = rooms.rooms(in: nil).filter { !here.contains($0.id) && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 2) {

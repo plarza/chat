@@ -8,7 +8,23 @@ import UIKit
 final class TimelineModel {
     let roomId: String
     let threadRoot: String?
-    private(set) var items: [TItem] = []
+    private(set) var items: [TItem] = [] {
+        didSet { layout = nil }
+    }
+
+    // Changes to scroll position, typing or selection can redraw a list with no new items.
+    @ObservationIgnored private var layout: (deleted: Bool, updates: Bool, root: String?, rows: [TimelineRow])?
+
+    func rows(deleted: Bool, updates: Bool, excluding root: String?) -> [TimelineRow] {
+        let items = self.items
+        if let layout, layout.deleted == deleted, layout.updates == updates, layout.root == root {
+            return layout.rows
+        }
+        let rows = TimelineRow.make(items, deleted: deleted, updates: updates, excluding: root)
+        layout = (deleted, updates, root, rows)
+        return rows
+    }
+
     private(set) var ready = false
     private(set) var paginating = false
     private(set) var atStart = false
@@ -124,14 +140,18 @@ final class TimelineModel {
         return changed ? TItem(id: item.id, kind: .event(e)) : item
     }
 
+    private static func reactionChange(_ x: TItem, _ y: TItem) -> Bool {
+        guard x.id == y.id, let e = x.event, var f = y.event, e.reactions != f.reactions else { return false }
+        f.reactions = e.reactions
+        return e == f
+    }
+
     /// The same messages, some with different reactions.
     private static func onlyReactions(_ a: [TItem], _ b: [TItem]) -> Bool {
         guard a.count == b.count else { return false }
         var changed = false
         for (x, y) in zip(a, b) where x != y {
-            guard x.id == y.id, let e = x.event, var f = y.event, e.reactions != f.reactions else { return false }
-            f.reactions = e.reactions
-            guard e == f else { return false }
+            guard reactionChange(x, y) else { return false }
             changed = true
         }
         return changed
@@ -150,25 +170,46 @@ final class TimelineModel {
         resyncing = true
         let client = client, topic = topic
         Task { [weak self] in
-            try? await client.call("timelineSnapshot", ["topic": topic])
+            _ = try? await client.call("timelineSnapshot", ["topic": topic])
             self?.resyncing = false
         }
     }
 
     private func apply(_ e: Wire.TimelineEvent) {
-        var next = items
+        let next: [TItem]
         switch e.kind {
         case "snapshot":
             guard let v = e.v else { return }
             // One from before the list this shows: nothing to do.
             if let have = version, have > v { return }
             version = v
-            next = (e.items ?? []).map(\.app).map(named)
+            next = (e.items ?? []).map { named($0.app) }
             if let p = e.pagination { pagination(p) }
         case "diff":
             guard let v = e.v, let base = e.base else { return }
             if let have = version, have >= v { return }
             guard version == base else { return resync() }
+            // Progress, receipts, reactions and edits usually update exactly one
+            // row. Only regroup the list if a layout input actually changed.
+            if let ops = e.ops, ops.count == 1, case let .set(i, value) = ops[0] {
+                guard items.indices.contains(i) else { return resync() }
+                version = v
+                let old = items[i], row = named(value.app)
+                if old != row {
+                    let keep = old.id == row.id && old.eventId == row.eventId && old.layout == row.layout
+                    let saved = keep ? layout : nil
+                    if ready, Self.reactionChange(old, row), !UIAccessibility.isReduceMotionEnabled {
+                        withAnimation(.spring(duration: 0.34, bounce: 0.2)) { items[i] = row }
+                    } else {
+                        items[i] = row
+                    }
+                    layout = saved
+                }
+                failed = false
+                ready = true
+                finishOpening()
+                return
+            }
             version = v
             var list = items
             Wire.apply((e.ops ?? []).map { $0.map { self.named($0.app) } }, to: &list)
@@ -188,7 +229,7 @@ final class TimelineModel {
         ready = true
         finishOpening()
         // A short history: more of it straight away.
-        if e.kind == "snapshot", !pinned, focus == nil, !atStart, next.filter({ $0.event != nil }).count < 20 {
+        if e.kind == "snapshot", !pinned, focus == nil, !atStart, next.lazy.filter({ $0.event != nil }).prefix(20).count < 20 {
             Task { await paginate() }
         }
     }
@@ -249,6 +290,20 @@ final class TimelineModel {
         return bridged
     }
 
+    @ObservationIgnored private var sending: Task<Void, Never>?
+    @ObservationIgnored private var uploadLimit: Int?
+
+    private func loadUploadLimit() async {
+        guard uploadLimit == nil else { return }
+        for path in ["/_matrix/client/v1/media/config", "/_matrix/media/v3/config"] {
+            if let config = try? await client.api("GET", path) as? [String: Any],
+               let size = config["m.upload.size"] as? Int, size > 0 {
+                uploadLimit = size
+                return
+            }
+        }
+    }
+
     /// One message: the first photo or file carries the text (and the reply), any others follow it.
     /// Anything that can't be put on its way out is handed back.
     func send(_ text: String, emotes: [String: String] = [:], attachments: [Attachment] = [], replyTo: TEvent? = nil, failed: @escaping @MainActor (String, [Attachment]) -> Void) {
@@ -258,8 +313,11 @@ final class TimelineModel {
         let base = args([:])
         // Photos and videos take a moment to make ready: the app finishes them in the background.
         if !attachments.isEmpty { Session.preparing += 1 }
-        Task {
+        // Keep later messages behind a video being prepared for the same timeline.
+        let previous = sending
+        sending = Task {
             defer { if !attachments.isEmpty { Session.preparing -= 1 } }
+            await previous?.value
             var body = body
             var left = attachments
             do {
@@ -271,9 +329,14 @@ final class TimelineModel {
                     if let id = replyTo?.eventId { a["replyTo"] = id }
                     try await client.call("send", a)
                 }
+                if !attachments.isEmpty { await loadUploadLimit() }
                 let bridged = attachments.contains { $0.original != nil || $0.kind == .video } ? await Self.bridged(roomId) : false
                 for (i, picked) in attachments.enumerated() {
-                    let a = await picked.ready(bridged: bridged).readyVideo(bridged: bridged)
+                    let a = await picked.ready(bridged: bridged, uploadLimit: uploadLimit)
+                    if let uploadLimit, a.data.count > uploadLimit {
+                        let limit = ByteCountFormatter.string(fromByteCount: Int64(uploadLimit), countStyle: .binary)
+                        throw ChatError("\(a.filename) exceeds the server’s \(limit) upload limit.")
+                    }
                     var args = base
                     args["localId"] = a.id.uuidString
                     args["filename"] = a.filename

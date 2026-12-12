@@ -21,7 +21,7 @@
 	import { deleteMessage } from '#lib/client/actions.ts';
 	import Thumb from './Thumb.svelte';
 	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
-	import { tip } from '#lib/client/tooltip.ts';
+	import { showHeldTip, tip } from '#lib/client/tooltip.ts';
 	import { reactions } from '#lib/client/reactions.svelte.ts';
 
 	let {
@@ -236,6 +236,7 @@
 					use:tip={r.senders.map(nameOf).join(', ')}
 					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
 					aria-pressed={r.mine}
+					oncontextmenu={(e) => showHeldTip(e, r.senders.map(nameOf).join(', '))}
 					onclick={() => react(r.key)}
 				>
 					{#if r.key.startsWith('mxc://')}

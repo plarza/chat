@@ -380,20 +380,13 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
             }
         }
     }
-    if let Some(l) = res.lists.get("all") {
-        c.sync.borrow_mut().list_count = l.count;
-    }
-
-    // 4. Store: rooms, events and where sync is, together.
-    {
-        let mut pos = c.sync.borrow_mut();
-        pos.pos = Some(res.pos.clone());
-        if to_device_since.is_some() {
-            pos.to_device_since = to_device_since;
-        }
-    }
+    // The next request must never acknowledge a position whose writes failed.
+    let mut next = c.sync.borrow().clone();
+    if let Some(l) = res.lists.get("all") { next.list_count = l.count; }
+    next.pos = Some(res.pos.clone());
+    if to_device_since.is_some() { next.to_device_since = to_device_since; }
     let mut batch = Batch::default();
-    batch.meta("sync", &*c.sync.borrow())?;
+    batch.meta("sync", &next)?;
     // Sync can win the race with the send response. A restart must never retry a stored event.
     if applied.sends_changed {
         crate::timeline::send::write_queue(c, &mut batch)?;
@@ -402,6 +395,7 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
         batch.meta("account", &*c.account.borrow())?;
     }
     c.persist(batch, false).await?;
+    *c.sync.borrow_mut() = next;
 
     // 5. The UI.
     let was_loaded = c.list_loaded.get();
@@ -415,7 +409,12 @@ async fn apply(c: &Client, body: &[u8]) -> Result<()> {
     if c.list_loaded.get() != was_loaded || first_batch {
         applied.changed.extend(c.rooms.borrow().keys().cloned());
     }
-    c.refresh(&applied.changed);
+    if applied.changed.is_empty() && !was_loaded && c.list_loaded.get() {
+        room::refresh_list(c, &applied.changed);
+    } else {
+        c.refresh(&applied.changed);
+    }
+    crate::history::notify(c, &applied.changed);
 
     // 6. What the response set going: keys for new members, late keys, verification.
     for id in &applied.track {
@@ -457,20 +456,13 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
     }
     // Where what it sends again already is: stored, or placed and not yet stored.
     let ids: Vec<Option<String>> = incoming.iter().map(|e| event_id_of(&e.raw)).collect();
-    let mut stored = if incoming.is_empty() { Default::default() } else { c.store.positions(id, ids.iter().flatten().cloned().collect()).await? };
-    c.with_room(id, |room| {
-        for e in room.pending().map(|e| (event_id_of(&e.raw), e.seq)).chain(room.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
-            if let (Some(i), s) = e {
-                stored.insert(i, s);
-            }
-        }
-    });
-
+    let stored = if incoming.is_empty() { Default::default() } else { crate::timeline::paginate::positions(c, id, &ids).await? };
     let mut members_changed = false;
     let mut redactions: Vec<(String, String)> = Vec::new();
     {
         let mut rooms = c.rooms.borrow_mut();
-        let room = rooms.get_mut(id).expect("inserted above");
+        // A local forget can remove the room during decryption or the store read.
+        let Some(room) = rooms.get_mut(id) else { return Ok(()) };
         let rec = &mut room.rec;
         room.dirty = true;
         if let Some(m) = membership(r) {
@@ -504,6 +496,7 @@ async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Appl
             rec.highlight_count = n;
         }
         if let Some(s) = r.invite_state.as_ref().or(r.stripped_state.as_ref()) {
+            rec.state_ver += 1;
             rec.stripped = s.iter().map(|e| e.get().to_owned()).collect();
         }
         for raw in &r.required_state {
@@ -605,7 +598,7 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
     let Some(content) = ev.get("content").and_then(Value::as_object) else { return false };
     let mut rooms = c.rooms.borrow_mut();
     let Some(room) = rooms.get_mut(id) else { return false };
-    let pos: std::collections::HashMap<String, i64> = room.events().iter().map(|e| (e.event_id.clone(), e.rec.seq)).collect();
+    let pos: std::collections::HashMap<&str, i64> = room.events.as_deref().unwrap_or_default().iter().map(|e| (e.event_id.as_str(), e.rec.seq)).collect();
     let mut changed = false;
     for (event_id, types) in content {
         for kind in ["m.read", "m.read.private"] {
@@ -622,7 +615,7 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
                 let ts = r.get("ts").and_then(Value::as_u64).unwrap_or(0);
                 let newer = match room.rec.receipts.get(user) {
                     None => true,
-                    Some(old) => match (pos.get(event_id), pos.get(&old.event_id)) {
+                    Some(old) => match (pos.get(event_id.as_str()), pos.get(old.event_id.as_str())) {
                         (Some(a), Some(b)) => a > b,
                         (Some(_), None) => true,
                         (None, Some(_)) => false,

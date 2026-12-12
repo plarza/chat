@@ -46,7 +46,7 @@ enum Write {
     Event { room: String, seq: i64, id: String, ts: u64, utd: Option<String>, v: Vec<u8>, text: Option<Text> },
     DelEvent(String, i64),
     ClearEvents(String),
-    Media(String, Vec<u8>),
+    Media(String, std::sync::Arc<Vec<u8>>),
     DelMedia(String),
 }
 
@@ -68,31 +68,34 @@ const LEVEL: i32 = 3;
 
 /// The account's dictionary, to compress and decompress events with.
 pub struct Codec {
-    enc: zstd::dict::EncoderDictionary<'static>,
-    dec: zstd::dict::DecoderDictionary<'static>,
+    // The database owner reuses the contexts for every row; allocating zstd's
+    // workspace once per message dominates short reads. No plaintext is shared
+    // between accounts. Each frame is still independently decodable.
+    enc: std::sync::Mutex<zstd::bulk::Compressor<'static>>,
+    dec: std::sync::Mutex<zstd::bulk::Decompressor<'static>>,
 }
 
 impl Codec {
-    fn new(dict: &[u8]) -> Codec {
-        Codec { enc: zstd::dict::EncoderDictionary::copy(dict, LEVEL), dec: zstd::dict::DecoderDictionary::copy(dict) }
+    fn new(dict: &[u8]) -> Result<Codec> {
+        Ok(Codec {
+            enc: std::sync::Mutex::new(zstd::bulk::Compressor::with_dictionary(LEVEL, dict).map_err(store_err)?),
+            dec: std::sync::Mutex::new(zstd::bulk::Decompressor::with_dictionary(dict).map_err(store_err)?),
+        })
     }
 }
 
 /// An event's MessagePack, as its row stores it.
-fn encode(codec: Option<&Codec>, plain: Vec<u8>) -> Vec<u8> {
-    if let Some(c) = codec
-        && let Ok(mut z) = zstd::bulk::Compressor::with_prepared_dictionary(&c.enc)
-        && let Ok(packed) = z.compress(&plain)
-    {
-        let mut out = Vec::with_capacity(packed.len() + 1);
-        out.push(ZSTD);
-        out.extend_from_slice(&packed);
-        return out;
+fn encode(codec: Option<&Codec>, mut plain: Vec<u8>) -> Vec<u8> {
+    if let Some(c) = codec && let Ok(mut z) = c.enc.lock() {
+        let mut out = vec![0; zstd::zstd_safe::compress_bound(plain.len()) + 1];
+        if let Ok(n) = z.compress_to_buffer(&plain, &mut out[1..]) {
+            out[0] = ZSTD;
+            out.truncate(n + 1);
+            return out;
+        }
     }
-    let mut out = Vec::with_capacity(plain.len() + 1);
-    out.push(RAW);
-    out.extend_from_slice(&plain);
-    out
+    plain.insert(0, RAW);
+    plain
 }
 
 /// An event row's MessagePack.
@@ -101,7 +104,7 @@ fn decode(codec: Option<&Codec>, row: &[u8]) -> Option<Vec<u8>> {
         (&RAW, rest) => Some(rest.to_vec()),
         (&ZSTD, rest) => {
             let c = codec?;
-            let mut d = zstd::bulk::Decompressor::with_prepared_dictionary(&c.dec).ok()?;
+            let mut d = c.dec.lock().ok()?;
             // Our one-shot compressor records the original size. Repetitive messages
             // can shrink by orders of magnitude, so no fixed ratio bounds it.
             let size = zstd::zstd_safe::get_frame_content_size(rest).ok()??;
@@ -246,7 +249,7 @@ impl Store {
             if e.contains("not a database") { Error::Store("The store's key doesn't open it".into()) } else { store_err(e) }
         })?;
         let dict: Option<Vec<u8>> = rt::db_call(&db, |c| c.query_row("SELECT v FROM meta WHERE k = 'zdict'", [], |r| r.get(0)).optional()).await.map_err(store_err)?;
-        let codec = std::sync::Arc::new(std::sync::RwLock::new(dict.map(|d| std::sync::Arc::new(Codec::new(&d)))));
+        let codec = std::sync::Arc::new(std::sync::RwLock::new(dict.map(|d| Codec::new(&d).map(std::sync::Arc::new)).transpose()?));
         let store = Store { db, name, codec };
         let codec = store.codec();
         store.call(move |c| upgrade_edits(c, codec.as_deref())).await?;
@@ -457,22 +460,34 @@ impl Store {
     /// Answers whether there's more to do.
     pub async fn compact(&self) -> Result<bool> {
         if self.codec().is_none() {
-            let samples: Option<Vec<Vec<u8>>> = self
-                .call(|c| {
-                    let n: i64 = c.query_row("SELECT count(*) FROM events", [], |r| r.get(0))?;
-                    if n < TRAIN_AT {
-                        return Ok(None);
-                    }
-                    let rows: Vec<Vec<u8>> = c.prepare("SELECT v FROM events ORDER BY random() LIMIT ?1")?.query_map([SAMPLES], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-                    Ok(Some(rows.iter().filter_map(|v| decode(None, v)).collect()))
-                })
-                .await?;
-            let Some(samples) = samples else { return Ok(false) };
-            let dict = zstd::dict::from_samples(&samples, DICT_BYTES).map_err(store_err)?;
+            let dict = self.call(|c| {
+                if !c.prepare_cached("SELECT 1 FROM events LIMIT 1 OFFSET ?1")?.exists([TRAIN_AT - 1])? {
+                    return Ok(None);
+                }
+                // A bounded sample, even for multi-megabyte events. On native the
+                // database thread can train without blocking the engine. In the
+                // browser use raw dictionary content, avoiding a synchronous
+                // training pass and its large permanent wasm heap high-water mark.
+                let mut rows = c.prepare("SELECT substr(v, 2, 1024) FROM events ORDER BY n DESC LIMIT ?1")?;
+                let mut samples = Vec::new();
+                let mut bytes = 0;
+                for row in rows.query_map([SAMPLES], |r| r.get::<_, Vec<u8>>(0))? {
+                    let sample = row?;
+                    bytes += sample.len();
+                    samples.push(sample);
+                    if bytes >= if cfg!(target_arch = "wasm32") { DICT_BYTES } else { 1024 * 1024 } { break }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                let dict = zstd::dict::from_samples(&samples, DICT_BYTES).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+                #[cfg(target_arch = "wasm32")]
+                let dict = samples.concat();
+                Ok(Some(dict))
+            }).await?;
+            let Some(dict) = dict else { return Ok(false) };
             let stored = dict.clone();
             self.call(move |c| c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('zdict', ?1)", [stored])).await?;
             if let Ok(mut c) = self.codec.write() {
-                *c = Some(std::sync::Arc::new(Codec::new(&dict)));
+                *c = Some(std::sync::Arc::new(Codec::new(&dict)?));
             }
             return Ok(true);
         }
@@ -483,7 +498,7 @@ impl Store {
                 return Ok(false);
             }
             let after: i64 = c.query_row("SELECT v FROM meta WHERE k = 'zat'", [], |r| r.get::<_, Vec<u8>>(0)).optional()?.and_then(|v| unpack(&v).ok()).unwrap_or(0);
-            let rows: Vec<(i64, Vec<u8>)> = c.prepare_cached("SELECT n, v FROM events WHERE n > ?1 ORDER BY n LIMIT 1000")?.query_map([after], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+            let rows: Vec<(i64, Vec<u8>)> = c.prepare_cached("SELECT n, v FROM events WHERE n > ?1 ORDER BY n LIMIT 256")?.query_map([after], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
             let tx = c.transaction()?;
             for (n, v) in &rows {
                 if v.first() == Some(&RAW) {
@@ -576,7 +591,7 @@ fn apply(tx: &Transaction, w: Write, codec: Option<&Codec>) -> rusqlite::Result<
         }
         Write::DelEvent(room, seq) => tx.prepare_cached("DELETE FROM events WHERE room = (SELECT n FROM rooms WHERE id = ?1) AND seq = ?2")?.execute(params![room, seq])?,
         Write::ClearEvents(room) => clear_events(tx, &room)?,
-        Write::Media(k, v) => tx.prepare_cached("INSERT OR REPLACE INTO media (k, v) VALUES (?1, ?2)")?.execute(params![k, v])?,
+        Write::Media(k, v) => tx.prepare_cached("INSERT OR REPLACE INTO media (k, v) VALUES (?1, ?2)")?.execute(params![k, v.as_slice()])?,
         Write::DelMedia(k) => tx.prepare_cached("DELETE FROM media WHERE k = ?1")?.execute([k])?,
     };
     Ok(())
@@ -689,12 +704,17 @@ impl Batch {
         self.writes.push(Write::DelRoom(room.to_owned()));
     }
     /// An event, and what it adds to (or takes from) the search index.
+    #[cfg(test)]
     pub fn event(&mut self, room: &str, ev: &EvRecord) -> Result<()> {
-        let parsed = crate::model::Event::parse(ev.clone());
-        let id = parsed.as_ref().map(|e| e.event_id.clone()).unwrap_or_default();
-        let ts = parsed.as_ref().map(|e| e.ts).unwrap_or(0);
+        let parsed = Event::parse(ev.clone()).ok_or_else(|| Error::invalid("Invalid event"))?;
+        self.parsed_event(room, &parsed)
+    }
+    pub fn parsed_event(&mut self, room: &str, parsed: &Event) -> Result<()> {
+        let ev = &parsed.rec;
+        let id = parsed.event_id.clone();
+        let ts = parsed.ts;
         let utd = ev.utd.as_ref().and_then(|u| u.session_id.clone());
-        let text = parsed.as_ref().and_then(|p| crate::search::text_of(ev, p));
+        let text = crate::search::text_of(ev, parsed);
         self.writes.push(Write::Event { room: room.to_owned(), seq: ev.seq, id, ts, utd, v: pack(ev)?, text });
         Ok(())
     }
@@ -707,7 +727,7 @@ impl Batch {
     pub fn del_media(&mut self, key: &str) {
         self.writes.push(Write::DelMedia(key.to_owned()));
     }
-    pub fn media(&mut self, key: &str, bytes: Vec<u8>) -> Result<()> {
+    pub fn media(&mut self, key: &str, bytes: std::sync::Arc<Vec<u8>>) -> Result<()> {
         self.writes.push(Write::Media(key.to_owned(), bytes));
         Ok(())
     }
@@ -715,7 +735,7 @@ impl Batch {
 
 #[test]
 fn compressed_messages_round_trip_even_when_highly_repetitive() {
-    let codec = Codec::new(b"hello");
+    let codec = Codec::new(b"hello").unwrap();
     let text = "test ".repeat(8_000).into_bytes();
     let stored = encode(Some(&codec), text.clone());
     assert_eq!(stored[0], ZSTD);

@@ -13,8 +13,13 @@
 const HOMELAB = process.env.HOMELAB ?? 'git+https://git.aza.network/aza/homelab';
 const HOST = process.env.CHAT_TEST_HOST ?? 'azalab-1';
 const LOCAL = HOST === 'local';
+// Unattended runs can require an existing multiplexed connection. If it
+// disappears, fail without starting a new connection or asking an agent.
+const sshOptions = process.env.CHAT_TEST_SSH_MASTER_ONLY
+	? ['-o', 'BatchMode=yes', '-o', 'IdentityAgent=none', '-o', 'ProxyCommand=false']
+	: [];
 /** A command run where the homeservers are: through ssh, or here (from the home directory, as ssh's are). */
-const there = (script: string) => (LOCAL ? ['bash', '-c', `cd && ${script}`] : ['ssh', HOST, script]);
+const there = (script: string) => (LOCAL ? ['bash', '-c', `cd && ${script}`] : ['ssh', ...sshOptions, HOST, script]);
 /** Where the homeservers' directories are on azalab-1. */
 const ROOT = '.cache/chat-tests';
 
@@ -25,7 +30,7 @@ async function onHost(script: string) {
 		return out.trim();
 	}
 	const token = (await Bun.$`security find-generic-password -s git.aza.network-api -w`.text()).trim();
-	const p = Bun.spawn(['ssh', HOST, `read -r t; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://claude:$t@git.aza.network/.insteadOf" GIT_CONFIG_VALUE_0=https://git.aza.network/; ${script}`], {
+	const p = Bun.spawn(['ssh', ...sshOptions, HOST, `read -r t; export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://claude:$t@git.aza.network/.insteadOf" GIT_CONFIG_VALUE_0=https://git.aza.network/; ${script}`], {
 		stdin: new Blob([`${token}\n`]),
 		stdout: 'pipe',
 		stderr: 'pipe'
@@ -135,7 +140,7 @@ export async function startHomeserver(name: string, hs: Homeserver | { from: str
 		// pasta: another is tried.
 		const remote = 20000 + Math.floor(Math.random() * 40000);
 		const serve = `${prepare} && ${env} exec ${program} ${dir} ${LOCAL ? local : remote}`;
-		const ssh = Bun.spawn(LOCAL ? there(serve) : ['ssh', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, serve], {
+		const ssh = Bun.spawn(LOCAL ? there(serve) : ['ssh', ...sshOptions, '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, serve], {
 			stdin: 'pipe',
 			stdout: 'ignore',
 			stderr: 'pipe'

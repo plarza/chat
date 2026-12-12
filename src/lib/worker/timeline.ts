@@ -50,8 +50,12 @@ topicStarter(
 			} catch {}
 		};
 	},
-	// A room you just left stays open a minute: a quick look elsewhere and back is instant.
-	{ ms: 60_000, max: 4, only: (rest) => !rest.includes('|') }
+	// Keep one small live view for a quick return. A deep scroll can hold
+	// thousands of rows in both Rust and JS. Release it on the last unsubscribe.
+	{ ms: 5000, max: 1, only: (rest) => {
+		const view = snapshot(`timeline:${rest}`) as TimelineState | undefined;
+		return !rest.includes('|') && !!view && view.items.length <= 100;
+	} }
 );
 
 // The engine makes the message's content: its Markdown, mentions and custom emoji.

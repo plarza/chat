@@ -1,7 +1,6 @@
 // UI state, fed by the worker's topics.
 
 import { goto } from '$app/navigation';
-import { untrack } from 'svelte';
 import type {
 	CryptoState,
 	PaginationState,
@@ -339,10 +338,7 @@ export class TimelineView {
 	/** Newer history, for a timeline around an event; `end` once it reaches the present. */
 	forward = $state<'idle' | 'loading' | 'end'>('end');
 	ready = $state(false);
-	/**
-	 * Where you'd read up to (your fully-read marker): the "New" divider goes after it. Placed here
-	 * rather than by the SDK, which misplaces its divider when it fills a gap in the history.
-	 */
+	/** Keep the position from opening the room as older pages arrive. */
 	fullyRead = $state<string>();
 	private stop: () => void;
 
@@ -352,28 +348,24 @@ export class TimelineView {
 	) {
 		const key = (threadRoot ? `timeline:${roomId}|${threadRoot}` : `timeline:${roomId}`) as `timeline:${string}`;
 		if (threadRoot?.startsWith('at:')) this.forward = 'idle';
-		// Untracked: this runs inside whatever effect creates the view, which mustn't come to
-		// depend on the session and rebuild the timeline whenever it changes.
-		const me = untrack(() => session.value.userId ?? '');
-		if (!threadRoot || threadRoot.startsWith('at:'))
-			sdk.api({ method: 'GET', path: `/_matrix/client/v3/user/${encodeURIComponent(me)}/rooms/${encodeURIComponent(roomId)}/account_data/m.fully_read` })
-				.then((r: { event_id?: string }) => (this.fullyRead ??= r.event_id))
-				.catch(() => {});
 		// The room's last messages as this device remembers them, until the worker's arrive.
 		const live = !threadRoot;
 		if (live)
 			void rememberedTimeline(roomId).then((items) => {
 				if (items && !this.ready && !this.stopped) {
+					// A preview can paint immediately. Pagination and receipts wait
+					// for the live snapshot, which may have a different tail.
 					this.items = items;
-					this.ready = true;
 				}
 			});
 		this.stop = subscribe(key, (next) => {
 			this.pagination = next.pagination;
+			if (live || threadRoot?.startsWith('at:')) this.fullyRead ??= next.fullyRead ?? undefined;
 			if (this.items === next.items) return;
+			const previous = this.items;
 			this.items = next.items;
 			this.ready = true;
-			if (live) rememberTimeline(roomId, this.items);
+			if (live) rememberTimeline(roomId, this.items, previous);
 		});
 	}
 

@@ -8,7 +8,6 @@
 	import { personMatches, session, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import { openMenu, type MenuItem } from './Menu.svelte';
-	import { membersOf } from './Composer.svelte';
 	import { verifyUser } from './Verification.svelte';
 	import { toast } from './Toast.svelte';
 	import { openProfile } from './ProfileCard.svelte';
@@ -26,18 +25,14 @@
 	let query = $state('');
 
 	$effect(() => {
-		loading = true;
+		const cached = people.cachedMembers(roomId);
+		members = cached ?? [];
+		loading = !cached?.length;
 		let live = true;
-		membersOf(roomId).then((m) => {
-			// Empty is how a failed load comes back: the refresh below keeps asking.
-			if (!live || !m.length) return;
-			members = m;
-			loading = false;
-		});
 		// Refresh in the background: the cached list may be stale. Failed, it's asked again.
 		const refresh = (wait: number) =>
-			sdk
-				.members(roomId)
+			people
+				.membersOf(roomId, true)
 				.then((m) => {
 					if (!live) return;
 					members = m;
@@ -106,7 +101,7 @@
 			toast(`Invited ${found.find((u) => u.userId === userId)?.displayName ?? shortName(userId)}`);
 			inviting = '';
 			showInvite = false;
-			members = await sdk.members(roomId);
+			members = await people.membersOf(roomId, true);
 		} catch (e) {
 			toast((e as Error).message, 'danger');
 		}

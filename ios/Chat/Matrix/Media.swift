@@ -190,5 +190,5 @@ nonisolated final class LinkPreviews: @unchecked Sendable {
 
     private final class Found { let url: URL?; init(_ u: URL?) { url = u } }
     nonisolated(unsafe) private static let links: NSCache<NSString, Found> = { let c = NSCache<NSString, Found>(); c.countLimit = 2000; return c }()
-    nonisolated(unsafe) private static let finder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    nonisolated private static let finder = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 }

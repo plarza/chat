@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::{AbortHandle, Abortable, LocalBoxFuture};
@@ -270,9 +270,13 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
 
 // The store
 
-/// An account's database: SQLite (SQLCipher), used off the engine thread.
-#[derive(Clone)]
-pub struct Db(Arc<Mutex<Option<Connection>>>);
+/// One connection owner per account. Jobs enter in engine order, including a close
+/// barrier. Dropping an awaiting task never cancels a write already submitted.
+type DbJob = Box<dyn FnOnce(&mut Connection) + Send>;
+pub struct Db {
+    jobs: RefCell<Option<std::sync::mpsc::Sender<DbJob>>>,
+    owner: RefCell<Option<std::thread::JoinHandle<()>>>,
+}
 
 /// Where an account's own store is: a file in its folder.
 pub fn db_name(prefix: &str) -> String {
@@ -284,7 +288,9 @@ pub fn db_name(prefix: &str) -> String {
 pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
     let path = name.to_owned();
     let key = *key;
-    let conn = tokio::task::spawn_blocking(move || -> Result<Connection, String> {
+    let (jobs, rx) = std::sync::mpsc::channel::<DbJob>();
+    let (ready, opened) = futures_channel::oneshot::channel();
+    let open = move || -> Result<Connection, String> {
         if let Some(dir) = Path::new(&path).parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -293,29 +299,31 @@ pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
         super::db_key(&c, &key).map_err(|e| e.to_string())?;
         c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;").map_err(|e| e.to_string())?;
         Ok(c)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(Db(Arc::new(Mutex::new(Some(conn)))))
+    };
+    let owner = std::thread::Builder::new().name("chat-store".into()).spawn(move || {
+        let mut connection = match open() {
+            Ok(db) => db,
+            Err(e) => { let _ = ready.send(Err(e)); return; }
+        };
+        let _ = ready.send(Ok(()));
+        for job in rx { job(&mut connection); }
+    }).map_err(|e| e.to_string())?;
+    opened.await.map_err(|e| e.to_string())??;
+    Ok(Db { jobs: RefCell::new(Some(jobs)), owner: RefCell::new(Some(owner)) })
 }
 
-/// Runs `f` with the connection, on a thread of its own: the engine's thread never waits on disk.
 pub async fn db_call<T: Send + 'static>(db: &Db, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
-    let db = db.0.clone();
-    tokio::task::spawn_blocking(move || {
-        let mut g = db.lock().map_err(|_| "The store broke".to_owned())?;
-        let c = g.as_mut().ok_or_else(|| "The store is closed".to_owned())?;
-        f(c).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let (tx, rx) = futures_channel::oneshot::channel();
+    db.jobs.borrow().as_ref().ok_or("The store is closed")?
+        .send(Box::new(move |conn| { let _ = tx.send(f(conn).map_err(|e| e.to_string())); }))
+        .map_err(|_| "The store stopped")?;
+    rx.await.map_err(|e| e.to_string())?
 }
 
-/// Lets go of the database (its file stays).
+/// Release every SQLite lock before the app may suspend.
 pub fn db_close(db: &Db) {
-    if let Ok(mut g) = db.0.lock() {
-        g.take();
-    }
+    db.jobs.borrow_mut().take();
+    if let Some(owner) = db.owner.borrow_mut().take() { let _ = owner.join(); }
 }
 
 /// The account's crypto store, in its folder, with its key.
@@ -345,4 +353,26 @@ pub async fn delete_account(prefix: &str) -> Result<(), String> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
     }
+}
+
+#[test]
+fn closing_drains_cancelled_writes_in_order() {
+    futures::executor::block_on(async {
+        let dir = std::env::temp_dir().join(format!("chat-fifo-{}", std::process::id()));
+        let path = db_name(dir.to_str().unwrap());
+        let db = db_open(&path, &[42; 32]).await.unwrap();
+        db_call(&db, |conn| conn.execute_batch("CREATE TABLE state(n); INSERT INTO state VALUES (0)")).await.unwrap();
+        for n in 1..=30 {
+            let mut write = Box::pin(db_call(&db, move |conn| conn.execute("UPDATE state SET n=?1 WHERE n=?2", [n, n-1])));
+            // The caller can go away immediately after enqueueing its transaction.
+            let _ = futures::poll!(&mut write);
+        }
+        db_close(&db);
+        assert!(db_call(&db, |_| Ok(())).await.is_err());
+        let db = db_open(&path, &[42; 32]).await.unwrap();
+        let n: i32 = db_call(&db, |conn| conn.query_row("SELECT n FROM state", [], |row| row.get(0))).await.unwrap();
+        assert_eq!(n, 30);
+        db_close(&db);
+        std::fs::remove_dir_all(dir).unwrap();
+    });
 }

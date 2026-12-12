@@ -10,7 +10,7 @@ struct SharePicker: View {
 
     var body: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
-        let list = rooms.rooms(in: nil).filter { !$0.isInvite && !$0.isSpace && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
+        let list = rooms.rooms(in: nil).filter { (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q)) }
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 2) {

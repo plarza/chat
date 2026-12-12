@@ -408,7 +408,8 @@ struct MessageRow: View, Equatable {
         let id = event.eventId ?? event.txnId ?? media.json
         let who = event.isOwn ? "You" : event.displayName
         return Button { if let item = MediaItem.from(event, id: id) { onView(item) } } label: {
-            RemoteImage(json: (thumb ?? media).json, size: size.longest) { theme.raised }
+            // A video without a still has no image source. Fetch the movie only on play.
+            RemoteImage(json: video ? thumb?.json : (thumb ?? media).json, size: size.longest) { theme.raised }
                 .frame(width: size.width, height: size.height)
                 .overlay {
                     if video { PlayMark(size: 52) }

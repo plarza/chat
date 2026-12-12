@@ -1,5 +1,7 @@
 //! The room list: every room as a `RoomSummary` (protocol.ts), most recent activity first.
 
+mod index;
+pub use index::{Index, refresh_list};
 pub mod members;
 pub mod push;
 pub mod spaces;
@@ -9,7 +11,6 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value, json};
 
 use crate::client::{Client, Inner, RoomState};
-use crate::timeline::diff::{self, Item};
 use crate::model::{Ev, Membership, RoomRecord};
 use crate::timeline::{self, Agg};
 use crate::rt;
@@ -116,11 +117,12 @@ fn preview(rec: &RoomRecord, e: &Ev, agg: Option<&Agg>, me: &str) -> Value {
 
 /// An event's latest edit by its sender, as the preview shows it.
 fn latest_edit(events: &[Ev], e: &Ev) -> Option<Agg> {
-    let edit = events
-        .iter()
-        .rev()
-        .find(|x| !x.redacted && x.sender == e.sender && x.relates_to() == Some(("m.replace", e.event_id.as_str())))
-        .and_then(|x| x.content.get("m.new_content").cloned())?;
+    let edit = events.iter()
+        .filter(|x| !x.redacted && x.sender == e.sender && x.kind == e.kind && !x.is_state()
+            && !e.is_state() && x.relates_to() == Some(("m.replace", e.event_id.as_str())))
+        .filter_map(|x| Some(((x.ts, &x.event_id), x.content.get("m.new_content")?.as_object()?)))
+        .max_by_key(|(order, _)| *order)
+        .map(|(_, content)| Value::Object(content.clone()))?;
     Some(Agg { edit: Some(edit), ..Default::default() })
 }
 
@@ -234,95 +236,17 @@ pub fn summary(c: &Inner, r: &RoomState) -> Value {
 }
 
 /// Whether the room list shows a room: not left, and not replaced by a room you're in.
-fn listed(r: &RoomState, joined: &BTreeSet<String>) -> bool {
+fn listed(r: &RoomState, rooms: &std::collections::HashMap<String, RoomState>) -> bool {
     if matches!(r.rec.membership, Membership::Left | Membership::Banned) {
         return false;
     }
     if let Some(succ) = r.rec.state_content("m.room.tombstone", "").and_then(|c| c["replacement_room"].as_str().map(str::to_owned))
-        && joined.contains(&succ)
+        && rooms.get(&succ).is_some_and(|room| room.rec.membership == Membership::Joined)
     {
         return false;
     }
     true
 }
-
-fn sort_key(c: &Inner, r: &RoomState) -> (u64, u64, u64) {
-    let echo = c.sends.borrow().newest_ts(&r.rec.id);
-    (echo.max(r.rec.activity), r.rec.bump_stamp, 0)
-}
-
-/// Recomputes the changed rooms' summaries and the order, and shows the UI the difference.
-pub fn refresh_list(c: &Client, changed: &BTreeSet<String>) {
-    let mut summaries: Vec<(String, String)> = Vec::new();
-    let order: Vec<Item> = {
-        let rooms = c.rooms.borrow();
-        let joined: BTreeSet<String> = rooms.values().filter(|r| r.rec.membership == Membership::Joined).map(|r| r.rec.id.clone()).collect();
-        let mut ids: Vec<(&RoomState, (u64, u64, u64))> = rooms.values().filter(|r| listed(r, &joined)).map(|r| (r, sort_key(c, r))).collect();
-        ids.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.rec.id.cmp(&b.0.rec.id)));
-        let list = c.list.borrow();
-        for (r, _) in &ids {
-            let id = &r.rec.id;
-            if changed.contains(id) || !list.1.contains_key(id) {
-                let s = summary(c, r).to_string();
-                if list.1.get(id) != Some(&s) {
-                    summaries.push((id.clone(), s));
-                }
-            }
-        }
-        ids.iter().map(|(r, _)| Item { id: r.rec.id.clone(), json: serde_json::to_string(&r.rec.id).unwrap_or_default() }).collect()
-    };
-    // Keep the summaries with the rooms, for the next start.
-    {
-        let mut rooms = c.rooms.borrow_mut();
-        for (id, s) in &summaries {
-            if let Some(r) = rooms.get_mut(id) {
-                let v: Value = serde_json::from_str(s).unwrap_or(Value::Null);
-                if r.rec.summary.as_ref() != Some(&v) {
-                    r.rec.summary = Some(v);
-                    r.dirty = true;
-                }
-            }
-        }
-    }
-    // Rooms newly in the list go with their summaries, changed or not: the UI has none for them.
-    {
-        let list = c.list.borrow();
-        let before: std::collections::HashSet<&str> = list.0.iter().map(|i| i.id.as_str()).collect();
-        for item in &order {
-            if !before.contains(item.id.as_str())
-                && !summaries.iter().any(|(id, _)| *id == item.id)
-                && let Some(s) = list.1.get(&item.id)
-            {
-                summaries.push((item.id.clone(), s.clone()));
-            }
-        }
-    }
-    let loaded = c.list_loaded.get();
-    // The first list since the engine opened is the whole list: whoever watches may still hold one
-    // from before it closed (the iPhone app, back from the background), which ops would add to.
-    let first = !c.list_sent.replace(true);
-    let (ops, order_json) = {
-        let mut list = c.list.borrow_mut();
-        let ops = diff::ops(&list.0, &order);
-        let order_json = first.then(|| diff::snapshot(&order));
-        list.0 = order;
-        for (id, s) in &summaries {
-            list.1.insert(id.clone(), s.clone());
-        }
-        (ops, order_json)
-    };
-    let rooms_json = format!("[{}]", summaries.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>().join(","));
-    if let Some(order_json) = order_json {
-        c.emit("rooms", "delta", &format!(r#"{{"kind":"snapshot","order":{order_json},"rooms":{rooms_json},"loaded":{loaded}}}"#));
-    } else {
-        if ops.is_none() && summaries.is_empty() && !changed.contains("\u{0}loaded") {
-            return;
-        }
-        c.emit("rooms", "delta", &format!(r#"{{"kind":"delta","ops":{},"rooms":{rooms_json},"loaded":{loaded}}}"#, ops.unwrap_or_else(|| "[]".into())));
-    }
-    crate::room::spaces::refresh(c);
-}
-
 
 /// Rooms whose latest message isn't known (only reactions and receipts arrived, say): a page
 /// of their history, a few rooms at a time, in the background.

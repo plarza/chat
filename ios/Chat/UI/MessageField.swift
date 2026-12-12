@@ -36,7 +36,7 @@ private nonisolated final class EmoteAttachment: NSTextAttachment, @unchecked Se
     var code = ""
     var url = ""
 
-    static func make(_ code: String, _ url: String, font: UIFont) -> EmoteAttachment {
+    @MainActor static func make(_ code: String, _ url: String, font: UIFont) -> EmoteAttachment {
         let a = EmoteAttachment(data: nil, ofType: nil)
         a.code = code
         a.url = url

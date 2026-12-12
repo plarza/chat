@@ -82,10 +82,15 @@ final class Rooms {
         session.sending = { [weak self] in self?.byId.values.contains { $0.latest?.sending == true } ?? false }
     }
 
-    /// Rooms, not spaces, in order.
-    var all: [RoomSummary] { order.compactMap { byId[$0] }.filter { !$0.isSpace } }
     /// Invites to rooms and to spaces: a space is joined from here before it's in the strip.
-    var invites: [RoomSummary] { order.compactMap { byId[$0] }.filter(\.isInvite) }
+    var invites: [RoomSummary] {
+        let summaries = byId
+        return order.compactMap { id in
+            guard let r = summaries[id], r.isInvite else { return nil }
+            return r
+        }
+    }
+
     /// Top-level spaces in your order (account data, shared with the web); ones not in it go last.
     var topSpaces: [SpaceSummary] {
         let rank = Dictionary(spaceOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
@@ -108,17 +113,24 @@ final class Rooms {
 
     func summary(_ id: String) -> RoomSummary? { byId[id] }
 
-    /// The rooms in a space (all levels), or every room.
+    /// The joined rooms in a space (all levels), or every joined room.
     func rooms(in space: String?) -> [RoomSummary] {
-        guard let space, let s = spaces.first(where: { $0.id == space }) else { return all }
-        let set = Set(s.descendants)
-        return all.filter { set.contains($0.id) }
+        let wanted = space.flatMap { id in spaces.first { $0.id == id }.map { Set($0.descendants) } }
+        let summaries = byId
+        return order.compactMap { id in
+            guard wanted?.contains(id) != false, let r = summaries[id], !r.isSpace, !r.isInvite else { return nil }
+            return r
+        }
     }
 
-    func badge(space: String) -> (mentions: Int, unread: Bool) {
+    /// The engine lists each descendant once, even for nested or overlapping spaces.
+    /// Traverse only those IDs. Badges never need the sorted list of every room.
+    func badge(space: SpaceSummary) -> (mentions: Int, unread: Bool) {
+        let summaries = byId
         var mentions = 0
         var unread = false
-        for r in rooms(in: space) where !r.isInvite {
+        for id in space.descendants {
+            guard let r = summaries[id], !r.isSpace, !r.isInvite else { continue }
             let b = r.badge
             if b.mention { mentions += b.count }
             if b.count > 0 || b.dot { unread = true }
@@ -153,6 +165,9 @@ final class Rooms {
         client = nil
         order = []
         byId = [:]
+        badgeCount = 0
+        deliveredBadge = nil
+        chosen = [:]
         spaces = []
         editable = []
         spaceOrder = []
@@ -167,6 +182,27 @@ final class Rooms {
         }
     }
 
+    @ObservationIgnored private var badgeCount = 0
+    @ObservationIgnored private var deliveredBadge: Int?
+
+    private func notifications(_ room: RoomSummary?) -> Int {
+        guard let room, !room.isInvite, room.mode != .mute else { return 0 }
+        return room.unreadNotifications
+    }
+
+    private func replace(_ id: String, with room: RoomSummary?) {
+        let old = byId[id]
+        guard old != room else { return }
+        badgeCount += notifications(room) - notifications(old)
+        byId[id] = room
+    }
+
+    private func updateBadge() {
+        guard deliveredBadge != badgeCount else { return }
+        deliveredBadge = badgeCount
+        UNUserNotificationBadge.set(badgeCount)
+    }
+
     private func apply(_ e: Wire.RoomsEvent) {
         var list = order
         if let o = e.order { list = o }
@@ -174,11 +210,19 @@ final class Rooms {
         for r in e.rooms {
             var s = r.app
             if let m = chosenMode(s.id) { s.mode = m.mode }
-            if byId[s.id] != s { byId[s.id] = s }
+            replace(s.id, with: s)
         }
-        if order != list { order = list }
+        if order != list {
+            // A room removed from the list no longer contributes to space or app badges.
+            // The engine includes its summary again if it returns.
+            if byId.count > list.count {
+                let active = Set(list)
+                for id in byId.keys where !active.contains(id) { replace(id, with: nil) }
+            }
+            order = list
+        }
         if loaded != e.loaded { loaded = e.loaded }
-        UNUserNotificationBadge.set(byId.values.reduce(0) { $0 + ($1.isInvite || $1.mode == .mute ? 0 : $1.unreadNotifications) })
+        updateBadge()
     }
 
     /// The space a room sits in directly: the deepest one holding it.
@@ -220,7 +264,11 @@ final class Rooms {
 
     func setMode(_ id: String, _ mode: RoomSummary.Mode?) {
         chosen[id] = (mode, .now)
-        byId[id]?.mode = mode
+        if var room = byId[id] {
+            room.mode = mode
+            replace(id, with: room)
+            updateBadge()
+        }
         let m = switch mode { case .all: "all"; case .mentions: "mentions"; case .mute: "mute"; case nil: "default" }
         act { try await $0.call("setNotificationMode", ["roomId": id, "mode": m]) }
     }

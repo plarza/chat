@@ -7,7 +7,7 @@
 <script lang="ts">
 	import { vanish } from '#lib/client/motion.ts';
 	import { download } from '#lib/client/media.ts';
-	import { loadPicture } from '#lib/client/picture.ts';
+	import { loadPicture, type LoadedPicture } from '#lib/client/picture.ts';
 	import { fullTime, stamp } from '#lib/client/format.ts';
 	import Avatar from './Avatar.svelte';
 
@@ -20,17 +20,20 @@
 		failed = false;
 		if (!o) return;
 		let live = true;
-		let url: string | undefined;
+		let picture: LoadedPicture | undefined;
 		loadPicture({ source: o.source, opts: { mimetype: o.mimetype } }).then(
 			(loaded) => {
-				if (!live) URL.revokeObjectURL(loaded);
-				else full = url = loaded;
+				if (!live) loaded.release();
+				else {
+					picture = loaded;
+					full = loaded.url;
+				}
 			},
 			() => live && (failed = true)
 		);
 		return () => {
 			live = false;
-			if (url) URL.revokeObjectURL(url);
+			picture?.release();
 		};
 	});
 

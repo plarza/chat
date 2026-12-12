@@ -174,7 +174,9 @@ pub async fn keys_arrived(c: &Client, keys: &[(String, String)]) {
         c.with_room_mut(&room, |r| {
             // Loaded: replaced where it's shown. Either way, written back.
             if r.replace(rec.clone()).is_none() {
-                r.unsaved.push(rec);
+                if let Some(e) = crate::model::Event::parse(rec) {
+                    r.unsaved.push(std::rc::Rc::new(e));
+                }
             }
         });
         changed.insert(room);

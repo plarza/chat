@@ -40,7 +40,8 @@ function extendedFrom(p: Record<string, unknown>): Extended {
 
 class People {
 	private members = new SvelteMap<string, Map<string, Member>>();
-	private membersAt = new Map<string, number>();
+	private lists = new Map<string, { at: number; list: Member[] }>();
+	private loading = new Map<string, Promise<Member[]>>();
 	private profiles = new SvelteMap<string, Extended>();
 	private profilesAt = new Map<string, number>();
 	private presences = new SvelteMap<string, Presence>();
@@ -49,18 +50,29 @@ class People {
 	/** A room's member, loading the room's members on first ask. */
 	member(roomId: string | undefined, userId: string): Member | undefined {
 		if (!roomId) return undefined;
-		this.loadMembers(roomId);
+		if (!this.cachedMembers(roomId) && !this.loading.has(roomId)) void this.membersOf(roomId).catch(() => {});
 		return this.members.get(roomId)?.get(userId);
 	}
 
-	loadMembers(roomId: string, force = false) {
-		const at = this.membersAt.get(roomId);
-		if (!force && at && Date.now() - at < 5 * 60_000) return;
-		this.membersAt.set(roomId, Date.now());
-		sdk.members(roomId).then(
-			(list) => this.members.set(roomId, new Map(list.map((m) => [m.userId, m]))),
-			() => this.membersAt.delete(roomId)
-		);
+	cachedMembers(roomId: string) {
+		const entry = this.lists.get(roomId);
+		return entry && Date.now() - entry.at < 5 * 60_000 ? entry.list : undefined;
+	}
+
+	// Mentions, profiles, receipts and the member pane share a single request.
+	// A refresh also replaces the list used by the next mention lookup.
+	membersOf(roomId: string, refresh = false): Promise<Member[]> {
+		const cached = !refresh && this.cachedMembers(roomId);
+		if (cached) return Promise.resolve(cached);
+		const pending = this.loading.get(roomId);
+		if (pending) return pending;
+		const request = sdk.members(roomId).then((list) => {
+			this.lists.set(roomId, { at: Date.now(), list });
+			this.members.set(roomId, new Map(list.map((m) => [m.userId, m])));
+			return list;
+		}).finally(() => this.loading.delete(roomId));
+		this.loading.set(roomId, request);
+		return request;
 	}
 
 	/** Banner and colour, fetched once every ten minutes at most. */

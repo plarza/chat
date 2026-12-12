@@ -24,6 +24,16 @@ export const GROUPS = [
 
 let data: Promise<Emoji[]> | undefined;
 let searcher: EmojiSearch<Emoji> | undefined;
+let meanings: Meaning | undefined;
+const supported = new Map<string, boolean>();
+
+export function canDisplay(e: Emoji): boolean {
+	const known = supported.get(e.unicode);
+	if (known !== undefined) return known;
+	const ok = drawable(e.unicode);
+	supported.set(e.unicode, ok);
+	return ok;
+}
 
 // Emoji newer than this device's font draw as an empty box, or a joined sequence falls apart into
 // its parts. Only the newest blocks and joined sequences can do that, so only those are drawn on
@@ -64,7 +74,7 @@ export function loadEmoji(): Promise<Emoji[]> {
 		([compact, codes, meaning]) => {
 			const shortcodes = codes.default as Record<string, string | string[]>;
 			const all = (compact.default as { hexcode: string; label: string; unicode: string; group?: number; tags?: string[] }[])
-				.filter((e) => e.group !== undefined && e.group !== 2 && drawable(e.unicode))
+				.filter((e) => e.group !== undefined && e.group !== 2)
 				.map((e) => {
 					const sc = shortcodes[e.hexcode];
 					return {
@@ -75,7 +85,7 @@ export function loadEmoji(): Promise<Emoji[]> {
 						tags: e.tags ?? []
 					};
 				});
-			searcher = new EmojiSearch(all, meaning);
+			meanings = meaning;
 			return all;
 		}
 	);
@@ -84,9 +94,10 @@ export function loadEmoji(): Promise<Emoji[]> {
 
 /** Best matches first (emoji-search.ts): by name, typo-forgiving, and by meaning; the ones you use most a little ahead. */
 export function searchEmoji(all: Emoji[], query: string, limit = 64): Emoji[] {
-	searcher ??= new EmojiSearch(all, undefined);
+	if (!all.length) return [];
+	searcher ??= new EmojiSearch(all, meanings);
 	const counts = usage();
-	return searcher.search(query, (e) => counts[e.unicode] ?? 0, limit);
+	return searcher.search(query, (e) => counts[e.unicode] ?? 0, limit, canDisplay);
 }
 
 const RECENT_KEY = 'emoji.recent';

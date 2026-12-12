@@ -91,13 +91,14 @@ impl Event {
             && let Ok(c) = serde_json::from_str::<ClearWire>(clear)
         {
             kind = c.kind;
-            content = c.content;
             // The relation travels in the clear, outside the ciphertext.
-            if content.get("m.relates_to").is_none()
-                && let Some(rel) = serde_json::from_str::<Value>(&rec.raw).ok().and_then(|v| v["content"].get("m.relates_to").cloned())
+            let mut clear = c.content;
+            if clear.get("m.relates_to").is_none()
+                && let Some(rel) = content.as_object_mut().and_then(|o| o.remove("m.relates_to"))
             {
-                content["m.relates_to"] = rel;
+                clear["m.relates_to"] = rel;
             }
+            content = clear;
         }
         let server_redacted = w.unsigned.get("redacted_because").is_some();
         let redacted = server_redacted || rec.redacted_by.is_some();
@@ -276,6 +277,9 @@ pub struct RoomRecord {
     pub state_ver: u64,
     #[serde(skip)]
     pub names_cache: std::cell::RefCell<Option<(u64, Rc<Names>)>>,
+    /// The spaces list checks every room on each change. Parse creation state once.
+    #[serde(skip)]
+    pub space_cache: std::cell::Cell<Option<(u64, bool)>>,
     /// The room's summary as last shown, so a start-up shows the list before anything loads.
     #[serde(default)]
     pub summary: Option<Value>,
@@ -305,6 +309,7 @@ impl RoomRecord {
         self.state_content(kind, key).or_else(|| self.stripped_content(kind, key))
     }
     pub fn set_state(&mut self, kind: &str, key: &str, json: String) {
+        if self.state.get(kind).and_then(|m| m.get(key)) == Some(&json) { return }
         self.state_ver += 1;
         if kind == "m.room.member" {
             self.state_gen += 1;
@@ -339,7 +344,12 @@ impl RoomRecord {
         self.state_content("m.room.encryption", "").is_some()
     }
     pub fn is_space(&self) -> bool {
-        self.any_state("m.room.create", "").and_then(|c| c.get("type").and_then(Value::as_str).map(|t| t == "m.space")).unwrap_or(false)
+        if let Some((version, space)) = self.space_cache.get() && version == self.state_ver {
+            return space;
+        }
+        let space = self.any_state("m.room.create", "").is_some_and(|c| c["type"] == "m.space");
+        self.space_cache.set(Some((self.state_ver, space)));
+        space
     }
     /// Members' state events, by user.
     pub fn members(&self) -> impl Iterator<Item = (&String, Value)> {

@@ -1,5 +1,5 @@
 import type { MediaInfo } from '#lib/protocol.ts';
-import { mediaBlob } from './media.ts';
+import { retainMedia } from './media.ts';
 
 type Size = { width: number; height: number };
 export type Picture = { source: string; opts: Size | { mimetype?: string } };
@@ -37,18 +37,27 @@ async function decodeAvif(blob: Blob): Promise<Blob> {
 	}
 }
 
-/** Each visible picture owns its URL until the next one is ready or the view closes.
- * A download alone isn't enough to establish that a browser can display the result. */
-export async function loadPicture(pic: Picture): Promise<string> {
-	const blob = await mediaBlob(pic.source, pic.opts);
-	const url = URL.createObjectURL(blob);
-	const img = new Image();
-	img.src = url;
+const decoded = new WeakMap<Blob, Promise<void>>();
+export interface LoadedPicture { url: string; release(): void }
+
+/** Verify a picture once per cached blob, including when the timeline and
+ * lightbox open it at the same time. Keep software-decoded PNGs out of the LRU. */
+export async function loadPicture(pic: Picture): Promise<LoadedPicture> {
+	const held = await retainMedia(pic.source, pic.opts);
 	try {
-		await img.decode();
-		return url;
+		let check = decoded.get(held.blob);
+		if (!check) {
+			const img = new Image();
+			img.src = held.url;
+			check = img.decode();
+			decoded.set(held.blob, check);
+		}
+		await check;
+		return held;
 	} catch {
-		URL.revokeObjectURL(url);
-		return URL.createObjectURL(await decodeAvif(blob));
+		held.release();
+		decoded.delete(held.blob);
+		const url = URL.createObjectURL(await decodeAvif(held.blob));
+		return { url, release: () => URL.revokeObjectURL(url) };
 	}
 }

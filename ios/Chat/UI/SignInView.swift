@@ -127,7 +127,11 @@ struct SignInView: View {
                 }
                 let ways = try await session.discover(server: server)
                 if ways.oauth {
-                    let anchor = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first ?? ASPresentationAnchor()
+                    guard let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                        .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {
+                        error = "Return to Chat to finish signing in."
+                        return
+                    }
                     try await session.signInOAuth(anchor: anchor)
                 } else if ways.password {
                     withAnimation(.snappy) { needsPassword = true }

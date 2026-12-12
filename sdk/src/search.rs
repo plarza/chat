@@ -121,8 +121,8 @@ pub async fn search_messages(c: &Client, query: Query) -> Result<Value> {
     let showing = if before.is_some() { 0 } else { query.showing };
     // Retained history from a left or superseded room has no destination in the list.
     let rooms = query.room_ids.or_else(|| {
-        let list = c.list.borrow();
-        (list.0.len() != c.rooms.borrow().len()).then(|| list.0.iter().map(|r| r.id.clone()).collect())
+        let list = &c.list.borrow().order;
+        (list.len() != c.rooms.borrow().len()).then(|| list.iter().map(|r| r.id.clone()).collect())
     });
     let scope = rooms.as_deref();
     let (found, stable) = loop {

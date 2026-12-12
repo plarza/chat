@@ -26,6 +26,43 @@
 	import AccountSettings from './AccountSettings.svelte';
 	import { touch } from '#lib/client/device.ts';
 	import { tick } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+
+	// The button and its text stay searchable and keyboard accessible. Only
+	// nearby rows need a composer subscription, presence, avatars and media.
+	const nearby = new SvelteSet<string>();
+	let observer: IntersectionObserver | undefined;
+	let focused = $state<string>();
+	function watchRoom(node: HTMLElement, key: string) {
+		if (!('IntersectionObserver' in window)) {
+			nearby.add(key);
+			return { destroy: () => { nearby.delete(key); } };
+		}
+		const root = node.closest('.scroll');
+		if (observer && observer.root !== root) {
+			observer.disconnect();
+			observer = undefined;
+			nearby.clear();
+		}
+		observer ??= new IntersectionObserver((entries) => {
+			for (const entry of entries) {
+				const row = entry.target as HTMLElement;
+				if (!row.isConnected) continue;
+				const id = row.dataset.roomKey!;
+				if (entry.isIntersecting) nearby.add(id);
+				else nearby.delete(id);
+			}
+		}, { root, rootMargin: '900px 0px' });
+		observer.observe(node);
+		return { destroy() {
+			observer?.unobserve(node);
+			nearby.delete(key);
+			if (observer?.root && !observer.root.isConnected) {
+				observer.disconnect();
+				observer = undefined;
+			}
+		} };
+	}
 
 	// The pointer resting on a room for a moment: it's probably next.
 	let intent: ReturnType<typeof setTimeout> | undefined;
@@ -305,48 +342,55 @@
 			{/if}
 			{#if !collapsed[section.id]}
 				<ul class="space-y-0.5">
-					{#each section.rooms as room (room.id)}
+					{#each section.rooms as room, i (room.id)}
+						{@const key = JSON.stringify([section.id, room.id])}
 						{@const unread = unreadState(room)}
 						{@const latest = latestOf(room)}
 						<!-- On a phone the list is all there is: nothing in it is open. -->
 						{@const active = ui.roomId === room.id && !(layout.narrow && ui.mobileView === 'list')}
-						{@const draft = active ? '' : composerFor(room.id).draft.trim()}
-						<li style="content-visibility:auto;contain-intrinsic-size:auto 60px">
+						<li data-room-key={key} use:watchRoom={key} style="content-visibility:auto;contain-intrinsic-size:auto 60px">
 							<button
 								class="row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
 								aria-current={active ? 'page' : undefined}
 								data-unread={unread ? '' : undefined}
+								onfocus={() => focused = key}
+								onblur={() => focused = undefined}
 								onclick={() => ui.open(room.id)}
 								onpointerenter={() => hoverIntent(room.id)}
 								onpointerleave={() => clearTimeout(intent)}
 								onpointerdown={() => prefetchRoom(room.id)}
 								oncontextmenu={(e) => roomMenu(e, room)}
 							>
-								<Avatar
-										mxc={room.avatarUrl}
-										name={room.name}
-										id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
-										size={42}
-										shape={room.isSpace ? 'squircle' : 'circle'}
-										presenceOf={room.isDm && room.heroes.length === 1 ? room.heroes[0].userId : undefined}
-									/>
-								<span class="min-w-0 flex-1 text-left">
-									<span class="flex items-baseline gap-2">
-										<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-bold text-fg' : 'font-medium text-fg'}">{room.name}</span>
-										{#if latest}<span class="shrink-0 text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(latest.ts)}</span>{/if}
+								{#if i < 24 || active || focused === key || nearby.has(key)}
+									{@const draft = active ? '' : composerFor(room.id).draft.trim()}
+									<Avatar
+											mxc={room.avatarUrl}
+											name={room.name}
+											id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
+											size={42}
+											shape={room.isSpace ? 'squircle' : 'circle'}
+											presenceOf={room.isDm && room.heroes.length === 1 ? room.heroes[0].userId : undefined}
+										/>
+									<span class="min-w-0 flex-1 text-left">
+										<span class="flex items-baseline gap-2">
+											<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-bold text-fg' : 'font-medium text-fg'}">{room.name}</span>
+											{#if latest}<span class="shrink-0 text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(latest.ts)}</span>{/if}
+										</span>
+										<span class="mt-[3px] flex items-center gap-2">
+											{#if draft}
+												<span class="min-w-0 flex-1 truncate text-[13.5px] leading-[18px] text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
+											{:else}
+												<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'font-medium text-fg/85' : 'text-subtle'}">
+													{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
+													<span class="truncate">{#if latest?.emotes && latest.text === preview(room)}{#each pieces(latest.text, '', latest.emotes, false) as p, i (i)}{#if p.mxc}<MxcImage mxc={p.mxc} size={32} class="inline-block size-[16px] object-contain align-[-3px]" alt={p.text} />{:else}{p.text}{/if}{/each}{:else}{preview(room)}{/if}</span>
+												</span>
+											{/if}
+											{@render indicator(room, unread)}
+										</span>
 									</span>
-									<span class="mt-[3px] flex items-center gap-2">
-										{#if draft}
-											<span class="min-w-0 flex-1 truncate text-[13.5px] leading-[18px] text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
-										{:else}
-											<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'font-medium text-fg/85' : 'text-subtle'}">
-												{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
-												<span class="truncate">{#if latest?.emotes && latest.text === preview(room)}{#each pieces(latest.text, '', latest.emotes, false) as p, i (i)}{#if p.mxc}<MxcImage mxc={p.mxc} size={32} class="inline-block size-[16px] object-contain align-[-3px]" alt={p.text} />{:else}{p.text}{/if}{/each}{:else}{preview(room)}{/if}</span>
-											</span>
-										{/if}
-										{@render indicator(room, unread)}
-									</span>
-								</span>
+								{:else}
+									<span class="sr-only">{room.name} {preview(room)} {unread ? 'Unread' : ''}</span>
+								{/if}
 							</button>
 						</li>
 					{/each}

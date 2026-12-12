@@ -349,7 +349,7 @@ export type PaginationState = 'idle' | 'loading' | 'start';
  * whole list again (`timelineSnapshot`), rather than showing what applying it would make.
  */
 export type TimelineEvent =
-	| { kind: 'snapshot'; v: number; items: TItem[]; pagination: PaginationState }
+	| { kind: 'snapshot'; v: number; items: TItem[]; pagination: PaginationState; fullyRead?: string | null }
 	| { kind: 'diff'; base: number; v: number; ops: ItemOp[] }
 	| { kind: 'pagination'; state: PaginationState };
 

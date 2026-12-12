@@ -88,10 +88,25 @@ test('holding a message opens its menu, and a reaction in it is added', async ()
 	expect(await phone.getByRole('menu').count()).toBe(0);
 }, 30_000);
 
+// Each test works in isolation, including when the previous one removed
+// the only reaction. Add one with the same gesture a person would use.
+async function reactedMessage() {
+	const article = phone.locator('article[data-can-react]').last();
+	const pill = article.locator('button[aria-pressed="true"]').first();
+	if (!(await pill.count())) {
+		const { x, y } = await centre(article.locator('.bubble').first());
+		await touch(x, y);
+		await phone.waitForTimeout(140);
+		await touch(x, y);
+		await pill.waitFor({ timeout: 3000 });
+		await phone.waitForTimeout(600);
+	}
+	return { article, pill };
+}
+
 test('tapping a reaction takes yours back, and tapping it again puts it back', async () => {
-	const pill = phone.locator('article[data-can-react] button[aria-pressed="true"]').last();
+	const { article, pill } = await reactedMessage();
 	const label = (await pill.getAttribute('aria-label'))!.split(' ')[0];
-	const article = phone.locator('article[data-can-react]', { has: pill }).last();
 	const { x, y } = await centre(pill);
 	await touch(x, y);
 	expect(await settled(() => article.locator(`button[aria-pressed="true"][aria-label^="${label} "]`).count(), 0)).toBe(0);
@@ -101,14 +116,18 @@ test('tapping a reaction takes yours back, and tapping it again puts it back', a
 		const p = await centre(again);
 		await touch(p.x, p.y);
 		expect(await settled(() => article.locator(`button[aria-pressed="true"][aria-label^="${label} "]`).count(), 1)).toBe(1);
+	} else {
+		await reactedMessage();
 	}
 }, 30_000);
 
 test('holding a reaction shows who reacted, and leaves it as it was', async () => {
-	const pill = phone.locator('article[data-can-react] .mt-1\\.5 button[aria-label]').first();
-	const pressed = await pill.getAttribute('aria-pressed');
+	const { pill } = await reactedMessage();
+	const label = await pill.getAttribute('aria-label');
 	const { x, y } = await centre(pill);
 	await touch(x, y, 650, 1);
 	await phone.waitForTimeout(500);
-	expect(await pill.getAttribute('aria-pressed')).toBe(pressed);
+	expect(await phone.locator('[role=tooltip][data-shown]').textContent({ timeout: 2000 })).toBe(label!.split(': ').slice(1).join(': '));
+	expect(await phone.getByRole('menu').count()).toBe(0);
+	expect(await pill.getAttribute('aria-label')).toBe(label);
 }, 30_000);

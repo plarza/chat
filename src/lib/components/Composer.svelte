@@ -1,26 +1,8 @@
-<script lang="ts" module>
-	import type { Member } from '#lib/protocol.ts';
-	import { sdk as bridge } from '#lib/client/bridge.ts';
-
-	const memberCache = new Map<string, Promise<Member[]>>();
-	export function membersOf(roomId: string): Promise<Member[]> {
-		let p = memberCache.get(roomId);
-		if (!p) {
-			const drop = () => memberCache.get(roomId) === p && memberCache.delete(roomId);
-			// A failure isn't kept: the next ask tries again.
-			p = bridge.members(roomId).catch(() => (drop(), []));
-			memberCache.set(roomId, p);
-			setTimeout(drop, 5 * 60_000);
-		}
-		return p;
-	}
-</script>
-
 <script lang="ts">
 	import { vanish } from '#lib/client/motion.ts';
 	import { shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { untrack } from 'svelte';
-	import type { TEvent } from '#lib/protocol.ts';
+	import type { Member, TEvent } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
@@ -181,7 +163,7 @@
 		const q = m[2].toLowerCase();
 		token = { start: caret - q.length - 1, end: caret, trigger };
 		if (trigger === '@') {
-			const members = (await membersOf(roomId)).filter((x) => x.membership === 'join');
+			const members = (await people.membersOf(roomId).catch(() => [])).filter((x) => x.membership === 'join');
 			// A newer keystroke has asked since: its answer wins.
 			if (asked !== lookup) return;
 			// By name or the id's local part, never the server's ("m" isn't everyone at example.org).

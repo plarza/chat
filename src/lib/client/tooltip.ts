@@ -5,6 +5,7 @@ type Side = 'top' | 'bottom' | 'right';
 type Arg = string | { text: string; side?: Side };
 
 let el: HTMLDivElement | undefined;
+let owner: HTMLElement | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 // Moving from one tooltip straight to the next shows it at once, as menubars do.
 let warmUntil = 0;
@@ -44,6 +45,7 @@ function show(target: HTMLElement, text: string, side: Side) {
 }
 
 function hide() {
+	owner = undefined;
 	clearTimeout(timer);
 	if (el && 'shown' in el.dataset) {
 		delete el.dataset.shown;
@@ -51,16 +53,31 @@ function hide() {
 	}
 }
 
+/** A long press on a reaction reveals its senders without also toggling it. */
+export function showHeldTip(event: MouseEvent, text: string) {
+	event.preventDefault();
+	event.stopPropagation();
+	hide();
+	owner = event.currentTarget as HTMLElement;
+	show(owner, text, 'top');
+	timer = setTimeout(hide, 3000);
+}
+
 export function tip(target: HTMLElement, arg: Arg) {
 	let current = arg;
-	const enter = () => {
+	const leave = (event: PointerEvent) => {
+		if (event.pointerType !== 'touch' && owner === target) hide();
+	};
+	const enter = (event: PointerEvent) => {
+		if (event.pointerType === 'touch') return;
 		const { text, side = 'top' } = typeof current === 'string' ? { text: current } : current;
 		if (!text) return;
 		clearTimeout(timer);
+		owner = target;
 		timer = setTimeout(() => show(target, text, side), performance.now() < warmUntil ? 0 : 350);
 	};
 	target.addEventListener('pointerenter', enter);
-	target.addEventListener('pointerleave', hide);
+	target.addEventListener('pointerleave', leave);
 	target.addEventListener('pointerdown', hide);
 	if (!target.getAttribute('aria-label')) target.setAttribute('aria-label', typeof arg === 'string' ? arg : arg.text);
 	return {
@@ -68,9 +85,9 @@ export function tip(target: HTMLElement, arg: Arg) {
 			current = next;
 		},
 		destroy() {
-			hide();
+			if (owner === target) hide();
 			target.removeEventListener('pointerenter', enter);
-			target.removeEventListener('pointerleave', hide);
+			target.removeEventListener('pointerleave', leave);
 			target.removeEventListener('pointerdown', hide);
 		}
 	};

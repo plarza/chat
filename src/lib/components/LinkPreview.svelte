@@ -1,5 +1,7 @@
 <script lang="ts" module>
 	import { api } from '#lib/client/api.ts';
+	import { onForget } from '#lib/client/cache.ts';
+	import { PreviewQueue, whileMounted } from '#lib/client/previews.ts';
 
 	interface Preview {
 		title?: string;
@@ -10,31 +12,22 @@
 		imageHeight?: number;
 	}
 
-	const cache = new Map<string, Promise<Preview | undefined>>();
+	const previews = new PreviewQueue<Preview>(async (url) => {
+		const q = `?url=${encodeURIComponent(url)}`;
+		const og = await api.get(`/_matrix/client/v1/media/preview_url${q}`)
+			.catch(() => api.get(`/_matrix/media/v3/preview_url${q}`));
+		const preview: Preview = {
+			title: og['og:title'],
+			description: og['og:description'],
+			site: og['og:site_name'],
+			image: typeof og['og:image'] === 'string' && og['og:image'].startsWith('mxc://') ? og['og:image'] : undefined,
+			imageWidth: og['og:image:width'],
+			imageHeight: og['og:image:height']
+		};
+		return preview.title || preview.description ? preview : undefined;
+	});
 
-	function fetchPreview(url: string): Promise<Preview | undefined> {
-		let p = cache.get(url);
-		if (!p) {
-			const q = `?url=${encodeURIComponent(url)}`;
-			p = api
-				.get(`/_matrix/client/v1/media/preview_url${q}`)
-				.catch(() => api.get(`/_matrix/media/v3/preview_url${q}`))
-				.then((og: Record<string, any>) => {
-					const preview: Preview = {
-						title: og['og:title'],
-						description: og['og:description'],
-						site: og['og:site_name'],
-						image: typeof og['og:image'] === 'string' && og['og:image'].startsWith('mxc://') ? og['og:image'] : undefined,
-						imageWidth: og['og:image:width'],
-						imageHeight: og['og:image:height']
-					};
-					return preview.title || preview.description ? preview : undefined;
-				})
-				.catch(() => undefined);
-			cache.set(url, p);
-		}
-		return p;
-	}
+	onForget.add(() => previews.clear());
 
 	/** The first web link in a message that's worth previewing. */
 	export function previewableLink(body: string): string | undefined {
@@ -63,19 +56,24 @@
 	// Fetch once the message scrolls near the view.
 	$effect(() => {
 		if (!el) return;
-		let live = true;
-		const stop = whenNear(el, () =>
-			fetchPreview(url).then((p) => {
-				if (!live) return;
+		const link = url;
+		preview = undefined;
+		image = undefined;
+		let cancel: (() => void) | undefined;
+		let cancelImage: (() => void) | undefined;
+		const stop = whenNear(el, () => {
+			cancel = previews.watch(link, (p) => {
 				preview = p;
-				// A wide picture across the card at its width (an avatar-sized thumbnail would blur), else a small square.
-				const wide = !!p?.imageWidth && p.imageWidth >= 400;
-				if (p?.image) (wide ? mediaUrl(p.image, { width: 440, height: 232 }) : avatarUrl(p.image, 64)).then((u) => live && (image = u)).catch(() => {});
-			})
-		);
+				if (!p?.image) return;
+				const wide = !!p.imageWidth && p.imageWidth >= 400;
+				const request = wide ? mediaUrl(p.image, { width: 440, height: 232 }) : avatarUrl(p.image, 64);
+				cancelImage = whileMounted(request, (u) => { image = u; });
+			});
+		});
 		return () => {
-			live = false;
 			stop();
+			cancel?.();
+			cancelImage?.();
 		};
 	});
 

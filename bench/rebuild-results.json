@@ -1,0 +1,398 @@
+{
+  "engine": {
+    "bcfffef": {
+      "openUs": [
+        385.02,
+        337.3,
+        337.43,
+        334.85,
+        338.43
+      ],
+      "scrolledUs": [
+        858.95,
+        791.08,
+        796.28,
+        780.67,
+        794.16
+      ],
+      "other roomsUs": [
+        120.87,
+        117.8,
+        117.28,
+        116.89,
+        115.53
+      ],
+      "peakBytes": [
+        61620224,
+        60850176,
+        60964864,
+        61014016,
+        60833792
+      ]
+    },
+    "starting": {
+      "openUs": [
+        70.68,
+        66.71,
+        64.88,
+        65.51,
+        66.64
+      ],
+      "scrolledUs": [
+        437.4,
+        389.93,
+        399.38,
+        406.74,
+        408.15
+      ],
+      "other roomsUs": [
+        31.96,
+        28.74,
+        27.67,
+        29.64,
+        28.33
+      ],
+      "peakBytes": [
+        59080704,
+        58785792,
+        58802176,
+        58736640,
+        58753024
+      ]
+    },
+    "rebuilt": {
+      "openUs": [
+        8.48,
+        8.42,
+        8.29,
+        8.39,
+        8.48
+      ],
+      "scrolledUs": [
+        16.63,
+        16.14,
+        16.29,
+        16.06,
+        16.86
+      ],
+      "other roomsUs": [
+        9.28,
+        8.5,
+        8.64,
+        8.58,
+        9.64
+      ],
+      "peakBytes": [
+        59277312,
+        59277312,
+        59424768,
+        59244544,
+        59359232
+      ]
+    }
+  },
+  "swift": {
+    "inline": {
+      "peakBytes": [
+        6815744,
+        6815744,
+        6815744,
+        6815744,
+        6815744
+      ],
+      "replaceMs": [
+        150.651166,
+        149.908333,
+        149.196208,
+        144.72725,
+        144.451833
+      ],
+      "layoutMs": [
+        25.548792,
+        25.3645,
+        24.813917,
+        24.705791,
+        24.617417
+      ]
+    },
+    "indirect": {
+      "peakBytes": [
+        5341184,
+        5341184,
+        5341184,
+        5341184,
+        5341184
+      ],
+      "replaceMs": [
+        103.302333,
+        101.943625,
+        103.192583,
+        104.817958,
+        104.172916
+      ],
+      "layoutMs": [
+        84.632875,
+        84.671875,
+        85.687458,
+        84.393125,
+        86.249125
+      ]
+    },
+    "shared": {
+      "peakBytes": [
+        5292032,
+        5292032,
+        5292032,
+        5292032,
+        5292032
+      ],
+      "replaceMs": [
+        6.564333,
+        6.153417,
+        6.401708,
+        6.12325,
+        6.056875
+      ],
+      "layoutMs": [
+        152.81125,
+        141.703,
+        140.222041,
+        144.121042,
+        149.01625
+      ]
+    },
+    "compact": {
+      "peakBytes": [
+        5341184,
+        5341184,
+        5341184,
+        5341184,
+        5341184
+      ],
+      "replaceMs": [
+        6.089209,
+        6.128292,
+        6.226708,
+        6.416292,
+        6.219833
+      ],
+      "layoutMs": [
+        25.460916,
+        25.120625,
+        24.386667,
+        25.185375,
+        24.854875
+      ]
+    }
+  },
+  "web": {
+    "bcfffef": {
+      "firstVisit.signInShown": 2122.100000023842,
+      "firstVisit.sdkReady": 7532.800000011921,
+      "firstVisit.signIn→rooms": 3948.399999976158,
+      "firstVisit.signIn→allRooms": 6757.300000011921,
+      "firstVisit.roomsListed": 177,
+      "return.near.messages": 220.89999997615814,
+      "return.far.messages": 399.80000001192093,
+      "switch.first": {
+        "median": 15.199999988079071,
+        "p95": 147,
+        "max": 414.19999998807907
+      },
+      "switch.again": {
+        "median": 15.899999976158142,
+        "p95": 65.5,
+        "max": 97.89999997615814
+      },
+      "scroll.messages": 1520,
+      "scroll.seconds": 5.801799999952316,
+      "scroll.cpuSeconds": 3.6514889999999998,
+      "scroll.jankyFrames": 0,
+      "scroll.worstFrameMs": 16.80000000000291,
+      "scroll.rendererMB": 915.685376,
+      "scroll.mountedMessages": 1520,
+      "scroll.retainedNodes": 145641,
+      "scroll.retainedHeapMB": 73.459616,
+      "typing.keyToFrame": {
+        "median": 10.199999988079071,
+        "p95": 18.900000035762787,
+        "max": 28.80000001192093
+      },
+      "typing.sendToShown": 20.80000001192093,
+      "traffic.sent": 280,
+      "traffic.cpuSeconds": 3.7037569999999995,
+      "traffic.rendererMB": 544.423936,
+      "idle.cpuSeconds": 0.5551320000000004,
+      "idle.rendererMB": 361.168896,
+      "end.pageHeapMB": 17.64386,
+      "crashes": 0
+    },
+    "starting": {
+      "firstVisit.signInShown": 2145.400000035763,
+      "firstVisit.sdkReady": 7512.400000035763,
+      "firstVisit.signIn→rooms": 3435.900000035763,
+      "firstVisit.signIn→allRooms": 6162.5,
+      "firstVisit.roomsListed": 177,
+      "return.near.messages": 98.40000003576279,
+      "return.far.messages": 421.5,
+      "switch.first": {
+        "median": 15.799999952316284,
+        "p95": 98.80000001192093,
+        "max": 398.69999998807907
+      },
+      "switch.again": {
+        "median": 16.80000001192093,
+        "p95": 48.5,
+        "max": 64.39999997615814
+      },
+      "scroll.messages": 1520,
+      "scroll.seconds": 5.379600000023842,
+      "scroll.cpuSeconds": 2.790445,
+      "scroll.jankyFrames": 0,
+      "scroll.worstFrameMs": 16.80000000000291,
+      "scroll.rendererMB": 1028.096,
+      "scroll.mountedMessages": 52,
+      "scroll.retainedNodes": 60973,
+      "scroll.retainedHeapMB": 28.246116,
+      "typing.keyToFrame": {
+        "median": 9.200000047683716,
+        "p95": 17.099999964237213,
+        "max": 30.19999998807907
+      },
+      "typing.sendToShown": 20.5,
+      "traffic.sent": 280,
+      "traffic.cpuSeconds": 3.2815390000000004,
+      "traffic.rendererMB": 681.754624,
+      "idle.cpuSeconds": 0.25458099999999995,
+      "idle.rendererMB": 651.558912,
+      "end.pageHeapMB": 14.837416,
+      "crashes": 0
+    },
+    "beforePreviews": {
+      "firstVisit.signInShown": 1639.5,
+      "firstVisit.sdkReady": 7039.5,
+      "firstVisit.signIn→rooms": 3496,
+      "firstVisit.signIn→allRooms": 6076.099999964237,
+      "firstVisit.roomsListed": 177,
+      "return.near.messages": 96.90000003576279,
+      "return.far.messages": 397.60000002384186,
+      "switch.first": {
+        "median": 15.300000011920929,
+        "p95": 113.19999998807907,
+        "max": 299.89999997615814
+      },
+      "switch.again": {
+        "median": 13.599999964237213,
+        "p95": 19.30000001192093,
+        "max": 30.5
+      },
+      "scroll.messages": 1640,
+      "scroll.seconds": 1.3046000000238418,
+      "scroll.cpuSeconds": 0.8581399999999988,
+      "scroll.jankyFrames": 0,
+      "scroll.worstFrameMs": 16.799999999999272,
+      "scroll.rendererMB": 998.965248,
+      "scroll.mountedMessages": 25,
+      "scroll.retainedNodes": 54420,
+      "scroll.retainedHeapMB": 20.003948,
+      "scroll.distinctJumpTargets": 4,
+      "typing.keyToFrame": {
+        "median": 8.100000023841858,
+        "p95": 20.799999952316284,
+        "max": 32.09999996423721
+      },
+      "typing.sendToShown": 19.5,
+      "traffic.sent": 280,
+      "traffic.cpuSeconds": 3.7252409999999996,
+      "traffic.rendererMB": 941.17888,
+      "idle.cpuSeconds": 0.25136499999999984,
+      "idle.rendererMB": 631.308288,
+      "end.pageHeapMB": 12.70694,
+      "crashes": 0
+    },
+    "rebuilt1": {
+      "firstVisit.signInShown": 1652.699999988079,
+      "firstVisit.sdkReady": 7015.299999952316,
+      "firstVisit.signIn→rooms": 3611.900000035763,
+      "firstVisit.signIn→allRooms": 6230.900000035763,
+      "firstVisit.roomsListed": 177,
+      "return.near.messages": 94.89999997615814,
+      "return.far.messages": 397.19999998807907,
+      "switch.first": {
+        "median": 15.699999988079071,
+        "p95": 115.09999996423721,
+        "max": 199.0999999642372
+      },
+      "switch.again": {
+        "median": 13.5,
+        "p95": 14.899999976158142,
+        "max": 15
+      },
+      "scroll.messages": 1640,
+      "scroll.seconds": 1.311600000023842,
+      "scroll.cpuSeconds": 0.8051589999999997,
+      "scroll.jankyFrames": 0,
+      "scroll.worstFrameMs": 16.799999999999272,
+      "scroll.rendererMB": 1027.555328,
+      "scroll.mountedMessages": 19,
+      "scroll.retainedNodes": 5109,
+      "scroll.retainedHeapMB": 11.136564,
+      "scroll.distinctJumpTargets": 4,
+      "typing.keyToFrame": {
+        "median": 5.299999952316284,
+        "p95": 19.399999976158142,
+        "max": 32
+      },
+      "typing.sendToShown": 12.800000011920929,
+      "traffic.sent": 280,
+      "traffic.cpuSeconds": 2.934157,
+      "traffic.rendererMB": 821.936128,
+      "idle.cpuSeconds": 0.15996399999999866,
+      "idle.rendererMB": 651.952128,
+      "end.pageHeapMB": 12.698096,
+      "crashes": 0
+    },
+    "rebuilt2": {
+      "firstVisit.signInShown": 1655.5,
+      "firstVisit.sdkReady": 7036.199999988079,
+      "firstVisit.signIn→rooms": 3432.800000011921,
+      "firstVisit.signIn→allRooms": 5920.300000011921,
+      "firstVisit.roomsListed": 177,
+      "return.near.messages": 93.10000002384186,
+      "return.far.messages": 405.80000001192093,
+      "switch.first": {
+        "median": 15.699999988079071,
+        "p95": 64.5,
+        "max": 330.89999997615814
+      },
+      "switch.again": {
+        "median": 13.700000047683716,
+        "p95": 19.19999998807907,
+        "max": 19.799999952316284
+      },
+      "scroll.messages": 1640,
+      "scroll.seconds": 1.3047000000476836,
+      "scroll.cpuSeconds": 0.8875209999999996,
+      "scroll.jankyFrames": 0,
+      "scroll.worstFrameMs": 16.80000000000291,
+      "scroll.rendererMB": 1041.072128,
+      "scroll.mountedMessages": 16,
+      "scroll.retainedNodes": 4402,
+      "scroll.retainedHeapMB": 10.72648,
+      "scroll.distinctJumpTargets": 4,
+      "typing.keyToFrame": {
+        "median": 11.099999964237213,
+        "p95": 20,
+        "max": 32.5
+      },
+      "typing.sendToShown": 15.699999988079071,
+      "traffic.sent": 280,
+      "traffic.cpuSeconds": 3.817734999999999,
+      "traffic.rendererMB": 974.503936,
+      "idle.cpuSeconds": 0.24850799999999929,
+      "idle.rendererMB": 904.511488,
+      "end.pageHeapMB": 12.698572,
+      "crashes": 0
+    }
+  }
+}

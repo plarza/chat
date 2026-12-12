@@ -1,7 +1,8 @@
 import Foundation
 
-/// A timeline item as the app shows it: plain values, made off the main actor.
-nonisolated struct TItem: Identifiable, Equatable, Sendable {
+/// Immutable across versions. Copying a snapshot copies references, and the
+/// layout pass only needs the small descriptor prepared on the decoding thread.
+nonisolated final class TItem: Identifiable, Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case event(TEvent)
         case day(Date)
@@ -10,6 +11,36 @@ nonisolated struct TItem: Identifiable, Equatable, Sendable {
     }
     let id: String
     let kind: Kind
+
+    enum Layout: Equatable {
+        case day, divider
+        case notice(update: Bool), call
+        case message(sender: String, date: Date, deleted: Bool)
+    }
+    let layout: Layout
+    let eventId: String?
+
+    init(id: String, kind: Kind) {
+        self.id = id
+        self.kind = kind
+        switch kind {
+        case .event(let e):
+            eventId = e.eventId
+            switch e.content {
+            case .notice(_, let update): layout = .notice(update: update && e.threadCount == 0)
+            case .call: layout = .call
+            default:
+                let deleted = if case .redacted = e.content { e.threadCount == 0 } else { false }
+                layout = .message(sender: e.senderId, date: e.date, deleted: deleted)
+            }
+        case .day: layout = .day; eventId = nil
+        case .readMarker, .start: layout = .divider; eventId = nil
+        }
+    }
+
+    static func == (lhs: TItem, rhs: TItem) -> Bool {
+        lhs === rhs || (lhs.id == rhs.id && lhs.kind == rhs.kind)
+    }
 
     var event: TEvent? { if case .event(let e) = kind { e } else { nil } }
 }
@@ -151,5 +182,66 @@ nonisolated enum Convert {
         case .notice(let s, _), .call(let s): s
         case .unsupported: ""
         }
+    }
+}
+
+/// A SwiftUI row indexes a particular snapshot of the timeline. Keep the event in that
+/// snapshot only, so filtering, grouping and walking identities never copy every message.
+nonisolated struct TimelineRow: Identifiable {
+    let id: String
+    let index: Int
+    let grouped: Bool
+    var tail = true
+    /// Three or more notices folded into one row.
+    var run: [Int]?
+
+    static func make(_ items: [TItem], deleted: Bool, updates: Bool, excluding root: String?) -> [TimelineRow] {
+        var rows: [TimelineRow] = []
+        rows.reserveCapacity(items.count)
+        var previous: (sender: String, date: Date)?
+        var day: Int?
+        var notices: [Int] = []
+        func flushNotices() {
+            if notices.count >= 3 {
+                let first = notices[0]
+                rows.append(TimelineRow(id: "run:\(items[first].id)", index: first, grouped: false, run: notices))
+            } else {
+                for i in notices { rows.append(TimelineRow(id: items[i].id, index: i, grouped: false)) }
+            }
+            notices.removeAll(keepingCapacity: true)
+        }
+        for (i, item) in items.enumerated() {
+            if let root, item.eventId == root { continue }
+            switch item.layout {
+            case .notice(true) where !updates, .message(_, _, true) where !deleted: continue
+            case .day:
+                flushNotices()
+                day = i
+                previous = nil
+                continue
+            default: break
+            }
+            if let index = day {
+                rows.append(TimelineRow(id: items[index].id, index: index, grouped: false))
+                day = nil
+            }
+            if case .notice = item.layout {
+                previous = nil
+                notices.append(i)
+                continue
+            }
+            if !notices.isEmpty { flushNotices() }
+            var grouped = false
+            if case let .message(sender, date, _) = item.layout {
+                grouped = previous.map { $0.sender == sender && date.timeIntervalSince($0.date) < 300 } ?? false
+                if grouped { rows[rows.count - 1].tail = false }
+                previous = (sender, date)
+            } else {
+                previous = nil
+            }
+            rows.append(TimelineRow(id: item.id, index: i, grouped: grouped))
+        }
+        flushNotices()
+        return rows
     }
 }

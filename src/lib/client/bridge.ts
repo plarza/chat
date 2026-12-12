@@ -1,5 +1,6 @@
 // The UI's end of the worker protocol: typed requests and topic subscriptions.
 
+import engineUrl from '../worker/index.ts?worker&url';
 import { applyTimeline, type Api, type ApiArg, type ApiMethod, type FromBroker, type FromEngine, type FromWorker, type TimelineEvent, type TimelineState, type ToBroker, type ToEngine, type TopicData, type TopicKey, type ToWorker } from '#lib/protocol.ts';
 
 type Port = { postMessage(m: ToWorker, t?: Transferable[]): void };
@@ -114,7 +115,7 @@ function onMessage(ev: MessageEvent<FromWorker>) {
 // ---------------------------------------------------------------------------------------------
 
 /** This version's: each version runs its own engine (they hand the store over: session.ts). */
-const ENGINE_LOCK = `chat-engine:${new URL('../worker/index.ts', import.meta.url).pathname}`;
+const ENGINE_LOCK = `chat-engine:${engineUrl}`;
 let broker: MessagePort | undefined;
 /** The engine's worker, when this tab runs it. */
 let engine: Worker | undefined;
@@ -135,6 +136,7 @@ function attach(next: MessagePort) {
 	next.onmessage = onMessage;
 	next.start();
 	port = next;
+	connected();
 	lastEvent.clear();
 	ready = false;
 	for (const [id, p] of pending) {
@@ -150,7 +152,7 @@ function attach(next: MessagePort) {
 /** Starts this tab's engine (again), and has every tab connect to it. */
 function spawn() {
 	engine?.terminate();
-	engine = new Worker(new URL('../worker/index.ts', import.meta.url), { type: 'module', name: 'chat-engine' });
+	engine = new Worker(engineUrl, { type: 'module', name: 'chat-engine' });
 	engine.onmessage = (e: MessageEvent<FromEngine>) => e.data.t === 'fatal' && respawn(e.data.reason);
 	engine.onerror = (e) => console.error('[bridge] engine error', e);
 	if (broker) toBroker({ t: 'leader', tabId });
@@ -233,7 +235,12 @@ function ask(reason: string) {
 }
 
 /** Connect to the engine. Resolves to false if another tab has it (no SharedWorker). */
-export async function connect(): Promise<boolean> {
+let connection: Promise<boolean> | undefined;
+export function connect(): Promise<boolean> {
+	return connection ??= join();
+}
+
+async function join(): Promise<boolean> {
 	if (port) return true;
 	if (import.meta.env.VITE_DEMO === '1') {
 		port = (await import('#lib/demo/demo.ts')).createDemoPort(onMessage);
@@ -251,7 +258,7 @@ export async function connect(): Promise<boolean> {
 		if (!e.persisted) port?.postMessage({ t: 'bye' });
 	});
 	if (typeof SharedWorker !== 'undefined') {
-		const w = new SharedWorker(new URL('../worker/broker.ts', import.meta.url), { type: 'module', name: 'chat-broker' });
+		const w = new SharedWorker(new URL('../worker/broker.ts', import.meta.url), { type: 'module', name: `chat-broker:${engineUrl}` });
 		broker = w.port;
 		broker.onmessage = (e: MessageEvent<FromBroker>) => {
 			const msg = e.data;
@@ -268,7 +275,6 @@ export async function connect(): Promise<boolean> {
 			return new Promise(() => {});
 		});
 		watch();
-		connected();
 		return true;
 	}
 	const got = await new Promise<boolean>((resolve) => {
@@ -280,7 +286,6 @@ export async function connect(): Promise<boolean> {
 	if (!got) return false;
 	spawn();
 	watch();
-	connected();
 	return true;
 }
 

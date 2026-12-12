@@ -23,7 +23,6 @@
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { session, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import { membersOf } from './Composer.svelte';
 	import { lightbox } from './Lightbox.svelte';
 	import { verifyUser } from './Verification.svelte';
 	import { toast } from './Toast.svelte';
@@ -62,7 +61,7 @@
 		if (!open) return;
 		let live = true;
 		if (open.roomId) {
-			membersOf(open.roomId).then((list) => live && (member = list.find((m) => m.userId === open.userId)));
+			people.membersOf(open.roomId).catch(() => []).then((list) => live && (member = list.find((m) => m.userId === open.userId)));
 			sdk.permissions(open.roomId).then((p) => live && (perms = p)).catch(() => {});
 		}
 		sdk.profile(open.userId).then((p) => live && (profile = p)).catch(() => {});

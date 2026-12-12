@@ -1,11 +1,34 @@
 // Prepares files for upload: kind, dimensions, duration and a thumbnail, measured in the browser.
 
 import type { OutgoingAttachment } from '#lib/protocol.ts';
-import { roomState } from './api.ts';
+import { api, roomState } from './api.ts';
+import { bytes } from './format.ts';
+import { session } from './state.svelte.ts';
 import { compatibleVideo, measure } from './video.ts';
 import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable, type Encoded } from './image.ts';
 
 const bridgedRooms = new Map<string, Promise<boolean>>();
+let limit: { server: string; value: Promise<number | undefined> } | undefined;
+
+/** Start on selection. Older homeservers may not advertise a limit. */
+function uploadLimit() {
+	const server = session.value.homeserver;
+	if (!server) return;
+	if (limit?.server === server) return limit.value;
+	const value = api.get('/_matrix/client/v1/media/config')
+		.catch(() => api.get('/_matrix/media/v3/config'))
+		.then((config) => {
+			const size = config?.['m.upload.size'];
+			return typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : undefined;
+		})
+		.catch(() => {
+			if (limit?.server === server) limit = undefined;
+			return undefined;
+		});
+	limit = { server, value };
+	return value;
+}
+
 /** Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state. */
 export function bridged(roomId: string): Promise<boolean> {
 	let known = bridgedRooms.get(roomId);
@@ -64,6 +87,7 @@ async function readable(file: File): Promise<File> {
 }
 
 export function pending(file: File): Pending {
+	void uploadLimit();
 	if (!file.type || file.type === 'application/octet-stream') {
 		const types: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska' };
 		const type = types[file.name.split('.').pop()!.toLowerCase()];
@@ -103,18 +127,30 @@ export async function prepare(
 	target: Pick<OutgoingAttachment, 'roomId' | 'threadRoot' | 'replyTo' | 'caption' | 'mentions' | 'emotes'>,
 	opts: { bridged?: boolean; progress?: (fraction: number) => void } = {}
 ): Promise<OutgoingAttachment> {
+	const max = await uploadLimit();
+	const check = (size: number) => {
+		if (max && size > max) {
+			const hint = p.original && p.kind === 'video' ? ' Turn off Original file to compress it.' : '';
+			throw new Error(`${p.file.name} exceeds the server’s ${bytes(max)} upload limit.${hint}`);
+		}
+	};
+	if (p.original && !p.strip || (p.kind !== 'video' && !compresses(p))) check(p.file.size);
 	const file = await readable(p.file);
 	const filename = file.name || `file-${Date.now()}`;
 	const common = { ...target, localId: p.localId, filename, mimetype: file.type || 'application/octet-stream', kind: p.kind };
 	if (p.kind === 'video') {
-		const converted = !p.original && await compatibleVideo(file, opts.progress).catch(() => undefined);
-		if (converted && converted.byteLength) {
+		const converted = !p.original && await compatibleVideo(file, opts.progress, max).catch(() => undefined);
+		if (converted && converted.byteLength && (!max || converted.byteLength <= max)) {
 			const meta = await measure(new Blob([converted], { type: 'video/mp4' }), thumbnail);
 			if (meta.width && meta.height && meta.thumbnail) {
+				if (max && meta.thumbnail.data.byteLength > max) delete meta.thumbnail;
 				return { ...common, ...meta, data: converted, filename: renamed(filename, 'mp4'), mimetype: 'video/mp4' };
 			}
 		}
-		return { ...common, ...await measure(file, thumbnail), data: await file.arrayBuffer() };
+		check(file.size);
+		const meta = await measure(file, thumbnail);
+		if (max && meta.thumbnail && meta.thumbnail.data.byteLength > max) delete meta.thumbnail;
+		return { ...common, ...meta, data: await file.arrayBuffer() };
 	}
 	const type = opts.bridged ? 'jpeg' : 'avif';
 	let encoded: Encoded | undefined;
@@ -139,6 +175,7 @@ export async function prepare(
 		const clean = await strip(file);
 		if (clean) original = clean;
 	}
+	check(encoded?.data.byteLength ?? original.size);
 	const base: OutgoingAttachment = { ...common, data: encoded?.data ?? await original.arrayBuffer() };
 	try {
 		if (p.kind === 'image' && file.type !== 'image/svg+xml') {
@@ -157,5 +194,6 @@ export async function prepare(
 	} catch (e) {
 		console.warn('[attachments] could not measure', e);
 	}
+	if (max && base.thumbnail && base.thumbnail.data.byteLength > max) delete base.thumbnail;
 	return base;
 }

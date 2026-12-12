@@ -3,14 +3,15 @@
 	import { vanish } from '#lib/client/motion.ts';
 	import { toast } from './Toast.svelte';
 	import type { Snippet } from 'svelte';
-	import { timelineRows } from '#lib/client/timeline-rows.ts';
+	import { Viewport, keyOf, type Anchor } from '#lib/client/viewport.ts';
+	import { timelineRows, type Row } from '#lib/client/timeline-rows.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { day, time } from '#lib/client/format.ts';
 	import { rooms, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { burst, messageGestures } from '#lib/client/gestures.ts';
 	import { haptic, touch } from '#lib/client/device.ts';
 	import { canEdit, composerFor } from '#lib/client/compose.svelte.ts';
@@ -49,37 +50,73 @@
 		return `${shown} and ${run.length - 2} more`;
 	}
 
-	// Scroll position is kept by hand rather than left to the browser. At the bottom, it stays at
-	// the bottom. Otherwise the row at the top of the view stays exactly where it is, whatever
-	// changes above or below it: older pages, images loading, edits, reactions. Both are applied
-	// from a ResizeObserver, which runs after layout and before paint, so nothing visibly jumps.
-
-	/** Pinned to the newest message. */
+	// The DOM contains the viewport, an extra screen either side and any rows
+	// with an active interaction. Replaced rows lose their measurements naturally.
+	const heights = new WeakMap<Row, number>();
+	const nodes = new Map<Element, Row>();
+	let observer: ResizeObserver | undefined;
+	let revision = $state(0);
+	let height = $state(900);
+	let anchor = $state.raw<Anchor>();
+	let pinned = $state.raw<string[]>([]);
+	let selectedId = $state<string>();
+	let target = $state<string>();
 	let stick = !around;
-	/** The message at the top of the view, and its distance from the scroller's top edge. */
-	let anchor: { el: Element; offset: number } | undefined;
-	/** Where we last scrolled to ourselves; scroll events landing there aren't the user's. */
 	let ours = -1;
+	const viewport = $derived.by(() => {
+		void revision;
+		return new Viewport(rows, heights);
+	});
+	const visible = $derived(viewport.window(anchor, height, [
+		'read-marker', ...pinned, ...(selectedId ? [selectedId] : []), ...(target ? [target] : [])
+	]));
+
+	function track(node: HTMLElement, row: Row) {
+		nodes.set(node, row);
+		observer?.observe(node);
+		return {
+			update(next: Row) {
+				const old = nodes.get(node);
+				if (old && heights.has(old)) heights.set(next, heights.get(old)!);
+				nodes.set(node, next);
+			},
+			destroy() {
+				observer?.unobserve(node);
+				nodes.delete(node);
+			}
+		};
+	}
+
+	function pinInteractions() {
+		const keep: string[] = [];
+		const selection = window.getSelection();
+		for (const [el, row] of nodes) {
+			if (el.matches(':focus-within') || el.querySelector('details[open], .shown') ||
+				[...el.querySelectorAll('video, audio')].some((m) => !(m as HTMLMediaElement).paused) ||
+				(selection && !selection.isCollapsed && selection.containsNode(el, true))) keep.push(keyOf(row));
+		}
+		if (keep.length || pinned.length) pinned = keep;
+	}
 
 	function measure() {
 		if (!scroller || !list) return;
 		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
 		atBottom = stick;
-		anchor = undefined;
-		if (stick) return;
-		const top = scroller.getBoundingClientRect().top;
-		const els = list.children;
-		let lo = 0;
-		let hi = els.length - 1;
-		while (lo < hi) {
-			const mid = (lo + hi) >> 1;
-			if (els[mid].getBoundingClientRect().bottom > top) hi = mid;
-			else lo = mid + 1;
+		pinInteractions();
+		if (stick) {
+			anchor = undefined;
+			return;
 		}
-		// Anchor on a message, not a day divider: the SDK moves those around while paginating.
-		while (lo < els.length - 1 && !(els[lo] as HTMLElement).dataset.event) lo++;
-		const el = els[lo];
-		if (el) anchor = { el, offset: el.getBoundingClientRect().top - top };
+		const top = scroller.getBoundingClientRect().top;
+		// A thumb drag can jump entirely past the mounted rows.
+		for (const node of list.querySelectorAll<HTMLElement>('[data-row]')) {
+			const box = node.getBoundingClientRect();
+			if (box.bottom > top && box.top <= top + 1) {
+				anchor = { id: node.dataset.row!, offset: box.top - top };
+				return;
+			}
+		}
+		anchor = viewport.anchor(top - list.getBoundingClientRect().top);
 	}
 
 	/** The "New" marker is above the view: offer to jump up to it. */
@@ -117,9 +154,12 @@
 		if (stick) {
 			scroller.scrollTop = scroller.scrollHeight;
 			atBottom = true;
-		} else if (anchor?.el.isConnected) {
-			const drift = anchor.el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
-			if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
+		} else if (anchor && list) {
+			const node = list.querySelector(`[data-row="${CSS.escape(anchor.id)}"]`);
+			if (node) {
+				const drift = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
+				if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
+			} else measure();
 		}
 		ours = scroller.scrollTop;
 		more();
@@ -136,25 +176,68 @@
 	let shown = -1;
 	$effect(() => {
 		const f = focus;
-		void rows.length;
 		if (!f || f.n === shown || !list) return;
+		const row = rows.find((r) => 'run' in r ? r.run.some((e) => e.eventId === f.id) : r.item.kind === 'event' && r.item.eventId === f.id);
+		if (!row) return;
+		if ('run' in row) expanded[row.id] = true;
+		void visible;
 		const el = list.querySelector(`[data-event-id="${CSS.escape(f.id)}"]`);
-		if (!el) return;
+		if (!el) {
+			target = keyOf(row);
+			return;
+		}
 		shown = f.n;
 		stick = atBottom = false;
 		ours = -1;
 		el.scrollIntoView({ block: 'center' });
-		measure();
+		untrack(measure);
+		target = undefined;
 		el.classList.add('flash');
 		setTimeout(() => el.classList.remove('flash'), 1600);
 	});
 
 	$effect(() => {
 		if (!scroller || !content) return;
-		const ro = new ResizeObserver(restore);
+		let resizeFrame = 0;
+		let changed = false;
+		const ro = new ResizeObserver((entries) => {
+			for (const e of entries) {
+				const row = nodes.get(e.target);
+				if (!row) continue;
+				const size = e.borderBoxSize[0]?.blockSize ?? e.contentRect.height;
+				if (heights.get(row) !== size) {
+					heights.set(row, size);
+					changed = true;
+				}
+			}
+			// Updating spacers in the observer resizes its own ancestors in
+			// the same layout pass. Coalesce all the reads before one write.
+			resizeFrame ||= requestAnimationFrame(() => {
+				resizeFrame = 0;
+				if (!scroller) return;
+				height = scroller.clientHeight;
+				if (changed) {
+					changed = false;
+					revision++;
+				} else restore();
+			});
+		});
+		observer = ro;
 		ro.observe(content);
 		ro.observe(scroller);
-		return () => ro.disconnect();
+		for (const node of nodes.keys()) ro.observe(node);
+		return () => {
+			cancelAnimationFrame(resizeFrame);
+			ro.disconnect();
+			observer = undefined;
+		};
+	});
+
+	// Correct the position against the new spacers, including prepends that
+	// leave the total height unchanged. A user scroll takes precedence.
+	$effect(() => {
+		void visible;
+		if (scroller && list && !scrollFrame) untrack(restore);
 	});
 
 	// A finished page may leave the view short of full: keep going, once it has been laid out
@@ -172,6 +255,7 @@
 		if (!last || last.id === lastId) return;
 		if (lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
 			stick = atBottom = true;
+			anchor = undefined;
 			// Writing means you've caught up: clear the divider.
 			if (untrack(() => rows.some((r) => 'item' in r && r.item.kind === 'readMarker'))) void view.markAllRead();
 		}
@@ -270,17 +354,20 @@
 
 	// Selecting messages with the keyboard: the composer's
 	// shortcut selects the newest; arrows move; keys act on the selected one.
-	let selectedId = $state<string>();
-	const articles = () => [...(list?.querySelectorAll<HTMLElement>('article[data-item-id]') ?? [])];
-	function select(el: HTMLElement | undefined) {
-		if (!el) return;
-		selectedId = el.dataset.itemId;
-		el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+	function select(at: number, direction: 1 | -1) {
+		for (let i = at; i >= 0 && i < rows.length; i += direction) {
+			const row = rows[i];
+			if ('run' in row || row.item.kind !== 'event' || row.item.content.type === 'notice' || row.item.content.type === 'call') continue;
+			selectedId = row.item.id;
+			void tick().then(() => list?.querySelector('article[data-selected]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+			return;
+		}
+		if (direction > 0) backToComposer();
 	}
 	$effect(() => {
 		const id = selectedId;
 		if (!id) return;
-		void rows;
+		void visible;
 		const el = list?.querySelector(`article[data-item-id="${CSS.escape(id)}"]`);
 		el?.setAttribute('data-selected', '');
 		return () => el?.removeAttribute('data-selected');
@@ -293,17 +380,15 @@
 	function onselectkeydown(e: KeyboardEvent) {
 		// Shortcuts with ⌘ or ⌥ belong to the window (moving between rooms and so on).
 		if (!selectedId || e.metaKey || e.altKey || (e.ctrlKey && !(isMac && (e.key === 'j' || e.key === 'k')))) return;
-		const els = articles();
-		const at = els.findIndex((el) => el.dataset.itemId === selectedId);
+		const at = viewport.index.get(selectedId) ?? -1;
+		const el = list?.querySelector<HTMLElement>('article[data-selected]');
 		const item = findEvent(selectedId);
 		const up = e.key === 'ArrowUp' || (isMac && e.ctrlKey && e.key === 'k');
 		const down = e.key === 'ArrowDown' || (isMac && e.ctrlKey && e.key === 'j');
 		let done = true;
-		if (up) select(els[Math.max(0, at - 1)]);
-		else if (down) {
-			if (at === els.length - 1) backToComposer();
-			else select(els[at + 1]);
-		} else if (e.key === 'Escape') backToComposer();
+		if (up) select(at - 1, -1);
+		else if (down) select(at + 1, 1);
+		else if (e.key === 'Escape') backToComposer();
 		else if (item && shortcuts.matches('reply', e) && item.canReply) {
 			composerFor(roomId, threadRoot).reply(item);
 			backToComposer();
@@ -311,9 +396,9 @@
 			composerFor(roomId, threadRoot).edit(item);
 			backToComposer();
 		} else if (item && shortcuts.matches('forwardMessage', e) && item.eventId) openMessageDialog('forward', { roomId, threadRoot, eventId: item.eventId });
-		else if (item && shortcuts.matches('react', e) && els[at]) {
+		else if (item && shortcuts.matches('react', e) && el) {
 			const id = item.id;
-			pickEmoji(els[at], (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => toast(err.message, 'danger')), { roomId });
+			pickEmoji(el, (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => toast(err.message, 'danger')), { roomId });
 		} else done = false;
 		if (done) {
 			e.preventDefault();
@@ -326,7 +411,7 @@
 		if (!el) return;
 		const start = () => {
 			el.focus({ preventScroll: true });
-			select(articles().at(-1));
+			select(rows.length - 1, -1);
 		};
 		el.addEventListener('selectmessages', start);
 		return () => el.removeEventListener('selectmessages', start);
@@ -350,6 +435,7 @@
 		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent_46px,#000_calc(var(--head-h)+4px))]"
 		tabindex="-1"
 		data-timeline
+		data-messages={viewport.count}
 		aria-label="Messages"
 		{onscroll}
 		{ontouchstart}
@@ -363,12 +449,18 @@
 					{@render intro?.()}
 				{:else}
 					<div class="flex justify-center py-6 text-subtle">
-						<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
+						{#if !view.ready || view.pagination === 'loading'}
+							<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
+						{:else}
+							<span class="size-5"></span>
+						{/if}
 					</div>
 				{/if}
 			</div>
 			<div bind:this={list} class="read-col" use:messageGestures={{ reply, like }}>
-				{#each rows as row ('run' in row ? row.id : row.item.id)}
+				{#each visible.slots as { row, gap } (keyOf(row))}
+					{#if gap}<div aria-hidden="true" style:height={`${gap}px`}></div>{/if}
+					<div class="flow-root" data-row={keyOf(row)} use:track={row}>
 					{#if 'run' in row}
 						<div data-event="1">
 							<button
@@ -386,7 +478,7 @@
 					{:else if row.item.kind === 'event'}
 						{@const item = row.item}
 						{@const grouped = row.grouped}
-						<div data-event="1"><Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} /></div>
+						<Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} />
 						{#if threadRoot && item.eventId === threadRoot}
 							{@const n = view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length}
 							<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">
@@ -410,7 +502,9 @@
 					{:else}
 						<div></div>
 					{/if}
+					</div>
 				{/each}
+				{#if visible.below}<div aria-hidden="true" style:height={`${visible.below}px`}></div>{/if}
 			</div>
 			<!-- Room under the last message for the typing line, kept even when nobody types so nothing jumps. -->
 			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + var(--typing-h))"></div>

@@ -37,10 +37,10 @@ nonisolated enum Wire {
             case .popBack: if !list.isEmpty { list.removeLast() }
             case .pushFront(let v): list.insert(v, at: 0)
             case .pushBack(let v): list.append(v)
-            case .insert(let i, let v): list.insert(v, at: Swift.min(i, list.count))
-            case .set(let i, let v): if i < list.count { list[i] = v }
-            case .remove(let i): if i < list.count { list.remove(at: i) }
-            case .truncate(let n): if n < list.count { list.removeSubrange(n...) }
+            case .insert(let i, let v): if (0...list.count).contains(i) { list.insert(v, at: i) }
+            case .set(let i, let v): if list.indices.contains(i) { list[i] = v }
+            case .remove(let i): if list.indices.contains(i) { list.remove(at: i) }
+            case .truncate(let n): if list.indices.contains(n) { list.removeSubrange(n...) }
             }
         }
     }

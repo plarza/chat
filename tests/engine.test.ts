@@ -87,27 +87,6 @@ test('signs in, syncs the chats, and an encrypted message reaches the other acco
 	expect(JSON.stringify(md.data)).toContain('<strong>Bold</strong> and <a href=\\"https://aza.network\\">https://aza.network</a>');
 }, 180_000);
 
-/** The room list's order, as the engine's updates leave it. */
-function list(e: Engine) {
-	let order: string[] = [];
-	for (const ev of e.events.filter((x) => x.ev === 'rooms')) {
-		for (const o of (ev.data as { ops?: { op: string; values?: string[]; value?: string; index?: number; length?: number }[] }).ops ?? []) {
-			if (o.op === 'reset') order = [...o.values!];
-			else if (o.op === 'append') order.push(...o.values!);
-			else if (o.op === 'set') order[o.index!] = o.value!;
-			else if (o.op === 'insert') order.splice(o.index!, 0, o.value!);
-			else if (o.op === 'remove') order.splice(o.index!, 1);
-			else if (o.op === 'pushBack') order.push(o.value!);
-			else if (o.op === 'pushFront') order.unshift(o.value!);
-			else if (o.op === 'popBack') order.pop();
-			else if (o.op === 'popFront') order.shift();
-			else if (o.op === 'truncate') order.length = o.length!;
-			else if (o.op === 'clear') order = [];
-		}
-	}
-	return order;
-}
-
 /** A room's summary as the engine last sent it. */
 function summary(e: Engine, id: string) {
 	for (let i = e.events.length - 1; i >= 0; i--) {
@@ -138,7 +117,7 @@ test('signed in afresh, what was read stays read', async () => {
 	expect(summary(ben, readId)?.unread.messages).toBe(0);
 	expect(summary(ben, unreadId)?.unread.messages).toBe(3);
 	// Its newest events reactions, a room sorts by its message all the same.
-	const order = list(ben);
+	const order = roomOrder(ben.events);
 	expect(order.indexOf(reactedId)).toBeGreaterThanOrEqual(0);
 	expect(order.indexOf(reactedId)).toBeLessThan(order.indexOf(earlierId));
 }, 60_000);

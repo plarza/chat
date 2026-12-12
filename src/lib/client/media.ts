@@ -6,6 +6,8 @@ import { sdk } from './bridge.ts';
 interface Entry {
 	blob: Blob;
 	url?: string;
+	readers: number;
+	cached: boolean;
 }
 
 // Decoded images are what costs memory; these are the encoded bytes behind them. Enough for a
@@ -23,7 +25,11 @@ function touch(key: string, e: Entry) {
 function evict() {
 	for (const [key, e] of cache) {
 		if (total <= MAX_BYTES) break;
-		if (e.url) URL.revokeObjectURL(e.url);
+		e.cached = false;
+		if (e.url && !e.readers) {
+			URL.revokeObjectURL(e.url);
+			e.url = undefined;
+		}
 		cache.delete(key);
 		total -= e.blob.size;
 	}
@@ -42,9 +48,9 @@ async function fetchEntry(key: string, fetcher: () => Promise<{ data: ArrayBuffe
 				const type = got instanceof Blob ? got.type : got.mimetype;
 				const mime = !type || type === 'application/octet-stream' ? mimetype ?? type : type;
 				const blob = got instanceof Blob ? got : new Blob([got.data], { type: mime });
-				const entry = { blob };
+				const entry = { blob, readers: 0, cached: blob.size <= MAX_BYTES };
 				// A large movie must neither flush all avatars nor be revoked before playback.
-				if (blob.size <= MAX_BYTES) {
+				if (entry.cached) {
 					cache.set(key, entry);
 					total += blob.size;
 					evict();
@@ -61,7 +67,9 @@ function urlOf(entry: Entry): string {
 	if (!entry.url) {
 		const url = (entry.url = URL.createObjectURL(entry.blob));
 		// Oversized stills bypass the cache. Give the image time to consume the URL.
-		if (entry.blob.size > MAX_BYTES) setTimeout(() => URL.revokeObjectURL(url), 60_000);
+		if (!entry.cached && !entry.readers) setTimeout(() => {
+			if (!entry.readers) URL.revokeObjectURL(url);
+		}, 60_000);
 	}
 	return entry.url;
 }
@@ -88,6 +96,23 @@ export async function mediaUrl(source: string, opts: MediaOpts = {}): Promise<st
 /** Players own their URL until unmount, including across cache eviction and seeks. */
 export async function mediaBlob(source: string, opts: MediaOpts = {}): Promise<Blob> {
 	return (await mediaEntry(source, opts)).blob;
+}
+
+/** A picture and its lightbox share one URL. Eviction drops the cache's hold
+ * immediately, but the URL remains valid until the last viewer closes. */
+export async function retainMedia(source: string, opts: MediaOpts) {
+	const entry = await mediaEntry(source, opts);
+	entry.readers++;
+	const url = urlOf(entry);
+	return {
+		url, blob: entry.blob,
+		release() {
+			if (--entry.readers === 0 && !entry.cached) {
+				URL.revokeObjectURL(url);
+				entry.url = undefined;
+			}
+		}
+	};
 }
 
 /** The media file's URL if it's already loaded: shown on the first frame, without a flash. */
@@ -133,9 +158,8 @@ export function avatarUrl(mxc: string, size: number): Promise<string> {
 			if (kept) return kept.blob();
 			const got = await sdk.mxcThumbnail({ mxc, size: bucket });
 			if (store) {
-				const copy = got.data.slice(0);
 				void store
-					.put(url, new Response(copy, { headers: { 'content-type': 'image/jpeg' } }))
+					.put(url, new Response(got.data, { headers: { 'content-type': 'image/jpeg' } }))
 					.then(async () => {
 						if (++stored % 200 !== 0) return;
 						const keys = await store.keys();

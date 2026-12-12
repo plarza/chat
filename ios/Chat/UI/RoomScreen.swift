@@ -301,9 +301,8 @@ struct MessageList: View {
     }
 
     var body: some View {
-        // A thread's own timeline carries its first message too: it's shown once, above the replies.
-        let items = root?.eventId.map { id in timeline.items.filter { $0.event?.eventId != id } } ?? timeline.items
-        let rows = Self.rows(prefs.showDeleted && prefs.showUpdates ? items : Self.visible(items, deleted: prefs.showDeleted, updates: prefs.showUpdates))
+        let items = timeline.items
+        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId)
         let config = config
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -314,13 +313,13 @@ struct MessageList: View {
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
                 ForEach(rows, id: \.id) { row in
                     if let run = row.run {
-                        NoticeRun(run: run, expanded: Binding(
+                        NoticeRun(run: run.compactMap { items[$0].event }, expanded: Binding(
                             get: { expandedRuns.contains(row.id) },
                             set: { if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) } }),
                             rows: config.layout == .rows)
                             .id(row.id)
                     } else {
-                    switch row.item.kind {
+                    switch items[row.index].kind {
                     case .event(let e):
                         MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
                                    highlighted: e.eventId != nil && highlighted == e.eventId,
@@ -512,57 +511,6 @@ struct MessageList: View {
     static func name(of id: String, in timeline: TimelineModel) -> String {
         if id == timeline.me { return "You" }
         return timeline.items.lazy.compactMap(\.event).last { $0.senderId == id }?.displayName ?? shortName(id)
-    }
-
-    struct Row: Identifiable {
-        let item: TItem
-        let grouped: Bool
-        let tail: Bool
-        /// Three or more room changes in a row (joins, renames, settings), folded into one line.
-        var run: [TEvent]? = nil
-        var id: String { run == nil ? item.id : "run:\(item.id)" }
-    }
-
-    /// Without deleted messages or chat updates, where they're hidden: except a message that starts
-    /// a thread, the way into it. A day with nothing left in it loses its divider.
-    static func visible(_ items: [TItem], deleted: Bool, updates: Bool) -> [TItem] {
-        let kept = items.filter { i in
-            guard let e = i.event, e.threadCount == 0 else { return true }
-            if e.content == .redacted { return deleted }
-            if case .notice(_, update: true) = e.content { return updates }
-            return true
-        }
-        func isDay(_ i: TItem) -> Bool { if case .day = i.kind { true } else { false } }
-        return kept.enumerated().filter { n, i in !isDay(i) || (n + 1 < kept.count && !isDay(kept[n + 1])) }.map(\.element)
-    }
-
-    /// Messages from one person within five minutes sit together; the last of a run gets the
-    /// avatar, the bubble's tail and the time.
-    static func rows(_ items: [TItem]) -> [Row] {
-        var out: [Row] = []
-        out.reserveCapacity(items.count)
-        var i = 0
-        func isNotice(_ item: TItem) -> Bool { if case .notice = item.event?.content { true } else { false } }
-        while i < items.count {
-            defer { i += 1 }
-            let item = items[i]
-            if isNotice(item) {
-                var j = i
-                while j + 1 < items.count, isNotice(items[j + 1]) { j += 1 }
-                if j - i >= 2 {
-                    out.append(Row(item: item, grouped: false, tail: true, run: items[i...j].compactMap(\.event)))
-                    i = j
-                    continue
-                }
-            }
-            guard let e = item.event, !e.content.isEvent else { out.append(Row(item: item, grouped: false, tail: true)); continue }
-            let prev = i > 0 ? items[i - 1].event : nil
-            let next = i + 1 < items.count ? items[i + 1].event : nil
-            let grouped = prev.map { $0.senderId == e.senderId && !$0.content.isEvent && e.date.timeIntervalSince($0.date) < 300 } ?? false
-            let tail = !(next.map { $0.senderId == e.senderId && !$0.content.isEvent && $0.date.timeIntervalSince(e.date) < 300 } ?? false)
-            out.append(Row(item: item, grouped: grouped, tail: tail))
-        }
-        return out
     }
 }
 
@@ -765,7 +713,7 @@ struct Composer: View {
             Task {
                 for item in items {
                     if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
-                        if let movie = try? await item.loadTransferable(type: Movie.self), let a = await Attachment.file(movie.url) { attachments.append(a) }
+                        if let movie = try? await item.loadTransferable(type: Movie.self), let a = await Attachment.file(movie.url, movie: movie) { attachments.append(a) }
                         else { toast("Couldn’t read that video", danger: true) }
                     } else if let data = try? await item.loadTransferable(type: Data.self), let a = await Attachment.image(data) { attachments.append(a) }
                     else { toast("Couldn’t read that photo", danger: true) }

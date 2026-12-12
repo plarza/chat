@@ -120,6 +120,7 @@ pub async fn delete_stores(prefix: &str) -> Result<()> {
 /// The session is over: the server signed us out, or the token can't be renewed.
 pub fn session_ended(c: &Inner, soft: bool) {
     c.stopped.set(true);
+    history::stop(c);
     c.set_status("terminated", false, Some(if soft { "Your server signed you out. Sign in again.".into() } else { "Signed out".into() }));
     c.emit("signedOut", "event", &json!({ "soft": soft }).to_string());
 }
@@ -156,9 +157,8 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) ->
         status: RefCell::new(Status { sync: "idle", syncing: false, error: None }),
         emitter,
         views: RefCell::new(BTreeMap::new()),
-        list: RefCell::new((Vec::new(), HashMap::new())),
+        list: RefCell::new(Default::default()),
         list_loaded: Cell::new(false),
-        list_sent: Cell::new(false),
         stopped: Cell::new(false),
         subscribed: RefCell::new(BTreeSet::new()),
         crypto_busy: Cell::new(false),
@@ -262,7 +262,7 @@ pub async fn call(c: &Client, method: &str, arg: &str) -> Result<String> {
 }
 
 /// Media bytes: a thumbnail (`size`: width, height, animated) or the whole file.
-pub async fn media(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<(Rc<Vec<u8>>, Option<String>)> {
+pub async fn media(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<media::Fetched> {
     media::load(c, source, size).await
 }
 
@@ -291,16 +291,6 @@ async fn restore(c: &Client) -> Result<()> {
     if had {
         c.list_loaded.set(true);
     }
-    // Summaries as stored: the list shows without computing anything.
-    {
-        let rooms = c.rooms.borrow();
-        let mut list = c.list.borrow_mut();
-        for r in rooms.values() {
-            if let Some(s) = &r.rec.summary {
-                list.1.insert(r.rec.id.clone(), s.to_string());
-            }
-        }
-    }
     // What was on its way out when it closed, so the first list shows it where it was.
     timeline::send::restore(c).await;
     let all: BTreeSet<String> = c.rooms.borrow().keys().cloned().collect();
@@ -328,3 +318,6 @@ fn start(c: &Client) {
         }
     });
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod perf;

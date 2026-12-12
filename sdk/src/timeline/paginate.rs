@@ -57,11 +57,9 @@ pub async fn positions(c: &Client, room: &str, ids: &[Option<String>]) -> Result
     let mut at = c.store.positions(room, ids.iter().flatten().cloned().collect()).await?;
     let wanted: HashSet<&str> = ids.iter().flatten().map(String::as_str).collect();
     c.with_room(room, |r| {
-        for (id, seq) in r.pending().map(|e| (crate::sync::event_id_of(&e.raw), e.seq)).chain(r.events().iter().map(|e| (Some(e.event_id.clone()), e.rec.seq))) {
-            if let Some(id) = id
-                && wanted.contains(id.as_str())
-            {
-                at.insert(id, seq);
+        for e in r.pending().chain(r.events().iter()) {
+            if wanted.contains(e.event_id.as_str()) {
+                at.insert(e.event_id.clone(), e.rec.seq);
             }
         }
     });
@@ -82,6 +80,7 @@ pub async fn page(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
     let ids: Vec<_> = page.events.iter().map(|e| crate::sync::event_id_of(&e.raw)).collect();
     let stored = if token.is_some() { positions(c, room, &ids).await? } else { HashMap::new() };
     absorb_members(c, room, &page.state);
+    let mut claimed = false;
     c.with_room_mut(room, |r| {
         // Chunks only append. A different token means a sync or another page got here first.
         if let Some(token) = token {
@@ -95,14 +94,21 @@ pub async fn page(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
             r.floor = i64::MIN;
         }
         let mut recs = chunks::apply_back(&mut r.rec, i, page.events, &ids, page.end.as_deref(), &stored);
-        crate::timeline::send::claim(c, room, &mut recs);
+        claimed = crate::timeline::send::claim(c, room, &mut recs);
         for ev in r.place(recs) {
             if crate::sync::bumps(&ev) {
                 r.rec.activity = r.rec.activity.max(ev.ts);
             }
         }
     });
-    c.persist(crate::store::Batch::default(), false).await
+    // A background page must not pin the full archive in every inactive room.
+    // Also covers a foreground request finishing after its view has been closed.
+    if !c.views.borrow().values().any(|v| v.room == room) {
+        c.with_room_mut(room, |r| r.trim(crate::client::TAIL));
+    }
+    let mut batch = crate::store::Batch::default();
+    if claimed { super::send::write_queue(c, &mut batch)?; }
+    c.persist(batch, false).await
 }
 
 /// One page back in a room's main timeline, shown at once. Answers whether it reached the
@@ -144,18 +150,15 @@ pub async fn load_older(c: &Client, room: &str) -> Result<bool> {
         let mut older: Vec<Ev> = recs.into_iter().filter_map(Event::parse).map(Rc::new).collect();
         let from = if all { i64::MIN } else { older.first().map_or(i64::MIN, |e| e.rec.seq) };
         // Placed below what was in memory but not stored yet: not in what the store answered.
-        let placed: Vec<EvRecord> = r.pending().filter(|e| e.seq >= from && e.seq < floor).cloned().collect();
-        for rec in placed {
-            let i = older.partition_point(|e| e.rec.seq < rec.seq);
-            if let Some(ev) = Event::parse(rec.clone()) {
-                match older.get(i) {
-                    Some(e) if e.rec.seq == rec.seq => older[i] = Rc::new(ev),
-                    _ => older.insert(i, Rc::new(ev)),
-                }
+        for ev in r.pending().filter(|e| e.rec.seq >= from && e.rec.seq < floor) {
+            match older.binary_search_by_key(&ev.rec.seq, |e| e.rec.seq) {
+                Ok(i) => older[i] = ev.clone(),
+                Err(i) => older.insert(i, ev.clone()),
             }
         }
         r.floor = from;
         if let Some(evs) = r.events.as_mut() {
+            r.revision += 1;
             older.append(evs);
             *evs = older;
         }

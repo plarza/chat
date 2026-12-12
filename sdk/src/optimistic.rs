@@ -13,7 +13,6 @@ use crate::error::Result;
 /// Shows what changed in a room: its timeline, the room list and the spaces.
 fn shown(c: &Client, room: &str) {
     c.refresh(&BTreeSet::from([room.to_owned()]));
-    crate::room::spaces::refresh(c);
 }
 
 /// A state event (a name, a topic, pins, a space's child): set here, then sent.

@@ -2,7 +2,7 @@
 	import type { TContent } from '#lib/protocol.ts';
 	import { bytes, duration } from '#lib/client/format.ts';
 	import { download, mediaBlob, mediaNow } from '#lib/client/media.ts';
-	import { loadPicture, pictures } from '#lib/client/picture.ts';
+	import { loadPicture, pictures, type LoadedPicture } from '#lib/client/picture.ts';
 	import { whenNear } from '#lib/client/near.ts';
 	import { onDestroy, untrack } from 'svelte';
 	import { lightbox } from './Lightbox.svelte';
@@ -47,14 +47,13 @@
 		return { destroy: stop };
 	}
 
-	let owned: string | undefined;
-	function replacePicture(url?: string) {
-		if (owned) URL.revokeObjectURL(owned);
-		src = owned = url;
+	let owned: LoadedPicture | undefined;
+	function replacePicture(next?: LoadedPicture) {
+		owned?.release();
+		owned = next;
+		src = next?.url;
 	}
-	onDestroy(() => {
-		if (owned) URL.revokeObjectURL(owned);
-	});
+	onDestroy(() => owned?.release());
 
 	$effect(() => {
 		if (!visible) return;
@@ -65,9 +64,9 @@
 		void (async () => {
 			for (const pic of candidates) {
 				try {
-					const url = await loadPicture(pic);
-					if (!live) URL.revokeObjectURL(url);
-					else replacePicture(url);
+					const next = await loadPicture(pic);
+					if (!live) next.release();
+					else replacePicture(next);
 					return;
 				} catch {
 					if (!live) return;
@@ -115,7 +114,8 @@
 		lightbox.open = { source: m.source, mimetype: m.mimetype, filename: content.filename, preview: src, width: m.width, height: m.height, from };
 	}
 
-	const pct = $derived(progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : undefined);
+	const pct = $derived(progress && progress.total > 0 && progress.current < progress.total
+		? Math.floor((progress.current / progress.total) * 100) : undefined);
 </script>
 
 {#snippet recovery()}
@@ -127,10 +127,10 @@
 {/snippet}
 
 {#snippet uploading()}
-	{#if pct !== undefined && pct < 100}
-		<div class="absolute inset-0 grid place-items-center bg-black/40">
+	{#if pct !== undefined}
+		<div class="absolute inset-0 grid place-items-center bg-black/40" role="progressbar" aria-label="Uploading {content.filename}" aria-valuenow={pct}>
 			<div class="w-2/3 max-w-40">
-				<div class="h-1.5 overflow-hidden rounded-full bg-white/25"><div class="h-full rounded-full bg-white transition-[width]" style="width:{pct}%"></div></div>
+				<div class="h-1.5 overflow-hidden rounded-full bg-white/25"><div class="h-full origin-left rounded-full bg-white transition-transform" style="transform:scaleX({pct / 100})"></div></div>
 				<p class="mt-1.5 text-center text-xs font-medium text-white tabular-nums">{pct}%</p>
 			</div>
 		</div>
@@ -163,11 +163,13 @@
 			<div class="grid size-full place-items-center text-white">{@render recovery()}</div>
 		{:else}
 			{#if src}<img {src} alt="" class="size-full object-cover opacity-80" />{/if}
-			<button class="absolute inset-0 grid place-items-center" onclick={play} aria-label="Play video">
-				<span class="grid size-14 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition-transform hover:scale-105">
-					{#if loadingFull}<span class="icon-[lucide--loader-circle] size-6 animate-spin"></span>{:else}<span class="icon-[lucide--play] ml-0.5 size-6"></span>{/if}
-				</span>
-			</button>
+			{#if pct === undefined}
+				<button class="absolute inset-0 grid place-items-center" onclick={play} aria-label="Play video">
+					<span class="grid size-14 place-items-center rounded-full bg-black/55 text-white backdrop-blur transition-transform hover:scale-105">
+						{#if loadingFull}<span class="icon-[lucide--loader-circle] size-6 animate-spin"></span>{:else}<span class="icon-[lucide--play] ml-0.5 size-6"></span>{/if}
+					</span>
+				</button>
+			{/if}
 			{#if m.durationMs}<span class="absolute right-2 bottom-2 rounded bg-black/60 px-1.5 text-xs text-white tabular-nums">{duration(m.durationMs)}</span>{/if}
 		{/if}
 		{@render uploading()}
@@ -201,7 +203,7 @@
 		<span class="grid size-9 shrink-0 place-items-center rounded-full bg-raised text-muted"><span class="icon-[lucide--file-text] size-[18px]"></span></span>
 		<div class="min-w-0 flex-1 leading-tight">
 			<p class="truncate text-[13px] font-medium">{content.filename}</p>
-			<p class="mt-0.5 text-xs text-subtle tabular-nums">{bytes(m.size)}{pct !== undefined && pct < 100 ? ` · ${pct}%` : ''}</p>
+			<p class="mt-0.5 text-xs text-subtle tabular-nums">{bytes(m.size)}{pct !== undefined ? ` · ${pct}%` : ''}</p>
 		</div>
 		<button class="icon-btn" aria-label="Download" onclick={() => download(m.source, content.filename, m.mimetype)}>
 			<span class="icon-[lucide--download] size-4"></span>

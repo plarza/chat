@@ -7,12 +7,15 @@
 //! its id for good: a message sent here is `txn:<id>` from its local echo onwards, so the row
 //! the UI drew for it is the row it keeps.
 
+mod projection;
+pub use projection::{Projection, items};
 pub mod chunks;
 pub mod diff;
 pub mod paginate;
 pub mod relations;
 pub mod send;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
 use serde_json::{Map, Value, json};
@@ -355,47 +358,22 @@ pub struct Agg {
     pub ended: bool,
     /// Thread replies (newest last).
     pub thread: Vec<Ev>,
-    /// Which events are folded on, to tell when that changes.
-    pub fp: u64,
-}
-
-/// Mixes `x` into the fingerprint `h`.
-fn mix(h: u64, x: u64) -> u64 {
-    (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(5)
-}
-
-fn hash_str(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
-}
-
-/// What an event's item is drawn from, beyond the room: the event as stored now.
-fn ev_fp(ev: &Event) -> u64 {
-    let r = &ev.rec;
-    let mut h = mix(hash_str(&ev.event_id), r.seq as u64);
-    h = mix(h, r.raw.len() as u64);
-    h = mix(h, r.clear.as_ref().map_or(0, |c| hash_str(c)));
-    h = mix(h, r.shield.as_ref().map_or(0, |(red, why)| hash_str(why) ^ *red as u64));
-    h = mix(h, r.utd.is_some() as u64);
-    h = mix(h, r.txn.as_ref().map_or(0, |x| hash_str(x)));
-    h = mix(h, r.redacted_by.as_ref().map_or(0, |x| hash_str(x)));
-    mix(h, ev.redacted as u64)
 }
 
 /// Folds a room's events: edits, reactions, poll votes and thread replies, by target.
 pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
     let mut out: HashMap<String, Agg> = HashMap::new();
-    let mut originals: HashMap<_, _> = events.iter().chain(extra)
-        .map(|e| (e.event_id.as_str(), (e, None::<(u64, &str)>))).collect();
+    let mut originals = None;
     for e in events.iter().chain(extra) {
         if e.redacted {
             continue;
         }
         let Some((rel, target)) = e.relates_to() else { continue };
-        let folded = ev_fp(e);
         let a = out.entry(target.to_owned()).or_default();
-        a.fp = mix(a.fp, folded);
         match rel {
             "m.replace" => {
+                let originals = originals.get_or_insert_with(|| events.iter().chain(extra)
+                    .map(|e| (e.event_id.as_str(), (e, None::<(u64, &str)>))).collect::<HashMap<_, _>>());
                 let Some((original, latest)) = originals.get_mut(target) else { continue };
                 if original.sender != e.sender || original.kind != e.kind || original.is_state() || e.is_state() || is_edit(original) {
                     continue;
@@ -411,7 +389,6 @@ pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
             }
             "m.annotation" if e.kind == "m.reaction" => {
                 let Some(key) = e.content["m.relates_to"]["key"].as_str() else { continue };
-                let a = out.entry(target.to_owned()).or_default();
                 match a.reactions.iter_mut().find(|(k, _)| k == key) {
                     Some((_, s)) => {
                         if !s.contains(&e.sender) {
@@ -429,16 +406,15 @@ pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
                     .and_then(Value::as_array)
                     .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
                     .unwrap_or_default();
-                let a = out.entry(target.to_owned()).or_default();
                 if !a.ended {
                     a.votes.insert(e.sender.clone(), picks);
                 }
             }
             "m.reference" if e.kind.ends_with("poll.end") => {
-                out.entry(target.to_owned()).or_default().ended = true;
+                a.ended = true;
             }
             "m.thread" if !is_edit(e) => {
-                out.entry(target.to_owned()).or_default().thread.push(e.clone());
+                a.thread.push(e.clone());
             }
             _ => {}
         }
@@ -580,13 +556,15 @@ fn day_of(ts: u64) -> (String, u64) {
 pub struct Ctx<'a> {
     pub c: &'a Inner,
     pub room: &'a RoomState,
+    pub base: &'a [Ev],
+    pub positions: &'a HashMap<String, usize>,
     pub agg: &'a HashMap<String, Agg>,
     pub ignored: &'a std::collections::BTreeSet<String>,
 }
 
 /// A compact view of another event (a reply's quote, a thread's latest reply).
 pub fn embedded(cx: &Ctx, event_id: &str) -> Value {
-    let ev = cx.room.find(event_id).cloned().or_else(|| cx.c.fetched.borrow().get(event_id).cloned().flatten());
+    let ev = cx.positions.get(event_id).map(|&i| cx.base[i].clone()).or_else(|| cx.room.find(event_id).cloned()).or_else(|| cx.c.fetched.borrow().get(event_id).cloned().flatten());
     match ev {
         Some(e) => {
             let t = content(&cx.room.rec, &e, cx.agg.get(&e.event_id), &cx.c.me);
@@ -679,160 +657,20 @@ pub fn event_item(cx: &Ctx, ev: &Event, read_by: Vec<(String, u64)>) -> Value {
     Value::Object(v)
 }
 
-/// Which items a view shows: the room's events (or a thread's, or a detached window's), folded,
-/// with dividers and markers, then the local echoes.
-pub fn items(c: &Inner, view: &View) -> Vec<Item> {
-    let rooms = c.rooms.borrow();
-    let Some(room) = rooms.get(&view.room) else { return vec![] };
-    let derived = c.derived();
-    let ignored = &derived.ignored;
-    let main = matches!(view.kind, ViewKind::Room);
-    let thread = match &view.kind {
-        ViewKind::Thread(root) => Some(root.as_str()),
-        _ => None,
-    };
-    let base: Vec<Ev> = match &view.kind {
-        ViewKind::Opening => return vec![],
-        ViewKind::Pinned(events) => events.clone(),
-        ViewKind::Around(window) => window.events.clone(),
-        ViewKind::Room | ViewKind::Thread(_) => {
-            // The newest run and those joined to it: an older run shows once the hole before it
-            // is filled (`chunks`).
-            let from = chunks::shown_from(&room.rec);
-            let mut evs: Vec<Ev> = room.events().iter().filter(|e| e.rec.seq >= from).cloned().collect();
-            if let Some(root) = thread
-                && let Some(t) = c.threads.borrow().get(root)
-            {
-                t.merge(root, &mut evs);
-            }
-            evs
-        }
-    };
-    let mut fetched: Vec<Ev> = c.fetched.borrow().values().flatten().cloned().collect();
-    // Reactions, edits and votes on their way out show on their message at once, as yours.
-    fetched.extend(c.sends.borrow().pending_folds(&view.room, &c.me));
-    let agg = aggregate(&base, &fetched);
-    let cx = Ctx { c, room, agg: &agg, ignored };
-
-    let mut rows: Vec<&Ev> = base
-        .iter()
-        .filter(|e| shown(e) && !ignored.contains(&e.sender))
-        .filter(|e| match &view.kind {
-            ViewKind::Opening => false,
-            ViewKind::Room => e.thread_root().is_none(),
-            ViewKind::Thread(root) => e.event_id == *root || e.thread_root() == Some(root.as_str()),
-            ViewKind::Pinned(_) => true,
-            ViewKind::Around(window) => e.thread_root().is_none() || e.event_id == window.target,
-        })
-        .collect();
-    let fetched_root = thread.and_then(|r| room.find(r).cloned().or_else(|| c.fetched.borrow().get(r).cloned().flatten()));
-    if let Some(root) = &fetched_root && !ignored.contains(&root.sender) && !rows.iter().any(|e| e.event_id == root.event_id) {
-        rows.insert(0, root);
+// Quotes are never memoized. Discover missing ones as we render, including on first open,
+// instead of scanning every serialized row after every update.
+fn fetch_quote(c: &Client, room: &str, item: &Value) {
+    if item["replyTo"]["state"] == "pending" && let Some(id) = item["replyTo"]["eventId"].as_str() {
+        relations::fetch_later(c, room, id);
     }
-    let clipped = main && rows.len() > view.window;
-    if clipped {
-        rows.drain(..rows.len() - view.window);
-    }
-
-    // Receipts: on the newest shown event at or before each one's.
-    let pos: HashMap<&str, usize> = base.iter().enumerate().map(|(i, e)| (e.event_id.as_str(), i)).collect();
-    let row_pos: Vec<usize> = rows.iter().map(|e| pos.get(e.event_id.as_str()).copied().unwrap_or(0)).collect();
-    let mut readers: HashMap<usize, Vec<(String, u64)>> = HashMap::new();
-    for (user, r) in &room.rec.receipts {
-        if *user == c.me || ignored.contains(user) {
-            continue;
-        }
-        let Some(&p) = pos.get(r.event_id.as_str()) else { continue };
-        let Some(k) = row_pos.iter().rposition(|rp| *rp <= p) else { continue };
-        if rows[k].sender == *user {
-            continue;
-        }
-        readers.entry(k).or_default().push((user.clone(), r.ts));
-    }
-    for v in readers.values_mut() {
-        v.sort_by_key(|r| std::cmp::Reverse(r.1));
-    }
-
-    let fully_read = room.rec.account_data.get("m.fully_read").and_then(|f| f["event_id"].as_str()).map(str::to_owned);
-    let marker_after = fully_read.as_ref().and_then(|f| pos.get(f.as_str()).copied());
-    let mut out: Vec<Item> = Vec::with_capacity(rows.len() + 8);
-    // The room's first event is in memory, not only stored (history is read in ahead of the
-    // timeline).
-    let first_loaded = room.floor <= chunks::shown_from(&room.rec);
-    let at_start = main && chunks::complete(&room.rec) && first_loaded && !clipped;
-    if at_start || matches!(&view.kind, ViewKind::Around(d) if d.start.is_none()) {
-        out.push(Item { id: "start".into(), json: r#"{"kind":"start","id":"start"}"#.into() });
-    }
-    // What every item is drawn from alike: the room's state, and who you ignore.
-    let room_fp = mix(room.rec.state_ver, derived.generation);
-    let previous = std::mem::take(&mut *view.memo.borrow_mut());
-    let mut memo: HashMap<String, (u64, Item)> = HashMap::with_capacity(rows.len());
-    let mut last_day = String::new();
-    // Clocks disagree: a day can come round again further down. Each divider's id is its own.
-    let mut days: HashMap<String, usize> = HashMap::new();
-    let mut marker_placed = false;
-    for (k, ev) in rows.iter().enumerate() {
-        let (day, midnight) = day_of(ev.ts);
-        if day != last_day {
-            push_day(&mut out, &mut days, &day, midnight);
-            last_day = day;
-        }
-        let read_by = readers.remove(&k).unwrap_or_default();
-        let a = agg.get(&ev.event_id);
-        // Quotes and thread summaries show other events too: those are always drawn again.
-        let keep = ev.reply_to().is_none() && a.is_none_or(|a| a.thread.is_empty());
-        let fp = keep.then(|| {
-            let mut h = mix(room_fp, ev_fp(ev));
-            h = mix(h, a.map_or(0, |a| a.fp));
-            read_by.iter().fold(h, |h, (u, ts)| mix(mix(h, hash_str(u)), *ts))
-        });
-        let item = match fp.and_then(|fp| previous.get(&ev.event_id).filter(|(f, _)| *f == fp)) {
-            Some((_, item)) => item.clone(),
-            None => {
-                let v = event_item(&cx, ev, read_by);
-                Item { id: v["id"].as_str().unwrap_or_default().to_owned(), json: v.to_string() }
-            }
-        };
-        if let Some(fp) = fp {
-            memo.insert(ev.event_id.clone(), (fp, item.clone()));
-        }
-        out.push(item);
-        // The "New" marker: after what you'd read, when someone else wrote after it.
-        if !marker_placed
-            && main
-            && let Some(m) = marker_after
-            && row_pos[k] >= m
-            && rows[k + 1..].iter().any(|e| e.sender != c.me)
-            && row_pos.get(k + 1).is_some_and(|n| *n > m)
-        {
-            marker_placed = true;
-            out.push(Item { id: "readMarker".into(), json: r#"{"kind":"readMarker","id":"readMarker"}"#.into() });
-        }
-    }
-    if main || thread.is_some() {
-        let echoes = c.sends.borrow().messages(&view.room, thread);
-        for e in echoes {
-            if out.iter().any(|i| i.id == e.id) {
-                continue;
-            }
-            let (day, midnight) = day_of(e.ts);
-            if day != last_day {
-                push_day(&mut out, &mut days, &day, midnight);
-                last_day = day;
-            }
-            let v = crate::timeline::send::echo_item(&cx, &e);
-            out.push(Item { id: e.id.clone(), json: v.to_string() });
-        }
-    }
-    *view.memo.borrow_mut() = memo;
-    out
 }
 
 fn push_day(out: &mut Vec<Item>, days: &mut HashMap<String, usize>, day: &str, midnight: u64) {
     let n = days.entry(day.to_owned()).or_insert(0);
     *n += 1;
     let id = if *n == 1 { day.to_owned() } else { format!("{day}#{n}") };
-    out.push(Item { id: id.clone(), json: json!({ "kind": "day", "id": id, "ts": midnight }).to_string() });
+    let json = json!({ "kind": "day", "id": id, "ts": midnight }).to_string();
+    out.push(diff::item(id, json));
 }
 
 /// A new version of a view's items: versions rise across every view and every engine, in this
@@ -862,7 +700,7 @@ pub fn upload_progress(c: &Client, room: &str, id: &str, progress: &Value) {
             continue;
         }
         row["send"]["progress"] = progress.clone();
-        item.json = row.to_string();
+        std::rc::Rc::make_mut(item).json = row.to_string();
         let base = view.version;
         view.version = next_version();
         let delta = json!({ "kind": "diff", "base": base, "v": view.version, "ops": [{ "op": "set", "index": index, "value": row }] });
@@ -877,7 +715,7 @@ pub fn upload_progress(c: &Client, room: &str, id: &str, progress: &Value) {
 pub fn refresh(c: &Client, key: &str) {
     let Some(view) = c.views.borrow_mut().remove(key) else { return };
     let mut view = view;
-    let next = items(c, &view);
+    let next = items(c, &mut view);
     let topic = format!("timeline:{key}");
     if let Some(ops) = diff::ops(&view.items, &next) {
         let base = view.version;
@@ -885,23 +723,11 @@ pub fn refresh(c: &Client, key: &str) {
         c.emit(&topic, "delta", &format!(r#"{{"kind":"diff","base":{base},"v":{},"ops":{ops}}}"#, view.version));
     }
     view.items = next;
-    // Anything quoted that isn't here yet: fetch it.
-    let missing: Vec<String> = view
-        .items
-        .iter()
-        .filter(|i| i.json.contains(r#""state":"pending""#))
-        .filter_map(|i| serde_json::from_str::<Value>(&i.json).ok())
-        .filter_map(|v| v["replyTo"]["eventId"].as_str().filter(|_| v["replyTo"]["state"] == "pending").map(str::to_owned))
-        .collect();
     // Live arrivals can push the first message out of the visible window again.
     let reopen = view.pagination == "start" && matches!(view.kind, ViewKind::Room) && !view.at_start();
-    let room = view.room.clone();
     c.views.borrow_mut().insert(key.to_owned(), view);
     if reopen {
         set_pagination(c, key, "idle");
-    }
-    for id in missing {
-        crate::timeline::relations::fetch_later(c, &room, &id);
     }
 }
 
@@ -913,7 +739,12 @@ pub fn snapshot(c: &Client, key: &str) {
         let Some(v) = views.get_mut(key) else { return };
         if matches!(v.kind, ViewKind::Opening) { return; }
         v.version = next_version();
-        format!(r#"{{"kind":"snapshot","v":{},"items":{},"pagination":"{}"}}"#, v.version, diff::snapshot(&v.items), v.pagination)
+        // Include the position even when its event is outside the loaded window.
+        let marker = c.with_room(&v.room, |room| {
+            room.rec.account_data.get("m.fully_read").and_then(|x| x["event_id"].as_str()).map(str::to_owned)
+        }).flatten();
+        format!(r#"{{"kind":"snapshot","v":{},"items":{},"pagination":"{}","fullyRead":{}}}"#,
+            v.version, diff::snapshot(&v.items), v.pagination, json!(marker))
     };
     c.emit(&format!("timeline:{key}"), "snapshot", &json);
 }

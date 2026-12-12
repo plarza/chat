@@ -39,10 +39,8 @@
 				avatarUrl(img.dataset.mxc!, size).then((u) => (img.src = u)).catch(() => {});
 			}
 		};
-		run();
 		$effect(() => {
-			void rendered;
-			run();
+			if (rendered.includes('data-user') || rendered.includes('data-mxc')) run();
 		});
 	}
 

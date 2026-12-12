@@ -23,7 +23,7 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
     }
     // Reserve the slot before loading, so unsubscribe can cancel the in-flight request.
     let subscription = timeline::next_version();
-    c.views.borrow_mut().insert(key.to_owned(), View { subscription, room: room.clone(), kind: ViewKind::Opening, items: vec![], version: 0, pagination: "idle", window: 40, memo: Default::default() });
+    c.views.borrow_mut().insert(key.to_owned(), View { subscription, room: room.clone(), kind: ViewKind::Opening, items: vec![], version: 0, pagination: "idle", window: 40, projection: Default::default() });
     let opened: Result<ViewKind> = async {
         c.ensure_loaded(&room).await?;
         Ok(match rest.as_deref() {
@@ -82,7 +82,13 @@ pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
 
 pub fn unsubscribe(c: &Client, topic: &str) {
     let Some(key) = topic.strip_prefix("timeline:") else { return };
-    if let Some(view) = c.views.borrow_mut().remove(key) && key == view.room {
+    let Some(view) = c.views.borrow_mut().remove(key) else { return };
+    if key == view.room {
         c.subscribed.borrow_mut().remove(key);
+    }
+    // Pagination can leave thousands of events in memory. Keep just the preview tail
+    // when the last room, thread or detached view closes. Older pages remain on disk.
+    if !c.views.borrow().values().any(|v| v.room == view.room) {
+        c.with_room_mut(&view.room, |r| r.trim(crate::client::TAIL));
     }
 }

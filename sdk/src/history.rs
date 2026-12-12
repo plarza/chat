@@ -30,6 +30,7 @@ const KEYS_EVERY: u32 = 20;
 pub struct State {
     /// Chats whose last page failed, and when they're tried again.
     failed: BTreeMap<String, u64>,
+    started: bool,
     /// Megolm sessions already asked of the backup, in this run.
     asked: BTreeSet<String>,
     /// The whole backup was read once this run: after that, only sessions it lacked are asked.
@@ -91,6 +92,29 @@ fn next(c: &Client) -> Option<String> {
         .max_by_key(|r| r.rec.activity).map(|r| r.rec.id.clone())
 }
 
+/// Recheck the queue when sync adds work, including the first completed list.
+/// No periodic scans of every chat, missing key and compression table while idle.
+pub fn notify(c: &Client, changed: &BTreeSet<String>) {
+    if !c.list_loaded.get() || c.history.borrow().wake.is_none() { return }
+    if c.history.borrow().started && !changed.iter().any(|id| c.with_room(id, unread).unwrap_or(false)) { return }
+    if let Some(wake) = c.history.borrow_mut().wake.take() { let _ = wake.send(()); }
+}
+
+async fn wait(c: &Client) {
+    let (tx, rx) = futures_channel::oneshot::channel();
+    let retry = {
+        let mut h = c.history.borrow_mut();
+        h.wake = Some(tx);
+        h.failed.values().copied().min()
+    };
+    if let Some(at) = retry {
+        let _ = futures_util::future::select(rx, Box::pin(rt::sleep(at.saturating_sub(rt::now_ms())))).await;
+    } else {
+        let _ = rx.await;
+    }
+    c.history.borrow_mut().wake = None;
+}
+
 /// Starts reading, once the first sync has brought the list in.
 pub fn start(c: &Client) {
     let c = c.clone();
@@ -99,8 +123,9 @@ pub fn start(c: &Client) {
             if c.stopped.get() {
                 return;
             }
-            rt::sleep(500).await;
+            wait(&c).await;
         }
+        c.history.borrow_mut().started = true;
         // A moment for what the UI asks first.
         rt::sleep(2_000).await;
         let mut pages = 0u32;
@@ -108,16 +133,11 @@ pub fn start(c: &Client) {
             let Some(room) = next(&c) else {
                 keys(&c).await;
                 compact(&c).await;
-                // Nothing left: a sync that skips ahead, a new chat or an invite accepted makes
-                // more, and anything that failed is due again in a while.
-                let (tx, rx) = futures_channel::oneshot::channel();
-                if !c.history.borrow().waiting.is_empty() || c.stopped.get() {
-                    continue;
-                }
-                c.history.borrow_mut().wake = Some(tx);
+                // Maintenance yielded. Check again before installing the waiter.
+                if c.stopped.get() || next(&c).is_some() { continue }
                 reading(&c, false);
-                let _ = futures_util::future::select(rx, Box::pin(rt::sleep(30_000))).await;
-                c.history.borrow_mut().wake = None;
+                wait(&c).await;
+                if c.stopped.get() { return }
                 reading(&c, true);
                 continue;
             };

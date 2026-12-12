@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::Read;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use futures_util::future::{FutureExt, LocalBoxFuture, Shared};
 use matrix_sdk_crypto::{AttachmentDecryptor, AttachmentEncryptor, MediaEncryptionInfo};
@@ -18,10 +19,10 @@ use crate::{api, rt};
 /// A file to upload with a send.
 pub struct Upload {
     pub local_id: String,
-    pub data: Rc<Vec<u8>>,
+    pub data: Arc<Vec<u8>>,
     pub mimetype: String,
     pub filename: String,
-    pub thumbnail: Option<(Rc<Vec<u8>>, String)>,
+    pub thumbnail: Option<(Arc<Vec<u8>>, String)>,
     pub cancelled: Cell<bool>,
 }
 
@@ -54,11 +55,11 @@ fn mxc_parts(mxc: &str) -> Result<(&str, &str)> {
     Ok((server, id))
 }
 
-pub type Fetched = (Rc<Vec<u8>>, Option<String>);
+pub type Fetched = (Arc<Vec<u8>>, Option<String>);
 type Pending = Shared<LocalBoxFuture<'static, std::result::Result<Fetched, String>>>;
 
 /// A file being sent, shown from here until it's uploaded: (bytes, mimetype).
-type LocalFile = (Rc<Vec<u8>>, String);
+type LocalFile = (Arc<Vec<u8>>, String);
 
 thread_local! {
     static INFLIGHT: RefCell<HashMap<String, Pending>> = RefCell::new(HashMap::new());
@@ -66,7 +67,7 @@ thread_local! {
 }
 
 /// Keeps a file this device is sending, to show before it's uploaded.
-pub fn keep_local(id: &str, bytes: Rc<Vec<u8>>, mimetype: &str) {
+pub fn keep_local(id: &str, bytes: Arc<Vec<u8>>, mimetype: &str) {
     LOCAL.with(|l| l.borrow_mut().insert(id.to_owned(), (bytes, mimetype.to_owned())));
 }
 
@@ -104,7 +105,7 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
         }
     };
     let mime = res.header("content-type").map(str::to_owned);
-    Ok((Rc::new(res.body), mime))
+    Ok((Arc::new(res.body), mime))
 }
 
 /// One download, shared by everyone who asks for it while it's going.
@@ -147,14 +148,15 @@ async fn index(c: &Client) {
 
 /// Media seen before, from this device's store: a reload shows it without the network.
 async fn cached(c: &Client, key: &str) -> Option<Fetched> {
-    let raw = c.store.media(key).await.ok().flatten()?;
+    let mut raw = c.store.media(key).await.ok().flatten()?;
     let n = *raw.first()? as usize;
     let mime = std::str::from_utf8(raw.get(1..1 + n)?).ok().filter(|m| !m.is_empty()).map(str::to_owned);
-    Some((Rc::new(raw[1 + n..].to_vec()), mime))
+    raw.drain(..1 + n);
+    Some((Arc::new(raw), mime))
 }
 
 /// Keeps fetched media, the oldest going once the cache is full.
-fn keep(c: &Client, key: String, bytes: Rc<Vec<u8>>, mime: Option<String>) {
+fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
     if bytes.len() > CACHE_ITEM {
         return;
     }
@@ -185,7 +187,7 @@ fn keep(c: &Client, key: String, bytes: Rc<Vec<u8>>, mime: Option<String>) {
         for k in gone {
             batch.del_media(&k);
         }
-        if batch.media(&key, raw).is_err() {
+        if batch.media(&key, Arc::new(raw)).is_err() {
             return;
         }
         let idx: Vec<(String, u64)> = INDEX.with(|i| i.borrow().as_ref().map(|x| x.iter().cloned().collect()).unwrap_or_default());
@@ -227,7 +229,7 @@ async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> 
         let mut d = AttachmentDecryptor::new(&mut reader, info).map_err(|e| Error::Crypto(e.to_string()))?;
         let mut out = Vec::with_capacity(cipher.len());
         d.read_to_end(&mut out).map_err(|e| Error::Crypto(format!("The file doesn't decrypt: {e}")))?;
-        return Ok((Rc::new(out), file["mimetype"].as_str().map(str::to_owned)));
+        return Ok((Arc::new(out), file["mimetype"].as_str().map(str::to_owned)));
     }
     let url = src["url"].as_str().ok_or_else(|| Error::invalid("No media there"))?;
     fetch_shared(c, url, size).await

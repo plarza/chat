@@ -46,7 +46,8 @@ export namespace Fuzzy {
 		if (q === s) return 1;
 		if (s.startsWith(q)) return 0.92 - (0.1 * (s.length - q.length)) / s.length;
 		// At the start of a word.
-		for (const start of n.starts.slice(1)) {
+		for (let i = 1; i < n.starts.length; i++) {
+			const start = n.starts[i];
 			if (start + q.length <= s.length && s.startsWith(q, start)) return 0.8 - (0.1 * start) / s.length;
 		}
 		// The initials, possibly followed by more of the last word.
@@ -222,7 +223,11 @@ export class EmojiSearch<E extends Searchable> {
 			if (!p.words.length) return;
 			// Every word typed should be near one of the emoji's words.
 			let total = 0;
-			for (const row of rows) total += Math.min(2, ...p.words.map((w) => row.get(w) ?? 2));
+			for (const row of rows) {
+				let nearest = 2;
+				for (const w of p.words) nearest = Math.min(nearest, row.get(w) ?? 2);
+				total += nearest;
+			}
 			const distance = total / rows.length;
 			// About 0.6 is a near synonym, 1.05 barely related: only the near ones count ("fire" was
 			// a jellyfish, by way of "burn", and a bomb, by "explosion").
@@ -232,9 +237,9 @@ export class EmojiSearch<E extends Searchable> {
 	}
 
 	/** Best matches first. `uses`: how often you've picked each, which lifts it a little. */
-	search(text: string, uses: (e: E) => number = () => 0, limit = 120): E[] {
+	search(text: string, uses: (e: E) => number = () => 0, limit = 120, include?: (e: E) => boolean): E[] {
 		let typed = Fuzzy.fold(text.replaceAll(':', '').trim());
-		if (!typed) return [];
+		if (!typed || limit <= 0) return [];
 		const words = wordsOf(typed);
 		const corrected = words.map((w) => this.corrected(w));
 		if (corrected.join(' ') !== words.join(' ')) typed = corrected.join(' ');
@@ -247,7 +252,8 @@ export class EmojiSearch<E extends Searchable> {
 			if (p.lastWord === typed) best += 0.15;
 			// A whole word of the name ("party" in "party popper") is as good as a keyword that is it.
 			else if (p.labelWords.includes(typed)) best = Math.max(best, 0.95);
-			for (const n of p.names.slice(1)) {
+			for (let j = 1; j < p.names.length; j++) {
+				const n = p.names[j];
 				if (best >= 0.95) break;
 				const s = Fuzzy.score(typed, n);
 				// One that is exactly what was typed says what the emoji is for ("lol" on 😆): ahead
@@ -259,9 +265,11 @@ export class EmojiSearch<E extends Searchable> {
 			if (close !== undefined) best = Math.max(best, close);
 			if (best >= 0.5) scored.push([this.all[i], best + p.common + Math.min(0.3, uses(this.all[i]) * 0.03)]);
 		});
-		return scored
-			.sort((a, b) => b[1] - a[1])
-			.slice(0, limit)
-			.map(([e]) => e);
+		const result: E[] = [];
+		for (const [e] of scored.sort((a, b) => b[1] - a[1])) {
+			if (!include || include(e)) result.push(e);
+			if (result.length === limit) break;
+		}
+		return result;
 	}
 }

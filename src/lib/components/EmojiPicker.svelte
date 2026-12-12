@@ -22,7 +22,7 @@
 
 <script lang="ts">
 	import { sheetOrVanish, vanish } from '#lib/client/motion.ts';
-	import { GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
+	import { canDisplay, GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
 	import { haptic, narrow, touch } from '#lib/client/device.ts';
@@ -30,6 +30,36 @@
 	// Eight 40px cells a row inside a 16px margin; tall enough for six rows under the search and
 	// the sections.
 	const COLS = 8;
+	// A fixed-height block can be skipped without shifting later sections. Only
+	// probe glyph support and mount buttons for sections close to the viewport.
+	class Section {
+		near = $state(false);
+	}
+	const blocks = new Map<Element, Section>();
+	let observer: IntersectionObserver | undefined;
+	function observe(node: HTMLElement, block: Section) {
+		blocks.set(node, block);
+		observer?.observe(node);
+		return { destroy() {
+			blocks.delete(node);
+			observer?.unobserve(node);
+		} };
+	}
+	$effect(() => {
+		if (!grid) return;
+		const io = new IntersectionObserver((entries) => {
+			for (const e of entries) {
+				const block = blocks.get(e.target);
+				if (block && !e.target.matches(':focus-within')) block.near = e.isIntersecting;
+			}
+		}, { root: grid, rootMargin: '360px 0px' });
+		observer = io;
+		for (const node of blocks.keys()) io.observe(node);
+		return () => {
+			io.disconnect();
+			observer = undefined;
+		};
+	});
 	const W = 352;
 	const H = 432;
 
@@ -251,8 +281,13 @@
 				{#if !stickerMode}
 					{#each byGroup as g (g.id)}
 						{@render heading(`g:${g.id}`, g.name)}
-						<div class="cells" style="content-visibility:auto;contain-intrinsic-size:auto {Math.ceil(g.emoji.length / COLS) * 40}px">
-							{#each g.emoji as e (e.unicode)}{@render cell(e)}{/each}
+						{@const block = new Section()}
+						{@const visible = block.near || current === `g:${g.id}` || (!current && !packs.length && g.id === 0)}
+						<div class="cells" use:observe={block}
+							style:height={visible ? undefined : `${Math.ceil(g.emoji.length / COLS) * 40}px`}>
+							{#if visible}
+								{#each g.emoji as e (e.unicode)}{#if canDisplay(e)}{@render cell(e)}{/if}{/each}
+							{/if}
 						</div>
 					{/each}
 				{/if}

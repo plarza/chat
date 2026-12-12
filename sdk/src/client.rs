@@ -21,6 +21,8 @@ pub const TAIL: usize = 100;
 /// A room in memory: its record, and its newest events once they're needed.
 pub struct RoomState {
     pub rec: RoomRecord,
+    /// Changes when an existing position may no longer refer to the same event.
+    pub revision: u64,
     /// Every stored event from `floor` on, in the timeline's order (`None` until loaded).
     pub events: Option<Vec<Ev>>,
     /// Where what's in memory starts: older events stay stored, and load as an open room scrolls
@@ -30,22 +32,22 @@ pub struct RoomState {
     /// Its record changed since it was last stored.
     pub dirty: bool,
     /// Events to store with the next commit.
-    pub unsaved: Vec<EvRecord>,
+    pub unsaved: Vec<Ev>,
     /// Events in a commit that hasn't finished, by which commit: until it has, the store
     /// doesn't have them yet either.
-    pub saving: Vec<(u64, EvRecord)>,
+    pub saving: Vec<(u64, Ev)>,
 }
 
 impl RoomState {
     pub fn new(rec: RoomRecord) -> Self {
-        RoomState { rec, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![], saving: vec![] }
+        RoomState { rec, revision: 0, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![], saving: vec![] }
     }
     pub fn events(&self) -> &[Ev] {
         self.events.as_deref().unwrap_or(&[])
     }
     /// Events placed that the store may not have yet: being written, then waiting to be, the
     /// newer version of one last.
-    pub fn pending(&self) -> impl Iterator<Item = &EvRecord> {
+    pub fn pending(&self) -> impl Iterator<Item = &Ev> {
         self.saving.iter().map(|(_, e)| e).chain(self.unsaved.iter())
     }
     pub fn find(&self, event_id: &str) -> Option<&Ev> {
@@ -53,31 +55,40 @@ impl RoomState {
     }
     /// Replaces an event (same seq) with a new version of its record.
     pub fn replace(&mut self, rec: EvRecord) -> Option<Ev> {
-        let ev = Rc::new(Event::parse(rec.clone())?);
         let events = self.events.as_mut()?;
-        let i = events.iter().position(|e| e.rec.seq == rec.seq)?;
+        let i = events.binary_search_by_key(&rec.seq, |e| e.rec.seq).ok()?;
+        let ev = Rc::new(Event::parse(rec)?);
+        self.revision += 1;
         events[i] = ev.clone();
-        self.unsaved.push(rec);
+        self.unsaved.push(ev.clone());
         Some(ev)
     }
-    /// Events just placed in its history (`timeline::chunks`): stored with the next commit,
-    /// and in memory where memory covers them.
+
+    /// Share the parsed events between the view, pending writes and the search
+    /// index. A backwards page is one splice, even thousands of rows into a room.
     pub fn place(&mut self, recs: Vec<EvRecord>) -> Vec<Ev> {
-        let mut placed = Vec::with_capacity(recs.len());
-        for rec in recs {
-            let Some(ev) = Event::parse(rec.clone()) else { continue };
-            let ev = Rc::new(ev);
-            if rec.seq >= self.floor
-                && let Some(events) = self.events.as_mut()
-            {
-                let i = events.partition_point(|e| e.rec.seq < rec.seq);
-                if events.get(i).is_none_or(|e| e.rec.seq != rec.seq) {
-                    events.insert(i, ev.clone());
+        let placed: Vec<_> = recs.into_iter().filter_map(Event::parse).map(Rc::new).collect();
+        if let Some(events) = self.events.as_mut() {
+            let mut page: Vec<_> = placed.iter().filter(|e| e.rec.seq >= self.floor).cloned().collect();
+            page.sort_unstable_by_key(|e| e.rec.seq);
+            if let Some(first) = page.first() {
+                let at = events.partition_point(|e| e.rec.seq < first.rec.seq);
+                if at == events.len() {
+                    events.append(&mut page);
+                } else {
+                    self.revision += 1;
+                    if page.last().unwrap().rec.seq < events[at].rec.seq {
+                        events.splice(at..at, page);
+                    } else {
+                        // One sync can fill several distinct holes.
+                        events.extend(page);
+                        events[at..].sort_by_key(|e| e.rec.seq);
+                        events.dedup_by_key(|e| e.rec.seq);
+                    }
                 }
             }
-            self.unsaved.push(rec);
-            placed.push(ev);
         }
+        self.unsaved.extend(placed.iter().cloned());
         self.dirty = true;
         placed
     }
@@ -86,7 +97,9 @@ impl RoomState {
         if let Some(events) = self.events.as_mut()
             && events.len() > keep
         {
+            self.revision += 1;
             events.drain(..events.len() - keep);
+            events.shrink_to_fit();
             self.floor = events.first().map_or(i64::MAX, |e| e.rec.seq);
         }
     }
@@ -130,9 +143,7 @@ pub struct View {
     pub pagination: &'static str,
     /// How many of the room's newest timeline events it shows (grows as it paginates).
     pub window: usize,
-    /// Each shown event's item as last drawn, with what it was drawn from: an unchanged event
-    /// isn't drawn again.
-    pub memo: RefCell<HashMap<String, (u64, diff::Item)>>,
+    pub projection: timeline::Projection,
 }
 
 impl View {
@@ -191,11 +202,9 @@ pub struct Inner {
     pub status: RefCell<Status>,
     pub emitter: rt::Emitter,
     pub views: RefCell<BTreeMap<String, View>>,
-    /// The room list as last shown: ordered ids, and each summary's JSON.
-    pub list: RefCell<(Vec<diff::Item>, HashMap<String, String>)>,
+    /// The ordered room ids as last shown. Each room holds its last summary.
+    pub list: RefCell<room::Index>,
     pub list_loaded: Cell<bool>,
-    /// The list has gone out since the engine opened: until it has, the next one is the whole list.
-    pub list_sent: Cell<bool>,
     pub stopped: Cell<bool>,
     /// Rooms the UI has open: subscribed with a bigger timeline.
     pub subscribed: RefCell<BTreeSet<String>>,
@@ -293,13 +302,10 @@ impl Inner {
             let floor = if records.len() < TAIL { i64::MIN } else { records.first().map_or(i64::MIN, |e| e.seq) };
             let mut evs: Vec<Ev> = records.into_iter().filter_map(|rec| Event::parse(rec).map(Rc::new)).collect();
             // Placed while the store was read: not in what it answered yet.
-            for rec in r.pending().filter(|e| e.seq >= floor) {
-                let i = evs.partition_point(|e| e.rec.seq < rec.seq);
-                if let Some(ev) = Event::parse(rec.clone()) {
-                    match evs.get(i) {
-                        Some(e) if e.rec.seq == rec.seq => evs[i] = Rc::new(ev),
-                        _ => evs.insert(i, Rc::new(ev)),
-                    }
+            for ev in r.pending().filter(|e| e.rec.seq >= floor) {
+                match evs.binary_search_by_key(&ev.rec.seq, |e| e.rec.seq) {
+                    Ok(i) => evs[i] = ev.clone(),
+                    Err(i) => evs.insert(i, ev.clone()),
                 }
             }
             utds.extend(evs.iter().filter(|e| e.rec.utd.is_some()).map(|e| e.rec.seq));
@@ -316,34 +322,34 @@ impl Inner {
     pub async fn persist(&self, mut batch: Batch, durable: bool) -> Result<()> {
         static COMMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let commit = COMMIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut touched = Vec::new();
         {
             let mut rooms = self.rooms.borrow_mut();
-            for r in rooms.values_mut() {
-                // Still found as placed until the store has them (`pending`): what looks for an
-                // event meanwhile would otherwise find it nowhere, and place it again.
-                for ev in std::mem::take(&mut r.unsaved) {
-                    batch.event(&r.rec.id, &ev)?;
-                    r.saving.push((commit, ev));
-                }
-                if r.dirty {
-                    r.dirty = false;
-                    batch.room(&r.rec)?;
+            // Encoding can fail. Do not drain any room until the entire batch exists.
+            for r in rooms.values() {
+                if r.dirty || !r.unsaved.is_empty() {
+                    for ev in &r.unsaved { batch.parsed_event(&r.rec.id, ev)?; }
+                    if r.dirty { batch.room(&r.rec)?; }
+                    touched.push(r.rec.id.clone());
                 }
             }
+            for id in &touched {
+                let r = rooms.get_mut(id).unwrap();
+                r.saving.extend(r.unsaved.drain(..).map(|ev| (commit, ev)));
+                r.dirty = false;
+            }
         }
-        if batch.is_empty() {
-            return Ok(());
-        }
+        if batch.is_empty() { return Ok(()) }
         let done = self.store.commit(batch, durable).await;
-        for r in self.rooms.borrow_mut().values_mut() {
-            let (this, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut r.saving).into_iter().partition(|(c, _)| *c == commit);
-            r.saving = rest;
-            if done.is_err() && !this.is_empty() {
-                // Not stored: written with the next commit instead.
-                let mut again: Vec<EvRecord> = this.into_iter().map(|(_, e)| e).collect();
-                again.append(&mut r.unsaved);
-                r.unsaved = again;
+        let mut rooms = self.rooms.borrow_mut();
+        for id in touched {
+            let Some(r) = rooms.get_mut(&id) else { continue };
+            if done.is_err() {
+                r.dirty = true;
+                let again = r.saving.iter().filter(|(n, _)| *n == commit).map(|(_, e)| e.clone()).collect::<Vec<_>>();
+                r.unsaved.splice(..0, again);
             }
+            r.saving.retain(|(n, _)| *n != commit);
         }
         done
     }

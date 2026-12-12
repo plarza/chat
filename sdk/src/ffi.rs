@@ -197,7 +197,7 @@ impl Engine {
         with(self.id, move |c| async move {
             let size = width.zip(height).map(|(w, h)| (w, h, animated));
             let (bytes, mimetype) = crate::media(&c, &source, size).await?;
-            Ok(MediaData { data: bytes.as_ref().clone(), mimetype })
+            Ok(MediaData { data: Arc::unwrap_or_clone(bytes), mimetype })
         })
         .await
     }

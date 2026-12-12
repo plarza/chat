@@ -1,7 +1,7 @@
 import type { TEvent, TItem } from '#lib/protocol.ts';
 
 type MessageRow = { item: TItem; grouped: boolean; tail: boolean; gap?: boolean; at?: number };
-type Row = MessageRow | { run: TEvent[]; id: string };
+export type Row = MessageRow | { run: TEvent[]; id: string };
 type Options = { fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
 
 const isMessage = (e: TEvent) => e.content.type !== 'notice' && e.content.type !== 'call';
@@ -25,7 +25,12 @@ export function timelineRows() {
 		let readAt = -1;
 		let unread = false;
 		for (const item of source) {
-			if (item.kind === 'readMarker') continue;
+			if (item.kind === 'readMarker') {
+				// Cold starts can receive account data after the first snapshot.
+				// A marker on a folded event belongs to the preceding visible row.
+				if (!opts.fullyRead || readAt < 0) readAt = items.length - 1;
+				continue;
+			}
 			if (item.kind === 'day') {
 				day = item;
 				continue;

@@ -1,12 +1,23 @@
 import type { Encoded } from './image.ts';
 
-export function compatibleVideo(file: File, progress?: (fraction: number) => void): Promise<ArrayBuffer | undefined> {
+let idle: { worker: Worker; timer: ReturnType<typeof setTimeout> } | undefined;
+
+export function compatibleVideo(file: File, progress?: (fraction: number) => void, max?: number): Promise<ArrayBuffer | undefined> {
 	return new Promise((resolve) => {
-		const worker = new Worker(new URL('./video.worker.ts', import.meta.url), { type: 'module' });
+		const worker = idle?.worker ?? new Worker(new URL('./video.worker.ts', import.meta.url), { type: 'module' });
+		clearTimeout(idle?.timer);
+		idle = undefined;
 		let timer: ReturnType<typeof setTimeout>;
-		const finish = (data?: ArrayBuffer) => {
+		const finish = (data?: ArrayBuffer, compatible = false) => {
 			clearTimeout(timer);
-			worker.terminate();
+			worker.onmessage = worker.onmessageerror = worker.onerror = null;
+			// A batch of MP4s needs the parser once. Never keep conversion buffers.
+			if (compatible && !idle) {
+				idle = { worker, timer: setTimeout(() => {
+					worker.terminate();
+					idle = undefined;
+				}, 10_000) };
+			} else worker.terminate();
 			resolve(data);
 		};
 		let last = -1;
@@ -20,11 +31,11 @@ export function compatibleVideo(file: File, progress?: (fraction: number) => voi
 		worker.onmessage = ({ data }) => {
 			if (typeof data.progress === 'number') return observe(data.progress);
 			if (data.error) console.warn('[video]', data.error);
-			finish(data.data);
+			finish(data.data, data.compatible);
 		};
 		worker.onmessageerror = worker.onerror = () => finish();
 		observe(0);
-		worker.postMessage(file);
+		worker.postMessage({ file, max });
 	});
 }
 

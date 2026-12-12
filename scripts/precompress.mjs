@@ -88,7 +88,30 @@ async function link(target, file) {
 	await fs.symlink(path.resolve(target), file);
 }
 
+// The SPA fallback only preloads the layout. Fetch the main route's static
+// dependencies in that same round trip. Leave all dynamic imports on demand.
+async function preload(root) {
+	const file = path.join(root, 'index.html');
+	const manifest = '.svelte-kit/output/client/.vite/manifest.json';
+	if (!await exists(file) || !await exists(manifest)) return;
+	const assets = JSON.parse(await fs.readFile(manifest, 'utf8'));
+	const page = Object.values(assets).find((v) => v.name === 'nodes/2');
+	if (!page || !await exists(path.join(root, page.file))) return;
+	const html = await fs.readFile(file, 'utf8');
+	const added = new Set();
+	function visit(entry) {
+		if (!entry || added.has(entry.file) || html.includes(`href="/${entry.file}"`)) return;
+		added.add(entry.file);
+		for (const id of entry.imports ?? []) visit(assets[id]);
+	}
+	visit(page);
+	if (!added.size) return;
+	const links = [...added].map((name) => `<link href="/${name}" rel="modulepreload">`).join('');
+	await fs.writeFile(file, html.replace('</head>', links + '</head>'));
+}
+
 async function site(root) {
+	await preload(root);
 	const dirs = (process.env.PRECOMPRESS_CACHE || 'node_modules/.cache/precompress').split(':').filter(Boolean);
 	let store;
 	for (const dir of dirs) if (await writable(dir)) {

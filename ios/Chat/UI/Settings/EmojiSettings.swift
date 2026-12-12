@@ -282,7 +282,7 @@ private struct EmojiRow: View {
     let emote: EmojiSettings.Emote
     /// False when the name's taken: the old one comes back.
     let rename: (String) -> Bool
-    let setKind: (EmojiSettings.Kind) -> Void
+    let setKind: @MainActor @Sendable (EmojiSettings.Kind) -> Void
     let delete: () -> Void
     @Environment(\.theme) private var theme
     @State private var name = ""

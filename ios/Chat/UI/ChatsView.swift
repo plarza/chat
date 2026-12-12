@@ -18,7 +18,8 @@ struct ChatsView: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let chats = rooms.rooms(in: model.place).filter { !$0.isInvite }
+        let chats = rooms.rooms(in: model.place)
+        let invites = query.isEmpty && model.place == nil ? rooms.invites : []
         let q = term.lowercased()
         let list = q.isEmpty ? chats : chats.filter { $0.name.lowercased().contains(q) }
         // A new message reorders the chats without changing the search.
@@ -42,12 +43,12 @@ struct ChatsView: View {
                     .padding(.horizontal, Spacing.margin - Self.rowInset)
                     .transition(.opacity)
                 }
-                if query.isEmpty, model.place == nil, !rooms.invites.isEmpty {
+                if !invites.isEmpty {
                     label("Invites")
-                    ForEach(rooms.invites) { r in InviteRow(room: r) }
+                    ForEach(invites) { r in InviteRow(room: r) }
                 }
                 // As on the web: pinned chats first, low priority last, named when there's more than one part.
-                let parts = sections(list)
+                let parts = sections(list, invites: !invites.isEmpty)
                 ForEach(parts, id: \.id) { part in
                     if let name = part.name { label(name) }
                     ForEach(part.rooms) { r in row(r) }
@@ -80,7 +81,7 @@ struct ChatsView: View {
                             }
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
-                    } else if rooms.invites.isEmpty {
+                    } else if invites.isEmpty {
                         EmptyState(icon: "messages-square", title: "No chats yet")
                     }
                 }
@@ -110,12 +111,11 @@ struct ChatsView: View {
 
     private struct Part { let id: String; let name: String?; let rooms: [RoomSummary] }
 
-    private func sections(_ list: [RoomSummary]) -> [Part] {
+    private func sections(_ list: [RoomSummary], invites: Bool) -> [Part] {
         guard query.isEmpty else { return [Part(id: "all", name: nil, rooms: list)] }
         let pinned = list.filter(\.isFavourite)
         let low = list.filter { $0.isLowPriority && !$0.isFavourite }
         let rest = list.filter { !$0.isFavourite && !$0.isLowPriority }
-        let invites = model.place == nil && !rooms.invites.isEmpty
         return [
             Part(id: "pinned", name: "Pinned", rooms: pinned),
             Part(id: "recent", name: !pinned.isEmpty ? "Recent" : invites ? "Chats" : nil, rooms: rest),
@@ -237,7 +237,7 @@ struct SpaceStrip: View {
                 HStack(spacing: 8) {
                     ForEach(rooms.topSpaces) { s in
                         let on = model.place == s.id
-                        let badge = rooms.badge(space: s.id)
+                        let badge = rooms.badge(space: s)
                         Button {
                             model.place = on ? nil : s.id
                             Haptics.selection()
