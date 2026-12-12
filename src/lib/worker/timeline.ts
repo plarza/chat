@@ -33,22 +33,22 @@ handle('timelineSnapshot', (a: { topic: string }) => call('timelineSnapshot', a)
 
 topicStarter(
 	'timeline',
-	async (topic) => {
+	async (topic, _key, signal) => {
 		const client = requireClient();
+		signal.addEventListener('abort', () => {
+			try { client.unsubscribe(topic); } catch {}
+		}, { once: true });
 		try {
 			await client.subscribe(topic);
 		} catch (e) {
+			if (signal.aborted) return;
 			if (!topic.includes('|at:')) throw e;
 			// A failed /context has no target. Resolve this jump as unavailable so the
 			// room can keep its current timeline and the hub won't retry it forever.
 			emit(topic, { kind: 'snapshot', v: 0, items: [], pagination: 'start' } satisfies TimelineState);
 			return;
 		}
-		return () => {
-			try {
-				client.unsubscribe(topic);
-			} catch {}
-		};
+
 	},
 	// Keep one small live view for a quick return. A deep scroll can hold
 	// thousands of rows in both Rust and JS. Release it on the last unsubscribe.

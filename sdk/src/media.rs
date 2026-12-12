@@ -161,7 +161,7 @@ fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
         return;
     }
     let c = c.clone();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         index(&c).await;
         let m = mime.unwrap_or_default();
         let m = if m.len() > 255 { String::new() } else { m };

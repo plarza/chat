@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use std::rc::Rc;
 
 use crate::timeline::{paginate, relations, send};
-use crate::{api, markdown, media, rt, search, timeline};
+use crate::{api, markdown, media, search, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
@@ -31,7 +31,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             pin(c, s(a, "roomId")?, s(a, "eventId")?, a["pinned"].as_bool().unwrap_or(true)).await?;
             Value::Null
         }
-        "searchMessages" => search::search_messages(c, serde_json::from_value(a.clone())?).await?,
+        "searchMessages" | "searchPage" => search::search_messages(c, serde_json::from_value(a.clone())?, method == "searchPage").await?,
         "send" => {
             let room = s(a, "roomId")?;
             let mut content = markdown::of_message(a);
@@ -40,7 +40,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
                 content["m.relates_to"] = rel;
             }
             mention_quoted(c, room, reply, &mut content);
-            json!(send::enqueue(c, room, "m.room.message", content, opt(a, "threadRoot").map(str::to_owned), None).await?)
+            json!(send::enqueue_id(c, room, "m.room.message", content, opt(a, "threadRoot").map(str::to_owned), None, opt(a, "transactionId")).await?)
         }
         "edit" => {
             edit(c, a).await?;
@@ -231,7 +231,7 @@ async fn react(c: &Client, room: &str, item: &str, key: &str) -> Result<()> {
         list.truncate(100);
         recent["recent_emoji"] = list.into();
         let c2 = c.clone();
-        rt::spawn(async move {
+        c.runtime.clone().spawn(async move {
             let _ = c2.put_account_data("io.element.recent_emoji", recent).await;
         });
     } else {

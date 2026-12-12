@@ -402,6 +402,7 @@ export interface RoomPermissions {
 // ---------------------------------------------------------------------------------------------
 
 export interface OutgoingMessage {
+	transactionId?: string;
 	roomId: string;
 	/** Send into this thread. */
 	threadRoot?: string;
@@ -527,6 +528,8 @@ export interface Api {
 	invite(args: { roomId: string; userId: string }): void;
 	kick(args: { roomId: string; userId: string; reason?: string }): void;
 	ban(args: { roomId: string; userId: string; reason?: string }): void;
+	roomPacks(roomId: string): { type: string; state_key: string; content: Record<string, unknown> }[];
+	isBridged(roomId: string): boolean;
 	permissions(roomId: string): RoomPermissions;
 	members(roomId: string): Member[];
 	searchUsers(args: { term: string; limit: number }): { userId: string; displayName?: string; avatarUrl?: string }[];
@@ -549,6 +552,10 @@ export interface Api {
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
 	/** Every chat's messages (or one chat's), from this device's own index: the best matches first. */
 	/** Newest first. Continue with the last cursor, or recheck the visible prefix while history loads. */
+	roomPreview(roomId: string): TItem[];
+	searchPage(args: { term: string; roomIds?: string[]; before?: string; showing?: number; limit?: number; advance?: boolean }): {
+		hits: MessageHit[]; more: boolean; pending: boolean;
+	};
 	searchMessages(args: { term: string; roomIds?: string[]; before?: string; showing?: number; limit?: number }): MessageHit[];
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;

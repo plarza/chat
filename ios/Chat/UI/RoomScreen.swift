@@ -7,6 +7,7 @@ struct RoomScreen: View {
     let roomId: String
     var threadRoot: String?
 
+    @Environment(\.scenePhase) private var phase
     @Environment(AppModel.self) private var model
     @Environment(Rooms.self) private var rooms
     @Environment(Prefs.self) private var prefs
@@ -99,18 +100,36 @@ struct RoomScreen: View {
             // Returning from a thread or the media viewer also restores the search window.
             await around?.open()
             guard !Task.isCancelled else { return }
-            t?.markRead(whole: true)
             // Opened at a message (a search result): go to it, however far back.
             if threadRoot == nil, let event = model.jumps.removeValue(forKey: roomId) { jump = event }
+        }
+        .onChange(of: timeline?.ready, initial: true) { _, ready in
+            guard ready == true, around == nil, jump == nil, model.jumps[roomId] == nil else { return }
+            timeline?.markRead(whole: true)
+        }
+        .onChange(of: model.jumps[roomId]) { _, event in
+            guard threadRoot == nil, let event, timeline != nil else { return }
+            model.jumps[roomId] = nil
+            jump = event
+        }
+        .onChange(of: phase) { _, current in
+            if current != .active { saveDraft() }
         }
         .onDisappear {
             jump = nil
             around?.close()
-            let draft = stash ?? draft
-            model.drafts[draftKey] = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : draft
-            timeline?.markRead(whole: true)
+            guard draftLoaded, model.session.client != nil else { return }
+            saveDraft()
+            if around == nil { timeline?.markRead(whole: true) }
             timeline?.typing(false)
         }
+    }
+
+    private func saveDraft() {
+        guard draftLoaded, model.session.client != nil else { return }
+        let text = stash ?? draft
+        let saved = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+        if model.drafts[draftKey] != saved { model.drafts[draftKey] = saved }
     }
 
     /// Keep the current list until the requested message is ready. The new list takes
@@ -244,7 +263,7 @@ struct RoomScreen: View {
         guard threadRoot == nil, let room else { return room?.name }
         if room.isDM {
             // In a conversation, whether they're around (the header's avatar keeps it fresh).
-            switch room.dmUserId.flatMap({ presences.of[$0] }) {
+            switch room.dmUserId.flatMap({ presences.kind($0) }) {
             case .online: return "Online"
             case .away: return "Away"
             default: return nil
@@ -359,6 +378,7 @@ struct MessageList: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .padding(.bottom, 8)
         }
         // Loading spinners float over the conversation rather than being rows in it: a row that
@@ -371,13 +391,13 @@ struct MessageList: View {
             }
         }
         // Until there's something to show: an empty chat right after launch is still loading, not empty.
-        .overlay { if !timeline.ready || (!timeline.atStart && !timeline.items.contains { $0.event != nil }) { PatientSpinner() } }
+        .overlay { if !timeline.atStart && !timeline.items.contains(where: { $0.event != nil }) { PatientSpinner() } }
         .animation(.easeOut(duration: 0.2), value: timeline.paginating)
         .scrollPosition($position)
         // Tapping the conversation puts the keyboard away.
         .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
         .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        .defaultScrollAnchor(jump == nil ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         .onScrollGeometryChange(for: Bool.self) { g in
             // How far the last message is below the composer's top edge; the header and composer
@@ -385,21 +405,21 @@ struct MessageList: View {
             g.contentSize.height - (g.visibleRect.maxY - g.contentInsets.bottom) < 120
         } action: { _, near in
             nearBottom = near
+            guard jump == nil else { return }
             if near { unseen = 0; timeline.markRead() }
             // Around a message, the newer ones load as you reach them.
             if near, onPresent != nil { Task { await timeline.paginateForwards() } }
         }
-        .onChange(of: timeline.items.count) { old, new in
-            // Messages from others, not the rows that come with them (the "New" line, a day's heading).
-            guard !nearBottom, new > old else { return }
-            unseen += timeline.items.suffix(new - old).filter { $0.event.map { !$0.isOwn && !$0.content.isEvent } ?? false }.count
-        }
-        // Sending while scrolled up brings you down to what you sent.
-        .onChange(of: timeline.items.last?.id) { _, _ in
-            // Only a message you've just sent: while a chat loads, the last item changes several times,
-            // and following each of those fought your scrolling for the first seconds.
-            guard timeline.ready, !nearBottom, let e = timeline.items.last?.event, e.isOwn, e.sending else { return }
-            withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) }
+        .onChange(of: timeline.items.last?.id) { previous, _ in
+            // Prepending history increases the count without adding unread
+            // messages. Count only arrivals after the last displayed ID.
+            guard timeline.ready, !nearBottom, jump == nil, onPresent == nil else { return }
+            if let event = timeline.items.last?.event, event.isOwn, event.sending {
+                withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) }
+            } else if let previous, let index = timeline.items.lastIndex(where: { $0.id == previous }) {
+                let incoming = timeline.items[(index + 1)...].filter { $0.event.map { !$0.isOwn && !$0.content.isEvent } ?? false }
+                unseen += incoming.count
+            }
         }
         // A new selection, returning to the present or leaving the screen cancels
         // both the wait for the live list and any outstanding context request.
@@ -485,11 +505,7 @@ struct MessageList: View {
     private func go(to eventId: String) async {
         guard !Task.isCancelled, jump == eventId else { return }
         highlighted = nil
-        var found = timeline.items.first(where: { $0.event?.eventId == eventId })
-        for _ in 0..<20 where found == nil && (!timeline.ready || inThread) {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            found = timeline.items.first(where: { $0.event?.eventId == eventId })
-        }
+        let found = await timeline.itemForJump(eventId, thread: inThread)
         guard !Task.isCancelled, jump == eventId else { return }
         guard let item = found else {
             if inThread || timeline.focus == eventId {
@@ -500,7 +516,9 @@ struct MessageList: View {
             }
             return
         }
-        withAnimation(.snappy(duration: 0.35)) { position.scrollTo(id: item.id, anchor: .center) }
+        // The new window may be thousands of messages away. Move directly
+        // to its registered target before highlighting the selected row.
+        position.scrollTo(id: item.id, anchor: .center)
         highlighted = eventId
         Haptics.tap()
         try? await Task.sleep(for: .seconds(1.4))

@@ -13,21 +13,22 @@
 
 	let blocked = $state(false);
 
-	onMount(async () => {
+	onMount(() => {
 		if (touch) {
 			installLongPress();
 			trackKeyboard();
 		}
-		// What this device remembers is read while the worker starts; painting from it doesn't
-		// wait for the SDK.
-		const painted = rememberedStart();
-		if (!(await connect())) {
-			blocked = true;
-			return;
-		}
-		await painted;
-		start();
-		startNotifications();
+		let active = true;
+		const stop = start();
+		void rememberedStart();
+		void connect().then((joined) => {
+			if (!active) return;
+			if (!joined) blocked = true;
+			else startNotifications();
+		}).catch((e) => {
+			if (active) session.value = { status: 'error', sync: 'idle', syncing: false, error: String(e) };
+		});
+		return () => { active = false; stop(); };
 	});
 </script>
 

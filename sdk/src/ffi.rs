@@ -133,7 +133,6 @@ impl Drop for Engine {
             if let Some(c) = CLIENTS.with(|c| c.borrow_mut().remove(&id)) {
                 crate::close(&c);
                 drop(c);
-                crate::rt::abort_all();
             }
         });
     }
@@ -236,7 +235,6 @@ impl Engine {
                 if let Some(c) = CLIENTS.with(|c| c.borrow_mut().remove(&id)) {
                     crate::close(&c);
                     drop(c);
-                    crate::rt::abort_all();
                     // Aborted tasks drop what they held on the next turn.
                     tokio::task::yield_now().await;
                 }

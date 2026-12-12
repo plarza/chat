@@ -1,277 +1,200 @@
-// Connects tabs to the engine. Every tab gets a port; requests are dispatched to the API and
-// events go to the ports subscribed to their topic.
-//
-// A topic is reference-counted across tabs: the first subscriber starts it (e.g. opens a
-// timeline), the last one to leave stops it. The latest event of a topic is kept so a tab
-// that subscribes late, or a second tab, gets the current state straight away.
-
+// One live subscription per topic across all tabs. Pending start, active use,
+// optional warm retention and disposal share the same cancellation signal.
 import type { ApiMethod, FromWorker, ToWorker } from '#lib/protocol.ts';
 
-type Handler = (arg: any, peer: Peer) => unknown;
+type Host = MessagePort | DedicatedWorkerGlobalScope;
+type Stop = () => void;
+type Start = (topic: string, key: string, signal: AbortSignal) => void | Stop | Promise<void | Stop>;
+type Retention = { ms: number; max: number; only?: (key: string) => boolean };
+type Registration = { start: Start; keep?: Retention; warm: Set<Channel> };
+type Handler = (input: any, peer: Peer) => unknown;
 
-/** Starts a topic on its first subscriber; returns the function that stops it. */
-type TopicStarter = (topic: string, rest: string) => (() => void) | void | Promise<(() => void) | void>;
+const routes = new Map<string, Registration>();
+const methods = new Map<string, Handler>();
+const channels = new Map<string, Channel>();
+const peers = new Set<Peer>();
+let restart = (_reason: string) => {};
+
+export function handle(method: ApiMethod, fn: Handler) { methods.set(method, fn); }
+export function whenAskedToRestart(fn: (reason: string) => void) { restart = fn; }
+export function topicStarter(prefix: string, start: Start, keep?: Retention) {
+	routes.set(prefix, { start, keep, warm: new Set() });
+}
+
+class Channel {
+	readonly audience = new Set<Peer>();
+	readonly key: string;
+	readonly route?: Registration;
+	private lifetime?: AbortController;
+	private timer?: ReturnType<typeof setTimeout>;
+	private attempts = 0;
+	private starting = false;
+	private stop?: Stop;
+	private version = 0;
+	value?: unknown;
+
+	constructor(readonly name: string) {
+		const split = name.indexOf(':');
+		this.key = split === -1 ? '' : name.slice(split + 1);
+		this.route = routes.get(split === -1 ? name : name.slice(0, split));
+	}
+
+	read() { return typeof this.value === 'function' ? this.value() : this.value; }
+
+	join(peer: Peer) {
+		if (this.audience.has(peer)) return;
+		if (this.route?.warm.delete(this)) clearTimeout(this.timer);
+		this.audience.add(peer);
+		peer.subscriptions.add(this);
+		if (this.value !== undefined) peer.send({ t: 'ev', topic: this.name, data: this.read() });
+		if (this.route && !this.lifetime) {
+			this.lifetime = new AbortController();
+			void this.open(this.route, this.lifetime.signal);
+		}
+	}
+
+	private async open(route: Registration, signal: AbortSignal) {
+		const version = ++this.version;
+		this.starting = true;
+		try {
+			const stop = await route.start(this.name, this.key, signal);
+			if (signal.aborted || version !== this.version) { stop?.(); return; }
+			this.stop = stop || undefined;
+			this.attempts = 0;
+		} catch (error) {
+			if (signal.aborted || version !== this.version) return;
+			if (!this.audience.size) return this.dispose();
+			if (this.attempts === 0) console.warn('[hub] subscription failed', this.name, errorMessage(error));
+			this.timer = setTimeout(() => void this.open(route, signal), Math.min(10_000, 250 * 2 ** this.attempts++));
+		} finally {
+			if (version === this.version) this.starting = false;
+		}
+	}
+
+	leave(peer: Peer) {
+		peer.subscriptions.delete(this);
+		if (!this.audience.delete(peer) || this.audience.size) return;
+		const route = this.route;
+		if (!route && !this.key) return;
+		const policy = route?.keep;
+		if (!route || !policy || this.starting || this.attempts || (policy.only && !policy.only(this.key))) return this.dispose();
+		route.warm.add(this);
+		this.timer = setTimeout(() => this.dispose(), policy.ms);
+		while (route.warm.size > policy.max) route.warm.values().next().value!.dispose();
+	}
+
+	dispose() {
+		if (channels.get(this.name) !== this) return;
+		channels.delete(this.name);
+		this.version++;
+		clearTimeout(this.timer);
+		this.route?.warm.delete(this);
+		for (const peer of this.audience) peer.subscriptions.delete(this);
+		this.audience.clear();
+		this.lifetime?.abort();
+		this.value = undefined;
+		try { this.stop?.(); } catch (error) { console.warn('[hub] closing subscription', errorMessage(error)); }
+	}
+
+	publish(data: unknown, transfer?: Transferable[]) {
+		if (!this.audience.size) return;
+		const message: FromWorker = { t: 'ev', topic: this.name, data };
+		// Ownership can move once. Earlier listeners receive ordinary clones.
+		let left = this.audience.size;
+		for (const peer of this.audience) peer.send(message, --left ? undefined : transfer);
+	}
+}
+
+function channel(name: string) {
+	let entry = channels.get(name);
+	if (!entry) channels.set(name, entry = new Channel(name));
+	return entry;
+}
+
+export function emit(topic: string, data: unknown, options: { snapshot?: boolean; transfer?: Transferable[] } = {}) {
+	// Do not resurrect closed timelines or keep typing and call events forever.
+	const target = channels.get(topic) ?? (!topic.includes(':') && options.snapshot !== false ? channel(topic) : undefined);
+	if (!target) return;
+	if (options.snapshot !== false) target.value = data;
+	target.publish(data, options.snapshot === false ? options.transfer : undefined);
+}
+export function emitDelta(topic: string, data: unknown) { channels.get(topic)?.publish(data); }
+export function setSnapshot(topic: string, value: unknown) {
+	if (!topic.includes(':') || channels.has(topic)) channel(topic).value = value;
+}
+export function snapshot(topic: string) { return channels.get(topic)?.read(); }
+export function hasSubscribers(topic: string) { return !!channels.get(topic)?.audience.size; }
+export function resetStreams() {
+	for (const stream of channels.values()) if (stream.key) stream.dispose();
+}
+export function broadcast(message: FromWorker) { for (const peer of peers) peer.send(message); }
+
+export function errorMessage(error: unknown): string {
+	if (typeof error !== 'object' || !error) return String(error);
+	const { inner, message } = error as { inner?: Record<string, unknown>; message?: string };
+	if (typeof inner?.msg === 'string' && inner.msg) return inner.msg.replace(/^M_[A-Z_]+:\s*/, '').replace(/\.$/, '');
+	const text = inner && Object.values(inner).find((v) => typeof v === 'string' && v);
+	if (text || message) return String(text || message);
+	try { return JSON.stringify(error); } catch { return String(error); }
+}
 
 export class Peer {
-	topics = new Set<string>();
 	tabId = '';
-	constructor(public port: MessagePort | Worker | DedicatedWorkerGlobalScope) {}
-	post(message: FromWorker, transfer: Transferable[] = []) {
-		(this.port as MessagePort).postMessage(message, transfer);
+	readonly subscriptions = new Set<Channel>();
+	private closed = false;
+	private readonly lifetime = new AbortController();
+	constructor(private port: Host) {}
+
+	send(message: FromWorker, transfer: Transferable[] = []) {
+		if (!this.closed) (this.port as MessagePort).postMessage(message, transfer);
 	}
-}
 
-class Topic {
-	subscribers = new Set<Peer>();
-	stop?: () => void;
-	starting?: Promise<void>;
-	/** Failed to start: when it tries again, and how many times it has. */
-	retry?: ReturnType<typeof setTimeout>;
-	failures = 0;
-	/** Latest snapshot, replayed to new subscribers: as it is, or made when one comes. */
-	last?: unknown | (() => unknown);
-	constructor(public name: string) {}
-}
+	private close = () => {
+		if (this.closed) return;
+		this.closed = true;
+		peers.delete(this);
+		this.lifetime.abort();
+		for (const stream of this.subscriptions) stream.leave(this);
+		this.port.onmessage = null;
+		if ('start' in this.port) this.port.close();
+	};
 
-const handlers = new Map<string, Handler>();
-let onRestart: (reason: string) => void = () => {};
-/** What a tab's `restart` does (index.ts: close, and have the tabs start another worker). */
-export function whenAskedToRestart(fn: (reason: string) => void) {
-	onRestart = fn;
-}
-const starters = new Map<string, TopicStarter>();
-/** Topics kept running for a while after their last subscriber leaves, by prefix. */
-const lingers = new Map<string, { ms: number; max: number; only?: (rest: string) => boolean }>();
-/** Topics kept running with nobody subscribed, oldest first, and when they stop. */
-const lingering = new Map<string, ReturnType<typeof setTimeout>>();
-const topics = new Map<string, Topic>();
-const peers = new Set<Peer>();
-
-export function handle<M extends ApiMethod>(method: M, fn: Handler) {
-	handlers.set(method, fn);
-}
-
-/**
- * Register how to start topics named `prefix` or `prefix:<rest>`. With `linger`, a topic keeps
- * running for `ms` after its last subscriber leaves (at most `max` of them at once), so coming
- * back to it is instant: its snapshot is still there and still current.
- */
-export function topicStarter(prefix: string, start: TopicStarter, linger?: { ms: number; max: number; only?: (rest: string) => boolean }) {
-	starters.set(prefix, start);
-	if (linger) lingers.set(prefix, linger);
-}
-
-/** Send an event on a topic. `snapshot` events replace what late subscribers get. */
-export function emit(topic: string, data: unknown, opts: { snapshot?: boolean; transfer?: Transferable[] } = {}) {
-	let t = topics.get(topic);
-	if (opts.snapshot !== false) {
-		if (!t) {
-			t = new Topic(topic);
-			topics.set(topic, t);
-		}
-		t.last = data;
-	}
-	if (!t) return;
-	for (const peer of t.subscribers) peer.post({ t: 'ev', topic, data }, opts.transfer ?? []);
-}
-
-/** Send to subscribers without replacing the snapshot (for diffs). */
-export function emitDelta(topic: string, data: unknown) {
-	const t = topics.get(topic);
-	if (!t) return;
-	for (const peer of t.subscribers) peer.post({ t: 'ev', topic, data });
-}
-
-/**
- * Replace the stored snapshot without sending it (diffs already went out). A function makes it
- * when a subscriber comes, so a topic that changes often isn't copied out at each change.
- */
-export function setSnapshot(topic: string, data: unknown | (() => unknown)) {
-	let t = topics.get(topic);
-	if (!t) {
-		t = new Topic(topic);
-		topics.set(topic, t);
-	}
-	t.last = data;
-}
-
-export function snapshot(topic: string): unknown {
-	const last = topics.get(topic)?.last;
-	return typeof last === 'function' ? last() : last;
-}
-
-export function hasSubscribers(topic: string) {
-	return (topics.get(topic)?.subscribers.size ?? 0) > 0;
-}
-
-export function broadcast(msg: FromWorker) {
-	for (const peer of peers) peer.post(msg);
-}
-
-async function subscribe(peer: Peer, name: string) {
-	if (peer.topics.has(name)) return;
-	peer.topics.add(name);
-	const parked = lingering.get(name);
-	if (parked !== undefined) {
-		clearTimeout(parked);
-		lingering.delete(name);
-	}
-	let t = topics.get(name);
-	if (!t) {
-		t = new Topic(name);
-		topics.set(name, t);
-	}
-	t.subscribers.add(peer);
-	if (t.last !== undefined) peer.post({ t: 'ev', topic: name, data: snapshot(name) });
-	if (t.subscribers.size === 1 && !t.stop && !t.starting && t.retry === undefined) start(t);
-}
-
-/**
- * Start a topic for its subscribers. One that fails to start (a room the client doesn't know
- * yet, a request that failed) tries again while anyone is still waiting on it, rather than
- * leaving them waiting for good.
- */
-function start(topic: Topic) {
-	const [prefix, ...rest] = topic.name.split(':');
-	const starter = starters.get(prefix);
-	if (!starter) return;
-	topic.starting = (async () => {
-		let failed = false;
+	private async request({ id, method, arg }: Extract<ToWorker, { t: 'req' }>) {
 		try {
-			const stop = await starter(topic.name, rest.join(':'));
-			if (stop) topic.stop = stop;
-			topic.failures = 0;
-		} catch (e) {
-			failed = true;
-			topic.failures++;
-			console.error(`[hub] starting ${topic.name} failed (${topic.failures})`, e);
-		} finally {
-			topic.starting = undefined;
+			const handler = methods.get(method);
+			if (!handler) throw new Error('Unsupported method ' + method);
+			const value = await handler(arg, this);
+			const buffers = value instanceof ArrayBuffer ? [value] :
+				value && typeof value === 'object' && !Array.isArray(value) && !ArrayBuffer.isView(value) ?
+					Array.from(new Set(Object.values(value).filter((x): x is ArrayBuffer => x instanceof ArrayBuffer))) : [];
+			this.send({ t: 'res', ok: true, id, value }, buffers);
+		} catch (error) {
+			this.send({ t: 'res', ok: false, id, error: errorMessage(error) });
 		}
-		// Everyone may have left while it started.
-		if (topic.subscribers.size === 0) return release(topic);
-		if (failed && topics.get(topic.name) === topic) {
-			topic.retry = setTimeout(() => {
-				topic.retry = undefined;
-				if (topic.subscribers.size > 0 && !topic.stop && !topic.starting && topics.get(topic.name) === topic) start(topic);
-			}, Math.min(10_000, 500 * 2 ** (topic.failures - 1)));
-		}
-	})();
-}
-
-function release(t: Topic) {
-	if (t.starting) return; // released once it has started
-	clearTimeout(t.retry);
-	t.retry = undefined;
-	t.failures = 0;
-	try {
-		t.stop?.();
-	} catch (e) {
-		console.error(`[hub] stopping ${t.name} failed`, e);
 	}
-	t.stop = undefined;
-	// Global topics keep their snapshot; per-room topics are dropped entirely (unless a new
-	// topic of that name has taken this one's place).
-	if (t.name.includes(':') && topics.get(t.name) === t) topics.delete(t.name);
-}
 
-function unsubscribe(peer: Peer, name: string) {
-	peer.topics.delete(name);
-	const t = topics.get(name);
-	if (!t) return;
-	t.subscribers.delete(peer);
-	const [prefix, ...rest] = name.split(':');
-	if (t.subscribers.size !== 0 || !starters.has(prefix)) return;
-	const linger = lingers.get(prefix);
-	if (!linger || (linger.only && !linger.only(rest.join(':')))) return release(t);
-	lingering.set(
-		name,
-		setTimeout(() => {
-			lingering.delete(name);
-			if (t.subscribers.size === 0) release(t);
-		}, linger.ms)
-	);
-	// Over the limit: the one left longest ago stops now.
-	const mine = [...lingering.keys()].filter((n) => n.startsWith(`${prefix}:`));
-	for (const old of mine.slice(0, Math.max(0, mine.length - linger.max))) {
-		clearTimeout(lingering.get(old));
-		lingering.delete(old);
-		const o = topics.get(old);
-		if (o && o.subscribers.size === 0) release(o);
-	}
-}
-
-function disconnect(peer: Peer) {
-	if (!peers.delete(peer)) return;
-	for (const name of [...peer.topics]) unsubscribe(peer, name);
-}
-
-/** Transferable buffers inside a result, so big media isn't copied. */
-function transferables(value: unknown): Transferable[] {
-	if (value instanceof ArrayBuffer) return [value];
-	if (value && typeof value === 'object') {
-		const out: Transferable[] = [];
-		for (const v of Object.values(value)) if (v instanceof ArrayBuffer) out.push(v);
-		return out;
-	}
-	return [];
-}
-
-export function errorMessage(e: unknown): string {
-	if (e && typeof e === 'object') {
-		// uniffi errors are Errors named after their variant, with the details in `inner`.
-		const any = e as { tag?: string; inner?: Record<string, unknown>; message?: string };
-		if (any.inner && typeof any.inner === 'object') {
-			// A server's refusal: its own words ("Wrong username or password"), not its code.
-			const said = typeof any.inner.msg === 'string' ? any.inner.msg.replace(/^M_[A-Z_]+:\s*/, '').trim().replace(/\.$/, '') : '';
-			if (said) return said;
-			const detail = Object.values(any.inner).find((v) => typeof v === 'string' && v);
-			if (detail) return String(detail);
-		}
-		if (any.message) return any.message;
-		try {
-			return JSON.stringify(e);
-		} catch {}
-	}
-	return String(e);
-}
-
-export function connect(port: MessagePort | DedicatedWorkerGlobalScope) {
-	const peer = new Peer(port);
-	peers.add(peer);
-	port.onmessage = async (ev: MessageEvent<ToWorker>) => {
-		const msg = ev.data;
-		switch (msg.t) {
+	receive = ({ data }: MessageEvent<ToWorker>) => {
+		if (this.closed) return;
+		switch (data.t) {
 			case 'hello':
-				peer.tabId = msg.tabId;
-				// The tab holds a lock named after itself for as long as it lives, so waiting for
-				// that lock tells us when it's gone, even if it never said goodbye.
-				navigator.locks?.request(`tab:${msg.tabId}`, () => disconnect(peer));
-				return;
-			case 'bye':
-				disconnect(peer);
-				return;
-			case 'sub':
-				return subscribe(peer, msg.topic);
-			case 'unsub':
-				return unsubscribe(peer, msg.topic);
-			case 'ping':
-				return peer.post({ t: 'pong' });
-			case 'restart':
-				return onRestart(msg.reason);
-			case 'req': {
-				const fn = handlers.get(msg.method);
-				try {
-					if (!fn) throw new Error(`Unknown method ${msg.method}`);
-					const value = await fn(msg.arg, peer);
-					peer.post({ t: 'res', id: msg.id, ok: true, value }, transferables(value));
-				} catch (e) {
-					console.error(`[hub] ${msg.method} failed`, e);
-					peer.post({ t: 'res', id: msg.id, ok: false, error: errorMessage(e) });
-				}
-				return;
-			}
+				if (this.tabId) return;
+				this.tabId = data.tabId;
+				void navigator.locks?.request('tab:' + data.tabId, { signal: this.lifetime.signal }, this.close)
+					.catch((e) => { if (!this.closed) console.warn('[hub] tab lifetime', errorMessage(e)); });
+				break;
+			case 'bye': this.close(); break;
+			case 'ping': this.send({ t: 'pong' }); break;
+			case 'restart': restart(data.reason); break;
+			case 'req': void this.request(data); break;
+			case 'sub': channel(data.topic).join(this); break;
+			case 'unsub': channels.get(data.topic)?.leave(this); break;
 		}
 	};
-	(port as MessagePort).start?.();
+}
+
+export function connect(port: Host) {
+	const peer = new Peer(port);
+	peers.add(peer);
+	port.onmessage = peer.receive;
+	if ('start' in port) port.start();
 }

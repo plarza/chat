@@ -22,7 +22,7 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
 		const tx = d.transaction(STORE, mode);
 		const req = fn(tx.objectStore(STORE));
 		tx.oncomplete = () => resolve(req.result);
-		tx.onerror = () => reject(tx.error);
+		tx.onabort = () => reject(tx.error ?? new Error('Session transaction aborted'));
 	});
 }
 

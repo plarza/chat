@@ -79,6 +79,8 @@ fn file_key(local: &str) -> String {
 
 #[derive(Default)]
 pub struct Queue {
+    /// Nonzero until the cursor transaction has retired matching local echoes.
+    pub claimed: u64,
     pub echoes: Vec<Echo>,
     pub running: BTreeSet<String>,
     /// Events redacted here, whose redaction the server hasn't sent back yet: one arriving
@@ -279,8 +281,21 @@ async fn save(c: &Client) {
 
 /// Puts a send in its room's queue: shown now, sent when its turn comes. Answers its txn id.
 pub async fn enqueue(c: &Client, room: &str, kind: &str, content: Value, thread: Option<String>, upload: Option<Rc<media::Upload>>) -> Result<String> {
+    enqueue_id(c,room,kind,content,thread,upload,None).await
+}
+
+/// The UI can assign an ID before crossing the worker/native boundary.
+/// Preserve it through durable retries and the server's transaction echo.
+pub async fn enqueue_id(c:&Client,room:&str,kind:&str,content:Value,thread:Option<String>,upload:Option<Rc<media::Upload>>,id:Option<&str>)->Result<String>{
     c.require_room(room)?;
-    let txn = new_txn();
+    let txn = match id {
+        Some(value) if (16..=96).contains(&value.len()) && value.bytes().all(|b|b.is_ascii_alphanumeric() || b==b'-') => value.to_owned(),
+        Some(_) => return Err(Error::invalid("Invalid transaction ID")),
+        None => new_txn(),
+    };
+    if c.sends.borrow().echoes.iter().any(|e|e.txn==txn) || c.with_room(room,|r|r.events().iter().rev().any(|e|e.sender==c.me && e.txn_id()==Some(&txn))).unwrap_or(false) {
+        return Ok(txn);
+    }
     let preview = {
         let raw = json!({ "type": kind, "content": content, "sender": c.me, "origin_server_ts": rt::now_ms(), "event_id": "" }).to_string();
         Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None })
@@ -327,7 +342,7 @@ pub fn drive(c: &Client, room: &str) {
     }
     let c = c.clone();
     let room = room.to_owned();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         loop {
             if c.stopped.get() {
                 break;
@@ -440,7 +455,23 @@ pub fn claim(c: &Client, room: &str, recs: &mut [EvRecord]) -> bool {
     for txn in recs.iter().filter_map(|r| r.txn.as_deref()) {
         q.arrived(room, txn);
     }
-    q.echoes.len() != before
+    if q.echoes.len() == before { return false }
+    q.claimed+=1;
+    true
+}
+
+/// A live event already has a decoded ID and sender-checked transaction ID.
+pub fn claim_live(c:&Client,room:&str,events:&mut [crate::model::Event]) {
+    let mut q=c.sends.borrow_mut();
+    if q.echoes.is_empty() { return }
+    for e in &mut *events {
+        if e.sender==c.me && e.rec.txn.is_none() {
+            e.rec.txn=q.echoes.iter().find(|echo|echo.room==room && matches!(&echo.state,State::Sent{event_id} if *event_id==e.event_id)).map(|e|e.txn.clone());
+        }
+    }
+    let before=q.echoes.len();
+    for txn in events.iter().filter_map(|e|e.rec.txn.as_deref()) { q.arrived(room,txn); }
+    if q.echoes.len()!=before {q.claimed+=1;}
 }
 
 /// Restores stored sends after a start: waiting ones go again.
@@ -512,14 +543,13 @@ pub fn resume(c: &Client) {
 
 /// Waits for a send's event id (to react to or edit a message still going out).
 pub async fn event_id_of(c: &Client, room: &str, id: &str) -> Result<String> {
-    for _ in 0..300 {
-        let state = c.sends.borrow().echoes.iter().find(|e| e.room == room && (e.id == id || e.txn == id)).map(|e| e.state.clone());
-        match state {
-            Some(State::Sent { event_id }) => return Ok(event_id),
-            Some(State::Failed { error, .. }) => return Err(Error::invalid(error)),
-            Some(State::Sending) => rt::sleep(100).await,
-            None => break,
-        }
+    let status=||c.sends.borrow().echoes.iter().find(|e| e.room==room && (e.id==id || e.txn==id)).map(|e|e.state.clone());
+    c.runtime.until(room,30_000,||!matches!(status(),Some(State::Sending))).await;
+    match status() {
+        Some(State::Sent{event_id})=>return Ok(event_id),
+        Some(State::Failed{error,..})=>return Err(Error::invalid(error)),
+        Some(State::Sending)=>return Err(Error::invalid("The message is still sending")),
+        None=>{}
     }
     // Gone from the queue: it arrived, and the timeline has it under its txn.
     let txn = id.strip_prefix("txn:").unwrap_or(id);

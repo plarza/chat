@@ -1,306 +1,226 @@
 import Foundation
 
-/// A room as the list shows it: plain values.
-nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
-    enum Mode: Sendable { case all, mentions, mute }
-    struct Preview: Equatable, Sendable {
-        var senderName: String?
-        var isOwn: Bool
-        var text: String
-        var date: Date
-        var sending: Bool
-        /// A line about the chat itself ("aiden accepted an invite"): it names who already.
-        var isUpdate = false
-        /// A photo, video or sticker: shown small before the words.
-        var still: Still? = nil
-    }
-
-    var id: String
-    var name: String
-    var avatarURL: String?
-    var topic: String?
-    /// Its address (`#room:server`), if it has one.
-    var alias: String?
-    var isDM: Bool
-    var isSpace: Bool
-    var isEncrypted: Bool
-    var isFavourite: Bool
-    var isLowPriority: Bool
-    var isInvite: Bool
-    var inviterName: String?
-    var dmUserId: String?
-    var memberCount: Int
-    var unreadMessages: Int
-    var unreadNotifications: Int
-    var unreadMentions: Int
-    var markedUnread: Bool
-    var mode: Mode?
-    var latest: Preview?
-    var pinned: [String]
-    var hasCall: Bool
-    /// When `latest` is a chat update, the latest message before it, for Show chat updates off.
-    var lastMessage: Preview? = nil
-
-    /// What the list's badge shows: a count to look at, a dot for unread, or nothing.
-    var badge: (count: Int, mention: Bool, dot: Bool) {
-        if isInvite { return (0, true, false) }
-        if mode == .mute { return (0, false, false) }
-        if unreadMentions > 0 { return (unreadMentions, true, false) }
-        if isDM && unreadNotifications > 0 { return (unreadNotifications, true, false) }
-        if unreadNotifications > 0 { return (unreadNotifications, false, false) }
-        if markedUnread || (mode != .mentions && unreadMessages > 0) { return (0, false, true) }
-        return (0, false, false)
-    }
-    var isUnread: Bool { let b = badge; return b.count > 0 || b.dot }
-}
-
-/// A joined space, with every room under it (all levels).
-nonisolated struct SpaceSummary: Identifiable, Equatable, Sendable {
-    var id: String
-    var name: String
-    var avatarURL: String?
-    var level: Int
-    var descendants: [String]
-}
-
-/// Every room, in the engine's order (latest activity first), and the spaces they're in.
+/// One mailbox per account. Only the currently attached engine can publish
+/// into it, even if a stream from an old sign-in finishes decoding later.
 @Observable
 final class Rooms {
-    private(set) var order: [String] = []
-    private(set) var byId: [String: RoomSummary] = [:]
+    private var mailbox = Mailbox()
     private(set) var spaces: [SpaceSummary] = []
-    private(set) var loaded = false
-    /// The spaces you can put rooms in.
+    private(set) var topSpaces: [SpaceSummary] = []
     private(set) var editable: Set<String> = []
-
+    @ObservationIgnored private var members: [String: Set<String>] = [:]
+    @ObservationIgnored private var parents: [String: String] = [:]
+    @ObservationIgnored private var rank: [String] = []
+    @ObservationIgnored private weak var session: Session?
     @ObservationIgnored private var client: EngineClient?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var commands: [String: (UUID, Task<Void, Never>)] = [:]
+    @ObservationIgnored private var delivered: Int?
+    private static let orderKey = "network.aza.chat.space_order"
 
     init(session: Session) {
-        session.whenStarted { [weak self] client in self?.start(client) }
+        self.session = session
+        session.whenStarted { [weak self] engine in self?.start(engine) }
         session.whenStopped { [weak self] in self?.stop() }
-        session.sending = { [weak self] in self?.byId.values.contains { $0.latest?.sending == true } ?? false }
     }
 
-    /// Invites to rooms and to spaces: a space is joined from here before it's in the strip.
-    var invites: [RoomSummary] {
-        let summaries = byId
-        return order.compactMap { id in
-            guard let r = summaries[id], r.isInvite else { return nil }
-            return r
+    var loaded: Bool { mailbox.loaded }
+    var invites: [RoomEntry] { mailbox.ordered.filter { $0.group == .invite } }
+    func summary(_ id: String) -> RoomSummary? { mailbox.entry(id)?.summary }
+
+    func rows(in space: String?) -> [RoomEntry] {
+        if space != nil { _ = spaces }
+        let wanted = space.flatMap { members[$0] }
+        return mailbox.ordered.filter { row in
+            wanted?.contains(row.id) != false && row.group != .invite && row.group != .space
         }
     }
+    func rooms(in space: String?) -> [RoomSummary] { rows(in: space).map(\.summary) }
 
-    /// Top-level spaces in your order (account data, shared with the web); ones not in it go last.
-    var topSpaces: [SpaceSummary] {
-        let rank = Dictionary(spaceOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        return spaces.filter { $0.level == 0 }.enumerated()
-            .sorted { (rank[$0.element.id] ?? 1_000_000 + $0.offset) < (rank[$1.element.id] ?? 1_000_000 + $1.offset) }
-            .map(\.element)
-    }
-    private(set) var spaceOrder: [String] = []
-    private static let spaceOrderType = "network.aza.chat.space_order"
-
-    /// Puts a space before another (or last), and saves the order for every device.
-    func moveSpace(_ id: String, before: String?) {
-        var ids = topSpaces.map(\.id).filter { $0 != id }
-        let at = before.flatMap { ids.firstIndex(of: $0) } ?? ids.count
-        ids.insert(id, at: at)
-        guard ids != topSpaces.map(\.id) else { return }
-        spaceOrder = ids
-        act { try await $0.call("setAccountData", ["type": Self.spaceOrderType, "content": ["order": ids]]) }
-    }
-
-    func summary(_ id: String) -> RoomSummary? { byId[id] }
-
-    /// The joined rooms in a space (all levels), or every joined room.
-    func rooms(in space: String?) -> [RoomSummary] {
-        let wanted = space.flatMap { id in spaces.first { $0.id == id }.map { Set($0.descendants) } }
-        let summaries = byId
-        return order.compactMap { id in
-            guard wanted?.contains(id) != false, let r = summaries[id], !r.isSpace, !r.isInvite else { return nil }
-            return r
-        }
-    }
-
-    /// The engine lists each descendant once, even for nested or overlapping spaces.
-    /// Traverse only those IDs. Badges never need the sorted list of every room.
     func badge(space: SpaceSummary) -> (mentions: Int, unread: Bool) {
-        let summaries = byId
-        var mentions = 0
-        var unread = false
+        var total = 0, unread = false
         for id in space.descendants {
-            guard let r = summaries[id], !r.isSpace, !r.isInvite else { continue }
-            let b = r.badge
-            if b.mention { mentions += b.count }
-            if b.count > 0 || b.dot { unread = true }
+            guard let row = mailbox.entry(id), row.group != .invite, row.group != .space else { continue }
+            total += row.badge.mentions
+            unread = unread || row.badge.unread
         }
-        return (mentions, unread)
+        return (total, unread)
     }
 
-    // MARK: Lifecycle
-
-    private func start(_ client: EngineClient) {
-        self.client = client
-        tasks.append(Task { [weak self] in
-            for await e in client.decoded(client.updates("rooms"), as: Wire.RoomsEvent.self) { self?.apply(e) }
-        })
-        tasks.append(Task { [weak self] in
-            for await list in client.decoded(client.updates("spaces"), as: [Wire.Space].self) {
-                let next = list.map(\.app)
-                if self?.spaces != next { self?.spaces = next }
-                self?.loadEditable()
-            }
-        })
-        Task { [weak self] in
-            if let obj = try? await client.call("getAccountData", Self.spaceOrderType) as? [String: Any], let order = obj["order"] as? [String] {
-                self?.spaceOrder = order
-            }
+    private func publish() {
+        let total = mailbox.notifications
+        if delivered != total {
+            delivered = total
+            UNUserNotificationBadge.set(total)
         }
+        session?.outgoingChanged(mailbox.sending)
+    }
+
+    private func start(_ engine: EngineClient) {
+        if client != nil { stop() }
+        client = engine
+        tasks = [
+            Task { [weak self] in
+                for await event in engine.decoded(engine.updates("rooms"), as: Wire.RoomsEvent.self) {
+                    guard !Task.isCancelled, let self, client === engine else { return }
+                    mailbox.apply(event)
+                    publish()
+                }
+            },
+            Task { [weak self] in
+                for await event in engine.decoded(engine.updates("spaces"), as: [Wire.Space].self) {
+                    guard !Task.isCancelled, let self, client === engine else { return }
+                    install(event.map(\.app))
+                    guard let ids = try? await engine.call("editableSpaces") as? [String],
+                          !Task.isCancelled, client === engine else { continue }
+                    let next = Set(ids)
+                    if editable != next { editable = next }
+                }
+            },
+            Task { [weak self] in
+                guard let data = try? await engine.call("getAccountData", Self.orderKey) as? [String: Any],
+                      let ids = data["order"] as? [String], !Task.isCancelled, let self,
+                      client === engine, rank.isEmpty else { return }
+                arrange(ids)
+            }
+        ]
     }
 
     private func stop() {
-        for t in tasks { t.cancel() }
-        tasks = []
         client = nil
-        order = []
-        byId = [:]
-        badgeCount = 0
-        deliveredBadge = nil
-        chosen = [:]
-        spaces = []
+        tasks.forEach { $0.cancel() }
+        tasks.removeAll()
+        for (_, task) in commands.values { task.cancel() }
+        commands.removeAll()
+        mailbox = Mailbox()
+        delivered = nil
+        publish()
+        rank = []
+        install([])
         editable = []
-        spaceOrder = []
-        loaded = false
     }
 
-    private func loadEditable() {
-        guard let client else { return }
-        Task { [weak self] in
-            guard let ids = try? await client.call("editableSpaces") as? [String] else { return }
-            if self?.editable != Set(ids) { self?.editable = Set(ids) }
+    private func install(_ list: [SpaceSummary]) {
+        guard spaces != list else { return }
+        members.removeAll(keepingCapacity: true)
+        parents.removeAll(keepingCapacity: true)
+        for space in list.sorted(by: { $0.level < $1.level }) {
+            members[space.id] = Set(space.descendants)
+            for id in space.descendants { parents[id] = space.id }
         }
+        spaces = list
+        arrange(rank)
     }
 
-    @ObservationIgnored private var badgeCount = 0
-    @ObservationIgnored private var deliveredBadge: Int?
-
-    private func notifications(_ room: RoomSummary?) -> Int {
-        guard let room, !room.isInvite, room.mode != .mute else { return 0 }
-        return room.unreadNotifications
+    private func arrange(_ ids: [String]) {
+        rank = ids
+        let index = Dictionary(ids.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        let sorted = spaces.filter { $0.level == 0 }.sorted { (index[$0.id] ?? .max) < (index[$1.id] ?? .max) }
+        if topSpaces != sorted { topSpaces = sorted }
     }
 
-    private func replace(_ id: String, with room: RoomSummary?) {
-        let old = byId[id]
-        guard old != room else { return }
-        badgeCount += notifications(room) - notifications(old)
-        byId[id] = room
-    }
-
-    private func updateBadge() {
-        guard deliveredBadge != badgeCount else { return }
-        deliveredBadge = badgeCount
-        UNUserNotificationBadge.set(badgeCount)
-    }
-
-    private func apply(_ e: Wire.RoomsEvent) {
-        var list = order
-        if let o = e.order { list = o }
-        if let ops = e.ops { Wire.apply(ops, to: &list) }
-        for r in e.rooms {
-            var s = r.app
-            if let m = chosenMode(s.id) { s.mode = m.mode }
-            replace(s.id, with: s)
-        }
-        if order != list {
-            // A room removed from the list no longer contributes to space or app badges.
-            // The engine includes its summary again if it returns.
-            if byId.count > list.count {
-                let active = Set(list)
-                for id in byId.keys where !active.contains(id) { replace(id, with: nil) }
-            }
-            order = list
-        }
-        if loaded != e.loaded { loaded = e.loaded }
-        updateBadge()
-    }
-
-    /// The space a room sits in directly: the deepest one holding it.
     func parent(of roomId: String) -> String? {
-        spaces.filter { $0.descendants.contains(roomId) }.max { $0.level < $1.level }?.id
+        _ = spaces
+        return parents[roomId]
     }
 
-    /// Puts a room in a space, out of the other spaces it was in.
-    func moveToSpace(_ roomId: String, _ spaceId: String) {
-        let name = spaces.first { $0.id == spaceId }?.name ?? "the space"
-        act {
-            try await $0.call("addToSpace", ["roomId": roomId, "spaceId": spaceId, "move": true])
-            Toasts.shared.show("Moved to \(name)")
+    /// Serialize changes affecting the same value. The latest tap is always
+    /// visible, including while a previous request is being rolled back.
+    private func enqueue(_ key: String, run: @escaping @MainActor (EngineClient) async throws -> Void,
+                         complete: @escaping @MainActor (Bool) -> Void = { _ in }) {
+        guard let engine = client else { complete(false); return }
+        let previous = commands[key]?.1
+        let ticket = UUID()
+        let task = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, self?.client === engine else { return }
+            do {
+                try await run(engine)
+                if self?.client === engine { complete(true) }
+            } catch {
+                guard !Task.isCancelled, self?.client === engine else { return }
+                complete(false)
+                Toasts.shared.error(error)
+            }
+            if self?.commands[key]?.0 == ticket { self?.commands[key] = nil }
         }
+        commands[key] = (ticket, task)
     }
 
-    func removeFromSpace(_ roomId: String, _ spaceId: String) {
-        let name = spaces.first { $0.id == spaceId }?.name ?? "the space"
-        act {
-            try await $0.call("removeFromSpace", ["roomId": roomId, "spaceId": spaceId])
-            Toasts.shared.show("Removed from \(name)")
+    private func edit(_ room: String, _ method: String, _ params: [String: Any], change: @escaping Mailbox.Change) {
+        guard let token = mailbox.begin(room, change: change) else { return }
+        publish()
+        var args = params
+        args["roomId"] = room
+        enqueue(room) { engine in
+            try await engine.call(method, args)
+        } complete: { [weak self] _ in
+            self?.mailbox.finish(room, token: token)
+            self?.publish()
         }
-    }
-
-    /// A notification mode just chosen here: shown until the push rules sync back.
-    @ObservationIgnored private var chosen: [String: (mode: RoomSummary.Mode?, at: Date)] = [:]
-    private func chosenMode(_ id: String) -> (mode: RoomSummary.Mode?, at: Date)? {
-        guard let c = chosen[id], Date.now.timeIntervalSince(c.at) < 20 else { return nil }
-        return c
-    }
-
-    // MARK: Actions
-
-    /// Runs `f` with the engine, showing what goes wrong.
-    private func act(_ f: @escaping @MainActor (EngineClient) async throws -> Void) {
-        guard let client else { return }
-        Task { do { try await f(client) } catch { Toasts.shared.error(error) } }
     }
 
     func setMode(_ id: String, _ mode: RoomSummary.Mode?) {
-        chosen[id] = (mode, .now)
-        if var room = byId[id] {
-            room.mode = mode
-            replace(id, with: room)
-            updateBadge()
-        }
-        let m = switch mode { case .all: "all"; case .mentions: "mentions"; case .mute: "mute"; case nil: "default" }
-        act { try await $0.call("setNotificationMode", ["roomId": id, "mode": m]) }
+        let value = switch mode { case .all: "all"; case .mentions: "mentions"; case .mute: "mute"; case nil: "default" }
+        edit(id, "setNotificationMode", ["mode": value]) { $0.mode = mode }
     }
 
     func markRead(_ id: String) {
-        act { try await $0.call("markRead", ["roomId": id, "fully": true]) }
+        edit(id, "markRead", ["fully": true]) {
+            $0.markedUnread = false
+            $0.unreadMentions = 0
+            $0.unreadMessages = 0
+            $0.unreadNotifications = 0
+        }
     }
 
     func markUnread(_ id: String) {
-        byId[id]?.markedUnread = true
-        act { try await $0.call("setMarkedUnread", ["roomId": id, "unread": true]) }
+        edit(id, "setMarkedUnread", ["unread": true]) { $0.markedUnread = true }
     }
 
-    /// Pinned to the top of the list, on every device (the `m.favourite` tag).
     func setFavourite(_ id: String, _ on: Bool) {
-        byId[id]?.isFavourite = on
-        if on { byId[id]?.isLowPriority = false }
-        act { try await $0.call("setFavourite", ["roomId": id, "favourite": on]) }
+        edit(id, "setFavourite", ["favourite": on]) {
+            $0.isFavourite = on
+            if on { $0.isLowPriority = false }
+        }
     }
 
-    /// Kept at the bottom of the list (the `m.lowpriority` tag).
     func setLowPriority(_ id: String, _ on: Bool) {
-        byId[id]?.isLowPriority = on
-        if on { byId[id]?.isFavourite = false }
-        act { try await $0.call("setLowPriority", ["roomId": id, "lowPriority": on]) }
+        edit(id, "setLowPriority", ["lowPriority": on]) {
+            $0.isLowPriority = on
+            if on { $0.isFavourite = false }
+        }
+    }
+
+    func moveSpace(_ id: String, before: String?) {
+        guard id != before else { return }
+        var ids = topSpaces.map(\.id).filter { $0 != id }
+        ids.insert(id, at: before.flatMap { ids.firstIndex(of: $0) } ?? ids.count)
+        guard ids != topSpaces.map(\.id) else { return }
+        let prior = rank
+        arrange(ids)
+        enqueue(Self.orderKey) { engine in
+            try await engine.call("setAccountData", ["type": Self.orderKey, "content": ["order": ids]])
+        } complete: { [weak self] ok in
+            if !ok, self?.rank == ids { self?.arrange(prior) }
+        }
+    }
+
+    func moveToSpace(_ id: String, _ space: String) { setSpace(id, space, adding: true) }
+    func removeFromSpace(_ id: String, _ space: String) { setSpace(id, space, adding: false) }
+    private func setSpace(_ id: String, _ space: String, adding: Bool) {
+        let name = spaces.first { $0.id == space }?.name ?? "the space"
+        enqueue(id) { engine in
+            if adding { try await engine.call("addToSpace", ["roomId": id, "spaceId": space, "move": true]) }
+            else { try await engine.call("removeFromSpace", ["roomId": id, "spaceId": space]) }
+        } complete: { ok in
+            if ok { Toasts.shared.show((adding ? "Moved to " : "Removed from ") + name) }
+        }
     }
 
     func join(_ id: String) async throws { try await client?.call("joinRoom", ["idOrAlias": id]) }
-
     func leave(_ id: String) async throws {
-        let invite = byId[id]?.isInvite == true
-        try await client?.call(invite ? "rejectInvite" : "leaveRoom", id)
+        try await client?.call(summary(id)?.isInvite == true ? "rejectInvite" : "leaveRoom", id)
         Suggestions.forget(id)
     }
 }

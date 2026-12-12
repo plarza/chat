@@ -13,7 +13,14 @@ use super::{HttpResponse, Progress};
 #[wasm_bindgen(inline_js = r#"
 export function now() { return Date.now(); }
 export function monotonic() { return performance.now(); }
-export function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+export function sleep(ms) {
+	if (!ms && globalThis.scheduler?.yield) return globalThis.scheduler.yield();
+	return new Promise((r) => setTimeout(r, ms));
+}
+export function background() {
+	if (globalThis.scheduler?.postTask) return globalThis.scheduler.postTask(() => {}, {priority: 'background'});
+	return sleep(1);
+}
 
 // One request. Never throws for an HTTP status: only when no answer came at all.
 const aborts = new Map();
@@ -82,6 +89,8 @@ extern "C" {
     fn monotonic_js() -> f64;
     #[wasm_bindgen(js_name = sleep)]
     fn sleep_js(ms: f64) -> Promise;
+    #[wasm_bindgen(js_name = background)]
+    fn background_js() -> Promise;
     #[wasm_bindgen(js_name = http)]
     fn http_js(method: &str, url: &str, headers: JsValue, body: JsValue, timeout_ms: f64, abort_key: &str) -> Promise;
     #[wasm_bindgen(js_name = abort)]
@@ -98,6 +107,10 @@ pub fn now_ms() -> u64 {
 
 pub fn monotonic() -> f64 {
     monotonic_js()
+}
+
+pub async fn background() {
+    let _ = JsFuture::from(background_js()).await;
 }
 
 pub async fn sleep(ms: u64) {
@@ -296,8 +309,9 @@ pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
         }
         let c = rusqlite::Connection::open(name).map_err(|e| e.to_string())?;
         super::db_key(&c, key).map_err(|e| e.to_string())?;
-        c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32768;")
+        c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 4194304; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -12288; PRAGMA wal_autocheckpoint = 256;")
             .map_err(|e| e.to_string())?;
+        super::wal::install(&c).map_err(|e| e.to_string())?;
         Ok::<_, String>(c)
     }
     .await;

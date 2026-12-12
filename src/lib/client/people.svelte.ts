@@ -5,6 +5,7 @@ import type { Member } from '#lib/protocol.ts';
 import { SvelteMap } from 'svelte/reactivity';
 import { sdk } from './bridge.ts';
 import { api } from './api.ts';
+import { onForget } from './cache.ts';
 
 const enc = encodeURIComponent;
 
@@ -39,6 +40,9 @@ function extendedFrom(p: Record<string, unknown>): Extended {
 }
 
 class People {
+	private generation = 0;
+	private timer?: ReturnType<typeof setTimeout>;
+	private own?: ReturnType<typeof setTimeout>;
 	private members = new SvelteMap<string, Map<string, Member>>();
 	private lists = new Map<string, { at: number; list: Member[] }>();
 	private loading = new Map<string, Promise<Member[]>>();
@@ -66,11 +70,19 @@ class People {
 		if (cached) return Promise.resolve(cached);
 		const pending = this.loading.get(roomId);
 		if (pending) return pending;
+		const token = this.generation;
 		const request = sdk.members(roomId).then((list) => {
+			if (token !== this.generation) return [];
+			this.lists.delete(roomId);
+			if (this.lists.size >= 24) {
+				const stale = this.lists.keys().next().value!;
+				this.lists.delete(stale);
+				this.members.delete(stale);
+			}
 			this.lists.set(roomId, { at: Date.now(), list });
 			this.members.set(roomId, new Map(list.map((m) => [m.userId, m])));
 			return list;
-		}).finally(() => this.loading.delete(roomId));
+		}).finally(() => { if (token === this.generation) this.loading.delete(roomId); });
 		this.loading.set(roomId, request);
 		return request;
 	}
@@ -79,9 +91,10 @@ class People {
 	extended(userId: string): Extended | undefined {
 		const at = this.profilesAt.get(userId);
 		if (!at || Date.now() - at > 10 * 60_000) {
+			const token = this.generation;
 			this.profilesAt.set(userId, Date.now());
 			api.get<Record<string, unknown>>(`/_matrix/client/v3/profile/${enc(userId)}`).then(
-				(p) => this.profiles.set(userId, extendedFrom(p)),
+				(p) => { if (token === this.generation) this.profiles.set(userId, extendedFrom(p)); },
 				() => {}
 			);
 		}
@@ -106,58 +119,113 @@ class People {
 
 	/** Keep someone's presence fresh while it's shown. Returns the unwatch. */
 	watchPresence(userId: string): () => void {
-		const n = this.watchers.get(userId) ?? 0;
-		this.watchers.set(userId, n + 1);
-		if (n === 0 && Date.now() - (this.fetchedAt.get(userId) ?? 0) > 60_000) void this.refreshPresence(userId);
+		const token = this.generation;
+		const count = this.watchers.get(userId) ?? 0;
+		this.watchers.set(userId, count + 1);
+		if (!count && !document.hidden) {
+			if (this.due(userId) <= 0) void this.refreshPresence(userId);
+			this.schedule();
+		}
 		return () => {
+			if (token !== this.generation) return;
 			const left = (this.watchers.get(userId) ?? 1) - 1;
 			if (left > 0) this.watchers.set(userId, left);
 			else this.watchers.delete(userId);
+			if (!this.watchers.size) this.cancel();
 		};
 	}
 
-	/** Your own presence just changed (you came back): show it now, not in a minute. */
 	refreshOwn(userId: string | undefined) {
-		if (userId && this.watchers.has(userId)) setTimeout(() => void this.refreshPresence(userId), 1500);
+		clearTimeout(this.own);
+		if (userId) this.own = setTimeout(() => {
+			if (!document.hidden && this.watchers.has(userId)) void this.refreshPresence(userId);
+		}, 1500);
 	}
 
 	private watchers = new Map<string, number>();
 	private fetchedAt = new Map<string, number>();
 	private inflight = new Set<string>();
 
+	private due(id: string) {
+		return (this.fetchedAt.get(id) ?? 0) + 60_000 - Date.now();
+	}
+
 	private async refreshPresence(userId: string) {
 		if (this.inflight.has(userId)) return;
+		const token = this.generation;
 		this.inflight.add(userId);
 		this.fetchedAt.set(userId, Date.now());
 		try {
 			const p = await api.get<{ presence: Presence; currently_active?: boolean; last_active_ago?: number }>(`/_matrix/client/v3/presence/${enc(userId)}/status`);
-			// "online" that hasn't been active for a while reads as away.
+			if (token !== this.generation) return;
 			const stale = p.presence === 'online' && !p.currently_active && (p.last_active_ago ?? 0) > 10 * 60_000;
 			this.presences.set(userId, stale ? 'unavailable' : p.presence);
 		} catch {
-			// No presence for them (a server that doesn't share it): no dot, rather than a wrong one.
-			this.presences.delete(userId);
+			if (token === this.generation) this.presences.delete(userId);
 		} finally {
-			this.inflight.delete(userId);
+			if (token === this.generation) {
+				this.inflight.delete(userId);
+				this.schedule();
+			}
 		}
 	}
 
-	private refreshWatched(olderThan: number) {
-		if (document.visibilityState !== 'visible') return;
-		for (const userId of this.watchers.keys()) if (Date.now() - (this.fetchedAt.get(userId) ?? 0) > olderThan) void this.refreshPresence(userId);
+	private cancel() {
+		clearTimeout(this.timer);
+		this.timer = undefined;
+	}
+
+	private schedule() {
+		if (this.timer || document.hidden || !this.watchers.size) return;
+		let wait = Infinity;
+		for (const id of this.watchers.keys()) {
+			if (!this.inflight.has(id)) wait = Math.min(wait, this.due(id));
+		}
+		if (!Number.isFinite(wait)) return;
+		this.timer = setTimeout(() => {
+			this.timer = undefined;
+			this.refresh(1000);
+		}, Math.max(0, wait));
+	}
+
+	private refresh(early: number) {
+		if (document.hidden) return;
+		for (const id of this.watchers.keys()) if (this.due(id) <= early) void this.refreshPresence(id);
+		this.schedule();
 	}
 
 	constructor() {
 		if (typeof document === 'undefined') return;
-		setInterval(() => this.refreshWatched(60_000), 15_000);
-		document.addEventListener('visibilitychange', () => this.refreshWatched(15_000));
+		document.addEventListener('visibilitychange', () => {
+			this.cancel();
+			this.refresh(45_000);
+		});
+		onForget.add(() => {
+			this.generation++;
+			this.cancel();
+			clearTimeout(this.own);
+			this.members.clear();
+			this.lists.clear();
+			this.loading.clear();
+			this.profiles.clear();
+			this.profilesAt.clear();
+			this.presences.clear();
+			this.watchers.clear();
+			this.inflight.clear();
+			this.fetchedAt.clear();
+			this.ignored = [];
+		});
 	}
 
 	async loadIgnored() {
-		this.ignored = await sdk.ignoredUsers().catch(() => []);
+		const token = this.generation;
+		const ids = await sdk.ignoredUsers().catch(() => []);
+		if (token === this.generation) this.ignored = ids;
 	}
 	async setIgnored(userId: string, on: boolean) {
+		const token = this.generation;
 		await (on ? sdk.ignoreUser(userId) : sdk.unignoreUser(userId));
+		if (token !== this.generation) return;
 		this.ignored = on ? [...new Set([...this.ignored, userId])] : this.ignored.filter((u) => u !== userId);
 	}
 }

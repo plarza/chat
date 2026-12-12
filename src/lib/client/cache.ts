@@ -1,11 +1,5 @@
-// What this device remembers between visits, so the app paints at once: the room list, the
-// spaces, and the last messages of the rooms you looked at. A visit starts from it while the
-// worker loads the SDK and restores the session, and the live state replaces it as it arrives.
-//
-// It holds message text, so it's encrypted at rest like the SDK's own store: AES-GCM under a
-// key that can't leave the browser (kept in IndexedDB as a non-extractable CryptoKey). It's
-// written when the browser is idle, and cleared on signing out.
-
+// Startup and room previews are disposable. The worker owns the durable
+// account. Keep the v1 representation so an upgrade can still paint offline.
 import type { RoomSummary, Space, TItem } from '#lib/protocol.ts';
 
 export interface Remembered {
@@ -19,190 +13,254 @@ export interface Remembered {
 	spaceOrder: string[];
 }
 
-const DB = 'chat-cache';
 const STORE = 'kv';
-/** Rooms whose last messages are kept, most recently viewed first. */
-const ROOMS_KEPT = 12;
-/** Items kept per room: enough to fill a tall screen. */
-const ITEMS_KEPT = 60;
-/** One screen while the worker sends its snapshot. The disk cache can fill
- * a larger screen on cold start, when loading the engine takes longer. */
-const PREVIEW_ITEMS = 24;
-const PREVIEW_ROOMS = Math.floor(ROOMS_KEPT * ITEMS_KEPT / PREVIEW_ITEMS);
+const DISK_ROOMS = 12;
+const DISK_ROWS = 60;
+const MEMORY_ROWS = 24;
+const MEMORY_ROOMS = Math.floor(DISK_ROOMS * DISK_ROWS / MEMORY_ROWS);
 
-let dbp: Promise<IDBDatabase> | undefined;
-function db(): Promise<IDBDatabase> {
-	dbp ??= new Promise((resolve, reject) => {
-		const req = indexedDB.open(DB, 1);
-		req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-		req.onsuccess = () => resolve(req.result);
-		req.onerror = () => reject(req.error);
+type Key = { key: CryptoKey; stamp: string };
+type Box = { iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer };
+type Job = () => unknown;
+let opening: Promise<IDBDatabase> | undefined;
+let generation = 0;
+let suspended = false;
+let writer: Key | undefined;
+let clearing = Promise.resolve();
+let queue = Promise.resolve();
+
+function database(): Promise<IDBDatabase> {
+	return opening ??= new Promise((resolve, reject) => {
+		const request = indexedDB.open('chat-cache', 1);
+		request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+		request.onsuccess = () => {
+			const db = request.result;
+			db.onversionchange = () => { db.close(); opening = undefined; };
+			db.onclose = () => { opening = undefined; };
+			resolve(db);
+		};
+		request.onerror = () => { opening = undefined; reject(request.error); };
 	});
-	return dbp;
 }
 
-async function op<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-	const d = await db();
-	return new Promise((resolve, reject) => {
-		const req = fn(d.transaction(STORE, mode).objectStore(STORE));
-		req.onsuccess = () => resolve(req.result);
-		req.onerror = () => reject(req.error);
+// IDBRequest.success alone doesn't guarantee that the transaction committed.
+// Issue dependent requests from a request handler while the transaction is active.
+async function transaction<T>(mode: IDBTransactionMode, start: (store: IDBObjectStore, done: (value: T) => void) => void) {
+	const db = await database();
+	return new Promise<T>((resolve, reject) => {
+		const tx = db.transaction(STORE, mode);
+		let value: T;
+		tx.oncomplete = () => resolve(value);
+		tx.onabort = () => reject(tx.error ?? new Error('Cache transaction aborted'));
+		try { start(tx.objectStore(STORE), (result) => { value = result; }); }
+		catch (error) { tx.abort(); reject(error); }
 	});
 }
 
-let keyp: Promise<CryptoKey> | undefined;
-function key(): Promise<CryptoKey> {
-	keyp ??= (async () => {
-		const k = await op<CryptoKey | undefined>('readonly', (s) => s.get('key'));
-		if (k) return k;
-		const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-		// Two tabs can see an empty database. Only one key may win.
-		try {
-			await op('readwrite', (s) => s.add(made, 'key'));
-			return made;
-		} catch (e) {
-			if (!(e instanceof DOMException && e.name === 'ConstraintError')) throw e;
-			const winner = await op<CryptoKey | undefined>('readonly', (s) => s.get('key'));
-			if (!winner) throw e;
-			return winner;
-		}
-	})();
-	return keyp;
+// One non-extractable key per cache lifetime. Binding a stamp to the key
+// allows an already-running writer in another tab to notice sign-out inside
+// the very transaction that would otherwise recreate an old conversation.
+async function bind(current: number) {
+	if (writer) return writer;
+	const made = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+	if (generation !== current) return;
+	const found = await transaction<Key | undefined>('readwrite', (s, done) => {
+		const existing = s.get('key');
+		const id = s.get('stamp');
+		id.onsuccess = () => {
+			if (generation !== current) return done(undefined);
+			const key = existing.result ?? made;
+			const stamp = id.result ?? crypto.randomUUID();
+			if (!existing.result) s.add(key, 'key');
+			if (!id.result) s.add(stamp, 'stamp');
+			done({ key, stamp });
+		};
+	});
+	if (generation !== current) return;
+	writer = found;
+	return found;
 }
 
-async function seal(value: unknown) {
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+async function seal(key: CryptoKey, value: unknown): Promise<Box> {
 	const iv = crypto.getRandomValues(new Uint8Array(12));
-	const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await key(), new TextEncoder().encode(JSON.stringify(value)));
+	const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(value)));
 	return { iv, data };
 }
 
-async function open<T>(sealed: { iv: Uint8Array; data: ArrayBuffer } | undefined): Promise<T | undefined> {
-	if (!sealed) return undefined;
-	const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: sealed.iv as Uint8Array<ArrayBuffer> }, await key(), sealed.data);
-	return JSON.parse(new TextDecoder().decode(plain)) as T;
-}
-
-/** The remembered state, if there is any (and it can be read). */
-export async function remembered(): Promise<Remembered | undefined> {
+// On a return visit, read the directory and selected room with the same
+// key and snapshot. Waiting for the shell to mount before reading the
+// timeline adds a second storage round trip and a blank conversation frame.
+async function fetchBoxes(names: string[]) {
+	if (suspended) return;
+	const current = generation;
 	try {
-		return await open<Remembered>(await op('readonly', (s) => s.get('state')));
+		await clearing;
+		const entry = await transaction<{ key?: CryptoKey; stamp?: string; boxes: (Box | undefined)[] }>('readonly', (s, done) => {
+			const key = s.get('key');
+			const id = s.get('stamp');
+			const boxes = names.map((name) => s.get(name));
+			boxes[boxes.length - 1].onsuccess = () => done({
+				key: key.result, stamp: id.result, boxes: boxes.map((r) => r.result)
+			});
+		});
+		const key = entry.key;
+		if (current !== generation || !key || !entry.boxes[0]) return;
+		if (writer && writer.stamp !== entry.stamp) return;
+		if (entry.stamp) writer ??= { key, stamp: entry.stamp };
+		const values = await Promise.all(entry.boxes.map(async (box): Promise<unknown> => {
+			if (!box) return;
+			try {
+				const bytes = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: box.iv }, key, box.data);
+				return JSON.parse(decoder.decode(bytes));
+			} catch {
+				// A corrupt tail must not suppress the independent directory.
+				return;
+			}
+		}));
+		return current === generation ? values : undefined;
 	} catch {
-		return undefined;
+		// Storage unavailable. The engine can still supply both views.
+		return;
 	}
 }
 
-/** A room's remembered last messages. */
-export async function rememberedTimeline(roomId: string): Promise<TItem[] | undefined> {
-	const pending = recentItems.get(roomId);
-	if (pending) return pending;
-	try {
-		return await open<TItem[]>(await op('readonly', (s) => s.get(`tl:${roomId}`)));
-	} catch {
-		return undefined;
-	}
+export async function remembered(roomId?: string) {
+	const current = generation;
+	const values = await fetchBoxes(roomId ? ['state', 'tl:' + roomId] : ['state']);
+	if (!values || current !== generation) return;
+	const state = values[0] as Remembered | undefined;
+	const tail = values[1];
+	if (roomId && state?.order.includes(roomId) && Array.isArray(tail)) stagePreview(roomId, tail);
+	return state;
 }
 
-// Writes wait for a quiet moment and coalesce: the room list can change many times a second.
-const idle = (fn: () => void) => ('requestIdleCallback' in globalThis ? requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 200));
-const dirty = new Map<string, () => unknown>();
-let scheduled: ReturnType<typeof setTimeout> | undefined;
-let cleared = false;
-let generation = 0;
-let writes = Promise.resolve();
+const memory = new Map<string, TItem[]>();
+// Speculation uses only spare slots. It never evicts a room the user actually
+// opened and never persists a preview to disk.
+const staged = new Map<string, TItem[]>();
+export const previewOf = (id: string) => memory.get(id) ?? staged.get(id);
+export const canStage = () => !suspended && memory.size < MEMORY_ROOMS;
+export function stagePreview(id: string, items: TItem[]) {
+	if (!items.length || !canStage() || memory.has(id)) return;
+	staged.set(id, items.slice(-MEMORY_ROWS));
+	trimPreviews();
+}
+export function discardPreview(id: string) { staged.delete(id); }
+function trimPreviews() {
+	while (staged.size + memory.size > MEMORY_ROOMS) {
+		const victim = staged.size ? staged : memory;
+		victim.delete(victim.keys().next().value!);
+	}
+}
+export async function rememberedTimeline(id: string) {
+	return memory.get(id) ?? (await fetchBoxes(['tl:' + id]))?.[0] as TItem[] | undefined;
+}
 
-function schedule(name: string, value: () => unknown) {
-	if (cleared) return;
+const dirty = new Map<string, Job>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let idle: number | undefined;
+
+function schedule(name: string, value: Job) {
+	dirty.delete(name);
 	dirty.set(name, value);
-	scheduled ??= setTimeout(() => idle(flush), 1500);
+	if (timer !== undefined || idle !== undefined) return;
+	timer = setTimeout(() => {
+		timer = undefined;
+		if (typeof requestIdleCallback !== 'function') void flush();
+		else idle = requestIdleCallback(() => { idle = undefined; void flush(); }, { timeout: 4000 });
+	}, 1500);
 }
 
-// Leaving or hiding the page doesn't wait for a quiet moment: the next visit paints from this.
-if (typeof addEventListener === 'function') {
-	const now = () => {
-		if (!dirty.size) return;
-		clearTimeout(scheduled);
-		void flush();
-	};
-	addEventListener('pagehide', now);
-	addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && now());
+function cancelTimer() {
+	clearTimeout(timer);
+	timer = undefined;
+	if (idle !== undefined) cancelIdleCallback(idle);
+	idle = undefined;
 }
 
-function flush() {
-	scheduled = undefined;
-	const jobs = [...dirty];
+async function persist(current: number, batch: Map<string, Job>) {
+	await clearing;
+	if (generation !== current) return;
+	const key = await bind(current);
+	if (!key || generation !== current) return;
+
+	// Only encrypt the entries that will survive this commit. Encryption runs
+	// outside IndexedDB so other tabs can read while Web Crypto is working.
+	const latest = [...batch.keys()].filter((name) => name.startsWith('tl:')).reverse().slice(0, DISK_ROOMS);
+	const names = batch.has('state') ? ['state', ...latest] : latest;
+	const boxes = await Promise.all(names.map((name) => seal(key.key, batch.get(name)!())));
+	if (generation !== current) return;
+	await transaction<void>('readwrite', (s) => {
+		const recent = latest.length ? s.get('recent') : undefined;
+		const stamp = s.get('stamp');
+		stamp.onsuccess = () => {
+			if (generation !== current || stamp.result !== key.stamp) return;
+			for (let i = 0; i < names.length; i++) s.put(boxes[i], names[i]);
+			if (!recent) return;
+			const ids = new Set(latest.map((name) => name.slice(3)));
+			for (const id of recent.result ?? []) ids.add(id);
+			const keep = [...ids];
+			for (const id of keep.splice(DISK_ROOMS)) s.delete('tl:' + id);
+			s.put(keep, 'recent');
+		};
+	});
+}
+
+/** Finish scheduled writes on page hide. A single commit publishes both
+ * the encrypted tails and their replacement order, even with multiple tabs. */
+export function flush() {
+	cancelTimer();
+	if (!dirty.size) return queue;
+	const batch = new Map(dirty);
 	dirty.clear();
 	const current = generation;
-	writes = writes.then(() => persist(jobs, current));
-	return writes;
+	return queue = queue.then(() => persist(current, batch)).catch((e) => console.warn('[cache] write failed', e));
 }
 
-async function persist(jobs: [string, () => unknown][], current: number) {
-	for (const [name, value] of jobs) {
-		if (generation !== current) return;
-		try {
-			const sealed = await seal(value());
-			if (generation === current) await op('readwrite', (s) => s.put(sealed, name));
-		} catch (e) {
-			console.warn('[cache] write failed', e);
-		}
-	}
-	// Keep the most recently viewed rooms' messages; forget the rest.
-	const viewed = jobs.filter(([name]) => name.startsWith('tl:')).map(([name]) => name.slice(3));
-	if (!viewed.length || generation !== current) return;
-	try {
-		const recent = (await op<string[] | undefined>('readonly', (s) => s.get('recent'))) ?? [];
-		if (generation !== current) return;
-		const next = [...viewed.reverse(), ...recent.filter((id) => !viewed.includes(id))];
-		const dropped = next.splice(ROOMS_KEPT);
-		await op('readwrite', (s) => s.put(next, 'recent'));
-		for (const id of dropped) await op('readwrite', (s) => s.delete(`tl:${id}`));
-	} catch {}
+if (typeof addEventListener === 'function') {
+	addEventListener('pagehide', flush);
+	addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void flush(); });
 }
 
 export function rememberState(state: () => Remembered) {
-	cleared = false;
+	suspended = false;
 	schedule('state', state);
 }
 
-// Retain a bounded tail, never the whole scrolled history. Paging backwards
-// usually leaves the tail identical and needs no new encryption or disk I/O.
-const recentItems = new Map<string, TItem[]>();
-export function rememberTimeline(roomId: string, items: TItem[], previous: TItem[]) {
-	if (cleared) return;
-	const old = recentItems.get(roomId);
-	const start = Math.max(0, items.length - ITEMS_KEPT);
-	const prior = Math.max(0, previous.length - ITEMS_KEPT);
-	if (old && items.length - start === previous.length - prior) {
+export function rememberTimeline(id: string, items: TItem[], previous: TItem[]) {
+	if (suspended) return;
+	const count = Math.min(DISK_ROWS, items.length);
+	if (memory.has(id) && count === Math.min(DISK_ROWS, previous.length)) {
 		let same = true;
-		for (let i = start; i < items.length; i++) {
-			if (items[i] !== previous[prior + i - start]) { same = false; break; }
+		for (let offset = 1; offset <= count; offset++) {
+			if (items.at(-offset) !== previous.at(-offset)) { same = false; break; }
 		}
 		if (same) return;
 	}
-	recentItems.delete(roomId);
-	recentItems.set(roomId, items.slice(-PREVIEW_ITEMS));
-	if (recentItems.size > PREVIEW_ROOMS) recentItems.delete(recentItems.keys().next().value!);
-	const tail = items.slice(start);
-	schedule(`tl:${roomId}`, () => tail);
+	staged.delete(id);
+	memory.delete(id);
+	memory.set(id, items.slice(-MEMORY_ROWS));
+	trimPreviews();
+	const tail = items.slice(-DISK_ROWS);
+	schedule('tl:' + id, () => tail);
 }
 
-/** In-memory data that belongs to this account, such as link previews. */
 export const onForget = new Set<() => void>();
 
-/** Forget everything: signed out, or someone else signed in. */
 export async function forget() {
-	cleared = true;
-	recentItems.clear();
-	for (const clear of onForget) clear();
+	suspended = true;
 	generation++;
-	clearTimeout(scheduled);
-	scheduled = undefined;
+	cancelTimer();
 	dirty.clear();
-	keyp = undefined;
-	try {
-		await op('readwrite', (s) => s.clear());
-	} catch {}
-	// And the avatars kept beside it (media.ts).
+	memory.clear();
+	staged.clear();
+	writer = undefined;
+	for (const clear of onForget) clear();
+	clearing = clearing.then(() => transaction<void>('readwrite', (s) => { s.clear(); })).catch(() => {});
+	await clearing;
 	try {
 		for (const k of await caches.keys()) if (k.startsWith('chat-avatars-')) await caches.delete(k);
 	} catch {}

@@ -40,18 +40,7 @@ struct ChatApp: App {
     }
 
     private var app: some View {
-            RootView()
-                .modifier(FollowsTextSize())
-                .themed()
-                .environment(model)
-                .environment(model.session)
-                .environment(model.rooms)
-                .environment(model.appearance)
-                .environment(model.prefs)
-                .environment(model.verification)
-                .environment(model.presences)
-                .environment(model.nameColors)
-                .environment(model.reactions)
+        dressed(RootView())
                 .task { await model.boot() }
                 .onOpenURL { if $0.scheme == SharedItems.url.scheme, $0.host() == SharedItems.url.host() { model.takeShared() } }
                 .onContinueUserActivity("INSendMessageIntent") { activity in
@@ -63,7 +52,15 @@ struct ChatApp: App {
 /// Where you are: the chats or a space, the open room, and what's showing over it.
 @Observable
 final class AppModel {
-    enum Route: Hashable { case room(String), thread(room: String, root: String) }
+    enum Route: Hashable {
+        case room(String), thread(room: String, root: String)
+        var id: String {
+            switch self { case .room(let room), .thread(let room, _): room }
+        }
+        var threadID: String? {
+            if case .thread(_, let root) = self { root } else { nil }
+        }
+    }
 
     let session = Session()
     let appearance = Appearance()
@@ -76,7 +73,9 @@ final class AppModel {
 
     /// nil: every chat; otherwise a space's ID.
     var place: String? { didSet { UserDefaults.standard.set(place, forKey: "place") } }
-    var path: [Route] = []
+    var path: [Route] = [] {
+        didSet { if oldValue != path { navigate() } }
+    }
     var showSettings = false
     var showRecovery = false
     /// What you'd started writing in each chat (and thread), kept until you send it.
@@ -96,7 +95,11 @@ final class AppModel {
     struct Arrival { var text: String; var attachments: [Attachment] }
 
     @ObservationIgnored private var taking = false
-    @ObservationIgnored private var timelines: [String: TimelineModel] = [:]
+    @ObservationIgnored private var timelines: [Route: TimelineModel] = [:]
+    @ObservationIgnored private var recent: [Route] = []
+    @ObservationIgnored private var cleanup: Task<Void, Never>?
+    @ObservationIgnored private var preloading: Task<Void, Never>?
+    @ObservationIgnored private var shareTask: Task<Void, Never>?
 
     init() {
         rooms = Rooms(session: session)
@@ -113,6 +116,17 @@ final class AppModel {
         session.whenStarted { [weak self] _ in self?.takeShared() }
         session.whenStopped { Push.shared.stop() }
         session.whenStopped { [weak self] in
+            self?.preloading?.cancel()
+            self?.cleanup?.cancel()
+            self?.shareTask?.cancel()
+            self?.shareTask = nil
+            self?.taking = false
+            self?.recent = []
+            self?.jumps = [:]
+            self?.place = nil
+            self?.showSettings = false
+            self?.showRecovery = false
+            self?.addingTo = nil
             self?.timelines.values.forEach { $0.close() }
             self?.timelines = [:]
             self?.path = []
@@ -131,41 +145,63 @@ final class AppModel {
         await session.boot()
     }
 
-    /// The live timeline for a room (or a thread), kept while it's open and for the last two
-    /// rooms left, so going back is instant.
-    func timeline(room id: String, thread: String? = nil) -> TimelineModel? {
-        let key = thread.map { "\(id)|\($0)" } ?? id
-        if let t = timelines[key] { return t }
-        guard let client = session.client else { return nil }
-        let t = TimelineModel(roomId: id, client: client, threadRoot: thread)
-        t.privacy = { [session] in (session.sendReceipts, session.sendTyping) }
-        timelines[key] = t
-        trim(keeping: key)
-        return t
-    }
-
-    /// A timeline already open, without opening one.
-    func openTimeline(room id: String) -> TimelineModel? { timelines[id] }
-
-    @ObservationIgnored private var recent: [String] = []
-    private func trim(keeping key: String) {
-        recent.removeAll { $0 == key }
-        recent.append(key)
-        let open = Set(path.map { switch $0 { case .room(let r): r; case .thread(let r, let t): "\(r)|\(t)" } })
-        while recent.count > 4, let old = recent.first(where: { !open.contains($0) && $0 != key }) {
-            recent.removeAll { $0 == old }
-            timelines.removeValue(forKey: old)?.close()
+    /// Subscribe as soon as the route is selected. The navigation animation
+    /// and the initial engine read run together. RoomScreen joins this read.
+    private func navigate() {
+        preloading?.cancel()
+        cleanup?.cancel()
+        if let route = path.last, let engine = session.client, rooms.summary(route.id)?.isInvite == false {
+            preloading = Task { [weak self] in
+                guard let self, !Task.isCancelled, session.client === engine, path.last == route else { return }
+                await timeline(room: route.id, thread: route.threadID)?.open()
+            }
+        }
+        guard !timelines.isEmpty else { return }
+        cleanup = Task { [weak self] in
+            // Let a back swipe finish before dropping the old scroll anchor.
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+            self?.releaseInactive()
         }
     }
+
+    private func releaseInactive() {
+        let visible = Set(path)
+        var retained = 0
+        for route in recent.reversed() where !visible.contains(route) {
+            if retained < 8 {
+                timelines[route]?.park()
+                retained += 1
+            } else {
+                timelines.removeValue(forKey: route)?.close()
+            }
+        }
+        recent.removeAll { timelines[$0] == nil }
+    }
+
+    func timeline(room id: String, thread: String? = nil) -> TimelineModel? {
+        guard let engine = session.client else { return nil }
+        let route = thread.map { Route.thread(room: id, root: $0) } ?? .room(id)
+        recent.removeAll { $0 == route }
+        recent.append(route)
+        if let current = timelines[route] { return current }
+        let model = TimelineModel(roomId: id, client: engine, threadRoot: thread)
+        model.session = session
+        model.privacy = { [session] in (session.sendReceipts, session.sendTyping) }
+        timelines[route] = model
+        return model
+    }
+
+    func openTimeline(room id: String) -> TimelineModel? { timelines[.room(id)] }
 
     // MARK: The share sheet
 
     /// Puts what the share sheet left into the message you're writing in the chat picked there, or
     /// asks which chat. Signed out, it waits for you to sign in.
     func takeShared() {
-        guard session.status == .ready, !taking else { return }
+        guard session.status == .ready, let owner = session.client, !taking else { return }
         taking = true
-        Task {
+        shareTask = Task {
+            defer { if session.client === owner { taking = false; shareTask = nil } }
             // More can arrive while these are read.
             while case let waiting = SharedItems.waiting(), !waiting.isEmpty {
                 for (items, folder) in waiting {
@@ -176,8 +212,10 @@ final class AppModel {
                         if let a = await Attachment.file(folder.appending(path: name), filename: shown) { arrival.attachments.append(a) }
                         else { toast("Couldn’t read \(shown)", danger: true) }
                     }
-                    try? FileManager.default.removeItem(at: folder)
-                    guard session.status == .ready else { break }
+                    guard !Task.isCancelled, session.client === owner else { return }
+                    do { try FileManager.default.removeItem(at: folder) }
+                    catch { Toasts.shared.error(error); return }
+                    guard session.status == .ready else { return }
                     if let room = items.room {
                         add(arrival, to: room)
                         open(room)
@@ -190,7 +228,6 @@ final class AppModel {
                     }
                 }
             }
-            taking = false
         }
     }
 
@@ -213,7 +250,7 @@ final class AppModel {
     func open(_ room: String, at event: String? = nil) {
         showSettings = false
         showRecovery = false
-        if let event { jumps[room] = event }
+        jumps = event.map { [room: $0] } ?? [:]
         path = [.room(room)]
     }
 }

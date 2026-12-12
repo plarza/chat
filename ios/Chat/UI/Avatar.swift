@@ -64,7 +64,7 @@ private struct PresenceDot: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let kind = presences.of[userId]
+        let kind = presences.kind(userId)
         ZStack {
             if kind == .online || kind == .away {
                 Circle().fill(kind == .online ? theme.success : theme.warning)

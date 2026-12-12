@@ -255,7 +255,7 @@
 							onsave={async (c) => {
 								await setState(roomId, ROOM_PACK, { ...c, pack: { display_name: room?.name, ...c.pack } });
 								await load();
-								await emotes.loadRoom(roomId);
+								await emotes.loadRoom(roomId, true);
 							}}
 						/>
 					</div>

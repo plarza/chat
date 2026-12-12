@@ -2,7 +2,14 @@
 
 export function now() { return Date.now(); }
 export function monotonic() { return performance.now(); }
-export function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+export function sleep(ms) {
+	if (!ms && globalThis.scheduler?.yield) return globalThis.scheduler.yield();
+	return new Promise((r) => setTimeout(r, ms));
+}
+export function background() {
+	if (globalThis.scheduler?.postTask) return globalThis.scheduler.postTask(() => {}, {priority: 'background'});
+	return sleep(1);
+}
 
 // One request. Never throws for an HTTP status: only when no answer came at all.
 const aborts = new Map();

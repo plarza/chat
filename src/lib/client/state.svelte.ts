@@ -1,167 +1,94 @@
-// UI state, fed by the worker's topics.
-
 import { goto } from '$app/navigation';
-import type {
-	CryptoState,
-	PaginationState,
-	RoomSummary,
-	SessionState,
-	Space,
-	TItem,
-	VerificationFlow
-} from '#lib/protocol.ts';
-import { applyOps } from '#lib/protocol.ts';
+import type { CryptoState, SessionState, VerificationFlow, OutgoingMessage } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
-import { forget, remembered, rememberedTimeline, rememberState, rememberTimeline, type Remembered } from './cache.ts';
-
-// ---------------------------------------------------------------------------------------------
-// Session, encryption, verification
-// ---------------------------------------------------------------------------------------------
+import { forget, remembered, rememberState, type Remembered } from './cache.ts';
+import { rooms, SPACE_ORDER } from './rooms.svelte.ts';
+import { prepareRoom, sendText } from './timeline.svelte.ts';
+export { rooms };
+export { TimelineView } from './timeline.svelte.ts';
 
 export const session = $state<{ value: SessionState }>({ value: { status: 'booting', sync: 'idle', syncing: false } });
 export const crypto = $state<{ value: CryptoState }>({ value: { verification: 'unknown', recovery: 'unknown', backup: 'unknown' } });
 export const verification = $state<{ value: VerificationFlow }>({ value: { step: 'idle' } });
-/** Painted from what this device remembered (cache.ts), while the worker catches up. */
 export const warm = $state<{ value: Remembered | undefined }>({ value: undefined });
 
-// ---------------------------------------------------------------------------------------------
-// Rooms and spaces
-// ---------------------------------------------------------------------------------------------
+let epoch = 0;
+let identity: string | undefined;
+export async function rememberedStart() {
+	const opening = epoch;
+	const cached = startup;
+	startup = undefined;
+	const stored = await (cached ?? remembered(ui.roomId));
+	if (!stored || epoch !== opening || rooms.loaded || rooms.order.length || !['booting', 'restoring'].includes(session.value.status)) return;
+	rooms.restore(stored);
+	warm.value = stored;
+	session.value = { status: 'restoring', userId: stored.userId, homeserver: stored.homeserver, displayName: stored.displayName,
+		avatarUrl: stored.avatarUrl, sync: 'idle', syncing: false };
+}
 
-const SPACE_ORDER = 'network.aza.chat.space_order';
+function remember() {
+	const { userId, homeserver, displayName, avatarUrl } = session.value;
+	if (!rooms.loaded || !userId || identity !== userId) return;
+	const { order, spaces, spaceOrder } = rooms;
+	rememberState(() => ({
+		userId, homeserver, displayName, avatarUrl, order, spaces, spaceOrder,
+		rooms: order.flatMap((id) => rooms.get(id) ?? [])
+	}));
+}
 
-class Rooms {
-	order = $state.raw<string[]>([]);
-	byId = $state.raw<Record<string, RoomSummary>>({});
-	/** The rooms the worker has listed, as opposed to ones still shown from before it started. */
-	live = $state.raw<Record<string, RoomSummary>>({});
-	loaded = $state(false);
-	/** Joined spaces, with `descendants` made recursive (the SDK lists one level). */
-	spaces = $state.raw<Space[]>([]);
-
-	setSpaces(list: Space[]) {
-		const byId = new Map(list.map((s) => [s.id, s]));
-		const closure = (id: string, seen = new Set<string>()): Set<string> => {
-			if (seen.has(id)) return seen;
-			seen.add(id);
-			for (const d of byId.get(id)?.descendants ?? []) closure(d, seen);
-			return seen;
-		};
-		this.spaces = list.map((s) => {
-			const all = closure(s.id);
-			all.delete(s.id);
-			return { ...s, descendants: [...all] };
-		});
-	}
-
-	get(id: string | undefined): RoomSummary | undefined {
-		return id ? this.byId[id] : undefined;
-	}
-
-	/** Rooms (not spaces), in the SDK's order (most recent first). */
-	all = $derived(this.order.map((id) => this.byId[id]).filter((r): r is RoomSummary => !!r && !r.isSpace));
-	/** Invites to rooms and to spaces: a space is joined from here before it's in the rail. */
-	invites = $derived(this.order.map((id) => this.byId[id]).filter((r): r is RoomSummary => r?.membership === 'invited'));
-	joined = $derived(this.all.filter((r) => r.membership !== 'invited'));
-
-	/** Every room that's in some joined space. */
-	inSpaces = $derived(new Set(this.spaces.flatMap((s) => s.descendants)));
-	/** The user's order for top-level spaces (account data); spaces not in it go last. */
-	spaceOrder = $state.raw<string[]>([]);
-	topSpaces = $derived.by(() => {
-		const rank = new Map(this.spaceOrder.map((id, i) => [id, i]));
-		return this.spaces
-			.filter((s) => s.level === 0)
-			.map((s, i) => ({ s, i }))
-			.sort((a, b) => (rank.get(a.s.id) ?? 1e6 + a.i) - (rank.get(b.s.id) ?? 1e6 + b.i))
-			.map((x) => x.s);
-	});
-
-	moveSpace(id: string, before: string | undefined) {
-		const ids = this.topSpaces.map((s) => s.id).filter((x) => x !== id);
-		const at = before ? ids.indexOf(before) : ids.length;
-		ids.splice(at < 0 ? ids.length : at, 0, id);
-		this.spaceOrder = ids;
-		void sdk.setAccountData({ type: SPACE_ORDER, content: { order: ids } }).catch((e) => console.warn('[spaces] saving order failed', e));
-	}
-
-	space(id: string) {
-		return this.spaces.find((s) => s.id === id);
-	}
-
-	/** A space's rooms grouped Discord-style: its own rooms, then one category per subspace. */
-	categories(spaceId: string): { id: string; name: string; rooms: RoomSummary[] }[] {
-		const top = this.space(spaceId);
-		if (!top) return [];
-		const wanted = new Set(top.descendants);
-		const subspaces = this.spaces.filter((s) => s.id !== spaceId && wanted.has(s.id));
-		// A room belongs to the deepest subspace containing it.
-		const owner = new Map<string, Space>();
-		for (const s of [...subspaces].sort((a, b) => a.level - b.level)) {
-			for (const id of s.descendants) owner.set(id, s);
-		}
-		const own: RoomSummary[] = [];
-		const bySpace = new Map<string, RoomSummary[]>();
-		for (const r of this.joined) {
-			if (!wanted.has(r.id)) continue;
-			const s = owner.get(r.id);
-			if (!s) own.push(r);
-			else {
-				let list = bySpace.get(s.id);
-				if (!list) bySpace.set(s.id, (list = []));
-				list.push(r);
-			}
-		}
-		const out = [{ id: spaceId, name: '', rooms: own }];
-		for (const s of subspaces) {
-			const list = bySpace.get(s.id);
-			if (list?.length) out.push({ id: s.id, name: s.name, rooms: list });
-		}
-		return out;
-	}
-
-	/** Unread counts for the rail. */
-	badge(rooms: RoomSummary[]): { mentions: number; unread: boolean } {
-		let mentions = 0;
-		let unread = false;
-		for (const r of rooms) {
-			if (r.notificationMode === 'mute') continue;
-			mentions += r.unread.mentions + (r.isDm ? r.unread.notifications - r.unread.mentions : 0);
-			if (r.unread.notifications > 0 || r.unread.marked || (r.notificationMode !== 'mentions' && r.unread.messages > 0)) unread = true;
-		}
-		return { mentions, unread };
-	}
-
-	spaceBadge(spaceId: string) {
-		const s = this.space(spaceId);
-		if (!s) return { mentions: 0, unread: false };
-		return this.badge(s.descendants.map((id) => this.byId[id]).filter((r) => r && !r.isSpace && r.membership !== 'invited'));
+async function accountData(token: number) {
+	void import('./emotes.svelte.ts').then(({ emotes }) => token === epoch ? emotes.load() : undefined).catch(() => {});
+	void import('./people.svelte.ts').then(({ people }) => token === epoch ? people.loadIgnored() : undefined).catch(() => {});
+	void import('./reactions.svelte.ts').then(({ reactions }) => token === epoch ? reactions.load() : undefined).catch(() => {});
+	const current = rooms.spaceOrder;
+	const data = await sdk.getAccountData(SPACE_ORDER).catch(() => undefined) as { order?: unknown } | undefined;
+	if (epoch === token && current === rooms.spaceOrder && Array.isArray(data?.order)) {
+		rooms.spaceOrder = data.order.filter((s): s is string => typeof s === 'string');
+		remember();
 	}
 }
 
-export const rooms = new Rooms();
-
-// ---------------------------------------------------------------------------------------------
-// Selection, persisted per tab in the URL hash and across sessions in localStorage.
-// ---------------------------------------------------------------------------------------------
-
-/** `chats` (every conversation) or a space's id. */
-type Place = 'chats' | string;
-
-function load<T>(key: string, fallback: T): T {
-	try {
-		const v = localStorage.getItem(key);
-		return v ? (JSON.parse(v) as T) : fallback;
-	} catch {
-		return fallback;
+function transition(next: SessionState) {
+	const prior = identity ?? warm.value?.userId;
+	if (next.status === 'signedOut' || (prior && next.userId && next.userId !== prior)) {
+		epoch++;
+		startup = undefined;
+		if (prior) ui.reset();
+		identity = undefined;
+		warm.value = undefined;
+		rooms.reset();
+		verification.value = { step: 'idle' };
+		crypto.value = { verification: 'unknown', recovery: 'unknown', backup: 'unknown' };
+		void forget();
 	}
-}
-function save(key: string, value: unknown) {
-	try {
-		localStorage.setItem(key, JSON.stringify(value));
-	} catch {}
+	if (warm.value && !next.userId && (next.status === 'booting' || next.status === 'restoring')) {
+		session.value = { ...session.value, status: 'restoring' };
+		return;
+	}
+	session.value = next;
+	if (next.status !== 'ready' || !next.userId) return;
+	if (identity !== next.userId) {
+		identity = next.userId;
+		const token = ++epoch;
+		warm.value = { userId: identity, homeserver: next.homeserver, order: [], rooms: [], spaces: [], spaceOrder: [] };
+		void accountData(token);
+	}
+	remember();
 }
 
+export function start() {
+	const stops = [
+		subscribe('session', transition),
+		subscribe('crypto', (value) => { crypto.value = value; }),
+		subscribe('verification', (value) => { verification.value = value; }),
+		subscribe('spaces', (list) => {
+			if (list.length || rooms.loaded || !warm.value) rooms.setSpaces(list);
+			remember();
+		}),
+		subscribe('rooms', (update) => { rooms.apply(update); remember(); })
+	];
+	return () => { epoch++; for (const stop of stops) stop(); };
+}
 /** The settings pane's sections: the open chat's (the gear), or your account's (your avatar). */
 export type ChatSettingsTab = 'chat' | 'room' | 'access' | 'roles' | 'room-emoji' | 'room-notifications';
 export type AccountSettingsTab = 'home' | 'account' | 'notifications' | 'appearance' | 'emoji' | 'security' | 'sessions' | 'keyboard';
@@ -176,370 +103,157 @@ type Pane =
 	| { kind: 'settings'; tab: ChatSettingsTab }
 	| { kind: 'manage'; roomId: string };
 
-class Ui {
-	place = $state<Place>(load('ui.place', 'chats'));
-	roomId = $state<string | undefined>(undefined);
-	pane = $state.raw<Pane>();
-	/** Last room opened in each place. */
-	lastRoom = $state<Record<string, string>>(load('ui.lastRoom', {}));
-	/** Rooms in the order you last opened them, the latest first: ⌘K lists them so. */
-	recent = $state<string[]>(load('ui.recent', []));
-	/** The rooms opened in this tab, for going back (⌘[) and forward (⌘]) through them. */
-	private trail: string[] = [];
-	private trailAt = -1;
-	private travelling = false;
-	/** On narrow screens: which column shows. */
+function read<T>(key: string, fallback: T): T {
+	try { return JSON.parse(localStorage.getItem('ui.' + key) ?? 'null') ?? fallback; }
+	catch { return fallback; }
+}
+
+const preferences = new Map<string, unknown>();
+let scheduled: ReturnType<typeof setTimeout> | undefined;
+function persistSelection() {
+	clearTimeout(scheduled);
+	scheduled = undefined;
+	for (const [key, value] of preferences) {
+		try { localStorage.setItem('ui.' + key, JSON.stringify(value)); } catch {}
+	}
+	preferences.clear();
+}
+function save(key: string, value: unknown) {
+	preferences.set(key, value);
+	scheduled ??= setTimeout(persistSelection, 100);
+}
+window.addEventListener('pagehide', persistSelection);
+
+function linkedRoom() {
+	try {
+		const room = decodeURIComponent(location.hash.slice(1));
+		if (room.startsWith('!')) return room;
+	} catch {}
+	return undefined;
+}
+
+class Navigation {
+	place = $state(read('place', 'chats'));
+	private last = read<Record<string, string>>('lastRoom', {});
+	roomId = $state<string | undefined>(linkedRoom() ?? this.last[this.place]);
+	pane = $state.raw<Pane | undefined>(innerWidth >= 1280 && read('members', true) ? { kind: 'members' } : undefined);
+	recent = $state.raw<string[]>(read('recent', []));
 	mobileView = $state<'list' | 'room'>('list');
-	/** Your settings, in the left sidebar in place of the chats, on this page (your avatar). */
-	account = $state<AccountSettingsTab | undefined>(undefined);
-	/** A setting to bring into view and point out once its page shows: a settings search's pick. */
+	account = $state<AccountSettingsTab>();
 	spotlight = $state<{ id: string; n: number }>();
-	callRoom = $state<string | undefined>(undefined);
-	callVoice = $state(false);
-
-	constructor() {
-		// Narrow screens show members over the conversation: start with them closed.
-		if (innerWidth >= 1280 && load('ui.members', true)) this.pane = { kind: 'members' };
-		const fromHash = decodeURIComponent(location.hash.slice(1));
-		if (fromHash.startsWith('!')) this.roomId = fromHash;
-		else this.roomId = this.lastRoom[this.place];
-		if (this.roomId) {
-			this.trail = [this.roomId];
-			this.trailAt = 0;
-		}
-	}
-
-	/** A message to show: the open room scrolls to it, loading history around it if needed. */
 	focus = $state<{ roomId: string; eventId: string }>();
-	jump(roomId: string, eventId: string) {
-		this.reveal(roomId);
-		this.uncoverRoom();
-		this.focus = { roomId, eventId };
+	callRoom = $state<string>();
+	callVoice = $state(false);
+	private visits = this.roomId ? [this.roomId] : [];
+	private at = this.visits.length - 1;
+	private revision = 0;
+
+	private select(place: string, id: string | undefined, record: boolean) {
+		if (place !== this.place) { this.place = place; save('place', place); }
+		if (this.roomId !== id) {
+			if (this.pane?.kind === 'thread' || this.pane?.kind === 'manage') this.closePane();
+			this.focus = undefined;
+			if (id && rooms.get(id)?.membership === 'joined') prepareRoom(id);
+		}
+		this.roomId = id;
+		if (id) {
+			this.mobileView = 'room';
+			this.last[place] = id;
+			save('lastRoom', this.last);
+			if (this.recent[0] !== id) {
+				this.recent = [id, ...this.recent.filter((item) => item !== id)].slice(0, 50);
+				save('recent', this.recent);
+			}
+			if (record && this.visits[this.at] !== id) {
+				this.visits.splice(this.at + 1);
+				this.visits.push(id);
+				if (this.visits.length > 100) this.visits.shift();
+				this.at = this.visits.length - 1;
+			}
+		} else this.mobileView = 'list';
+		// Navigation renders synchronously. Collapse URL changes in the same turn.
+		const n = ++this.revision;
+		queueMicrotask(() => {
+			if (n !== this.revision) return;
+			const url = id ? '#' + encodeURIComponent(id) : location.pathname;
+			void goto(url, { shallow: true, replace: true });
+		});
 	}
 
-	go(place: Place) {
+	open(roomId?: string, options: { place?: string } = {}) {
+		this.select(options.place ?? this.place, roomId, true);
+	}
+	go(place: string) {
 		this.account = undefined;
-		this.place = place;
-		save('ui.place', place);
-		this.open(this.lastRoom[place]);
+		this.select(place, this.last[place], true);
 		this.mobileView = 'list';
 	}
-
-	open(roomId: string | undefined, opts: { place?: Place } = {}) {
-		if (opts.place) {
-			this.place = opts.place;
-			save('ui.place', opts.place);
-		}
-		if (this.roomId !== roomId && (this.pane?.kind === 'thread' || this.pane?.kind === 'manage')) this.closePane();
-		this.roomId = roomId;
-		if (roomId) {
-			this.lastRoom = { ...this.lastRoom, [this.place]: roomId };
-			save('ui.lastRoom', this.lastRoom);
-			this.mobileView = 'room';
-			if (this.recent[0] !== roomId) {
-				this.recent = [roomId, ...this.recent.filter((r) => r !== roomId)].slice(0, 50);
-				save('ui.recent', this.recent);
-			}
-			if (!this.travelling && this.trail[this.trailAt] !== roomId) {
-				this.trail = [...this.trail.slice(0, this.trailAt + 1), roomId].slice(-100);
-				this.trailAt = this.trail.length - 1;
-			}
-		}
-		void goto(roomId ? `#${encodeURIComponent(roomId)}` : location.pathname, { shallow: true, replace: true });
+	private locationOf(id: string) {
+		return rooms.space(this.place)?.descendants.includes(id) ? this.place : 'chats';
 	}
-
-	/** Back (`by` -1) or forward (1) through the rooms opened in this tab. */
-	travel(by: -1 | 1) {
-		const at = this.trailAt + by;
-		const id = this.trail[at];
-		if (!id) return false;
-		this.trailAt = at;
-		this.travelling = true;
-		try {
-			this.reveal(id);
-		} finally {
-			this.travelling = false;
-		}
+	travel(step: 1 | -1) {
+		const target = this.visits[this.at + step];
+		if (!target) return false;
+		this.at += step;
+		this.select(this.locationOf(target), target, false);
 		return true;
 	}
-
-	/** Open a room from anywhere, switching to the place it lives in. */
-	reveal(roomId: string) {
-		// Stay in the current space if the room is in it; Chats has everything.
-		const space = this.place === 'chats' ? undefined : rooms.space(this.place);
-		this.open(roomId, { place: space?.descendants.includes(roomId) ? this.place : 'chats' });
+	reveal(id: string) { this.select(this.locationOf(id), id, true); }
+	jump(roomId: string, eventId: string) {
+		this.reveal(roomId);
+		if (innerWidth < 1100) this.closePane();
+		this.focus = { roomId, eventId };
 	}
-
-	openThread(root: string | undefined) {
-		if (root) this.showPane({ kind: 'thread', root });
+	private panel(pane?: Pane) {
+		this.pane = pane;
+		save('members', pane?.kind === 'members');
 	}
-
+	closePane() { this.panel(); }
+	openThread(root?: string) { if (root) this.panel({ kind: 'thread', root }); }
+	togglePane(kind: 'search' | 'pins' | 'members') { this.panel(this.pane?.kind === kind ? undefined : { kind }); }
 	openRoomSettings(roomId: string) {
 		if (roomId === this.roomId && !rooms.get(roomId)?.isSpace) this.openSettings('chat');
-		else this.showPane({ kind: 'manage', roomId });
+		else this.panel({ kind: 'manage', roomId });
 	}
-
-	/**
-	 * Settings on a section; its button again closes them. A chat's are in the right sidebar, yours
-	 * take the left one's place (on a phone, the list's: back to it from a conversation).
-	 */
 	openSettings(tab: SettingsTab = 'chat', toggle = false) {
-		if (!isChatTab(tab)) {
-			this.account = toggle && this.account ? undefined : tab;
-			if (this.account) this.mobileView = 'list';
-			return;
-		}
-		if (toggle && this.pane?.kind === 'settings') this.closePane();
-		else this.showPane({ kind: 'settings', tab });
+		if (isChatTab(tab)) this.panel(toggle && this.pane?.kind === 'settings' ? undefined : { kind: 'settings', tab });
+		else if (toggle && this.account) this.account = undefined;
+		else this.showSetting(tab);
 	}
-
-	/** A setting found by search: its page, then the setting itself, pointed out. */
 	showSetting(page: AccountSettingsTab, id?: string) {
 		this.account = page;
 		this.mobileView = 'list';
 		if (id) this.spotlight = { id, n: (this.spotlight?.n ?? 0) + 1 };
 	}
-
-	togglePane(kind: 'search' | 'pins' | 'members') {
-		if (this.pane?.kind === kind) this.closePane();
-		else this.showPane({ kind });
-	}
-
-	private showPane(pane: Pane | undefined) {
-		this.pane = pane;
-		save('ui.members', pane?.kind === 'members');
-	}
-
-	closePane() {
-		this.showPane(undefined);
-	}
-
-	/** Below 1100px the pane covers the message or call being opened. */
-	private uncoverRoom() {
-		if (innerWidth < 1100 && this.pane) this.closePane();
-	}
-
 	call(roomId: string, voice: boolean) {
-		this.uncoverRoom();
+		if (innerWidth < 1100) this.closePane();
 		this.callVoice = voice;
 		this.callRoom = roomId;
 	}
-}
-
-export const ui = new Ui();
-
-// ---------------------------------------------------------------------------------------------
-// Timelines
-// ---------------------------------------------------------------------------------------------
-
-export class TimelineView {
-	items = $state.raw<TItem[]>([]);
-	pagination = $state<PaginationState>('idle');
-	/** Newer history, for a timeline around an event; `end` once it reaches the present. */
-	forward = $state<'idle' | 'loading' | 'end'>('end');
-	ready = $state(false);
-	/** Keep the position from opening the room as older pages arrive. */
-	fullyRead = $state<string>();
-	private stop: () => void;
-
-	constructor(
-		public roomId: string,
-		public threadRoot?: string
-	) {
-		const key = (threadRoot ? `timeline:${roomId}|${threadRoot}` : `timeline:${roomId}`) as `timeline:${string}`;
-		if (threadRoot?.startsWith('at:')) this.forward = 'idle';
-		// The room's last messages as this device remembers them, until the worker's arrive.
-		const live = !threadRoot;
-		if (live)
-			void rememberedTimeline(roomId).then((items) => {
-				if (items && !this.ready && !this.stopped) {
-					// A preview can paint immediately. Pagination and receipts wait
-					// for the live snapshot, which may have a different tail.
-					this.items = items;
-				}
-			});
-		this.stop = subscribe(key, (next) => {
-			this.pagination = next.pagination;
-			if (live || threadRoot?.startsWith('at:')) this.fullyRead ??= next.fullyRead ?? undefined;
-			if (this.items === next.items) return;
-			const previous = this.items;
-			this.items = next.items;
-			this.ready = true;
-			if (live) rememberTimeline(roomId, this.items, previous);
-		});
-	}
-
-	private stopped = false;
-
-	/** A page failed: not before then again (offline, the view would ask every frame). */
-	private retryAt = 0;
-	private paging = false;
-	private retry?: ReturnType<typeof setTimeout>;
-
-	paginate(count = 40) {
-		if (this.stopped || this.paging || this.pagination !== 'idle' || Date.now() < this.retryAt) return;
-		this.paging = true;
-		this.pagination = 'loading';
-		sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(
-			(hitStart) => (this.pagination = hitStart ? 'start' : 'idle'),
-			(e) => {
-				console.warn('[timeline] paginate failed', e);
-				this.retryAt = Date.now() + 2000;
-				this.pagination = 'idle';
-				if (!this.stopped) this.retry = setTimeout(() => this.paginate(count), 2000);
-			}
-		).finally(() => (this.paging = false));
-	}
-
-	/** Mark everything read, and move the divider out of the way. */
-	markAllRead() {
-		const last = this.items.findLast((i) => i.kind === 'event' && !!i.eventId);
-		if (last?.kind === 'event') this.fullyRead = last.eventId;
-		return sdk.markRead({ roomId: this.roomId, fully: true }).catch(() => {});
-	}
-
-	paginateForward(count = 40) {
-		if (this.forward !== 'idle' || !this.threadRoot) return;
-		this.forward = 'loading';
-		sdk.paginateForward({ roomId: this.roomId, threadRoot: this.threadRoot, count }).then(
-			(atEnd) => (this.forward = atEnd ? 'end' : 'idle'),
-			() => (this.forward = 'idle')
-		);
-	}
-
-	destroy() {
-		this.stopped = true;
-		clearTimeout(this.retry);
-		this.stop();
+	reset() {
+		this.at = -1;
+		this.visits = [];
+		this.place = 'chats';
+		this.last = {};
+		this.recent = [];
+		this.focus = this.account = this.callRoom = this.roomId = undefined;
+		this.mobileView = 'list';
+		this.pane = undefined;
+		this.revision++;
+		for (const key of ['recent', 'lastRoom', 'place']) {
+			preferences.delete(key);
+			try { localStorage.removeItem('ui.' + key); } catch {}
+		}
 	}
 }
 
-// Opening a room starts its timeline in the worker, which takes a moment. A room you're about to
-// open (the pointer rests on it, or presses it) gets a head start; the worker keeps it a minute
-// after, so a quick look and back is instant too.
-const warming = new Map<string, () => void>();
-export function prefetchRoom(roomId: string) {
-	if (warming.has(roomId) || ui.roomId === roomId) return;
-	const stop = subscribe(`timeline:${roomId}`, () => {});
-	warming.set(roomId, stop);
-	setTimeout(() => {
-		warming.delete(roomId);
-		stop();
-	}, 15_000);
+export const ui = new Navigation();
+// Begin reading while the remaining view modules initialize.
+let startup = import.meta.env.VITE_DEMO === '1' ? undefined : remembered(ui.roomId);
+export function prefetchRoom(id: string) {
+	if (id !== ui.roomId && rooms.get(id)?.membership === 'joined') prepareRoom(id);
 }
-
-
-// ---------------------------------------------------------------------------------------------
-// Wiring
-// ---------------------------------------------------------------------------------------------
-
-/** Paint from what this device remembered: called before the worker's first word. */
-export async function rememberedStart(): Promise<void> {
-	const r = await remembered();
-	if (!r || session.value.status === 'ready') return;
-	warm.value = r;
-	session.value = { status: 'restoring', userId: r.userId, homeserver: r.homeserver, displayName: r.displayName, avatarUrl: r.avatarUrl, sync: 'idle', syncing: false };
-	rooms.order = r.order;
-	rooms.byId = Object.fromEntries(r.rooms.map((x) => [x.id, x]));
-	rooms.spaces = r.spaces;
-	rooms.spaceOrder = r.spaceOrder;
-}
-
-export function start() {
-	let orderLoaded = false;
-	let remembering = false;
-	subscribe('session', (s) => {
-		const w = warm.value;
-		if (w && s.userId && s.userId !== w.userId) {
-			// Someone else now: what was remembered isn't theirs.
-			warm.value = undefined;
-			void forget();
-		}
-		// While the worker starts it doesn't know who's signed in yet; the remembered user stands in.
-		session.value = warm.value && !s.userId && (s.status === 'booting' || s.status === 'restoring') ? { ...session.value, ...s, userId: warm.value.userId, status: 'restoring' } : s;
-		if (s.status === 'signedOut') {
-			warm.value = undefined;
-			void forget();
-		}
-		// Signed in: should the worker restart, what's on screen stays while it restores.
-		if (s.status === 'ready' && s.userId && !warm.value) warm.value = { userId: s.userId, homeserver: s.homeserver, displayName: s.displayName, avatarUrl: s.avatarUrl, order: [], rooms: [], spaces: [], spaceOrder: [] };
-		if (s.status === 'ready' && !remembering) {
-			remembering = true;
-			$effect.root(() => {
-				$effect(() => {
-					// Capture references now, materialize the room array only on an idle write.
-					const { userId, homeserver, displayName, avatarUrl } = session.value;
-					if (!rooms.loaded || !userId) return;
-					const { order, byId, spaces, spaceOrder } = rooms;
-					rememberState(() => ({
-						userId, homeserver, displayName, avatarUrl, order, spaces, spaceOrder,
-						rooms: order.map((id) => byId[id]).filter((r): r is RoomSummary => !!r)
-					}));
-				});
-			});
-		}
-		if (s.status === 'ready' && !orderLoaded) {
-			orderLoaded = true;
-			void import('./emotes.svelte.ts').then(({ emotes }) => emotes.load()).catch(() => {});
-			void import('./people.svelte.ts').then(({ people }) => people.loadIgnored()).catch(() => {});
-			void import('./reactions.svelte.ts').then(({ reactions }) => reactions.load()).catch(() => {});
-			sdk.getAccountData(SPACE_ORDER)
-				.then((d) => {
-					const order = (d as { order?: unknown } | undefined)?.order;
-					if (Array.isArray(order)) rooms.spaceOrder = order.filter((x): x is string => typeof x === 'string');
-				})
-				.catch(() => {});
-		}
-	});
-	subscribe('crypto', (s) => {
-		crypto.value = s;
-	});
-	subscribe('verification', (s) => {
-		verification.value = s;
-	});
-	// A worker that has only just started knows no spaces or rooms yet: keep what was remembered
-	// on screen until it has some (or has loaded and there are none).
-	subscribe('spaces', (s) => {
-		if (s.length || !warm.value || rooms.loaded) rooms.setSpaces(s);
-	});
-	let liveOrder: string[] = [];
-	let liveById: Record<string, RoomSummary> = {};
-	/** What was on screen when a worker started over (or what was remembered): shown until it has loaded. */
-	let fallback: { order: string[]; byId: Record<string, RoomSummary> } | undefined;
-	subscribe('rooms', (ev) => {
-		if (ev.kind === 'snapshot') {
-			liveOrder = ev.order;
-			liveById = {};
-			for (const r of ev.rooms) liveById[r.id] = r;
-		} else {
-			const previous = liveOrder;
-			if (ev.ops.length) liveOrder = applyOps(liveOrder.slice(), ev.ops);
-			if (ev.rooms.length || ev.ops.length) {
-				liveById = { ...liveById };
-				for (const r of ev.rooms) liveById[r.id] = r;
-				if (previous !== liveOrder && ev.ops.some((op) => ['reset', 'clear', 'truncate', 'remove', 'set', 'popBack', 'popFront'].includes(op.op))) {
-					const current = new Set(liveOrder);
-					for (const id of previous) if (!current.has(id)) delete liveById[id];
-				}
-			}
-		}
-		rooms.live = liveById;
-		if (warm.value && !ev.loaded && !liveOrder.length) fallback ??= { order: rooms.order, byId: rooms.byId };
-		if (fallback && !ev.loaded) {
-			// The worker's list arrives in parts: keep the rest of what's on screen until it's all there,
-			// so the list doesn't shrink and the open room doesn't vanish.
-			const live = new Set(liveOrder);
-			rooms.order = [...liveOrder, ...fallback.order.filter((id) => !live.has(id))];
-			rooms.byId = { ...fallback.byId, ...liveById };
-		} else {
-			fallback = undefined;
-			if (rooms.order !== liveOrder) rooms.order = liveOrder;
-			if (rooms.byId !== liveById) rooms.byId = liveById;
-		}
-		rooms.loaded = ev.loaded;
-	});
-}
-
+export function sendMessage(message: OutgoingMessage) { return sendText(message, session.value); }
 /** Display name for a user, from the room's heroes or the id's localpart. */
 export function shortName(userId: string) {
 	return userId.replace(/^@/, '').split(':')[0];

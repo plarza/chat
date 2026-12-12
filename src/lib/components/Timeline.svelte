@@ -62,7 +62,7 @@
 	let selectedId = $state<string>();
 	let target = $state<string>();
 	let stick = !around;
-	let ours = -1;
+	let observedTop = -1;
 	const viewport = $derived.by(() => {
 		void revision;
 		return new Viewport(rows, heights);
@@ -100,6 +100,7 @@
 
 	function measure() {
 		if (!scroller || !list) return;
+		observedTop = scroller.scrollTop;
 		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
 		atBottom = stick;
 		pinInteractions();
@@ -144,12 +145,21 @@
 		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && document.visibilityState === 'visible') void view.markAllRead();
 	});
 	function toMarker() {
-		ours = -1;
+		observedTop = scroller?.scrollTop ?? -1;
 		marker?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 	}
 
 	function restore() {
 		if (!scroller) return;
+		// A drag or wheel can update scrollTop before the browser delivers
+		// its scroll event. An earlier resize must never restore over that
+		// newer position. Adopt its anchor now, even between animation frames.
+		if (observedTop >= 0 && Math.abs(scroller.scrollTop - observedTop) >= 1) {
+			measure();
+			checkMarker(true);
+			more();
+			return;
+		}
 		checkMarker();
 		if (stick) {
 			scroller.scrollTop = scroller.scrollHeight;
@@ -161,7 +171,7 @@
 				if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
 			} else measure();
 		}
-		ours = scroller.scrollTop;
+		observedTop = scroller.scrollTop;
 		more();
 	}
 
@@ -188,9 +198,15 @@
 		}
 		shown = f.n;
 		stick = atBottom = false;
-		ours = -1;
 		el.scrollIntoView({ block: 'center' });
-		untrack(measure);
+		const node = el.closest<HTMLElement>('[data-row]');
+		if (around && node && scroller) {
+			// A short context page can fit entirely on screen. Anchoring to
+			// the bottom here would follow the next forward page away from
+			// the hit. Keep the selected row until a real scroll takes over.
+			observedTop = scroller.scrollTop;
+			anchor = { id: keyOf(row), offset: node.getBoundingClientRect().top - scroller.getBoundingClientRect().top };
+		} else untrack(measure);
 		target = undefined;
 		el.classList.add('flash');
 		setTimeout(() => el.classList.remove('flash'), 1600);
@@ -271,7 +287,7 @@
 			scrollFrame = 0;
 			// Our own scroll, reported after the content may already have changed again: keep the
 			// current anchor rather than re-measuring against the new layout.
-			const mine = !!scroller && Math.abs(scroller.scrollTop - ours) < 1;
+			const mine = !!scroller && Math.abs(scroller.scrollTop - observedTop) < 1;
 			checkMarker(!mine);
 			if (scroller) atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
 			if (mine) return;
@@ -348,7 +364,7 @@
 	}
 
 	function toBottom() {
-		ours = -1;
+		observedTop = scroller?.scrollTop ?? -1;
 		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
 	}
 
@@ -435,6 +451,7 @@
 		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent_46px,#000_calc(var(--head-h)+4px))]"
 		tabindex="-1"
 		data-timeline
+		data-live={view.ready ? '' : undefined}
 		data-messages={viewport.count}
 		aria-label="Messages"
 		{onscroll}

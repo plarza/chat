@@ -118,6 +118,43 @@ test('closing the tab that runs the engine, another tab takes it over and carrie
 	setPage(second);
 }, 120_000);
 
+test('a resize cannot pull a newer thumb drag back to the previous row', async () => {
+	const timeline = page.locator('section [data-timeline][data-live]');
+	await timeline.waitFor({ timeout: 30_000 });
+	// Use actual messages and moving spacers. Wait for the loaded history
+	// count because the DOM holds only the rows around the current position.
+	await page.waitForFunction(() => {
+		const area = document.querySelector<HTMLElement>('section [data-timeline]')!;
+		if (Number(area.dataset.messages) >= 500) return true;
+		area.scrollTop = 0;
+		return false;
+	}, undefined, { polling: 100, timeout: 60_000 });
+	const groups = await timeline.evaluate(async (node) => {
+		const el = node as HTMLElement;
+		const observed = [];
+		for (let round = 0; round < 3; round++) {
+			const messages = new Set<string>();
+			for (const fraction of [0.8, 0.2, 0.5, 1]) {
+				el.style.width = round % 2 ? '96%' : '98%';
+				await new Promise(requestAnimationFrame);
+				el.scrollTop = fraction * (el.scrollHeight - el.clientHeight);
+				for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
+				const rect = el.getBoundingClientRect();
+				const centre = (rect.top + rect.bottom) / 2;
+				const hit = Array.from(el.querySelectorAll<HTMLElement>('[data-item-id]')).find((row) => {
+					const r = row.getBoundingClientRect();
+					return r.height > 0 && r.bottom > centre - 32 && r.top < centre + 32;
+				});
+				if (hit) messages.add(hit.dataset.itemId!);
+			}
+			observed.push(messages.size);
+		}
+		el.style.removeProperty('width');
+		return observed;
+	});
+	expect(groups).toEqual([4, 4, 4]);
+}, 120_000);
+
 /** Opens search in the open chat and looks for `term`. */
 async function searchFor(p: typeof page, term: string) {
 	await p.click('aside ul li:has-text("Hello")');
@@ -150,8 +187,12 @@ test('search results scroll back to the first message, loading as they go', asyn
 	await pane.locator('.animate-spin').waitFor({ state: 'detached', timeout: 10_000 });
 	expect(await pane.locator('button', { hasText: /^.*hay \d+/ }).count()).toBe(700);
 	expect(await pane.getByRole('button', { name: 'More', exact: true }).count()).toBe(0);
+	// The initial context fits on a tall screen. It must stay on the hit
+	// as the next page arrives, even though it started at the bottom.
+	await page.setViewportSize({ width: 1280, height: 1200 });
 	await first.click();
-	// A hit is only useful if the actual message scrolls into view.
+	await page.waitForFunction(() => Number(document.querySelector<HTMLElement>('section [data-timeline]')?.dataset.messages) >= 50,
+		undefined, { timeout: 15_000 });
 	await page.waitForFunction((id) => {
 		const row = document.querySelector(`article[data-event-id="${CSS.escape(id)}"]`);
 		if (!row) return false;
@@ -166,7 +207,13 @@ test('a rejected context request leaves the previous search result open', async 
 		ui.jump(ui.roomId, id);
 	}, '$missing');
 	await page.getByText('Couldn’t load that message').waitFor({ timeout: 15_000 });
-	expect(await page.locator('article[data-event-id]', { hasText: 'a needle in the haystack' }).isVisible()).toBe(true);
+	const row = page.locator('article[data-event-id]', { hasText: 'a needle in the haystack' });
+	expect(await row.isVisible()).toBe(true);
+	expect(await row.evaluate((el) => {
+		const r = el.getBoundingClientRect();
+		return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+	})).toBe(true);
+	await page.setViewportSize({ width: 1280, height: 820 });
 }, 30_000);
 
 /**
@@ -266,3 +313,43 @@ test('an engine that stops answering is started over, and the app carries on', a
 	expect(holders).toBe(1);
 	await app.close();
 }, 180_000);
+
+test('sign-out removes local access in every tab while the server is still revoking', async () => {
+	const context = page.context();
+	const a = await context.newPage();
+	const b = await context.newPage();
+	await a.goto(APP);
+	await hello(a);
+	await b.goto(APP);
+	await hello(b);
+	const gate = Promise.withResolvers<void>();
+	const started = Promise.withResolvers<void>();
+	const path = '**/_matrix/client/v3/logout*';
+	await context.route(path, async (route) => {
+		started.resolve();
+		await gate.promise;
+		await route.continue();
+	});
+	try {
+		await a.evaluate(async () => {
+			const { sdk } = await import('/src/lib/client/bridge.ts' as string);
+			Object.assign(window, { logoutDone: sdk.logout() });
+		});
+		await Promise.race([started.promise, Bun.sleep(10_000).then(() => { throw new Error('No logout request'); })]);
+		for (const tab of [a, b]) {
+			await tab.getByText('Sign in to Chat').waitFor({ timeout: 5000 });
+			expect(await tab.locator('aside ul li').count()).toBe(0);
+		}
+		const stored = await a.evaluate(async () => {
+			const { kv } = await import('/src/lib/worker/kv.ts' as string);
+			return !!await kv.get('session');
+		});
+		expect(stored).toBe(false);
+	} finally {
+		gate.resolve();
+		await a.evaluate(() => (window as unknown as { logoutDone: Promise<void> }).logoutDone);
+		await context.unroute(path);
+		await b.close();
+		await a.close();
+	}
+}, 60_000);

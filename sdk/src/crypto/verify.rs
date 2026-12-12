@@ -68,7 +68,7 @@ pub fn to_device(c: &Client, ev: &Value) {
 fn watch(c: &Client, r: VerificationRequest) {
     show(c);
     let c = c.clone();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         use futures_util::StreamExt;
         let mut changes = r.changes();
         while let Some(_s) = changes.next().await {
@@ -83,7 +83,7 @@ fn watch(c: &Client, r: VerificationRequest) {
 
 fn watch_sas(c: &Client, sas: Sas) {
     let c = c.clone();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         use futures_util::StreamExt;
         let mut changes = sas.changes();
         while let Some(s) = changes.next().await {
@@ -98,7 +98,7 @@ fn watch_sas(c: &Client, sas: Sas) {
 
 fn watch_qr(c: &Client, qr: QrVerification) {
     let c = c.clone();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         use futures_util::StreamExt;
         let mut changes = qr.changes();
         while let Some(s) = changes.next().await {

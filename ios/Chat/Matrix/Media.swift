@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -10,15 +11,30 @@ nonisolated final class Media: @unchecked Sendable {
     private var _client: EngineClient?
     private var _awake: @Sendable () async -> Void = {}
     private let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.totalCostLimit = 96 * 1024 * 1024
-        return c
+        let images = NSCache<NSString, UIImage>()
+        images.totalCostLimit = 40 * 1024 * 1024
+        images.countLimit = 384
+        return images
     }()
-    private var inflight: [String: Task<UIImage?, Never>] = [:]
+    private struct Request {
+        let id: UUID
+        let task: Task<UIImage?, Never>
+    }
+    private var inflight: [String: Request] = [:]
 
     var client: EngineClient? {
         get { lock.withLock { _client } }
-        set { lock.withLock { _client = newValue; if newValue == nil { cache.removeAllObjects() } } }
+        set {
+            let old = lock.withLock {
+                guard _client !== newValue else { return [Request]() }
+                _client = newValue
+                cache.removeAllObjects()
+                defer { inflight.removeAll() }
+                return Array(inflight.values)
+            }
+            for request in old { request.task.cancel() }
+            LinkPreviews.shared.reset()
+        }
     }
 
     /// Waits for the store to be open, as the app comes back.
@@ -36,26 +52,51 @@ nonisolated final class Media: @unchecked Sendable {
     /// An mxc:// URL (avatars) or a media source's JSON (messages), as a thumbnail of `size`
     /// points, or the original when `size` is nil.
     func image(mxc: String? = nil, json: String? = nil, size: CGFloat?) async -> UIImage? {
-        let px = size.map { UInt64(($0 * 3).rounded()) }
+        guard let source = mxc ?? json else { return nil }
         let key = Self.key(mxc: mxc, json: json, size: size)
-        if let hit = cached(key) { return hit }
-        let task: Task<UIImage?, Never> = lock.withLock {
-            if let t = inflight[key] { return t }
-            let t = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
-                guard let self, let client = self.client, let source = mxc ?? json else { return nil }
-                await self.awake()
-                let data = await Self.patiently { try await client.media(source, size: px.map(Int.init)).data }
-                guard let data, let image = UIImage(data: data) else { return nil }
+        if let image = cached(key) { return image }
+        let px = size.map { max(1, Int(($0 * 3).rounded())) }
+        let request: Request? = lock.withLock {
+            if let pending = inflight[key] { return pending }
+            guard let engine = _client else { return nil }
+            let id = UUID()
+            let task = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
+                guard let self else { return nil }
+                defer {
+                    lock.withLock { if inflight[key]?.id == id { inflight[key] = nil } }
+                }
+                await awake()
+                guard !Task.isCancelled, let data = await Self.patiently({
+                    try await engine.media(source, size: px).data
+                }), !Task.isCancelled, let image = Self.decode(data, limit: px) else { return nil }
                 let ready = await image.byPreparingForDisplay() ?? image
-                self.cache.setObject(ready, forKey: key as NSString, cost: Int(ready.size.width * ready.size.height * ready.scale * ready.scale * 4))
-                return ready
+                let cost = ready.cgImage.map { $0.bytesPerRow * $0.height } ?? Int(ready.size.width * ready.size.height * 4)
+                return lock.withLock {
+                    guard _client === engine && inflight[key]?.id == id else { return nil }
+                    if cost < 16 * 1024 * 1024 { cache.setObject(ready, forKey: key as NSString, cost: cost) }
+                    return ready
+                }
             }
-            inflight[key] = t
-            return t
+            let pending = Request(id: id, task: task)
+            inflight[key] = pending
+            return pending
         }
-        let image = await task.value
-        lock.withLock { inflight[key] = nil }
-        return image
+        return await request?.task.value
+    }
+
+    /// Encrypted media may only be available at original resolution. Decode
+    /// the pixels for the tile directly, with the file's orientation applied.
+    private static func decode(_ data: Data, limit: Int?) -> UIImage? {
+        guard let limit else { return UIImage(data: data) }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 
@@ -65,6 +106,7 @@ extension Media {
     /// little later each time, rather than left as initials.
     static func patiently(_ get: @Sendable () async throws -> Data) async -> Data? {
         for attempt in 0... {
+            if Task.isCancelled { return nil }
             do { return try await get() } catch {
                 let status = (error as? ChatError)?.status ?? 0
                 let message = "\(status) \(error.localizedDescription)"
@@ -131,7 +173,8 @@ struct RemoteImage<Placeholder: View>: View {
         .task(id: Media.key(mxc: mxc, json: json, size: size)) {
             let key = Media.key(mxc: mxc, json: json, size: size)
             if let hit = Media.shared.cached(key) { if image !== hit { image = hit }; return }
-            guard mxc != nil || json != nil else { image = nil; return }
+            image = nil
+            guard mxc != nil || json != nil else { return }
             let loaded = await Media.shared.image(mxc: mxc, json: json, size: size)
             if !Task.isCancelled { image = loaded }
         }
@@ -153,12 +196,44 @@ nonisolated final class LinkPreviews: @unchecked Sendable {
     static let shared = LinkPreviews()
     private let lock = NSLock()
     private var done: [URL: LinkInfo?] = [:]
+    private var order: [URL] = []
+    private var jobs: [URL: (UUID, Task<LinkInfo?, Never>)] = [:]
+
+    func reset() {
+        let waiting = lock.withLock {
+            done.removeAll()
+            order.removeAll()
+            defer { jobs.removeAll() }
+            return Array(jobs.values)
+        }
+        Self.links.removeAllObjects()
+        for (_, task) in waiting { task.cancel() }
+    }
 
     func cached(_ url: URL) -> LinkInfo?? { lock.withLock { done[url] } }
 
     func fetch(_ url: URL) async -> LinkInfo? {
         if let hit = cached(url) { return hit }
         guard let client = Media.shared.client else { return nil }
+        let job = lock.withLock {
+            if let pending = jobs[url] { return pending }
+            let next = (UUID(), Task { await Self.request(client, url) })
+            jobs[url] = next
+            return next
+        }
+        let info = await job.1.value
+        guard Media.shared.client === client else { return nil }
+        lock.withLock {
+            guard jobs[url]?.0 == job.0 else { return }
+            jobs[url] = nil
+            if done[url] == nil { order.append(url) }
+            done[url] = .some(info)
+            if order.count > 192 { done.removeValue(forKey: order.removeFirst()) }
+        }
+        return info
+    }
+
+    private static func request(_ client: EngineClient, _ url: URL) async -> LinkInfo? {
         var info: LinkInfo?
         let q = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? ""
         if let og = try? await client.api("GET", "/_matrix/client/v1/media/preview_url?url=\(q)") as? [String: Any] {
@@ -173,7 +248,6 @@ nonisolated final class LinkPreviews: @unchecked Sendable {
                                 imageSize: w.flatMap { w in h.map { CGSize(width: w, height: $0) } })
             }
         }
-        lock.withLock { done[url] = info }
         return info
     }
 

@@ -4,6 +4,7 @@ import { abort, http, idbDelete, upload } from './snippets/chat-sdk-f52038fd1ceb
 import * as import1 from "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js"
 import * as import2 from "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js"
 import * as import3 from "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js"
+import * as import4 from "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js"
 
 
 export class Client {
@@ -469,12 +470,12 @@ function __wbg_get_imports() {
         __wbg__wbg_cb_unref_09736879a3f67559: function(arg0) {
             arg0._wbg_cb_unref();
         },
-        __wbg_abort_597e27477317de45: function(arg0, arg1) {
-            abort(getStringFromWasm0(arg0, arg1));
-        },
         __wbg_abort_75a93bc755ef5425: function() { return handleError(function (arg0) {
             arg0.abort();
         }, arguments); },
+        __wbg_abort_e53103a576becba9: function(arg0, arg1) {
+            abort(getStringFromWasm0(arg0, arg1));
+        },
         __wbg_add_c133d31369f0ece2: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = arg0.add(arg1, arg2);
             return ret;
@@ -705,11 +706,11 @@ function __wbg_get_imports() {
             const ret = arg0.global;
             return ret;
         },
-        __wbg_http_8e8b6ff41d500a22: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
+        __wbg_http_89339cfa3a779566: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8) {
             const ret = http(getStringFromWasm0(arg0, arg1), getStringFromWasm0(arg2, arg3), arg4, arg5, arg6, getStringFromWasm0(arg7, arg8));
             return ret;
         },
-        __wbg_idbDelete_c789194b3e6ac249: function(arg0, arg1) {
+        __wbg_idbDelete_117f9529e6d4e642: function(arg0, arg1) {
             const ret = idbDelete(getStringFromWasm0(arg0, arg1));
             return ret;
         },
@@ -1195,7 +1196,7 @@ function __wbg_get_imports() {
             const ret = arg0.update(arg1);
             return ret;
         }, arguments); },
-        __wbg_upload_cefe72587115bfdb: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+        __wbg_upload_e258302418e53763: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
             const ret = upload(getStringFromWasm0(arg0, arg1), arg2, arg3, arg4, arg5, getStringFromWasm0(arg6, arg7));
             return ret;
         },
@@ -1227,32 +1228,32 @@ function __wbg_get_imports() {
             return ret;
         }, arguments); },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 4282, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 4295, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___wasm_bindgen_f84212c6fb6d96b3___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_f84212c6fb6d96b3___JsError___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [F64, F64], shim_idx: 32, ret: Unit, inner_ret: Some(Unit) }, mutable: false }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [F64, F64], shim_idx: 34, ret: Unit, inner_ret: Some(Unit) }, mutable: false }) -> Externref`.
             const ret = makeClosure(arg0, arg1, wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___f64__f64______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000003: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 1973, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("Event")], shim_idx: 1986, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___web_sys_3fdf93bac259e17a___features__gen_Event__Event______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 1598, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 1611, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___web_sys_3fdf93bac259e17a___features__gen_IdbVersionChangeEvent__IdbVersionChangeEvent__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_f84212c6fb6d96b3___JsValue___true_);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 1975, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 1988, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke_______true_);
             return ret;
         },
         __wbindgen_generic_0000000000000006: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 3605, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 3618, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke_______true__1_);
             return ret;
         },
@@ -1291,6 +1292,7 @@ function __wbg_get_imports() {
         "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js": import1,
         "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js": import2,
         "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js": import3,
+        "./snippets/chat-sdk-f52038fd1ceb7a91/inline0.js": import4,
     };
 }
 

@@ -16,7 +16,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 
 pub use messages::send_attachment;
-pub use topics::{subscribe, unsubscribe};
+pub use topics::{preview, subscribe, unsubscribe};
 pub use widget::widget_json;
 
 pub async fn call(c: &Client, method: &str, a: Value) -> Result<Value> {

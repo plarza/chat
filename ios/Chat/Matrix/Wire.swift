@@ -332,6 +332,12 @@ nonisolated enum Wire {
         var canChangeTopic: Bool
     }
 
+    struct SearchPage: Decodable, Sendable {
+        let hits: [Hit]
+        let more: Bool
+        let pending: Bool
+    }
+
     struct Hit: Decodable, Sendable, Identifiable {
         var id: String { eventId }
         var cursor: String?

@@ -28,7 +28,8 @@ final class Emotes {
     func loaded(_ room: String?) -> Bool { room.map { rooms[$0] != nil } ?? true }
     func emoji(_ room: String?) -> [Pack] { packs(room, "emoticon") }
     func stickers(_ room: String?) -> [Pack] { packs(room, "sticker") }
-    func clear() { rooms = [:] }
+    private var reads: [String: UUID] = [:]
+    func clear() { rooms = [:]; reads = [:] }
 
     private func packs(_ room: String?, _ use: String) -> [Pack] {
         (room.flatMap { rooms[$0] } ?? []).map { Pack(id: $0.id, name: $0.name, emotes: $0.emotes.filter { $0.fits(use) }) }.filter { !$0.emotes.isEmpty }
@@ -43,9 +44,11 @@ final class Emotes {
 
     /// Your emoji, this room's, then the packs you use everywhere; each once, none empty.
     func load(_ client: EngineClient?, room: String?) async {
-        guard let client else { return }
+        guard let client, let room else { return }
+        let ticket = UUID()
+        reads[room] = ticket
         var out: [Pack] = [Pack(id: "user", name: "Your emoji", emotes: Self.emotes(await Self.account(client, Self.userPack)))]
-        if let room, let state = try? await API.call(client, "GET", "/_matrix/client/v3/rooms/\(API.path(room))/state") as? [[String: Any]] {
+        if let state = try? await client.call("roomState", ["roomId": room, "type": Self.roomPack]) as? [[String: Any]] {
             for e in state where e["type"] as? String == Self.roomPack {
                 out.append(Self.pack(room, e["state_key"] as? String ?? "", e["content"] as? [String: Any] ?? [:]))
             }
@@ -57,7 +60,9 @@ final class Emotes {
             }
         }
         var seen = Set<String>()
-        guard let room else { return }
+        guard reads[room] == ticket else { return }
+        reads[room] = nil
+        if rooms.count >= 24, rooms[room] == nil, let oldest = rooms.keys.first { rooms[oldest] = nil }
         rooms[room] = out.filter { !$0.emotes.isEmpty && seen.insert($0.id).inserted }
     }
 

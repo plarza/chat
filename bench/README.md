@@ -22,3 +22,11 @@ node bench/compare.ts before after    # the table
 
 The app is served on :5390 as the front door serves it (precompressed copies, the same cache
 headers), and the homeserver through a proxy on :8019; both share one simulated link.
+
+For the optional storage diagnostic, run `BENCH_IO=1 node bench/run.ts build trace`.
+This instruments synchronous file operations in the isolated worker and repeats the four
+large jumps 20 times. It counts worker timer intervals longer than 40 ms and records
+the longest as a duration plus per-operation arrays of call count, total milliseconds,
+longest call in milliseconds and total buffer bytes. Tracing changes timing. Run
+the ordinary benchmark separately for comparison. The [December study](overnight.md)
+includes the native and Swift workloads and the browser results.

@@ -39,7 +39,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             let room = s(a, "roomId")?;
             let kind = s(a, "type")?;
             let limit = a["limit"].as_u64().unwrap_or(50) as usize;
-            c.ensure_loaded(room).await?;
+            let _lease = c.ensure_loaded(room).await?;
             Value::Array(c.with_room(room, |r| r.events().iter().rev().filter(|e| e.kind == kind && !e.is_state()).take(limit).map(|e| widget_json(room, e)).collect()).unwrap_or_default())
         }
         "sendRaw" => send_raw(c, a).await?,

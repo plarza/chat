@@ -18,10 +18,10 @@ struct ChatsView: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let chats = rooms.rooms(in: model.place)
+        let chats = rooms.rows(in: model.place)
         let invites = query.isEmpty && model.place == nil ? rooms.invites : []
         let q = term.lowercased()
-        let list = q.isEmpty ? chats : chats.filter { $0.name.lowercased().contains(q) }
+        let list = q.isEmpty ? chats : chats.filter { $0.name.contains(q) }
         // A new message reorders the chats without changing the search.
         let ids = model.place != nil && !term.isEmpty ? chats.map(\.id).sorted() : nil
         let search = MessageSearch.Query(term: term, roomIds: ids)
@@ -45,13 +45,13 @@ struct ChatsView: View {
                 }
                 if !invites.isEmpty {
                     label("Invites")
-                    ForEach(invites) { r in InviteRow(room: r) }
+                    ForEach(invites) { r in InviteRow(room: r.summary) }
                 }
                 // As on the web: pinned chats first, low priority last, named when there's more than one part.
                 let parts = sections(list, invites: !invites.isEmpty)
                 ForEach(parts, id: \.id) { part in
                     if let name = part.name { label(name) }
-                    ForEach(part.rooms) { r in row(r) }
+                    ForEach(part.rooms) { entry in ChatEntryView(entry: entry, query: term, leaving: $leaving) }
                 }
                 // Then the messages that say it, in the chats searched.
                 if !messages.hits.isEmpty {
@@ -109,32 +109,25 @@ struct ChatsView: View {
         }
     }
 
-    private struct Part { let id: String; let name: String?; let rooms: [RoomSummary] }
+    private struct Part { let id: String; let name: String?; let rooms: [RoomEntry] }
 
-    private func sections(_ list: [RoomSummary], invites: Bool) -> [Part] {
+    private func sections(_ list: [RoomEntry], invites: Bool) -> [Part] {
         guard query.isEmpty else { return [Part(id: "all", name: nil, rooms: list)] }
-        let pinned = list.filter(\.isFavourite)
-        let low = list.filter { $0.isLowPriority && !$0.isFavourite }
-        let rest = list.filter { !$0.isFavourite && !$0.isLowPriority }
-        return [
-            Part(id: "pinned", name: "Pinned", rooms: pinned),
-            Part(id: "recent", name: !pinned.isEmpty ? "Recent" : invites ? "Chats" : nil, rooms: rest),
-            Part(id: "low", name: "Low priority", rooms: low),
-        ].filter { !$0.rooms.isEmpty }
-    }
-
-    @ViewBuilder private func row(_ r: RoomSummary) -> some View {
-        Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query.trimmingCharacters(in: .whitespaces)) }
-            .buttonStyle(RowStyle())
-            .contentShape(.contextMenuPreview, .capsule)
-            .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
-            .modifier(SwipeActions(
-                leading: r.isUnread
-                    ? .init(icon: "mail-open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
-                    : .init(icon: "mail", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
-                trailing: r.mode == .mute
-                    ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil) }
-                    : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute) }))
+        var pinned = [RoomEntry](), recent = [RoomEntry](), low = [RoomEntry]()
+        for entry in list {
+            switch entry.group {
+            case .pinned: pinned.append(entry)
+            case .low: low.append(entry)
+            default: recent.append(entry)
+            }
+        }
+        var parts = [Part]()
+        if !pinned.isEmpty { parts.append(Part(id: "pinned", name: "Pinned", rooms: pinned)) }
+        if !recent.isEmpty {
+            parts.append(Part(id: "recent", name: pinned.isEmpty ? (invites ? "Chats" : nil) : "Recent", rooms: recent))
+        }
+        if !low.isEmpty { parts.append(Part(id: "low", name: "Low priority", rooms: low)) }
+        return parts
     }
 
     private func label(_ text: String) -> some View {
@@ -148,7 +141,7 @@ struct ChatsView: View {
             .padding(.bottom, 4)
     }
 
-    private func header(_ list: [RoomSummary]) -> some View {
+    private func header(_ list: [RoomEntry]) -> some View {
         VStack(spacing: 8) {
             SpaceStrip()
             GlassEffectContainer(spacing: 8) {
@@ -176,7 +169,7 @@ struct ChatsView: View {
         .padding(.bottom, 8)
     }
 
-    private func searchField(_ list: [RoomSummary]) -> some View {
+    private func searchField(_ list: [RoomEntry]) -> some View {
         HStack(spacing: 10) {
             Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
             TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
@@ -186,7 +179,7 @@ struct ChatsView: View {
                 // Search on the keyboard opens the best match: a name starting with it, else the first.
                 .onSubmit {
                     let q = term.lowercased()
-                    guard !q.isEmpty, let best = list.first(where: { $0.name.lowercased().hasPrefix(q) }) ?? list.first else { return }
+                    guard !q.isEmpty, let best = list.first(where: { $0.name.hasPrefix(q) }) ?? list.first else { return }
                     model.open(best.id)
                 }
             // One way out at a time: while typing, Cancel (beside it) clears it too.
@@ -681,5 +674,31 @@ enum Format {
         if cal.isDateInToday(d) { return "Today" }
         if cal.isDateInYesterday(d) { return "Yesterday" }
         return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+    }
+}
+
+/// Read a room's preview inside the row, so offscreen changes never ask
+/// the whole list to rebuild its menus, swipes and search results.
+private struct ChatEntryView: View {
+    let entry: RoomEntry
+    let query: String
+    @Binding var leaving: RoomSummary?
+    @Environment(AppModel.self) private var model
+    @Environment(Rooms.self) private var rooms
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let r = entry.summary
+        Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query) }
+            .buttonStyle(RowStyle())
+            .contentShape(.contextMenuPreview, .capsule)
+            .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
+            .modifier(SwipeActions(
+                leading: r.isUnread
+                    ? .init(icon: "mail-open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }
+                    : .init(icon: "mail", label: "Mark as unread", tint: theme.accent) { rooms.markUnread(r.id) },
+                trailing: r.mode == .mute
+                    ? .init(icon: "bell", label: "Unmute", tint: theme.muted) { rooms.setMode(r.id, nil) }
+                    : .init(icon: "bell-off", label: "Mute", tint: theme.muted) { rooms.setMode(r.id, .mute) }))
     }
 }

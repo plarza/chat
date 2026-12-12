@@ -6,7 +6,7 @@
 
 import type { RoomSummary } from '#lib/protocol.ts';
 import { emit, handle, type Peer } from './hub';
-import { whenStopped } from './session';
+import { ctx, whenStopped } from './session';
 
 const seen = new Map<string, { notifications: number; membership: string }>();
 /** When the room list first loaded: messages from before it are catching up, not news. */
@@ -16,6 +16,7 @@ const SKEW_MS = 10_000;
 let focus: { tabId: string; focused: boolean; roomId?: string; at: number } | undefined;
 
 handle('tabFocus', (a: { focused: boolean; roomId?: string }, peer: Peer) => {
+	if (a.focused && focus && Date.now() - focus.at > 60_000) ctx.client?.wake();
 	if (a.focused || !focus || focus.tabId === peer.tabId) focus = { tabId: peer.tabId, focused: a.focused, roomId: a.roomId, at: Date.now() };
 });
 

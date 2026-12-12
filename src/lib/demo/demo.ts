@@ -331,6 +331,8 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			}
 			case 'members':
 				return members(arg);
+			case 'roomPacks': return [];
+			case 'isBridged': return false;
 			case 'permissions':
 				return { canSend: true, canRedactOther: true, canInvite: true, canKick: true, canBan: true, canPin: true, canStartCall: true, canChangeName: true, canChangeTopic: true };
 			case 'profile': {
@@ -382,9 +384,11 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, value: copy }] });
 				return;
 			}
+			case 'roomPreview': return timelineOf(arg).slice(-12);
+			case 'searchPage':
 			case 'searchMessages': {
 				const words = String(arg.term).toLowerCase().split(/\s+/).filter(Boolean);
-				if (!words.length) return [];
+				if (!words.length) return method === 'searchPage' ? { hits: [], pending: false, more: false } : [];
 				const matches = [...byId.keys()]
 					.filter((id) => !arg.roomIds || arg.roomIds.includes(id))
 					.flatMap((roomId) =>
@@ -394,7 +398,9 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 					)
 					.sort((a, b) => b.ts - a.ts);
 				const start = arg.before ? matches.findIndex((h) => h.cursor === arg.before) + 1 : 0;
-				return matches.slice(start, start + (arg.limit ?? 100));
+				const end = start + (arg.limit ?? 100);
+				const hits = matches.slice(start, end);
+				return method === 'searchPage' ? { hits, more: end < matches.length, pending: false } : hits;
 			}
 			case 'paginate':
 			case 'paginateForward':

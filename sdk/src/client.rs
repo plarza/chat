@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::api::Api;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event, Ev, RoomRecord};
-use crate::store::{Batch, Store};
+use crate::store::Store;
 use crate::{rt, room, timeline, timeline::diff};
 
 /// How many of a room's newest events stay in memory while it isn't open: enough for its
@@ -33,14 +33,22 @@ pub struct RoomState {
     pub dirty: bool,
     /// Events to store with the next commit.
     pub unsaved: Vec<Ev>,
-    /// Events in a commit that hasn't finished, by which commit: until it has, the store
-    /// doesn't have them yet either.
-    pub saving: Vec<(u64, Ev)>,
+    pub(super) write_revision: u64,
+    pub(super) lease: std::rc::Weak<crate::directory::Window>,
+    pub(super) park_after_write: bool,
+}
+
+/// Match SQLite's last-write-wins order when one sync contains a replacement.
+/// Vec::dedup_by passes the element it would discard first.
+fn keep_latest(next: &mut Ev, kept: &mut Ev) -> bool {
+    if next.rec.seq != kept.rec.seq { return false }
+    std::mem::swap(next, kept);
+    true
 }
 
 impl RoomState {
     pub fn new(rec: RoomRecord) -> Self {
-        RoomState { rec, revision: 0, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![], saving: vec![] }
+        RoomState { rec, revision: 0, events: None, floor: i64::MAX, typing: vec![], dirty: false, unsaved: vec![], write_revision: 0, lease: Default::default(), park_after_write: false }
     }
     pub fn events(&self) -> &[Ev] {
         self.events.as_deref().unwrap_or(&[])
@@ -48,7 +56,7 @@ impl RoomState {
     /// Events placed that the store may not have yet: being written, then waiting to be, the
     /// newer version of one last.
     pub fn pending(&self) -> impl Iterator<Item = &Ev> {
-        self.saving.iter().map(|(_, e)| e).chain(self.unsaved.iter())
+        self.unsaved.iter()
     }
     pub fn find(&self, event_id: &str) -> Option<&Ev> {
         self.events().iter().rev().find(|e| e.event_id == event_id)
@@ -68,9 +76,15 @@ impl RoomState {
     /// index. A backwards page is one splice, even thousands of rows into a room.
     pub fn place(&mut self, recs: Vec<EvRecord>) -> Vec<Ev> {
         let placed: Vec<_> = recs.into_iter().filter_map(Event::parse).map(Rc::new).collect();
+        self.stage(placed)
+    }
+
+    pub fn stage(&mut self, placed: Vec<Ev>) -> Vec<Ev> {
+        if placed.is_empty() { return placed }
         if let Some(events) = self.events.as_mut() {
             let mut page: Vec<_> = placed.iter().filter(|e| e.rec.seq >= self.floor).cloned().collect();
-            page.sort_unstable_by_key(|e| e.rec.seq);
+            page.sort_by_key(|e| e.rec.seq);
+            page.dedup_by(keep_latest);
             if let Some(first) = page.first() {
                 let at = events.partition_point(|e| e.rec.seq < first.rec.seq);
                 if at == events.len() {
@@ -83,7 +97,7 @@ impl RoomState {
                         // One sync can fill several distinct holes.
                         events.extend(page);
                         events[at..].sort_by_key(|e| e.rec.seq);
-                        events.dedup_by_key(|e| e.rec.seq);
+                        events.dedup_by(keep_latest);
                     }
                 }
             }
@@ -188,12 +202,13 @@ impl Derived {
 }
 
 pub struct Inner {
+    pub runtime: Rc<crate::runtime::Runtime>,
     pub api: Rc<Api>,
     pub store: Store,
     pub olm: OlmMachine,
     pub me: String,
     pub device: String,
-    pub rooms: RefCell<HashMap<String, RoomState>>,
+    pub rooms: RefCell<crate::directory::Directory>,
     /// Global account data, by type.
     pub account: RefCell<BTreeMap<String, Value>>,
     /// Worked out from `account` (see `derived`); `None` once it changes.
@@ -213,8 +228,6 @@ pub struct Inner {
     /// Sends waiting or failed, per room: their local echoes.
     pub sends: RefCell<crate::timeline::send::Queue>,
     pub profile: RefCell<(Option<String>, Option<String>)>,
-    /// Background fetches of rooms' latest messages, queued.
-    pub backfills: RefCell<(Vec<String>, BTreeSet<String>, bool)>,
     /// Events fetched outside the timelines (quotes, thread roots, pins); `None`: not there.
     pub fetched: RefCell<HashMap<String, Option<Ev>>>,
     pub fetching: RefCell<BTreeSet<String>>,
@@ -288,77 +301,12 @@ impl Inner {
         if self.room_exists(id) { Ok(()) } else { Err(Error::invalid(format!("Unknown room {id}"))) }
     }
 
-    /// Loads a room's newest stored events, once.
-    pub async fn ensure_loaded(self: &Rc<Self>, id: &str) -> Result<()> {
-        if !self.with_room(id, |r| r.events.is_none()).unwrap_or(false) {
-            return Ok(());
-        }
-        let records = self.store.events_before(id, i64::MAX, TAIL as u32).await?;
-        let mut utds = Vec::new();
-        self.with_room_mut(id, |r| {
-            if r.events.is_some() {
-                return; // loaded meanwhile
-            }
-            let floor = if records.len() < TAIL { i64::MIN } else { records.first().map_or(i64::MIN, |e| e.seq) };
-            let mut evs: Vec<Ev> = records.into_iter().filter_map(|rec| Event::parse(rec).map(Rc::new)).collect();
-            // Placed while the store was read: not in what it answered yet.
-            for ev in r.pending().filter(|e| e.rec.seq >= floor) {
-                match evs.binary_search_by_key(&ev.rec.seq, |e| e.rec.seq) {
-                    Ok(i) => evs[i] = ev.clone(),
-                    Err(i) => evs.insert(i, ev.clone()),
-                }
-            }
-            utds.extend(evs.iter().filter(|e| e.rec.utd.is_some()).map(|e| e.rec.seq));
-            r.floor = floor;
-            r.events = Some(evs);
-        });
-        if !utds.is_empty() {
-            crate::crypto::retry_seqs(self, id, &utds).await;
-        }
-        Ok(())
-    }
-
-    /// Writes what changed (rooms marked dirty, events not yet stored, and `extra`) as one.
-    pub async fn persist(&self, mut batch: Batch, durable: bool) -> Result<()> {
-        static COMMIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let commit = COMMIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut touched = Vec::new();
-        {
-            let mut rooms = self.rooms.borrow_mut();
-            // Encoding can fail. Do not drain any room until the entire batch exists.
-            for r in rooms.values() {
-                if r.dirty || !r.unsaved.is_empty() {
-                    for ev in &r.unsaved { batch.parsed_event(&r.rec.id, ev)?; }
-                    if r.dirty { batch.room(&r.rec)?; }
-                    touched.push(r.rec.id.clone());
-                }
-            }
-            for id in &touched {
-                let r = rooms.get_mut(id).unwrap();
-                r.saving.extend(r.unsaved.drain(..).map(|ev| (commit, ev)));
-                r.dirty = false;
-            }
-        }
-        if batch.is_empty() { return Ok(()) }
-        let done = self.store.commit(batch, durable).await;
-        let mut rooms = self.rooms.borrow_mut();
-        for id in touched {
-            let Some(r) = rooms.get_mut(&id) else { continue };
-            if done.is_err() {
-                r.dirty = true;
-                let again = r.saving.iter().filter(|(n, _)| *n == commit).map(|(_, e)| e.clone()).collect::<Vec<_>>();
-                r.unsaved.splice(..0, again);
-            }
-            r.saving.retain(|(n, _)| *n != commit);
-        }
-        done
-    }
-
     /// Shows the UI what changed in these rooms: the room list and their open timelines.
     pub fn refresh(self: &Rc<Self>, changed: &BTreeSet<String>) {
         if changed.is_empty() {
             return;
         }
+        for id in changed { self.runtime.signal(id); }
         room::refresh_list(self, changed);
         let keys: Vec<String> = self.views.borrow().iter().filter(|(_, v)| !matches!(v.kind, ViewKind::Opening) && changed.contains(&v.room)).map(|(k, _)| k.clone()).collect();
         for k in keys {
@@ -376,6 +324,7 @@ impl Inner {
         let was = self.account.borrow_mut().insert(kind.to_owned(), content.clone());
         self.account_changed();
         if let Err(e) = self.api.put(&format!("/_matrix/client/v3/user/{}/account_data/{}", crate::api::encode(&self.me), crate::api::encode(kind)), &content).await {
+            if self.account.borrow().get(kind) != Some(&content) { return Err(e) }
             match was {
                 Some(v) => self.account.borrow_mut().insert(kind.to_owned(), v),
                 None => self.account.borrow_mut().remove(kind),

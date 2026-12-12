@@ -47,6 +47,8 @@ whenStopped(() => {
 // Room actions: the engine does them.
 // ---------------------------------------------------------------------------------------------
 
+handle('roomPacks', (roomId: string) => call('roomState', { roomId, type: 'im.ponies.room_emotes' }));
+
 for (const m of [
 	'joinRoom',
 	'leaveRoom',
@@ -66,6 +68,7 @@ for (const m of [
 	'createRoom',
 	'dmRoom',
 	'markRead',
+	'isBridged',
 	'permissions',
 	'members',
 	'searchUsers',
@@ -89,6 +92,8 @@ for (const m of [
 	'unignoreUser',
 	'ignoredUsers',
 	'searchMessages',
+	'searchPage',
+	'roomPreview',
 	'recover',
 	'enableRecovery',
 	'resetRecoveryKey',

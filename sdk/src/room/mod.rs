@@ -6,14 +6,12 @@ pub mod members;
 pub mod push;
 pub mod spaces;
 
-use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use crate::client::{Client, Inner, RoomState};
+use crate::client::{Inner, RoomState};
 use crate::model::{Ev, Membership, RoomRecord};
 use crate::timeline::{self, Agg};
-use crate::rt;
 
 /// A room's name: its own, its address, or who's in it.
 pub fn name(rec: &RoomRecord, me: &str) -> String {
@@ -247,53 +245,3 @@ fn listed(r: &RoomState, rooms: &std::collections::HashMap<String, RoomState>) -
     }
     true
 }
-
-/// Rooms whose latest message isn't known (only reactions and receipts arrived, say): a page
-/// of their history, a few rooms at a time, in the background.
-pub fn queue_backfills(c: &Client, changed: &BTreeSet<String>) {
-    {
-        let rooms = c.rooms.borrow();
-        let mut q = c.backfills.borrow_mut();
-        for id in changed {
-            let Some(r) = rooms.get(id) else { continue };
-            if r.rec.membership != Membership::Joined || r.rec.is_space() || crate::timeline::chunks::complete(&r.rec) || q.1.contains(id) {
-                continue;
-            }
-            let has = r.events().iter().any(|e| previewable(e) && e.thread_root().is_none());
-            let has_message = r.events().iter().any(|e| previewable(e) && !e.is_state());
-            if r.events.is_some() && (!has || !has_message) {
-                q.1.insert(id.clone());
-                q.0.push(id.clone());
-            }
-        }
-        if q.2 || q.0.is_empty() {
-            return;
-        }
-        q.2 = true;
-    }
-    let c = c.clone();
-    rt::spawn(async move {
-        // After what the UI asks for first.
-        rt::sleep(1_500).await;
-        loop {
-            let next = c.backfills.borrow_mut().0.pop();
-            let Some(id) = next else { break };
-            if c.stopped.get() {
-                break;
-            }
-            for _ in 0..3 {
-                match crate::timeline::paginate::back_low(&c, &id, 30).await {
-                    Ok(done) => {
-                        let has_message = c.with_room(&id, |r| r.events().iter().any(|e| previewable(e) && !e.is_state() && e.thread_root().is_none())).unwrap_or(true);
-                        if done || has_message {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        }
-        c.backfills.borrow_mut().2 = false;
-    });
-}
-

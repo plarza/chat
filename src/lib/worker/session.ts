@@ -3,7 +3,7 @@
 // syncs, keeps the store, and tells the UI what changed through `route` below.
 
 import type { LoginDetails, SessionState } from '#lib/protocol.ts';
-import { broadcast, emit, errorMessage, handle } from './hub';
+import { broadcast, emit, errorMessage, handle, resetStreams } from './hub';
 import { deleteDatabase, kv } from './kv';
 import { Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
 
@@ -136,153 +136,148 @@ function holdStore(): Promise<void> {
 	});
 }
 
-export async function boot() {
-	emit('session', state);
+// Only a committed generation can deliver into the current account. Buffer
+// startup emissions until the JS client and its encrypted store are both ready.
+let generation = 0;
+let serial = Promise.resolve();
+function exclusive<T>(action: () => Promise<T>): Promise<T> {
+	const next = serial.then(action, action);
+	serial = next.then(() => {}, () => {});
+	return next;
+}
+
+async function activate(store: Stored, fresh: boolean) {
+	if (handedOver) throw new Error('Chat was updated. Reload to continue.');
+	const token = ++generation;
+	const startup: [string, string, string][] = [];
+	let live = false;
+	const client = await Client.open(store.storeName, unb64(store.key), (topic: string, kind: string, json: string) => {
+		if (generation !== token) return;
+		if (live) onEngine(topic, kind, json);
+		else startup.push([topic, kind, json]);
+	});
+	try {
+		if (handedOver || generation !== token) throw new Error('Chat was updated. Reload to continue.');
+		if (fresh) await kv.set('session', store);
+		if (generation !== token) throw new Error('The active account changed.');
+	} catch (error) {
+		client.close();
+		throw error;
+	}
+	current = store;
+	ctx.client = client;
+	ctx.userId = client.userId();
+	live = true;
+	for (const event of startup) onEngine(...event);
+	startup.length = 0;
+	if (state.status !== 'ready') setState({
+		status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined
+	});
+}
+
+async function wipe(storeName: string) {
 	await storeHeld();
-	// The engine is most of what a first visit downloads. Someone signed out can read the sign-in
-	// screen while it arrives (signing in waits for it), so only a stored session waits here.
+	if (handedOver) return;
+	await deleteStores(storeName).catch(() => {});
+	const all = await indexedDB.databases?.() ?? [];
+	await Promise.all(all.filter((db) => db.name?.startsWith(storeName)).map((db) => deleteDatabase(db.name!)));
+}
+
+function detach() {
+	generation++;
+	resetStreams();
+	for (const fn of onStop) {
+		try { fn(); } catch (e) { console.warn('[session] cleanup', errorMessage(e)); }
+	}
+	const client = ctx.client;
+	ctx.client = undefined;
+	ctx.userId = undefined;
+	current = undefined;
+	return client;
+}
+
+async function stopClient() { detach()?.close(); }
+
+export function boot() {
+	emit('session', state);
 	const engine = loadEngine();
-	engine.catch(() => {});
-	const stored = await kv.get<Stored>('session');
-	if (!stored) return setState({ status: 'signedOut' });
-	setState({ status: 'restoring' });
-	try {
-		await engine;
-	} catch (e) {
-		return setState({ status: 'error', error: errorMessage(e) });
-	}
-	try {
-		await start(await open(stored));
-	} catch (e) {
-		// A store with no session in it never will have one: signed out, and it goes.
-		if (errorMessage(e) === 'Not signed in') {
-			current = undefined;
-			await kv.del('session');
-			await wipe(stored.storeName);
-			return setState({ status: 'signedOut' });
+	void engine.catch(() => {});
+	return exclusive(async () => {
+		try {
+			await storeHeld();
+			const stored = await kv.get<Stored>('session');
+			if (!stored) return setState({ status: 'signedOut' });
+			setState({ status: 'restoring' });
+			await engine;
+			try { await activate(stored, false); }
+			catch (error) {
+				if (errorMessage(error) !== 'Not signed in' || handedOver) throw error;
+				await kv.del('session');
+				await wipe(stored.storeName);
+				setState({ status: 'signedOut' });
+			}
+		} catch (error) {
+			if (!handedOver) setState({ status: 'error', error: errorMessage(error) });
 		}
-		// The store holds the only copy of this device's keys: it stays, and the next start tries
-		// again. Signing in afresh replaces it (signedIn).
-		console.error('[session] restore failed', e);
-		current = undefined;
-		setState({ status: 'error', error: errorMessage(e) });
-	}
+	});
 }
-
-async function open(s: Stored): Promise<Client> {
-	current = s;
-	return Client.open(s.storeName, unb64(s.key), onEngine);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Sign-in
-// ---------------------------------------------------------------------------------------------
-
-handle('discover', async (server: string): Promise<LoginDetails> => {
-	await loadEngine();
-	try {
-		return JSON.parse(await discover(server.trim()));
-	} catch (e) {
-		throw new Error(errorMessage(e) || `No Matrix server at ${server}`);
-	}
-});
-
-handle('startOAuth', async (a: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }) => ({
-	url: await startOAuth(a.redirectUri, a.clientUri, a.clientName, a.logoUri)
-}));
-
-handle('finishOAuth', async (callbackUrl: string) => {
-	await finishOAuth(callbackUrl);
-	await signedIn();
-});
-
-handle('abortOAuth', () => abortOAuth());
-
-handle('loginPassword', async (a: { username: string; password: string; deviceName: string }) => {
-	await loginPassword(a.username, a.password, a.deviceName);
-	await signedIn();
-});
 
 async function signedIn() {
 	await storeHeld();
-	const s: Stored = { v: 2, storeName: `chat-${crypto.randomUUID()}`, key: b64(crypto.getRandomValues(new Uint8Array(32))) };
-	const old = await kv.get<Stored>('session');
+	const previous = await kv.get<Stored>('session');
+	const next: Stored = { v: 2, storeName: 'chat-' + crypto.randomUUID(), key: b64(crypto.getRandomValues(new Uint8Array(32))) };
 	if (ctx.client) await stopClient();
-	await kv.set('session', s);
-	if (old) await wipe(old.storeName);
-	await start(await open(s));
+	// The previous key remains recoverable until the new session has opened.
+	await activate(next, true);
+	if (previous) await wipe(previous.storeName);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Running
-// ---------------------------------------------------------------------------------------------
-
-// Back online, or awake after a sleep (a timer that fires far later than asked is how a worker
-// sees one): sync goes again at once rather than wait out a long-poll that died.
-self.addEventListener('online', () => ctx.client?.wake());
-let tick = Date.now();
-setInterval(() => {
-	const now = Date.now();
-	if (now - tick > 60_000) ctx.client?.wake();
-	tick = now;
-}, 10_000);
-
-async function start(client: Client) {
-	// Handed to a newer version while this one was restoring: it mustn't touch the store now.
-	if (handedOver) return client.close();
-	ctx.client = client;
-	ctx.userId = client.userId();
-	setState({ status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined });
-}
-
-/** Every store an account had. */
-async function wipe(storeName: string) {
-	await storeHeld();
-	await deleteStores(storeName).catch(() => {});
-	const dbs = (await indexedDB.databases?.()) ?? [];
-	await Promise.all(dbs.filter((d) => d.name?.startsWith(storeName)).map((d) => deleteDatabase(d.name!)));
-}
-
-/** Stops the client, and lets go of its store. */
-async function stopClient() {
-	for (const fn of onStop) {
-		try {
-			fn();
-		} catch {}
-	}
-	try {
-		ctx.client?.close();
-	} catch {}
-	ctx.client = ctx.userId = undefined;
-	current = undefined;
-}
-
-/** A soft logout keeps the store and its keys: the device still exists, only the token went. */
-async function signOut(callServer: boolean, soft = false) {
-	const client = ctx.client;
-	const stored = current;
-	if (callServer && client && stored) {
-		for (const fn of onStop) {
-			try {
-				fn();
-			} catch {}
+function signOut(revoke: boolean, soft = false) {
+	const token = generation;
+	return exclusive(async () => {
+		if (handedOver || token !== generation) return;
+		const stored = current;
+		// A reload must not be able to recover the key once we show sign-in.
+		// Keep the live account usable if the local deletion fails.
+		if (!soft) await kv.del('session');
+		if (handedOver || token !== generation) return;
+		const client = detach();
+		if (soft) {
+			client?.close();
+			setState({ status: 'error', error: 'Your server signed you out. Sign in again.' });
+			return;
 		}
-		try {
-			await client.logout(stored.storeName);
-		} catch (e) {
-			console.warn('[session] server logout failed', e);
-		}
-		ctx.client = ctx.userId = undefined;
-		current = undefined;
-	} else await stopClient();
-	if (soft) return setState({ status: 'error', error: 'Your server signed you out. Sign in again.' });
-	await kv.del('session');
-	if (stored) await wipe(stored.storeName);
-	state = { status: 'signedOut', sync: 'idle', syncing: false };
-	emit('session', state);
+		state = { status: 'signedOut', sync: 'idle', syncing: false };
+		emit('session', state);
+		// Keep revocation and cleanup serialized with the next account, but
+		// the device is already signed out even if the server is slow.
+		if (client && stored && revoke) {
+			try { await client.logout(stored.storeName); }
+			catch (e) { console.warn('[session] logout', errorMessage(e)); }
+		} else client?.close();
+		if (stored) await wipe(stored.storeName);
+	});
 }
 
+handle('discover', async (server: string): Promise<LoginDetails> => {
+	await loadEngine();
+	return JSON.parse(await discover(server.trim()));
+});
+handle('startOAuth', async ({ redirectUri, clientUri, clientName, logoUri }) => ({
+	url: await startOAuth(redirectUri, clientUri, clientName, logoUri)
+}));
+handle('abortOAuth', () => abortOAuth());
+handle('finishOAuth', (callback: string) => exclusive(async () => {
+	await finishOAuth(callback);
+	await signedIn();
+}));
+handle('loginPassword', ({ username, password, deviceName }) => exclusive(async () => {
+	await loginPassword(username, password, deviceName);
+	await signedIn();
+}));
 handle('logout', () => signOut(true));
+
+self.addEventListener('online', () => ctx.client?.wake());
 
 handle('accountUrl', () => call('accountUrl'));
 handle('setDisplayName', (name: string) => call('setDisplayName', name));
@@ -310,18 +305,30 @@ let sentPresence: string | undefined;
  * send theirs too) waits that out, rather than going again with every click and being refused.
  */
 let presenceRetryAt = 0;
+let presenceTimer: ReturnType<typeof setTimeout> | undefined;
+function schedulePresence(ms: number) {
+	clearTimeout(presenceTimer);
+	presenceTimer = setTimeout(() => void applyPresence(), Math.max(1, ms));
+}
 async function applyPresence() {
-	if (!ctx.client || Date.now() < presenceRetryAt) return;
+	if (!ctx.client) return;
+	if (Date.now() < presenceRetryAt) return schedulePresence(presenceRetryAt - Date.now());
+	const token = generation;
 	const want = (await privacy()).presence === false ? 'offline' : Date.now() - lastActive < AWAY_AFTER ? 'online' : 'unavailable';
+	if (generation !== token) return;
+	clearTimeout(presenceTimer);
+	if (want === 'online') schedulePresence(lastActive + AWAY_AFTER - Date.now());
 	if (want === sentPresence) return;
 	sentPresence = want;
 	await call('setPresence', want).catch(() => {
+		if (token !== generation) return;
 		sentPresence = undefined;
 		presenceRetryAt = Date.now() + 10_000;
+		schedulePresence(10_000);
 	});
 }
-setInterval(() => void applyPresence(), 30_000);
 whenStopped(() => {
+	clearTimeout(presenceTimer);
 	sentPresence = undefined;
 	presenceRetryAt = 0;
 	lastActive = 0;

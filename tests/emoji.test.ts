@@ -33,3 +33,25 @@ test('emoji search forgives typos, finds by meaning, and puts the common one fir
 	expect((await first('love', 1))[0]).toBe('❤️');
 	expect((await first('party', 1))[0]).toBe('🎉');
 }, 30_000);
+
+test('the first screen is usable before search data arrives, with bounded work on a distant jump', async () => {
+	await page.keyboard.press('Escape');
+	await page.reload();
+	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
+	await page.getByRole('button', { name: /^general/ }).first().click();
+	let unblock!: () => void;
+	const gate = new Promise<void>((done) => { unblock = done; });
+	await page.route('**/emoji-meaning.json', async (route) => { await gate; await route.continue(); });
+	const grid = page.getByRole('dialog', { name: 'Emoji' });
+	try {
+		await page.locator('section').getByRole('button', { name: 'Emoji' }).last().click();
+		await grid.getByRole('button', { name: 'grinning face', exact: true }).waitFor({ timeout: 3000 });
+		await grid.getByRole('button', { name: 'Flags', exact: true }).click();
+	} finally { unblock(); }
+	await grid.locator('.cells .cell').filter({ hasText: '🏁' }).first().waitFor();
+	await page.waitForTimeout(150);
+	expect(await grid.locator('button.cell').count()).toBeLessThan(240);
+	await grid.getByRole('button', { name: 'Smileys & emotion', exact: true }).click();
+	await grid.getByRole('button', { name: 'grinning face', exact: true }).click();
+	await page.unroute('**/emoji-meaning.json');
+}, 45_000);

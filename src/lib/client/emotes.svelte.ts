@@ -5,6 +5,7 @@
 // - Room packs you use everywhere: account data `im.ponies.emote_rooms`.
 
 import { sdk } from './bridge.ts';
+import { onForget } from './cache.ts';
 import { api, roomState } from './api.ts';
 
 export type Usage = 'emoticon' | 'sticker';
@@ -64,13 +65,26 @@ class Emotes {
 	/** `roomId -> stateKeys` from `im.ponies.emote_rooms`. */
 	enabled = $state.raw<Record<string, Record<string, unknown>>>({});
 
+	private generation = 0;
+	private requests = new Map<string, symbol>();
+	clear() {
+		this.generation++;
+		this.requests.clear();
+		this.user = undefined;
+		this.rooms = {};
+		this.global = [];
+		this.enabled = {};
+	}
+
 	async load() {
+		const token = ++this.generation;
 		// A read that fails leaves what's here alone: taken for empty, the next save would replace
 		// every emoji with just the change.
 		const [user, rooms] = await Promise.all([
 			sdk.getAccountData(USER_PACK) as Promise<PackContent | undefined>,
 			sdk.getAccountData(EMOTE_ROOMS) as Promise<{ rooms?: Record<string, Record<string, unknown>> } | undefined>
 		]);
+		if (token !== this.generation) return;
 		this.user = { id: 'user', name: user?.pack?.display_name ?? 'Your emoji', avatar: user?.pack?.avatar_url, content: user ?? {} };
 		this.enabled = rooms?.rooms ?? {};
 		const global: Pack[] = [];
@@ -82,17 +96,27 @@ class Emotes {
 				})
 			)
 		);
-		this.global = global;
+		if (token === this.generation) this.global = global;
 	}
 
 	roomPack(roomId: string, stateKey: string, content: PackContent): Pack {
 		return { id: `${roomId}|${stateKey}`, name: content.pack?.display_name ?? 'Room emoji', avatar: content.pack?.avatar_url, roomId, stateKey, content };
 	}
 
-	async loadRoom(roomId: string) {
-		const state = await roomState(roomId).catch(() => []);
+	async loadRoom(roomId: string, refresh = false) {
+		const ticket = Symbol();
+		this.requests.set(roomId, ticket);
+		const state = await (refresh ? roomState(roomId) : sdk.roomPacks(roomId)).catch(() => undefined);
+		if (this.requests.get(roomId) !== ticket) return;
+		this.requests.delete(roomId);
+		if (!state) return;
 		const packs = state.filter((e) => e.type === ROOM_PACK && e.content.images).map((e) => this.roomPack(roomId, e.state_key, e.content as PackContent));
-		this.rooms = { ...this.rooms, [roomId]: packs };
+		if (!packs.length && !this.rooms[roomId]) return;
+		const next = { ...this.rooms };
+		delete next[roomId];
+		if (packs.length) next[roomId] = packs;
+		if (Object.keys(next).length > 24) delete next[Object.keys(next)[0]];
+		this.rooms = next;
 	}
 
 	/** Every pack usable in a room: yours, the room's own, then the ones used everywhere. */
@@ -135,6 +159,7 @@ class Emotes {
 }
 
 export const emotes = new Emotes();
+onForget.add(() => emotes.clear());
 
 /** A shortcode from a file name: lowercase letters, digits, dashes and underscores. */
 export function shortcodeFrom(name: string) {

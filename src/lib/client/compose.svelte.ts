@@ -5,6 +5,7 @@
 // finishing or cancelling it brings the draft back as you left it.
 
 import type { TContent, TEvent, TItem } from '#lib/protocol.ts';
+import { onForget } from './cache.ts';
 import type { Pending } from './attachments.ts';
 
 /** What a message says in words, if anything: its text, or the caption on its photo or file. */
@@ -18,6 +19,7 @@ export function lastEditable(items?: readonly TItem[]) {
 }
 
 class ComposerState {
+	active = true;
 	// Enqueue at submit time, before any preparation awaits. The SDK then owns delivery.
 	private tail = Promise.resolve();
 	preparing = $state('');
@@ -78,6 +80,16 @@ class ComposerState {
 }
 
 const states = new Map<string, ComposerState>();
+onForget.add(() => {
+	for (const state of states.values()) {
+		state.active = false;
+		for (const file of state.files) if (file.preview) URL.revokeObjectURL(file.preview);
+		state.files = [];
+		state.draft = '';
+		state.reset();
+	}
+	states.clear();
+});
 
 export function composerFor(roomId: string, threadRoot?: string): ComposerState {
 	const key = threadRoot ? `${roomId}|${threadRoot}` : roomId;

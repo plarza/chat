@@ -8,7 +8,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::model::Membership;
 use crate::room::{members, spaces};
-use crate::{api, rt, room, sync, timeline};
+use crate::{api, rt, room, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
@@ -25,7 +25,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             let v = c.api.post(&path, &json!({})).await?;
             let id = v["room_id"].as_str().ok_or_else(|| Error::invalid("No room came back"))?.to_owned();
             ensure_room(c, &id, Membership::Joined);
-            sync::wake();
+            c.runtime.wake();
             wait_for_room(c, &id, 5_000).await;
             json!(id)
         }
@@ -70,6 +70,12 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
                 .filter(|r| matches!(r.rec.membership, Membership::Joined | Membership::Invited))
                 .max_by_key(|r| r.rec.activity)
                 .map(|r| r.rec.id.clone()))
+        }
+        "isBridged" => {
+            let room = a.as_str().ok_or_else(|| Error::invalid("Missing room"))?;
+            c.with_room(room, |r| {
+                ["m.bridge", "uk.half-shot.bridge"].iter().any(|kind| r.rec.state.contains_key(*kind))
+            }).unwrap_or(false).into()
         }
         "markRead" => {
             mark_read(c, s(a, "roomId")?, opt(a, "threadRoot"), a["fully"].as_bool().unwrap_or(false)).await?;
@@ -148,13 +154,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
 }
 
 async fn wait_for_room(c: &Client, room: &str, ms: u64) {
-    let until = rt::now_ms() + ms;
-    while rt::now_ms() < until {
-        if c.with_room(room, |r| r.rec.membership == Membership::Joined && !r.rec.state.is_empty()).unwrap_or(false) {
-            return;
-        }
-        rt::sleep(100).await;
-    }
+    c.runtime.until(room,ms,||c.with_room(room,|r|r.rec.membership==Membership::Joined && !r.rec.state.is_empty()).unwrap_or(false)).await;
 }
 
 pub fn ensure_room(c: &Client, id: &str, m: Membership) {
@@ -213,46 +213,65 @@ async fn create_room(c: &Client, a: &Value) -> Result<String> {
     if let Some(sp) = opt(a, "spaceId") {
         spaces::add(c, &id, sp, false).await.ok();
     }
-    sync::wake();
+    c.runtime.wake();
     wait_for_room(c, &id, 10_000).await;
     Ok(id)
 }
 
-async fn mark_read(c: &Client, room: &str, thread: Option<&str>, fully: bool) -> Result<()> {
-    let Some(newest) = timeline::newest_event(c, room, thread) else { return Ok(()) };
-    let private = privacy(c)["readReceipts"] == false;
-    let kind = if private { "m.read.private" } else { "m.read" };
-    let mut body = json!({});
-    if let Some(t) = thread {
-        body["thread_id"] = t.into();
+async fn mark_read(c:&Client,room:&str,thread:Option<&str>,fully:bool)->Result<()> {
+    let lease=c.ensure_loaded(room).await?;
+    let newest=timeline::newest_event(c,room,thread);
+    drop(lease);
+    let Some(newest)=newest else {return Ok(())};
+    let base=format!("/_matrix/client/v3/rooms/{}",api::encode(room));
+    let kind=if privacy(c)["readReceipts"]==false {"m.read.private"} else {"m.read"};
+    let url=format!("{base}/receipt/{kind}/{}",api::encode(&newest));
+    if let Some(root)=thread {
+        c.api.post(&url,&json!({"thread_id":root})).await?;
+        return Ok(())
     }
-    let already = thread.is_none() && c.with_room(room, |r| r.rec.receipts.get(&c.me).is_some_and(|x| x.event_id == newest)).unwrap_or(false);
-    // Read here at once: a second mark meanwhile sends nothing.
-    if thread.is_none() {
-        c.with_room_mut(room, |r| {
-            r.rec.receipts.insert(c.me.clone(), crate::model::Receipt { event_id: newest.clone(), ts: rt::now_ms(), thread: None });
-            r.rec.notification_count = 0;
-            r.rec.highlight_count = 0;
-            r.dirty = true;
+
+    // A receipt is visible immediately. Rejecting an older request must never
+    // move the marker backwards over a later local or remote read.
+    let mut current=crate::model::Receipt{event_id:newest.clone(),ts:rt::now_ms(),thread:None};
+    let Some((old,counts,marker,marked))=c.with_room_mut(room,|r|{
+        let record=&mut r.rec;
+        let counts=(record.notification_count,record.highlight_count);
+        if let Some(prev)=record.receipts.get(&c.me).filter(|prev|prev.event_id==newest) {current=prev.clone();}
+        let old=record.receipts.insert(c.me.clone(),current.clone());
+        let marker=record.account_data.get("m.fully_read").cloned();
+        let marked=["m.marked_unread","com.famedly.marked_unread"].iter().any(|k|record.account_data.get(*k).is_some_and(|v|v["unread"]==true));
+        record.notification_count=0;
+        record.highlight_count=0;
+        r.dirty=true;
+        (old,counts,marker,marked)
+    }) else {return Ok(())};
+    changed(c,room);
+    if old.as_ref().is_none_or(|r|r.event_id!=newest)
+        && let Err(e)=c.api.post(&url,&json!({})).await {
+        c.with_room_mut(room,|r|{
+            if r.rec.receipts.get(&c.me)!=Some(&current) {return}
+            if let Some(old)=old { r.rec.receipts.insert(c.me.clone(),old); }
+            else { r.rec.receipts.remove(&c.me); }
+            r.rec.notification_count=r.rec.notification_count.max(counts.0);
+            r.rec.highlight_count=r.rec.highlight_count.max(counts.1);
+            r.dirty=true;
         });
+        changed(c,room);
+        return Err(e)
     }
-    if !already {
-        c.api.post(&format!("/_matrix/client/v3/rooms/{}/receipt/{kind}/{}", api::encode(room), api::encode(&newest)), &body).await?;
+    if !c.with_room(room,|r|r.rec.receipts.get(&c.me)==Some(&current)).unwrap_or(false) {return Ok(())}
+    if fully && !marker.is_some_and(|v|v["event_id"]==newest) {
+        c.api.post(&format!("{base}/read_markers"),&json!({"m.fully_read":newest})).await?;
+        c.with_room_mut(room,|r|{
+            if r.rec.receipts.get(&c.me)==Some(&current) {
+                r.rec.account_data.insert("m.fully_read".into(),json!({"event_id":newest}));
+                r.dirty=true;
+            }
+        });
+        changed(c,room);
     }
-    if thread.is_none() {
-        if fully {
-            c.with_room_mut(room, |r| {
-                r.rec.account_data.insert("m.fully_read".into(), json!({ "event_id": newest }));
-            });
-            changed(c, room);
-            c.api.post(&format!("/_matrix/client/v3/rooms/{}/read_markers", api::encode(room)), &json!({ "m.fully_read": newest })).await?;
-        }
-        let marked = c.with_room(room, |r| ["m.marked_unread", "com.famedly.marked_unread"].iter().any(|k| r.rec.account_data.get(*k).and_then(|v| v["unread"].as_bool()).unwrap_or(false))).unwrap_or(false);
-        if marked {
-            set_marked_unread(c, room, false).await?;
-        }
-    }
-    changed(c, room);
+    if marked {set_marked_unread(c,room,false).await?;}
     Ok(())
 }
 

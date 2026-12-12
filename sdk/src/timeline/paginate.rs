@@ -101,14 +101,13 @@ pub async fn page(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
             }
         }
     });
-    // A background page must not pin the full archive in every inactive room.
-    // Also covers a foreground request finishing after its view has been closed.
-    if !c.views.borrow().values().any(|v| v.room == room) {
-        c.with_room_mut(room, |r| r.trim(crate::client::TAIL));
-    }
+    // A concurrent reader may still need the whole window. Release only
+    // after the write and the last pin, including for cancelled reads.
+    c.park([room]);
     let mut batch = crate::store::Batch::default();
     if claimed { super::send::write_queue(c, &mut batch)?; }
-    c.persist(batch, false).await
+    c.persist(batch, false).await?;
+    Ok(())
 }
 
 /// One page back in a room's main timeline, shown at once. Answers whether it reached the
@@ -123,7 +122,7 @@ pub async fn back_low(c: &Client, room: &str, limit: u32) -> Result<bool> {
 }
 
 async fn back_with(c: &Client, room: &str, limit: u32, low: bool) -> Result<bool> {
-    c.ensure_loaded(room).await?;
+    let _lease = c.ensure_loaded(room).await?;
     // Stored events not in memory first, so nothing is skipped.
     if load_older(c, room).await? {
         c.refresh(&BTreeSet::from([room.to_owned()]));

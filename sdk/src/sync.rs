@@ -1,9 +1,6 @@
-//! Simplified sliding sync (MSC4186): one long-poll at a time, each response applied whole.
-//!
-//! A response is applied in this order: to-device and key changes into the crypto machine
-//! (which commits them itself), then rooms, account data, receipts and typing, then the store
-//! (the rooms, their new events and the new position in one transaction), then the UI. A crash
-//! between the two commits only means the server sends the same batch again.
+//! Sliding sync with one cursor per account. Local materialisation happens
+//! before publishing the cursor. The store commits it with every changed
+//! room, search row, retired send and account-data update.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,15 +10,23 @@ use serde_json::{Value, json};
 
 use crate::client::{Client, RoomState};
 use crate::error::{Error, Result};
-use crate::rt;
 use crate::model::{EvRecord, Event, Hero, Membership, Receipt, RoomRecord};
 use crate::store::Batch;
 use crate::{crypto, room};
 
 pub const PATH: &str = "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync";
-const ABORT_KEY: &str = "sync";
+
 /// Events the room list sorts by: what someone said, not who reacted.
-pub const BUMP_TYPES: &[&str] = &["m.room.message", "m.room.encrypted", "m.sticker", "m.call.invite", "m.poll.start", "m.room.create", "m.rtc.notification", "org.matrix.msc4075.rtc.notification"];
+pub const BUMP_TYPES: &[&str] = &[
+    "m.room.message",
+    "m.room.encrypted",
+    "m.sticker",
+    "m.call.invite",
+    "m.poll.start",
+    "m.room.create",
+    "m.rtc.notification",
+    "org.matrix.msc4075.rtc.notification",
+];
 /// Whether an event moves its room up the list: something said, not who reacted.
 pub fn bumps(ev: &crate::model::Event) -> bool {
     BUMP_TYPES.contains(&ev.kind.as_str()) || ev.encrypted
@@ -44,6 +49,9 @@ fn required_state(full_members: bool) -> Value {
         json!(["m.space.parent", "*"]),
         json!(["org.matrix.msc3401.call.member", "*"]),
         json!(["m.call.member", "*"]),
+        json!(["im.ponies.room_emotes", "*"]),
+        json!(["m.bridge", "*"]),
+        json!(["uk.half-shot.bridge", "*"]),
         json!(["m.room.member", "$ME"]),
         json!(["m.room.member", "$LAZY"]),
     ];
@@ -82,96 +90,107 @@ fn request(c: &Client) -> Value {
     })
 }
 
-/// Wakes the long-poll now, so the next request carries a change (a room opened).
-pub fn wake() {
-    rt::abort(ABORT_KEY);
+/// Each successful response advances one durable cursor. A wake interrupts
+/// either the current request or a retry timer for this store alone.
+#[derive(Default)]
+struct Poller {
+    failures: u32,
+    probe: bool,
 }
 
-/// Connections that went silent under a request (the machine slept mid long-poll) stay in the
-/// browser's pool looking alive, and each request after takes one and waits on it until it times
-/// out. A few quick requests at once take them all and time out together, so what follows gets a
-/// fresh connection.
-fn drain_pool(hs: &str) {
-    for _ in 0..6 {
-        let url = format!("{hs}/_matrix/client/versions");
-        rt::spawn(async move {
-            let _ = rt::http("GET", &url, &[], None, 4_000).await;
-        });
+impl Poller {
+    async fn step(&self, c: &Client) -> Result<()> {
+        let path = {
+            let state = c.sync.borrow();
+            match state.pos.as_deref() {
+                Some(p) => format!(
+                    "{PATH}?pos={}&timeout={}",
+                    crate::api::encode(p),
+                    if self.probe { 0 } else { 30_000 }
+                ),
+                None => format!("{PATH}?timeout=0"),
+            }
+        };
+        let payload = serde_json::to_vec(&request(c))?;
+        let timeout = if self.probe { 10_000 } else { 45_000 };
+        let response = c
+            .api
+            .send_abortable(
+                "POST",
+                &path,
+                Some(&payload),
+                Some("application/json"),
+                timeout,
+                c.runtime.key(),
+            )
+            .await?;
+        if c.stopped.get() {
+            return Err(Error::Cancelled);
+        }
+        apply(c, &response.body).await
+    }
+
+    fn retry(&mut self, e: &Error) -> u64 {
+        let first = self.failures == 0;
+        self.failures = self.failures.saturating_add(1);
+        self.probe = true;
+        if first && matches!(e,Error::Network(msg) if msg=="Timed out") {
+            return 0;
+        }
+        let suggested = match e {
+            Error::Server { retry_after_ms, .. } => retry_after_ms.unwrap_or_default(),
+            _ => 0,
+        };
+        suggested.max(250 << self.failures.min(7)).min(30_000)
     }
 }
 
 pub async fn run(c: Client) {
-    let mut failures: u32 = 0;
-    // After a request that never answered: quick polls, until one does.
-    let mut recovering = false;
-    loop {
-        if c.stopped.get() || c.api.is_signed_out() {
+    let mut poller = Poller::default();
+    while !c.stopped.get() {
+        if c.api.is_signed_out() {
+            crate::session_ended(&c, false);
             break;
         }
-        let first = c.sync.borrow().pos.is_none();
-        let body = request(&c);
-        let path = match &c.sync.borrow().pos {
-            Some(p) if !recovering => format!("{PATH}?pos={}&timeout=30000", crate::api::encode(p)),
-            Some(p) => format!("{PATH}?pos={}&timeout=0", crate::api::encode(p)),
-            None => format!("{PATH}?timeout=0"),
-        };
-        if failures == 0 {
-            c.set_status("running", first, None);
-        }
-        let bytes = serde_json::to_vec(&body).unwrap_or_default();
-        let res = c.api.send_abortable("POST", &path, Some(&bytes), Some("application/json"), if recovering { 10_000 } else { 45_000 }, ABORT_KEY).await;
+        let result = poller.step(&c).await;
         if c.stopped.get() {
             break;
         }
-        match res {
-            Ok(res) => match apply(&c, &res.body).await {
-                Ok(()) => {
-                    failures = 0;
-                    recovering = false;
-                    c.set_status("running", false, None);
-                }
-                Err(e) => {
-                    failures += 1;
-                    rt::error(&format!("[sync] couldn't apply a response: {e}"));
-                    c.set_status("error", false, Some(e.to_string()));
-                    rt::sleep(backoff(failures)).await;
-                }
-            },
+        match result {
+            Ok(()) => {
+                poller = Poller::default();
+                c.set_status("running", false, None);
+            }
             Err(Error::SignedOut { soft }) => {
                 crate::session_ended(&c, soft);
                 break;
             }
-            Err(Error::Server { errcode, .. }) if errcode == "M_UNKNOWN_POS" => {
-                // The server forgot this connection: start it again (what's stored stays).
-                c.sync.borrow_mut().pos = None;
+            Err(Error::Cancelled) => continue,
+            Err(Error::Network(msg))
+                if msg == "Cancelled" || msg.to_ascii_lowercase().contains("abort") =>
+            {
+                continue;
+            }
+            Err(e)
+                if e.errcode() == Some("M_UNKNOWN_POS")
+                    && c.sync.borrow_mut().pos.take().is_some() =>
+            {
+                c.set_status("running", true, None);
             }
             Err(e) => {
-                // Aborted on purpose (a room opened): go again at once.
-                if let Error::Network(m) = &e
-                    && (m.contains("abort") || m == "Cancelled")
-                {
-                    continue;
+                if e.is_transient() {
+                    c.set_status("offline", false, None)
+                } else {
+                    crate::rt::error(&format!("[sync] {e}"));
+                    c.set_status("error", false, Some(e.to_string()))
                 }
-                failures += 1;
-                if matches!(&e, Error::Network(m) if m == "Timed out") {
-                    if !recovering {
-                        drain_pool(&c.api.hs);
-                    }
-                    recovering = true;
-                    // Straight on: the wait was the timeout.
-                    c.set_status("offline", false, None);
-                    continue;
+                let ms = poller.retry(&e);
+                if ms > 0 {
+                    c.runtime.pause(ms).await;
                 }
-                let offline = e.is_transient();
-                c.set_status(if offline { "offline" } else { "error" }, false, if offline { None } else { Some(e.to_string()) });
-                rt::sleep(backoff(failures)).await;
             }
         }
     }
-}
-
-fn backoff(failures: u32) -> u64 {
-    (500u64 << failures.min(6)).min(30_000)
 }
 
 #[derive(Deserialize)]
@@ -280,296 +299,400 @@ struct RoomEvents {
     rooms: BTreeMap<String, Value>,
 }
 
-/// What a response did, for what follows it.
+/// One response owns changes up to and including the cursor commit. Retain a
+/// read lease until the last receipt has been evaluated against that timeline.
 #[derive(Default)]
-pub struct Applied {
-    pub changed: BTreeSet<String>,
-    sends_changed: bool,
-    /// Rooms whose members changed, in encrypted rooms: their devices must be tracked.
-    pub track: BTreeSet<String>,
+struct Frame {
+    changed: BTreeSet<String>,
+    track: BTreeSet<String>,
+    leases: Vec<std::rc::Rc<crate::directory::Window>>,
+    account: bool,
 }
 
-/// Only an event's type, to tell what changed without reading the rest.
 #[derive(Deserialize)]
-struct TypeOnly {
+struct Data {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default)]
+    content: Value,
 }
 
-async fn apply(c: &Client, body: &[u8]) -> Result<()> {
-    let res: Response = serde_json::from_slice(body)?;
-    let mut applied = Applied::default();
-    let first_batch = c.sync.borrow().pos.is_none();
-
-    // 1. The crypto machine: to-device messages, device lists, key counts.
-    let to_device_since = res.extensions.to_device.as_ref().map(|t| t.next_batch.clone());
-    let (to_device, keys) = crypto::receive_sync(
-        c,
-        res.extensions.to_device.as_ref().map(|t| t.events.as_slice()).unwrap_or(&[]),
-        res.extensions.e2ee.as_ref().map(|e| (&e.device_lists.changed, &e.device_lists.left)),
-        res.extensions.e2ee.as_ref().map(|e| &e.device_one_time_keys_count),
-        res.extensions.e2ee.as_ref().and_then(|e| e.device_unused_fallback_key_types.as_ref()),
-        to_device_since.clone(),
-    )
-    .await?;
-
-    // 2. Global account data first: rooms read m.direct and the ignore list.
-    if let Some(ad) = &res.extensions.account_data {
-        let mut account = c.account.borrow_mut();
-        for raw in &ad.global {
-            if let Ok(v) = serde_json::from_str::<Value>(raw.get())
-                && let Some(t) = v.get("type").and_then(Value::as_str)
-            {
-                account.insert(t.to_owned(), v.get("content").cloned().unwrap_or(Value::Null));
+impl Frame {
+    fn account_data(&mut self, c: &Client, data: &AccountData<'_>) {
+        let mut all = false;
+        let mut map = c.account.borrow_mut();
+        for value in &data.global {
+            let Ok(Data { kind, content }) = serde_json::from_str(value.get()) else {
+                continue;
+            };
+            self.account = true;
+            if map.get(&kind) == Some(&content) {
+                continue;
             }
+            all |= matches!(
+                kind.as_str(),
+                "m.direct" | "m.ignored_user_list" | "m.push_rules"
+            );
+            map.insert(kind, content);
         }
-        drop(account);
-        // What every room's summary reads from: its change shows in all of them.
-        const READ_BY_ROOMS: [&str; 3] = ["m.direct", "m.ignored_user_list", "m.push_rules"];
-        if !ad.global.is_empty() {
+        drop(map);
+        if all {
             c.account_changed();
+            self.changed.extend(c.rooms.borrow().keys().cloned());
         }
-        if ad.global.iter().any(|raw| serde_json::from_str::<TypeOnly>(raw.get()).is_ok_and(|t| READ_BY_ROOMS.contains(&t.kind.as_str()))) {
-            applied.changed.extend(c.rooms.borrow().keys().cloned());
+        for (id, events) in &data.rooms {
+            c.with_room_mut(id, |r| {
+                for raw in events {
+                    let Ok(Data { kind, content }) = serde_json::from_str(raw.get()) else {
+                        continue;
+                    };
+                    if r.rec.account_data.get(&kind) != Some(&content) {
+                        r.rec.account_data.insert(kind, content);
+                        r.dirty = true;
+                        self.changed.insert(id.clone());
+                    }
+                }
+            });
         }
     }
 
-    // 3. Rooms.
-    for (id, r) in &res.rooms {
-        apply_room(c, id, r, &mut applied).await?;
-    }
-    if let Some(ad) = &res.extensions.account_data {
-        for (id, events) in &ad.rooms {
-            let mut rooms = c.rooms.borrow_mut();
-            let Some(room) = rooms.get_mut(id) else { continue };
-            for raw in events {
-                if let Ok(v) = serde_json::from_str::<Value>(raw.get())
-                    && let Some(t) = v.get("type").and_then(Value::as_str)
-                {
-                    room.rec.account_data.insert(t.to_owned(), v.get("content").cloned().unwrap_or(Value::Null));
-                    room.dirty = true;
-                    applied.changed.insert(id.clone());
-                }
+    async fn receipts(&mut self, c: &Client, events: RoomEvents) -> Result<()> {
+        for (id, ev) in events.rooms {
+            let mine = ev["content"].as_object().is_some_and(|by_event| {
+                by_event.values().any(|v| {
+                    ["m.read", "m.read.private"]
+                        .iter()
+                        .any(|k| v[*k].get(&c.me).is_some())
+                })
+            });
+            if mine && c.room_exists(&id) {
+                self.leases.push(c.ensure_loaded(&id).await?);
+            }
+            if apply_receipts(c, &id, &ev) || mine {
+                self.changed.insert(id);
             }
         }
+        Ok(())
     }
-    if let Some(rc) = &res.extensions.receipts {
-        for (id, ev) in &rc.rooms {
-            if apply_receipts(c, id, ev) {
-                applied.changed.insert(id.clone());
-            }
-        }
-    }
-    if let Some(t) = &res.extensions.typing {
-        for (id, ev) in &t.rooms {
-            let users: Vec<String> = ev["content"]["user_ids"]
+
+    fn typing(c: &Client, events: RoomEvents) -> Result<()> {
+        for (id, ev) in events.rooms {
+            let users: Vec<_> = ev["content"]["user_ids"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|u| u.as_str())
+                .filter_map(Value::as_str)
                 .filter(|u| *u != c.me)
                 .map(str::to_owned)
                 .collect();
-            let changed = c.with_room_mut(id, |r| {
-                let same = r.typing == users;
-                r.typing = users.clone();
-                !same
+            let changed = c.with_room_mut(&id, |r| {
+                if r.typing == users {
+                    return false;
+                }
+                r.typing.clone_from(&users);
+                true
             });
             if changed == Some(true) {
-                c.emit(&format!("typing:{id}"), "snapshot", &serde_json::to_string(&users)?);
+                c.emit(
+                    &format!("typing:{id}"),
+                    "snapshot",
+                    &serde_json::to_string(&users)?,
+                );
             }
         }
+        Ok(())
     }
-    // The next request must never acknowledge a position whose writes failed.
+
+    async fn publish(
+        mut self,
+        c: &Client,
+        next: crate::client::SyncPos,
+        empty: bool,
+    ) -> Result<()> {
+        let ready = empty || c.rooms.borrow().len() as u64 >= next.list_count;
+        let loaded = ready && !c.list_loaded.replace(true);
+        if loaded || c.sync.borrow().pos.is_none() {
+            self.changed.extend(c.rooms.borrow().keys().cloned());
+        }
+        // Materialise first, so the durable room preview and unread count are
+        // from the same event as the cursor. Replay after an I/O error is
+        // idempotent. Only the successful write can advance the long poll.
+        if loaded && self.changed.is_empty() {
+            room::refresh_list(c, &self.changed);
+        } else {
+            c.refresh(&self.changed);
+        }
+        let mut batch = Batch::default();
+        batch.meta("sync", &next)?;
+        if self.account {
+            batch.meta("account", &*c.account.borrow())?;
+        }
+        let queue_revision = c.sends.borrow().claimed;
+        if queue_revision != 0 {
+            crate::timeline::send::write_queue(c, &mut batch)?;
+        }
+        c.persist(batch, false).await?;
+        if c.sends.borrow().claimed == queue_revision {
+            c.sends.borrow_mut().claimed = 0;
+        }
+        c.sync.replace(next);
+        c.runtime.signal("crypto-ready");
+        crate::history::notify(c, &self.changed);
+        self.leases.clear();
+        for room in self.track {
+            crypto::track_members(c, &room).await;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn apply(c: &Client, body: &[u8]) -> Result<()> {
+    let Response {
+        pos,
+        lists,
+        rooms,
+        extensions,
+    } = serde_json::from_slice(body)?;
+    let Extensions {
+        to_device,
+        e2ee,
+        account_data,
+        typing,
+        receipts,
+    } = extensions;
     let mut next = c.sync.borrow().clone();
-    if let Some(l) = res.lists.get("all") { next.list_count = l.count; }
-    next.pos = Some(res.pos.clone());
-    if to_device_since.is_some() { next.to_device_since = to_device_since; }
-    let mut batch = Batch::default();
-    batch.meta("sync", &next)?;
-    // Sync can win the race with the send response. A restart must never retry a stored event.
-    if applied.sends_changed {
-        crate::timeline::send::write_queue(c, &mut batch)?;
+    next.pos = Some(pos);
+    if let Some(list) = lists.get("all") {
+        next.list_count = list.count;
     }
-    if res.extensions.account_data.as_ref().is_some_and(|a| !a.global.is_empty()) {
-        batch.meta("account", &*c.account.borrow())?;
-    }
-    c.persist(batch, false).await?;
-    *c.sync.borrow_mut() = next;
-
-    // 5. The UI.
-    let was_loaded = c.list_loaded.get();
-    if !was_loaded {
-        let count = c.sync.borrow().list_count as usize;
-        let known = c.rooms.borrow().len();
-        if res.rooms.is_empty() || known >= count {
-            c.list_loaded.set(true);
-        }
-    }
-    if c.list_loaded.get() != was_loaded || first_batch {
-        applied.changed.extend(c.rooms.borrow().keys().cloned());
-    }
-    if applied.changed.is_empty() && !was_loaded && c.list_loaded.get() {
-        room::refresh_list(c, &applied.changed);
-    } else {
-        c.refresh(&applied.changed);
-    }
-    crate::history::notify(c, &applied.changed);
-
-    // 6. What the response set going: keys for new members, late keys, verification.
-    for id in &applied.track {
-        crypto::track_members(c, id).await;
-    }
-    crypto::after_sync(c, to_device, keys).await;
-    crypto::pump(c);
-    room::queue_backfills(c, &applied.changed);
-    Ok(())
-}
-
-fn membership(r: &RoomResult) -> Option<Membership> {
-    if let Some(m) = &r.membership {
-        return Some(Membership::from_str(m));
-    }
-    if r.invite_state.is_some() || r.stripped_state.is_some() {
-        return Some(Membership::Invited);
-    }
-    None
-}
-
-async fn apply_room(c: &Client, id: &str, r: &RoomResult<'_>, applied: &mut Applied) -> Result<()> {
-    if !c.room_exists(id) {
-        let rec = RoomRecord { id: id.to_owned(), ..Default::default() };
-        c.rooms.borrow_mut().insert(id.to_owned(), RoomState::new(rec));
-    }
-    if !r.timeline.is_empty() {
-        c.ensure_loaded(id).await?;
-    }
-    applied.changed.insert(id.to_owned());
-
-    // Parse the timeline first, outside the room's borrow: decrypting awaits.
-    let mut incoming: Vec<EvRecord> = Vec::with_capacity(r.timeline.len());
-    for raw in &r.timeline {
-        incoming.push(EvRecord { seq: 0, raw: raw.get().to_owned(), clear: None, shield: None, utd: None, txn: None, redacted_by: None });
-    }
-    for rec in incoming.iter_mut() {
-        crypto::decrypt_record(c, id, rec).await;
-    }
-    // Where what it sends again already is: stored, or placed and not yet stored.
-    let ids: Vec<Option<String>> = incoming.iter().map(|e| event_id_of(&e.raw)).collect();
-    let stored = if incoming.is_empty() { Default::default() } else { crate::timeline::paginate::positions(c, id, &ids).await? };
-    let mut members_changed = false;
-    let mut redactions: Vec<(String, String)> = Vec::new();
+    if e2ee
+        .as_ref()
+        .is_some_and(|v| !v.device_lists.changed.is_empty() || !v.device_lists.left.is_empty())
+        || account_data.as_ref().is_some_and(|v| !v.global.is_empty())
     {
-        let mut rooms = c.rooms.borrow_mut();
-        // A local forget can remove the room during decryption or the store read.
-        let Some(room) = rooms.get_mut(id) else { return Ok(()) };
-        let rec = &mut room.rec;
-        room.dirty = true;
-        if let Some(m) = membership(r) {
-            rec.membership = m;
-        }
-        if let Some(n) = &r.name {
-            rec.server_name = n.as_str().map(str::to_owned);
-        }
-        if let Some(a) = &r.avatar {
-            rec.server_avatar = a.as_str().map(str::to_owned);
-        }
-        if let Some(h) = &r.heroes {
-            rec.heroes = h.clone();
-        }
-        if let Some(d) = r.is_dm {
-            rec.is_dm = d;
-        }
-        if let Some(n) = r.joined_count {
-            rec.joined_count = n;
-        }
-        if let Some(n) = r.invited_count {
-            rec.invited_count = n;
-        }
-        if let Some(n) = r.bump_stamp {
-            rec.bump_stamp = rec.bump_stamp.max(n);
-        }
-        if let Some(n) = r.notification_count {
-            rec.notification_count = n;
-        }
-        if let Some(n) = r.highlight_count {
-            rec.highlight_count = n;
-        }
-        if let Some(s) = r.invite_state.as_ref().or(r.stripped_state.as_ref()) {
-            rec.state_ver += 1;
-            rec.stripped = s.iter().map(|e| e.get().to_owned()).collect();
-        }
-        for raw in &r.required_state {
-            if let Ok(v) = serde_json::from_str::<Value>(raw.get())
-                && let (Some(t), Some(k)) = (v.get("type").and_then(Value::as_str), v.get("state_key").and_then(Value::as_str))
-            {
-                if t == "m.room.member" {
-                    members_changed = true;
-                }
-                rec.set_state(t, k, raw.get().to_owned());
-            }
-        }
-
-        // The timeline: where each event goes in the room's history (`timeline::chunks`).
-        let (mut older, newer) = if incoming.is_empty() { Default::default() } else { crate::timeline::chunks::apply_sync(&mut room.rec, incoming, &ids, r.limited, r.prev_batch.as_deref(), &stored) };
-        applied.sends_changed |= crate::timeline::send::claim(c, id, &mut older);
-        for ev in room.place(older) {
-            // What it finds counts for where the room sorts.
-            if bumps(&ev) {
-                room.rec.activity = room.rec.activity.max(ev.ts);
-            }
-        }
-        let mut news = Vec::with_capacity(newer.len());
-        for mut e in newer {
-            if event_id_of(&e.raw).is_some_and(|i| c.sends.borrow().taken_back.contains(&i)) {
-                e.redacted_by = Some("local".into());
-                e.clear = None;
-            }
-            let Some(ev) = Event::parse(e.clone()) else { continue };
-            if let Some(key) = &ev.state_key
-                && !ev.redacted
-            {
-                if ev.kind == "m.room.member" {
-                    members_changed = true;
-                }
-                room.rec.set_state(&ev.kind, key, ev.rec.raw.clone());
-            }
-            if ev.kind == "m.room.redaction" {
-                let target = ev.content.get("redacts").and_then(Value::as_str).or_else(|| ev.unsigned.get("redacts").and_then(Value::as_str));
-                let target = target.map(str::to_owned).or_else(|| serde_json::from_str::<Value>(&ev.rec.raw).ok().and_then(|v| v["redacts"].as_str().map(str::to_owned)));
-                if let Some(t) = target {
-                    c.sends.borrow_mut().taken_back.remove(&t);
-                    redactions.push((t, ev.event_id.clone()));
-                }
-            }
-            if bumps(&ev) {
-                room.rec.activity = room.rec.activity.max(ev.ts);
-            }
-            // A transaction id lets claim match this send before its HTTP response arrives.
-            if ev.sender == c.me
-                && let Some(txn) = ev.unsigned.get("transaction_id").and_then(Value::as_str)
-            {
-                e.txn = Some(txn.to_owned());
-            }
-            if c.watched.borrow().contains(id) {
-                c.emit(&format!("roomEvent:{id}"), "event", &crate::ops::widget_json(id, &ev).to_string());
-            }
-            news.push(e);
-        }
-        applied.sends_changed |= crate::timeline::send::claim(c, id, &mut news);
-        room.place(news);
-        // Keep what's in memory bounded while it isn't open; the rest stays stored.
-        if !c.views.borrow().values().any(|v| v.room == id) && room.events().len() > 2 * crate::client::TAIL {
-            room.trim(crate::client::TAIL);
+        c.runtime.keys_changed();
+    }
+    let since = to_device.as_ref().map(|d| d.next_batch.clone());
+    if since.is_some() {
+        next.to_device_since = since.clone();
+    }
+    let (device, keys) = crypto::receive_sync(
+        c,
+        to_device.as_ref().map_or(&[], |d| d.events.as_slice()),
+        e2ee.as_ref()
+            .map(|e| (&e.device_lists.changed, &e.device_lists.left)),
+        e2ee.as_ref().map(|e| &e.device_one_time_keys_count),
+        e2ee.as_ref()
+            .and_then(|e| e.device_unused_fallback_key_types.as_ref()),
+        since,
+    )
+    .await?;
+    let mut frame = Frame::default();
+    let empty = rooms.is_empty();
+    let mut slice = crate::rt::monotonic();
+    for (id, change) in rooms {
+        frame.room(c, id, change).await?;
+        // The wasm executor also services input, sends and visible room opens.
+        if cfg!(target_arch = "wasm32") && crate::rt::monotonic() - slice > 6.0 {
+            crate::rt::sleep(0).await;
+            slice = crate::rt::monotonic();
         }
     }
-    for (target, by) in redactions {
-        apply_redaction(c, id, &target, &by);
+    if let Some(data) = account_data {
+        frame.account_data(c, &data);
     }
-    if members_changed && c.with_room(id, |r| r.rec.is_encrypted()).unwrap_or(false) {
-        applied.track.insert(id.to_owned());
+    if let Some(events) = receipts {
+        frame.receipts(c, events).await?;
     }
+    if let Some(events) = typing {
+        Frame::typing(c, events)?;
+    }
+    frame.publish(c, next, empty).await?;
+    crypto::after_sync(c, device, keys).await;
+    crypto::pump(c);
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct StateKey<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: std::borrow::Cow<'a, str>,
+    #[serde(borrow)]
+    state_key: std::borrow::Cow<'a, str>,
+}
+
+impl RoomResult<'_> {
+    fn update_header(&mut self, r: &mut RoomRecord) {
+        if let Some(m) = &self.membership {
+            r.membership = Membership::from_str(m);
+        } else if self.invite_state.is_some() || self.stripped_state.is_some() {
+            r.membership = Membership::Invited;
+        }
+        if let Some(v) = self.name.take() {
+            r.server_name = v.as_str().map(str::to_owned);
+        }
+        if let Some(v) = self.avatar.take() {
+            r.server_avatar = v.as_str().map(str::to_owned);
+        }
+        if let Some(heroes) = self.heroes.take() {
+            r.heroes = heroes;
+        }
+        r.is_dm = self.is_dm.unwrap_or(r.is_dm);
+        r.joined_count = self.joined_count.unwrap_or(r.joined_count);
+        r.invited_count = self.invited_count.unwrap_or(r.invited_count);
+        r.bump_stamp = r.bump_stamp.max(self.bump_stamp.unwrap_or_default());
+        r.notification_count = self.notification_count.unwrap_or(r.notification_count);
+        r.highlight_count = self.highlight_count.unwrap_or(r.highlight_count);
+        if let Some(stripped) = self
+            .invite_state
+            .take()
+            .or_else(|| self.stripped_state.take())
+        {
+            r.stripped = stripped.into_iter().map(|s| s.get().to_owned()).collect();
+            r.state_ver += 1;
+        }
+        for raw in &self.required_state {
+            if let Ok(StateKey { kind, state_key }) = serde_json::from_str(raw.get()) {
+                r.set_state(&kind, &state_key, raw.get().to_owned());
+            }
+        }
+    }
+}
+
+fn redaction_target(event: &Event) -> Option<String> {
+    if event.kind != "m.room.redaction" {
+        return None;
+    }
+    if let Some(target) = event
+        .content
+        .get("redacts")
+        .or_else(|| event.unsigned.get("redacts"))
+        .and_then(Value::as_str)
+    {
+        return Some(target.to_owned());
+    }
+    #[derive(Deserialize)]
+    struct Redaction {
+        redacts: String,
+    }
+    serde_json::from_str::<Redaction>(&event.rec.raw)
+        .ok()
+        .map(|v| v.redacts)
+}
+
+impl Frame {
+    async fn room(&mut self, c: &Client, id: String, mut change: RoomResult<'_>) -> Result<()> {
+        use crate::timeline::{chunks, paginate, send};
+        use std::rc::Rc;
+
+        if !c.room_exists(&id) {
+            c.rooms.borrow_mut().insert(
+                id.clone(),
+                RoomState::new(RoomRecord {
+                    id: id.clone(),
+                    ..Default::default()
+                }),
+            );
+        }
+        let mut input = Vec::with_capacity(change.timeline.len());
+        let mut ids = Vec::with_capacity(change.timeline.len());
+        if !change.timeline.is_empty() {
+            self.leases.push(c.ensure_loaded(&id).await?);
+            for value in std::mem::take(&mut change.timeline) {
+                let raw = value.get();
+                let Some(eid) = event_id_of(raw) else {
+                    continue;
+                };
+                let hidden = c.sends.borrow().taken_back.contains(&eid);
+                let mut row = EvRecord {
+                    seq: 0,
+                    raw: raw.to_owned(),
+                    txn: None,
+                    clear: None,
+                    shield: None,
+                    utd: None,
+                    redacted_by: hidden.then(|| "local".into()),
+                };
+                if !hidden {
+                    crypto::decrypt_record(c, &id, &mut row).await;
+                }
+                input.push(row);
+                ids.push(Some(eid));
+            }
+        }
+        let existing = if !input.is_empty()
+            && c.with_room(&id, |r| !r.rec.chunks.is_empty())
+                .unwrap_or(false)
+        {
+            paginate::positions(c, &id, &ids).await?
+        } else {
+            Default::default()
+        };
+        let mut redactions = Vec::new();
+        let mut notifications = Vec::new();
+        let watched = c.watched.borrow().contains(&id);
+        {
+            let mut rooms = c.rooms.borrow_mut();
+            let Some(r) = rooms.get_mut(&id) else {
+                return Ok(());
+            };
+            let members = r.rec.state_gen;
+            change.update_header(&mut r.rec);
+            r.dirty = true;
+            if !input.is_empty() {
+                let (mut earlier, live) = chunks::apply_sync(
+                    &mut r.rec,
+                    input,
+                    &ids,
+                    change.limited,
+                    change.prev_batch.as_deref(),
+                    &existing,
+                );
+                send::claim(c, &id, &mut earlier);
+                for e in r.place(earlier) {
+                    if bumps(&e) {
+                        r.rec.activity = r.rec.activity.max(e.ts);
+                    }
+                }
+                // Decode the body once and share that instance with display,
+                // full-text indexing, ordering and the pending write journal.
+                let mut parsed: Vec<_> = live.into_iter().filter_map(Event::parse).collect();
+                for ev in &mut parsed {
+                    if let Some(key) = &ev.state_key
+                        && !ev.redacted
+                    {
+                        r.rec.set_state(&ev.kind, key, ev.rec.raw.clone());
+                    }
+                    if let Some(target) = redaction_target(ev) {
+                        c.sends.borrow_mut().taken_back.remove(&target);
+                        redactions.push((target, ev.event_id.clone()));
+                    }
+                    if bumps(ev) {
+                        r.rec.activity = r.rec.activity.max(ev.ts);
+                    }
+                    if ev.sender == c.me {
+                        ev.rec.txn = ev.unsigned["transaction_id"].as_str().map(str::to_owned);
+                    }
+                    if watched {
+                        notifications.push(crate::ops::widget_json(&id, ev));
+                    }
+                }
+                send::claim_live(c, &id, &mut parsed);
+                r.stage(parsed.into_iter().map(Rc::new).collect());
+            }
+            if members != r.rec.state_gen && r.rec.is_encrypted() {
+                self.track.insert(id.clone());
+            }
+        }
+        for (target, by) in redactions {
+            apply_redaction(c, &id, &target, &by);
+        }
+        for payload in notifications {
+            c.emit(&format!("roomEvent:{id}"), "event", &payload.to_string());
+        }
+        self.changed.insert(id);
+        Ok(())
+    }
 }
 
 pub fn event_id_of(raw: &str) -> Option<String> {
@@ -583,7 +706,9 @@ pub fn event_id_of(raw: &str) -> Option<String> {
 /// Redacts a stored event (from a redaction that arrived later).
 pub fn apply_redaction(c: &Client, room: &str, target: &str, by: &str) {
     c.with_room_mut(room, |r| {
-        let Some(ev) = r.find(target).cloned() else { return };
+        let Some(ev) = r.find(target).cloned() else {
+            return;
+        };
         if ev.redacted {
             return;
         }
@@ -595,19 +720,34 @@ pub fn apply_redaction(c: &Client, room: &str, target: &str, by: &str) {
 }
 
 fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
-    let Some(content) = ev.get("content").and_then(Value::as_object) else { return false };
+    let Some(content) = ev.get("content").and_then(Value::as_object) else {
+        return false;
+    };
     let mut rooms = c.rooms.borrow_mut();
-    let Some(room) = rooms.get_mut(id) else { return false };
-    let pos: std::collections::HashMap<&str, i64> = room.events.as_deref().unwrap_or_default().iter().map(|e| (e.event_id.as_str(), e.rec.seq)).collect();
+    let Some(room) = rooms.get_mut(id) else {
+        return false;
+    };
+    let pos: std::collections::HashMap<&str, i64> = room
+        .events
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|e| (e.event_id.as_str(), e.rec.seq))
+        .collect();
     let mut changed = false;
     for (event_id, types) in content {
         for kind in ["m.read", "m.read.private"] {
-            let Some(users) = types.get(kind).and_then(Value::as_object) else { continue };
+            let Some(users) = types.get(kind).and_then(Value::as_object) else {
+                continue;
+            };
             if kind == "m.read.private" && !users.contains_key(&c.me) {
                 continue;
             }
             for (user, r) in users {
-                let thread = r.get("thread_id").and_then(Value::as_str).map(str::to_owned);
+                let thread = r
+                    .get("thread_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
                 // Only the main timeline's (or unthreaded) receipts place someone in a chat.
                 if thread.as_deref().is_some_and(|t| t != "main") {
                     continue;
@@ -615,7 +755,8 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
                 let ts = r.get("ts").and_then(Value::as_u64).unwrap_or(0);
                 let newer = match room.rec.receipts.get(user) {
                     None => true,
-                    Some(old) => match (pos.get(event_id.as_str()), pos.get(old.event_id.as_str())) {
+                    Some(old) => match (pos.get(event_id.as_str()), pos.get(old.event_id.as_str()))
+                    {
                         (Some(a), Some(b)) => a > b,
                         (Some(_), None) => true,
                         (None, Some(_)) => false,
@@ -623,7 +764,14 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
                     },
                 };
                 if newer && room.rec.receipts.get(user).map(|o| &o.event_id) != Some(event_id) {
-                    room.rec.receipts.insert(user.clone(), Receipt { event_id: event_id.clone(), ts, thread });
+                    room.rec.receipts.insert(
+                        user.clone(),
+                        Receipt {
+                            event_id: event_id.clone(),
+                            ts,
+                            thread,
+                        },
+                    );
                     changed = true;
                 }
             }
@@ -635,14 +783,16 @@ fn apply_receipts(c: &Client, id: &str, ev: &Value) -> bool {
     changed
 }
 
-
 /// The keys sent to this device since sync last ran, without the rest of sync: for the iPhone's
 /// notification extension, opening a message the app (stopped in the background) hasn't the key
 /// to yet. Its own connection, so the app's position stays the app's; the to-device position
 /// moves for both, as the server drops what it has delivered.
 pub async fn catch_up_keys(c: &Client) -> Result<()> {
     let stored: Option<crate::client::SyncPos> = c.store.meta("sync").await?;
-    let since = stored.as_ref().and_then(|p| p.to_device_since.clone()).or_else(|| c.sync.borrow().to_device_since.clone());
+    let since = stored
+        .as_ref()
+        .and_then(|p| p.to_device_since.clone())
+        .or_else(|| c.sync.borrow().to_device_since.clone());
     let body = json!({
         "conn_id": "notifications",
         "lists": {},
@@ -652,18 +802,44 @@ pub async fn catch_up_keys(c: &Client) -> Result<()> {
         }
     });
     let bytes = serde_json::to_vec(&body)?;
-    let res = c.api.send("POST", &format!("{PATH}?timeout=0"), Some(&bytes), Some("application/json"), 10_000).await?;
+    let res = c
+        .api
+        .send(
+            "POST",
+            &format!("{PATH}?timeout=0"),
+            Some(&bytes),
+            Some("application/json"),
+            10_000,
+        )
+        .await?;
     if !(200..300).contains(&res.status) {
         return Err(crate::api::server_error(res.status, &res.body, None));
     }
     let r: Response = serde_json::from_slice(&res.body)?;
-    let next = r.extensions.to_device.as_ref().map(|t| t.next_batch.clone());
+    let next = r
+        .extensions
+        .to_device
+        .as_ref()
+        .map(|t| t.next_batch.clone());
     crypto::receive_sync(
         c,
-        r.extensions.to_device.as_ref().map(|t| t.events.as_slice()).unwrap_or(&[]),
-        r.extensions.e2ee.as_ref().map(|e| (&e.device_lists.changed, &e.device_lists.left)),
-        r.extensions.e2ee.as_ref().map(|e| &e.device_one_time_keys_count),
-        r.extensions.e2ee.as_ref().and_then(|e| e.device_unused_fallback_key_types.as_ref()),
+        r.extensions
+            .to_device
+            .as_ref()
+            .map(|t| t.events.as_slice())
+            .unwrap_or(&[]),
+        r.extensions
+            .e2ee
+            .as_ref()
+            .map(|e| (&e.device_lists.changed, &e.device_lists.left)),
+        r.extensions
+            .e2ee
+            .as_ref()
+            .map(|e| &e.device_one_time_keys_count),
+        r.extensions
+            .e2ee
+            .as_ref()
+            .and_then(|e| e.device_unused_fallback_key_types.as_ref()),
         next.clone(),
     )
     .await?;

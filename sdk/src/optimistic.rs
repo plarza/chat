@@ -28,6 +28,7 @@ pub async fn state(c: &Client, room: &str, kind: &str, key: &str, content: Value
     let path = format!("/_matrix/client/v3/rooms/{}/state/{}/{}", api::encode(room), api::encode(kind), api::encode(key));
     if let Err(e) = c.api.put(&path, &content).await {
         c.with_room_mut(room, |r| {
+            if r.rec.state.get(kind).and_then(|m|m.get(key))!=Some(&local.to_string()) {return}
             match before.flatten() {
                 Some(old) => r.rec.set_state(kind, key, old),
                 None => {
@@ -66,6 +67,7 @@ pub async fn room_data(c: &Client, room: &str, kinds: &[&str], content: Value) -
     if let Err(e) = first {
         c.with_room_mut(room, |r| {
             for (k, old) in kinds.iter().zip(before) {
+                if r.rec.account_data.get(*k)!=Some(&content) {continue}
                 match old {
                     Some(v) => r.rec.account_data.insert((*k).to_owned(), v),
                     None => r.rec.account_data.remove(*k),
@@ -95,7 +97,7 @@ pub async fn tags(c: &Client, room: &str, add: Option<&str>, remove: &[&str]) ->
             t.remove(*x);
         }
         r.dirty = true;
-        old
+        (old,tags.clone())
     });
     shown(c, room);
     let base = format!("/_matrix/client/v3/user/{}/rooms/{}/tags", api::encode(&c.me), api::encode(room));
@@ -112,7 +114,9 @@ pub async fn tags(c: &Client, room: &str, add: Option<&str>, remove: &[&str]) ->
     }
     if let Err(e) = out {
         c.with_room_mut(room, |r| {
-            match before.flatten() {
+            let Some((before,local))=before else {return};
+            if r.rec.account_data.get("m.tag")!=Some(&local) {return}
+            match before {
                 Some(v) => r.rec.account_data.insert("m.tag".into(), v),
                 None => r.rec.account_data.remove("m.tag"),
             };

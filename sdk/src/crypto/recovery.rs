@@ -93,19 +93,12 @@ pub async fn show(c: &Client) {
 /// for a new account, keep backing up, and keep the UI's crypto state current.
 pub fn watch(c: &Client) {
     let c = c.clone();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         // What's known already (recovery, backup), at once.
         show(&c).await;
         // Wait for the first sync and the machine's own keys query.
-        for _ in 0..600 {
-            if c.stopped.get() {
-                return;
-            }
-            if c.sync.borrow().pos.is_some() && !c.crypto_busy.get() {
-                break;
-            }
-            rt::sleep(100).await;
-        }
+        c.runtime.until("crypto-ready",60_000,||c.sync.borrow().pos.is_some() && !c.crypto_busy.get()).await;
+        if c.stopped.get() {return}
         if let Ok(me) = me(&c) {
             let _ = c.olm.update_tracked_users([me.as_ref()]).await;
             let _ = crypto::send_outgoing(&c).await;
@@ -120,13 +113,16 @@ pub fn watch(c: &Client) {
             if c.stopped.get() {
                 break;
             }
+            let generation=c.runtime.keys.get();
+            let mut retry=false;
             if let Err(e) = backup_round(&c, None).await
                 && !matches!(e, Error::SignedOut { .. })
             {
+                retry=true;
                 rt::warn(&format!("[recovery] backup: {e}"));
             }
             show(&c).await;
-            rt::sleep(10_000).await;
+            c.runtime.until("keys",if retry {10_000} else {300_000},||generation!=c.runtime.keys.get()).await;
         }
     });
 }
@@ -297,7 +293,7 @@ pub async fn recover(c: &Client, input: &str) -> Result<()> {
     {
         enable_backup(c, &k, version).await?;
         let c2 = c.clone();
-        rt::spawn(async move {
+        c.runtime.clone().spawn(async move {
             let _ = download_all(&c2).await;
         });
     }
@@ -332,7 +328,7 @@ pub async fn enable(c: &Client, passphrase: Option<&str>) -> Result<String> {
         let report = move |done: u64, total: u64| {
             cc.recovery.borrow_mut().enabling = Some(json!({ "step": "Backing up keys", "done": done, "total": total }));
             let c3 = cc.clone();
-            rt::spawn(async move { show(&c3).await });
+            cc.runtime.clone().spawn(async move { show(&c3).await });
         };
         backup_round(c, Some(&report)).await?;
         Ok(ssss.to_base58())

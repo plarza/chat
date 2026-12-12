@@ -76,7 +76,7 @@
 	$effect(() => {
 		const id = ui.roomId;
 		if (!id) return;
-		if (rooms.live[id]) present = id;
+		if (rooms.live.has(id)) present = id;
 		else if (present === id && rooms.loaded) ui.open(undefined);
 	});
 
@@ -95,9 +95,9 @@
 		reportFocus();
 	});
 
+	const mentions = $derived(rooms.badge(rooms.joined).mentions);
 	// The tab's title shows unread mentions; so does the icon of Chat added to a home screen or dock.
 	$effect(() => {
-		const { mentions } = rooms.badge(rooms.joined);
 		document.title = mentions ? `(${mentions}) Chat` : 'Chat';
 		if ('setAppBadge' in navigator) void (mentions ? navigator.setAppBadge(mentions) : navigator.clearAppBadge()).catch(() => {});
 	});

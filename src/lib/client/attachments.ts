@@ -1,13 +1,13 @@
 // Prepares files for upload: kind, dimensions, duration and a thumbnail, measured in the browser.
 
 import type { OutgoingAttachment } from '#lib/protocol.ts';
-import { api, roomState } from './api.ts';
+import { sdk } from './bridge.ts';
+import { api } from './api.ts';
 import { bytes } from './format.ts';
 import { session } from './state.svelte.ts';
 import { compatibleVideo, measure } from './video.ts';
 import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable, type Encoded } from './image.ts';
 
-const bridgedRooms = new Map<string, Promise<boolean>>();
 let limit: { server: string; value: Promise<number | undefined> } | undefined;
 
 /** Start on selection. Older homeservers may not advertise a limit. */
@@ -31,15 +31,7 @@ function uploadLimit() {
 
 /** Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state. */
 export function bridged(roomId: string): Promise<boolean> {
-	let known = bridgedRooms.get(roomId);
-	if (!known) {
-		known = roomState(roomId).then(
-			(state) => state.some((e) => e.type === 'm.bridge' || e.type === 'uk.half-shot.bridge'),
-			() => { bridgedRooms.delete(roomId); return false; }
-		);
-		bridgedRooms.set(roomId, known);
-	}
-	return known;
+	return sdk.isBridged(roomId).catch(() => false);
 }
 
 export interface Pending {

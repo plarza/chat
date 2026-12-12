@@ -1,112 +1,160 @@
 import Foundation
 import SwiftUI
 
-/// Other people's presence. Sliding sync doesn't carry it, so it's asked for: avatars that show it
-/// watch the person while they're on screen, and the watched are asked again every minute while
-/// the app is open. The same rules as the web app (client/people.svelte.ts).
-@Observable
+/// Presence is independent of sliding sync. Each avatar observes only its
+/// own record. One deadline services the visible set while the app is active.
+@MainActor @Observable
 final class Presences {
     enum Kind: Equatable { case online, away, offline }
 
-    private(set) var of: [String: Kind] = [:]
+    @MainActor @Observable
+    fileprivate final class Entry {
+        var kind: Kind?
+        @ObservationIgnored var watchers = 0
+        @ObservationIgnored var fetched: ContinuousClock.Instant?
+        @ObservationIgnored var due = ContinuousClock.now
+    }
 
-    @ObservationIgnored private var watchers: [String: Int] = [:]
-    @ObservationIgnored private var fetchedAt: [String: Date] = [:]
-    @ObservationIgnored private var inflight = Set<String>()
-    @ObservationIgnored private weak var session: Session?
+    @ObservationIgnored private var records: [String: Entry] = [:]
+    @ObservationIgnored private var visible = Set<String>()
+    @ObservationIgnored private var pending: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var timer: Task<Void, Never>?
-    /// The app is in front: polling stops in the background.
+    @ObservationIgnored private var next: ContinuousClock.Instant?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private weak var client: EngineClient?
     @ObservationIgnored var active = true {
         didSet {
-            if active { refreshWatched(olderThan: 15) }
-            pace()
+            guard active != oldValue else { return }
+            if active {
+                let now = ContinuousClock.now
+                for id in visible {
+                    guard let row = records[id] else { continue }
+                    if let last = row.fetched, last.duration(to: now) < .seconds(15) { continue }
+                    row.due = now
+                }
+            }
+            plan()
         }
     }
-    @ObservationIgnored private var started = false
 
     init(session: Session) {
-        self.session = session
-        session.whenStarted { [weak self] _ in self?.start() }
+        session.whenStarted { [weak self] client in
+            self?.client = client
+            self?.plan()
+        }
         session.whenStopped { [weak self] in self?.stop() }
     }
 
-    func watch(_ userId: String) {
-        let n = watchers[userId, default: 0]
-        watchers[userId] = n + 1
-        if n == 0, Date.now.timeIntervalSince(fetchedAt[userId] ?? .distantPast) > 60 { refresh(userId) }
-        pace()
+    private func record(_ id: String) -> Entry {
+        if let entry = records[id] { return entry }
+        let entry = Entry()
+        records[id] = entry
+        return entry
     }
 
-    func unwatch(_ userId: String) {
-        let left = watchers[userId, default: 1] - 1
-        watchers[userId] = left > 0 ? left : nil
-        pace()
+    func kind(_ id: String) -> Kind? { record(id).kind }
+
+    func watch(_ id: String) {
+        let row = record(id)
+        row.watchers += 1
+        guard row.watchers == 1 else { return }
+        visible.insert(id)
+        // Skip rows that disappear again during the first frames of a swipe.
+        row.due = max(row.due, ContinuousClock.now.advanced(by: .milliseconds(80)))
+        plan()
     }
 
-    private func start() {
-        started = true
-        pace()
-    }
-
-    /// The fifteen-second check runs only while someone whose presence is on screen is watched and the app is in
-    /// front: with no dot to keep fresh, nothing wakes.
-    private func pace() {
-        let wanted = started && active && !watchers.isEmpty
-        if wanted, timer == nil {
-            timer = Task { [weak self] in
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(15))
-                    self?.refreshWatched(olderThan: 60)
-                }
-            }
-        } else if !wanted, let running = timer {
-            running.cancel()
-            timer = nil
-        }
+    func unwatch(_ id: String) {
+        guard let row = records[id], row.watchers > 0 else { return }
+        row.watchers -= 1
+        guard row.watchers == 0 else { return }
+        visible.remove(id)
+        if records.count > 192 && pending[id] == nil { records[id] = nil }
+        plan()
     }
 
     private func stop() {
-        started = false
+        generation += 1
         timer?.cancel()
         timer = nil
-        of = [:]
-        fetchedAt = [:]
+        next = nil
+        client = nil
+        for task in pending.values { task.cancel() }
+        pending.removeAll()
+        for row in records.values {
+            row.kind = nil
+            row.fetched = nil
+            row.due = .now
+        }
+        records = records.filter { $0.value.watchers > 0 }
     }
 
-    private func refreshWatched(olderThan seconds: TimeInterval) {
-        guard active else { return }
-        for id in watchers.keys where Date.now.timeIntervalSince(fetchedAt[id] ?? .distantPast) > seconds { refresh(id) }
-    }
-
-    private func refresh(_ userId: String) {
-        guard let client = session?.client, inflight.insert(userId).inserted else { return }
-        fetchedAt[userId] = .now
-        Task {
-            defer { inflight.remove(userId) }
-            guard let r = try? await API.call(client, "GET", "/_matrix/client/v3/presence/\(API.path(userId))/status") as? [String: Any],
-                  let p = r["presence"] as? String else {
-                // A server that doesn't share it: no dot rather than a wrong one.
-                of[userId] = nil
-                return
+    private func plan() {
+        var first: ContinuousClock.Instant?
+        if active, let client, pending.count < 4 {
+            let now = ContinuousClock.now
+            for id in visible {
+                guard pending[id] == nil, let row = records[id] else { continue }
+                if row.due <= now {
+                    refresh(id, row: row, client: client)
+                    if pending.count == 4 { first = nil; break }
+                } else {
+                    first = min(first ?? row.due, row.due)
+                }
             }
-            // "online" that hasn't been active for a while reads as away.
-            let stale = p == "online" && (r["currently_active"] as? Bool) != true && ((r["last_active_ago"] as? Double) ?? 0) > 600_000
-            of[userId] = p == "online" && !stale ? .online : p == "online" || p == "unavailable" ? .away : .offline
+        }
+        guard first != next else { return }
+        timer?.cancel()
+        timer = nil
+        next = first
+        guard let first else { return }
+        timer = Task { [weak self] in
+            do { try await Task.sleep(until: first, tolerance: .milliseconds(30), clock: .continuous) }
+            catch { return }
+            guard let self, !Task.isCancelled else { return }
+            next = nil
+            timer = nil
+            plan()
+        }
+    }
+
+    private func refresh(_ id: String, row: Entry, client: EngineClient) {
+        let token = generation
+        pending[id] = Task { [weak self] in
+            let path = "/_matrix/client/v3/presence/\(API.path(id))/status"
+            let response = try? await API.call(client, "GET", path) as? [String: Any]
+            guard let self, generation == token, !Task.isCancelled else { return }
+            pending[id] = nil
+            row.fetched = .now
+            row.due = ContinuousClock.now.advanced(by: .seconds(60))
+            let value: Kind?
+            if let state = response?["presence"] as? String {
+                let stale = response?["currently_active"] as? Bool != true && (response?["last_active_ago"] as? Double ?? 0) > 600_000
+                value = state == "online" && !stale ? .online : state == "online" || state == "unavailable" ? .away : .offline
+            } else { value = nil }
+            if row.kind != value { row.kind = value }
+            if row.watchers == 0 && records.count > 192 { records[id] = nil }
+            plan()
         }
     }
 }
 
-/// Keeps someone's presence fresh while the view is on screen.
 struct WatchPresence: ViewModifier {
     let userId: String?
     @Environment(Presences.self) private var presences
+    @State private var watching: String?
+
+    private func follow(_ id: String?) {
+        guard watching != id else { return }
+        if let watching { presences.unwatch(watching) }
+        watching = id
+        if let id { presences.watch(id) }
+    }
+
     func body(content: Content) -> some View {
         content
-            .onAppear { if let userId { presences.watch(userId) } }
-            .onDisappear { if let userId { presences.unwatch(userId) } }
-            .onChange(of: userId) { old, new in
-                if let old { presences.unwatch(old) }
-                if let new { presences.watch(new) }
-            }
+            .onAppear { follow(userId) }
+            .onDisappear { follow(nil) }
+            .onChange(of: userId) { _, new in follow(new) }
     }
 }

@@ -81,26 +81,8 @@ pub async fn sleep(ms: u64) {
     tokio::time::sleep(Duration::from_millis(ms)).await;
 }
 
-thread_local! {
-    /// What the engine has going (sync, crypto, search), to stop when its account closes.
-    static TASKS: RefCell<Vec<tokio::task::AbortHandle>> = const { RefCell::new(Vec::new()) };
-}
-
 pub fn spawn<F: Future<Output = ()> + 'static>(f: F) {
-    let h = tokio::task::spawn_local(f).abort_handle();
-    TASKS.with(|t| {
-        let mut t = t.borrow_mut();
-        t.retain(|h| !h.is_finished());
-        t.push(h);
-    });
-}
-
-/// Stops everything `spawn` started: an account closing lets go of its stores only once nothing
-/// holds it (the app in the background must hold no lock on a file it shares).
-pub fn abort_all() {
-    for h in TASKS.with(|t| std::mem::take(&mut *t.borrow_mut())) {
-        h.abort();
-    }
+    tokio::task::spawn_local(f);
 }
 
 #[cfg(target_vendor = "apple")]

@@ -2,6 +2,37 @@ import SwiftUI
 import Foundation
 import UIKit
 
+nonisolated extension ConversationFrame {
+    static func frames(_ client: EngineClient, topic: String) -> AsyncStream<ConversationFrame> {
+        let incoming = client.watch(topic)
+        let (stream, output) = AsyncStream<ConversationFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let reader = Task.detached(priority: .userInitiated) {
+            defer { output.finish() }
+            let decoder = JSONDecoder()
+            var frame = ConversationFrame()
+            var repairing = false
+            for await update in incoming {
+                if Task.isCancelled { break }
+                let decoded = try? decoder.decode(Wire.TimelineEvent.self, from: update.data)
+                let result = decoded.map { frame.consume($0) } ?? .repair
+                switch result {
+                case .ignore: continue
+                case .display:
+                    if frame.initial { repairing = false }
+                    if case .terminated = output.yield(frame) { return }
+                case .repair:
+                    guard !repairing else { continue }
+                    repairing = true
+                    do { try await client.call("timelineSnapshot", ["topic": topic]) }
+                    catch { repairing = false }
+                }
+            }
+        }
+        output.onTermination = { _ in reader.cancel() }
+        return stream
+    }
+}
+
 /// One room's messages (or one thread's, its pinned messages, or a window around one message),
 /// live: the engine's `timeline:` topic, a snapshot and then changes to it.
 @Observable
@@ -60,84 +91,205 @@ final class TimelineModel {
     private var view: String? { pinned ? "pinned" : focus.map { "at:\($0)" } ?? threadRoot }
     private var topic: String { "timeline:\(roomId)" + (view.map { "|\($0)" } ?? "") }
 
+    @ObservationIgnored private var visit = 0
+    @ObservationIgnored private var version: UInt64?
+    @ObservationIgnored private var opening: CheckedContinuation<Void, Never>?
+    @ObservationIgnored private var receiptProfiles: [String: Wire.Member] = [:]
+    @ObservationIgnored private var loadingProfiles = false
+    @ObservationIgnored private var local: [TItem] = []
+
+    // Search and notification jumps resume on the frame containing their
+    // target. A complete room snapshot can also tell us to fetch context.
+    @ObservationIgnored private var arrivals: [UUID: AsyncStream<Void>.Continuation] = [:]
+
+    func itemForJump(_ event: String, thread: Bool) async -> TItem? {
+        func find() -> TItem? { items.first { $0.event?.eventId == event } }
+        if let row = find() { return row }
+        guard !Task.isCancelled, !ready || thread else { return nil }
+        let id = UUID()
+        let changes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        arrivals[id] = changes.continuation
+        let timeout = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            changes.continuation.finish()
+        }
+        defer {
+            timeout.cancel()
+            arrivals[id] = nil
+            changes.continuation.finish()
+        }
+        for await _ in changes.stream {
+            guard !Task.isCancelled else { return nil }
+            if let row = find() { return row }
+            if ready && !thread { break }
+        }
+        return nil
+    }
+
     func open() async {
         guard tasks.isEmpty else { return }
-        let updates = client.decoded(client.watch(topic), as: Wire.TimelineEvent.self)
+        visit += 1
+        let token = visit
+        let stream = ConversationFrame.frames(client, topic: topic)
         tasks.append(Task { [weak self] in
-            for await e in updates { self?.apply(e) }
+            for await frame in stream {
+                guard let self, !Task.isCancelled, visit == token else { break }
+                show(frame)
+            }
         })
-        if threadRoot == nil, !pinned, focus == nil {
-            let typing = client.watch("typing:\(roomId)")
+        if view == nil {
+            let updates = client.decoded(client.watch("typing:\(roomId)"), as: [String].self)
             tasks.append(Task { [weak self] in
-                for await u in typing {
-                    guard let ids = Wire.decode([String].self, u.data) else { continue }
-                    self?.typing = ids.filter { $0 != self?.me }
+                for await users in updates {
+                    guard let self, visit == token, !Task.isCancelled else { break }
+                    let incoming = users.filter { $0 != me }
+                    if typing != incoming { typing = incoming }
                 }
             })
         }
-        // Who has read what, by name and picture: the member list has them.
-        let client = client
-        let roomId = roomId
-        tasks.append(Task { [weak self] in
-            guard let list = try? await client.call("members", roomId, as: [Wire.Member].self) else { return }
-            var names: [String: String] = [:], avatars: [String: String] = [:]
-            for m in list {
-                if let n = m.displayName, !n.isEmpty { names[m.userId] = n }
-                if let a = m.avatarUrl { avatars[m.userId] = a }
+        guard focus != nil && !ready else { return }
+        let timeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            guard let self, visit == token, !ready else { return }
+            failed = true
+            finishOpening()
+        }
+        defer { timeout.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { c in
+                if Task.isCancelled || ready || visit != token { c.resume() }
+                else { opening = c }
             }
-            guard let self else { return }
-            self.names = names
-            self.avatars = avatars
-            let named = self.items.map(self.named)
-            if named != self.items { self.items = named }
-        })
-        if focus != nil, !ready {
-            // A window waits for its first snapshot. A newer jump can cancel this
-            // wait immediately, even if the server never answers.
-            let timeout = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                guard let self, !self.ready else { return }
-                self.failed = true
-                self.finishOpening()
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                if self?.visit == token { self?.finishOpening() }
             }
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { opening = $0 }
-            } onCancel: {
-                Task { @MainActor [weak self] in self?.finishOpening() }
-            }
-            timeout.cancel()
         }
     }
 
-    @ObservationIgnored private var opening: CheckedContinuation<Void, Never>?
-
     private func finishOpening() {
-        opening?.resume()
+        let pending = opening
         opening = nil
+        pending?.resume()
     }
 
     func close() {
-        for t in tasks { t.cancel() }
-        tasks = []
+        visit += 1
+        for task in tasks { task.cancel() }
+        tasks.removeAll()
+        for waiter in arrivals.values { waiter.finish() }
+        arrivals.removeAll()
+        loadingProfiles = false
+        version = nil
         finishOpening()
     }
 
-    /// Members' display names and pictures, by user ID.
-    @ObservationIgnored private var names: [String: String] = [:]
-    @ObservationIgnored private var avatars: [String: String] = [:]
+    /// Keep a bounded, paintable tail. Reopening it starts a new subscription
+    /// before it can send receipts or request pages.
+    func park() {
+        guard !tasks.isEmpty || items.count > 24 else { return }
+        close()
+        receiptProfiles = [:]
+        if items.count > 24 { items = Array(items.suffix(24)) }
+        typing = []
+        paginating = false
+        atStart = false
+        ready = false
+        displayed = nil
+        layout = nil
+    }
 
-    /// Readers by name and picture.
+    private func identifyReaders() {
+        guard !loadingProfiles, receiptProfiles.isEmpty, items.contains(where: { $0.event?.readBy.isEmpty == false }) else { return }
+        loadingProfiles = true
+        let token = visit, client = client, room = roomId
+        tasks.append(Task { [weak self] in
+            let result = try? await client.call("members", room, as: [Wire.Member].self)
+            guard let self, !Task.isCancelled, visit == token else { return }
+            guard let result else { loadingProfiles = false; return }
+            receiptProfiles = Dictionary(result.map { ($0.userId, $0) }, uniquingKeysWith: { _, last in last })
+            let enriched = items.map(named)
+            if enriched != items {
+                let saved = layout
+                items = enriched
+                layout = saved
+            }
+        })
+    }
+
     private func named(_ item: TItem) -> TItem {
-        guard var e = item.event, !e.readBy.isEmpty, !names.isEmpty || !avatars.isEmpty else { return item }
-        var changed = false
-        for i in e.readBy.indices {
-            let id = e.readBy[i].userId
-            guard e.readBy[i].name != names[id] || e.readBy[i].avatar != avatars[id] else { continue }
-            e.readBy[i].name = names[id]
-            e.readBy[i].avatar = avatars[id]
-            changed = true
+        guard !receiptProfiles.isEmpty, var row = item.event, !row.readBy.isEmpty else { return item }
+        var needsUpdate = false
+        for i in row.readBy.indices {
+            guard let profile = receiptProfiles[row.readBy[i].userId] else { continue }
+            let name = profile.displayName.flatMap { $0.isEmpty ? nil : $0 }
+            if row.readBy[i].name != name || row.readBy[i].avatar != profile.avatarUrl {
+                row.readBy[i].name = name
+                row.readBy[i].avatar = profile.avatarUrl
+                needsUpdate = true
+            }
         }
-        return changed ? TItem(id: item.id, kind: .event(e)) : item
+        return needsUpdate ? TItem(id: item.id, kind: .event(row)) : item
+    }
+
+    private func show(_ frame: ConversationFrame) {
+        let busy = frame.pagination == "loading", start = frame.pagination == "start"
+        if busy != paginating { paginating = busy }
+        if start != atStart { atStart = start }
+        guard frame.revision != version else { return }
+        let first = version == nil
+        version = frame.revision
+        if !local.isEmpty {
+            let confirmed = Set(frame.items.compactMap { $0.event?.txnId })
+            local.removeAll { row in
+                if let id = row.event?.txnId, confirmed.contains(id) { return true }
+                return frame.items.contains { $0.id == row.id }
+            }
+        }
+        if let (base, index) = frame.replacement, base == displayed, local.isEmpty,
+           items.count == frame.items.count, items.indices.contains(index) {
+            let old = items[index], row = named(frame.items[index])
+            if old != row {
+                let saved = old.id == row.id && old.eventId == row.eventId && old.layout == row.layout ? layout : nil
+                if Self.reactionChange(old, row) && !UIAccessibility.isReduceMotionEnabled {
+                    withAnimation(.spring(duration: 0.34, bounce: 0.2)) { items[index] = row }
+                } else { items[index] = row }
+                layout = saved
+            }
+        } else {
+            var rows = receiptProfiles.isEmpty ? frame.items : frame.items.map(named)
+            rows.append(contentsOf: local)
+            if ready && Self.onlyReactions(items, rows) && !UIAccessibility.isReduceMotionEnabled {
+                withAnimation(.spring(duration: 0.34, bounce: 0.2)) { items = rows }
+            } else if items != rows { items = rows }
+        }
+        displayed = version
+        if failed { failed = false }
+        if !ready { ready = true }
+        finishOpening()
+        for waiter in arrivals.values { waiter.yield() }
+        identifyReaders()
+        if first && !pinned && focus == nil && !atStart && items.lazy.filter({ $0.event != nil }).prefix(20).count < 20 {
+            tasks.append(Task { [weak self] in if !Task.isCancelled { await self?.paginate() } })
+        }
+    }
+
+    @ObservationIgnored private var displayed: UInt64?
+
+    private func preview(_ body: String, id: String) {
+        let event = TEvent(txnId: id, senderId: me, isOwn: true, date: Date(), content: .text(body: body, html: nil, kind: .text),
+                           edited: false, editable: false, canReply: false, reactions: [], readBy: [],
+                           sending: true, failed: false, threadCount: 0, jumbo: false)
+        let row = TItem(id: "txn:" + id, kind: .event(event))
+        local.append(row)
+        items.append(row)
+    }
+
+    private func discardPreview(_ id: String) {
+        let name = "txn:" + id
+        guard local.contains(where: { $0.id == name }) else { return }
+        local.removeAll { $0.id == name }
+        items.removeAll { $0.id == name }
     }
 
     private static func reactionChange(_ x: TItem, _ y: TItem) -> Bool {
@@ -155,88 +307,6 @@ final class TimelineModel {
             changed = true
         }
         return changed
-    }
-
-    /// Which version of the engine's list `items` is: a diff applies only to the version it was
-    /// made from (`Wire.TimelineEvent`).
-    @ObservationIgnored private var version: UInt64?
-    /// Asked the engine for the whole list again: a diff didn't follow on from `items`.
-    @ObservationIgnored private var resyncing = false
-
-    /// The whole list again, from the engine: what's shown stays until it comes, never a list made
-    /// by applying a change to one it wasn't made from.
-    private func resync() {
-        guard !resyncing else { return }
-        resyncing = true
-        let client = client, topic = topic
-        Task { [weak self] in
-            _ = try? await client.call("timelineSnapshot", ["topic": topic])
-            self?.resyncing = false
-        }
-    }
-
-    private func apply(_ e: Wire.TimelineEvent) {
-        let next: [TItem]
-        switch e.kind {
-        case "snapshot":
-            guard let v = e.v else { return }
-            // One from before the list this shows: nothing to do.
-            if let have = version, have > v { return }
-            version = v
-            next = (e.items ?? []).map { named($0.app) }
-            if let p = e.pagination { pagination(p) }
-        case "diff":
-            guard let v = e.v, let base = e.base else { return }
-            if let have = version, have >= v { return }
-            guard version == base else { return resync() }
-            // Progress, receipts, reactions and edits usually update exactly one
-            // row. Only regroup the list if a layout input actually changed.
-            if let ops = e.ops, ops.count == 1, case let .set(i, value) = ops[0] {
-                guard items.indices.contains(i) else { return resync() }
-                version = v
-                let old = items[i], row = named(value.app)
-                if old != row {
-                    let keep = old.id == row.id && old.eventId == row.eventId && old.layout == row.layout
-                    let saved = keep ? layout : nil
-                    if ready, Self.reactionChange(old, row), !UIAccessibility.isReduceMotionEnabled {
-                        withAnimation(.spring(duration: 0.34, bounce: 0.2)) { items[i] = row }
-                    } else {
-                        items[i] = row
-                    }
-                    layout = saved
-                }
-                failed = false
-                ready = true
-                finishOpening()
-                return
-            }
-            version = v
-            var list = items
-            Wire.apply((e.ops ?? []).map { $0.map { self.named($0.app) } }, to: &list)
-            next = list
-        default:
-            if let p = e.state ?? e.pagination { pagination(p) }
-            return
-        }
-        // A reaction makes its message taller: the conversation makes room in one movement with the
-        // chip, rather than jumping and then showing it.
-        if ready, Self.onlyReactions(items, next), !UIAccessibility.isReduceMotionEnabled {
-            withAnimation(.spring(duration: 0.34, bounce: 0.2)) { items = next }
-        } else if items != next {
-            items = next
-        }
-        failed = false
-        ready = true
-        finishOpening()
-        // A short history: more of it straight away.
-        if e.kind == "snapshot", !pinned, focus == nil, !atStart, next.lazy.filter({ $0.event != nil }).prefix(20).count < 20 {
-            Task { await paginate() }
-        }
-    }
-
-    private func pagination(_ p: String) {
-        paginating = p == "loading"
-        atStart = p == "start"
     }
 
     // MARK: Actions
@@ -281,15 +351,11 @@ final class TimelineModel {
     @ObservationIgnored private var paginatingForwards = false
 
     /// Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state.
-    private static var bridgedRooms: [String: Bool] = [:]
-    static func bridged(_ roomId: String) async -> Bool {
-        if let known = bridgedRooms[roomId] { return known }
-        let state = (try? await API.call(Media.shared.client, "GET", "/_matrix/client/v3/rooms/\(API.path(roomId))/state")) as? [[String: Any]]
-        let bridged = state?.contains { ["m.bridge", "uk.half-shot.bridge"].contains($0["type"] as? String ?? "") } ?? false
-        if state != nil { bridgedRooms[roomId] = bridged }
-        return bridged
+    private func bridged() async -> Bool {
+        (try? await client.call("isBridged", roomId) as? Bool) ?? false
     }
 
+    @ObservationIgnored weak var session: Session?
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var uploadLimit: Int?
 
@@ -311,18 +377,22 @@ final class TimelineModel {
         guard !body.isEmpty || !attachments.isEmpty else { return }
         let client = client
         let base = args([:])
+        let transaction = UUID().uuidString
+        if attachments.isEmpty { preview(body, id: transaction) }
         // Photos and videos take a moment to make ready: the app finishes them in the background.
-        if !attachments.isEmpty { Session.preparing += 1 }
+        let outgoing = session?.outgoing
+        outgoing?.begin()
         // Keep later messages behind a video being prepared for the same timeline.
         let previous = sending
         sending = Task {
-            defer { if !attachments.isEmpty { Session.preparing -= 1 } }
+            defer { outgoing?.end() }
             await previous?.value
             var body = body
             var left = attachments
             do {
                 if attachments.isEmpty {
                     var a = base
+                    a["transactionId"] = transaction
                     a["body"] = body
                     a["emotes"] = emotes
                     a["mentions"] = NSNull()
@@ -330,7 +400,7 @@ final class TimelineModel {
                     try await client.call("send", a)
                 }
                 if !attachments.isEmpty { await loadUploadLimit() }
-                let bridged = attachments.contains { $0.original != nil || $0.kind == .video } ? await Self.bridged(roomId) : false
+                let bridged = attachments.contains { $0.original != nil || $0.kind == .video } ? await self.bridged() : false
                 for (i, picked) in attachments.enumerated() {
                     let a = await picked.ready(bridged: bridged, uploadLimit: uploadLimit)
                     if let uploadLimit, a.data.count > uploadLimit {
@@ -353,6 +423,7 @@ final class TimelineModel {
                     left.removeFirst()
                 }
             } catch {
+                discardPreview(transaction)
                 Toasts.shared.error(error)
                 failed(body, left)
             }
@@ -405,7 +476,7 @@ final class TimelineModel {
     /// `whole`: the whole chat, threads too (opening it, leaving it).
     func markRead(whole: Bool = false) {
         // Old history being read isn't the chat read.
-        guard !pinned, focus == nil else { return }
+        guard ready, !pinned, focus == nil else { return }
         act("markRead", args(["fully": whole]), quietly: true)
     }
 

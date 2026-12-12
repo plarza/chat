@@ -1,6 +1,8 @@
 <script lang="ts" module>
 	import type { Emote } from '#lib/client/emotes.svelte.ts';
 
+	declare const __CHAT_FIRST_EMOJI__: [string, string, string[]][];
+
 	interface Open {
 		x: number;
 		y: number;
@@ -30,6 +32,9 @@
 	// Eight 40px cells a row inside a 16px margin; tall enough for six rows under the search and
 	// the sections.
 	const COLS = 8;
+	const BLOCK_SIZE = COLS * 4;
+	const firstPage: Emoji[] = __CHAT_FIRST_EMOJI__.map(([unicode, label, shortcodes]) =>
+		({ unicode, label, shortcodes, group: 0, tags: [] }));
 	// A fixed-height block can be skipped without shifting later sections. Only
 	// probe glyph support and mount buttons for sections close to the viewport.
 	class Section {
@@ -52,7 +57,7 @@
 				const block = blocks.get(e.target);
 				if (block && !e.target.matches(':focus-within')) block.near = e.isIntersecting;
 			}
-		}, { root: grid, rootMargin: '360px 0px' });
+		}, { root: grid, rootMargin: '80px 0px' });
 		observer = io;
 		for (const node of blocks.keys()) io.observe(node);
 		return () => {
@@ -74,7 +79,15 @@
 		if (picker.open && !all.length) loadEmoji().then((d) => (all = d));
 	});
 
-	const byGroup = $derived(GROUPS.map((g) => ({ ...g, emoji: all.filter((e) => e.group === g.id) })));
+	// A category can have hundreds of entries. Split it into four-row blocks so
+	// jumping to Flags never makes us shape all the People glyphs along the way.
+	const catalogue = $derived(all.length ? all : firstPage);
+	const byGroup = $derived(GROUPS.map((g) => {
+		const items = catalogue.filter((e) => e.group === g.id);
+		const blocks: Emoji[][] = [];
+		for (let i = 0; i < items.length; i += BLOCK_SIZE) blocks.push(items.slice(i, i + BLOCK_SIZE));
+		return { ...g, blocks };
+	}));
 	let tab = $state<'emoji' | 'stickers'>('emoji');
 	const stickerMode = $derived(tab === 'stickers' && !!picker.open?.onsticker);
 	const packs = $derived(picker.open ? emotes.byPack(picker.open.roomId, stickerMode ? 'sticker' : 'emoticon') : []);
@@ -85,7 +98,7 @@
 	});
 	const results = $derived(query ? searchEmoji(all, query, 120) : []);
 	const recent = $derived(picker.open ? recentEmoji() : []);
-	const byUnicode = $derived(new Map(all.map((e) => [e.unicode, e])));
+	const byUnicode = $derived(new Map(catalogue.map((e) => [e.unicode, e])));
 
 	/** Sections, in order: recent, the room's and your packs, then the standard groups. */
 	const sections = $derived([
@@ -115,6 +128,7 @@
 		query = '';
 		hovered = undefined;
 		current = undefined;
+		requested = undefined;
 		tab = 'emoji';
 	}
 	function showTab(t: typeof tab) {
@@ -125,7 +139,16 @@
 		hovered = undefined;
 		grid?.scrollTo({ top: 0 });
 	}
+	let requested = $state<string>();
+	$effect(() => {
+		if (all.length && requested && grid) {
+			const id = requested;
+			requested = undefined;
+			jump(id);
+		}
+	});
 	function jump(id: string) {
+		requested = !all.length && id.startsWith('g:') ? id : undefined;
 		const el = grid?.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
 		// The grid is the headers' offset parent: their offsetTop is already within it.
 		if (el && grid) grid.scrollTo({ top: el.offsetTop });
@@ -281,14 +304,15 @@
 				{#if !stickerMode}
 					{#each byGroup as g (g.id)}
 						{@render heading(`g:${g.id}`, g.name)}
-						{@const block = new Section()}
-						{@const visible = block.near || current === `g:${g.id}` || (!current && !packs.length && g.id === 0)}
-						<div class="cells" use:observe={block}
-							style:height={visible ? undefined : `${Math.ceil(g.emoji.length / COLS) * 40}px`}>
-							{#if visible}
-								{#each g.emoji as e (e.unicode)}{#if canDisplay(e)}{@render cell(e)}{/if}{/each}
-							{/if}
-						</div>
+						{#each g.blocks as entries, index (index)}
+							{@const block = new Section()}
+							{@const visible = block.near || (index < 3 && (current === `g:${g.id}` || (!current && !packs.length && g.id === 0)))}
+							<div class="cells" use:observe={block} style:height={visible ? undefined : `${Math.ceil(entries.length / COLS) * 40}px`}>
+								{#if visible}
+									{#each entries as e (e.unicode)}{#if canDisplay(e)}{@render cell(e)}{/if}{/each}
+								{/if}
+							</div>
+						{/each}
 					{/each}
 				{/if}
 			{/if}

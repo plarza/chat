@@ -1,188 +1,294 @@
-//! Every chat's whole history, read into the store in the background: search finds anything
-//! ever said, in any chat, without asking the server.
-//!
-//! - One page at a time, at low priority: a chat being searched first, then the most recently
-//!   active chat with more to read. Its holes first (a sync that skipped ahead leaves one), then
-//!   back from its oldest stored event to its first.
-//! - Pages go where the user's own scrolling back puts them (`paginate::page`): into the room's
-//!   history, in memory only where memory already reaches.
-//! - Where it is lives in each room's record (its chunks, `timeline::chunks`), written with each
-//!   page, so it carries on where it stopped, after a reload or the app's next launch.
-//! - Keys for what it can't read come from the key backup as it goes, and what waited for them
-//!   is decrypted where it's stored.
-
-use std::collections::{BTreeMap, BTreeSet};
-
-use crate::client::Client;
+//! One demand-driven queue feeds preview repair, search and archive reads.
+//! The durable progress indicator is each room's chunk table. Room changes
+//! update the queue by ID, and the executor sleeps when no work is eligible.
+use crate::client::{Client, Inner, RoomState};
 use crate::error::{Error, Result};
 use crate::model::Membership;
-use crate::timeline::{chunks, paginate};
 use crate::rt;
+use crate::timeline::{self, chunks, paginate};
+use futures_channel::oneshot;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Events per page: as many as servers give at once.
-const PAGE: u32 = 500;
-/// A chat whose page failed is left this long before it's tried again.
-const RETRY_MS: u64 = 5 * 60_000;
-/// Pages read between asking the key backup for what they couldn't decrypt.
-const KEYS_EVERY: u32 = 20;
+type Rank = (bool, Reverse<u64>);
+type Reply = oneshot::Sender<Result<()>>;
 
 #[derive(Default)]
 pub struct State {
-    /// Chats whose last page failed, and when they're tried again.
-    failed: BTreeMap<String, u64>,
-    started: bool,
-    /// Megolm sessions already asked of the backup, in this run.
-    asked: BTreeSet<String>,
-    /// The whole backup was read once this run: after that, only sessions it lacked are asked.
-    all: bool,
-    /// The final page is still in progress until decryption finishes.
+    initialized: bool,
+    #[cfg(target_arch = "wasm32")]
+    defer_until: u64,
+    ready: BTreeSet<(Rank, String)>,
+    ranks: HashMap<String, Rank>,
+    repair: HashSet<String>,
+    retry: BTreeMap<String, u64>,
     active: Option<String>,
-    /// A search waiting for a particular room gives it priority over background work.
-    waiting: BTreeMap<String, Vec<futures_channel::oneshot::Sender<Result<()>>>>,
-    wake: Option<futures_channel::oneshot::Sender<()>>,
+    waiting: BTreeMap<String, Vec<Reply>>,
+    wake: Option<oneshot::Sender<()>>,
+    asked: BTreeSet<String>,
+    all: bool,
 }
 
-fn unread(r: &crate::client::RoomState) -> bool {
-    r.rec.membership == Membership::Joined && !r.rec.is_space() && !chunks::complete(&r.rec)
+fn needed(room: &RoomState) -> bool {
+    room.rec.membership == Membership::Joined
+        && !room.rec.is_space()
+        && !chunks::complete(&room.rec)
 }
 
-/// An unfinished room can still insert matches *above* the last visible hit.
+impl State {
+    fn update(&mut self, c: &Client, id: &str) {
+        if let Some(rank) = self.ranks.remove(id) {
+            self.ready.remove(&(rank, id.to_owned()));
+        }
+        let rooms = c.rooms.borrow();
+        let Some(room) = rooms.get(id).filter(|r| needed(r)) else {
+            self.retry.remove(id);
+            return;
+        };
+        if self.retry.contains_key(id) {
+            return;
+        }
+        let preview = !self.repair.contains(id)
+            && room.events.is_some()
+            && !room
+                .events()
+                .iter()
+                .any(|e| timeline::shown(e) && !e.is_state() && e.thread_root().is_none());
+        let rank = (!preview, Reverse(room.rec.activity));
+        self.ready.insert((rank, id.to_owned()));
+        self.ranks.insert(id.to_owned(), rank);
+    }
+
+    fn signal(&mut self) {
+        if let Some(w) = self.wake.take() {
+            let _ = w.send(());
+        }
+    }
+
+    fn select(&mut self, c: &Client) -> Option<(String, bool)> {
+        if let Some(room) = self.waiting.keys().next() {
+            return Some((room.clone(), false));
+        }
+        let now = rt::now_ms();
+        let due: Vec<_> = self
+            .retry
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in due {
+            self.retry.remove(&id);
+            self.update(c, &id);
+        }
+        self.ready
+            .first()
+            .map(|((regular, _), id)| (id.clone(), !*regular))
+    }
+}
+
+/// On a browser SQLite shares the worker with input. Give an active room
+/// change a quiet period without starting another background write. Explicit
+/// history and search requests always bypass it.
+#[cfg(target_arch = "wasm32")]
+const NAVIGATION_GRACE_MS: u64 = 200;
+
+#[cfg(target_arch = "wasm32")]
+pub fn navigating(c: &Client) {
+    c.history.borrow_mut().defer_until = rt::now_ms() + NAVIGATION_GRACE_MS;
+}
+
+pub fn notify(c: &Client, changed: &BTreeSet<String>) {
+    if !c.list_loaded.get() {
+        return;
+    }
+    let mut h = c.history.borrow_mut();
+    if !h.initialized {
+        h.initialized = true;
+        for id in c.rooms.borrow().keys() {
+            h.update(c, id);
+        }
+        h.signal();
+    } else {
+        for id in changed {
+            h.update(c, id);
+        }
+        if !h.ready.is_empty() {
+            h.signal();
+        }
+    }
+}
+
+/// Until a page has finished decrypting, it can change the order of hits.
 pub fn pending(c: &Client, scope: Option<&[String]>) -> Option<String> {
     let included = |id: &String| scope.is_none_or(|ids| ids.contains(id));
-    if let Some(room) = c.history.borrow().active.as_ref().filter(|id| included(id)) {
-        return Some(room.clone());
+    let h = c.history.borrow();
+    if let Some(id) = h.active.as_ref().filter(|id| included(id)) {
+        return Some(id.clone());
     }
-    c.rooms.borrow().values().filter(|r| unread(r) && included(&r.rec.id))
-        .max_by_key(|r| r.rec.activity).map(|r| r.rec.id.clone())
+    if h.initialized {
+        if let Some((_, id)) = h.ready.iter().find(|(_, id)| included(id)) {
+            return Some(id.clone());
+        }
+        return h.retry.keys().find(|id| included(id)).cloned();
+    }
+    c.rooms
+        .borrow()
+        .values()
+        .find(|r| needed(r) && included(&r.rec.id))
+        .map(|r| r.rec.id.clone())
 }
 
-/// Wait for another page in the search scope. A failed request isn't the end of history.
 pub async fn more(c: &Client, room: String) -> Result<()> {
     if c.stopped.get() {
         return Err(Error::Cancelled);
     }
-    let rx = {
+    let (tx, rx) = oneshot::channel();
+    {
         let mut h = c.history.borrow_mut();
-        // A user retry takes priority over the background reader's backoff.
-        h.failed.remove(&room);
-        let (tx, rx) = futures_channel::oneshot::channel();
+        h.retry.remove(&room);
         h.waiting.entry(room).or_default().push(tx);
-        if let Some(wake) = h.wake.take() {
-            let _ = wake.send(());
-        }
-        rx
-    };
+        h.signal();
+    }
     rx.await.map_err(|_| Error::Cancelled)?
 }
 
-pub fn stop(c: &crate::client::Inner) {
+pub fn stop(c: &Inner) {
     let mut h = c.history.borrow_mut();
     h.waiting.clear();
-    h.wake.take();
+    h.signal();
 }
 
-fn next(c: &Client) -> Option<String> {
-    let mut h = c.history.borrow_mut();
-    let now = rt::now_ms();
-    h.failed.retain(|_, until| *until > now);
-    if let Some(id) = h.waiting.keys().next() {
-        return Some(id.clone());
-    }
-    c.rooms.borrow().values().filter(|r| unread(r) && !h.failed.contains_key(&r.rec.id))
-        .max_by_key(|r| r.rec.activity).map(|r| r.rec.id.clone())
-}
-
-/// Recheck the queue when sync adds work, including the first completed list.
-/// No periodic scans of every chat, missing key and compression table while idle.
-pub fn notify(c: &Client, changed: &BTreeSet<String>) {
-    if !c.list_loaded.get() || c.history.borrow().wake.is_none() { return }
-    if c.history.borrow().started && !changed.iter().any(|id| c.with_room(id, unread).unwrap_or(false)) { return }
-    if let Some(wake) = c.history.borrow_mut().wake.take() { let _ = wake.send(()); }
-}
-
-async fn wait(c: &Client) {
-    let (tx, rx) = futures_channel::oneshot::channel();
-    let retry = {
-        let mut h = c.history.borrow_mut();
-        h.wake = Some(tx);
-        h.failed.values().copied().min()
-    };
-    if let Some(at) = retry {
-        let _ = futures_util::future::select(rx, Box::pin(rt::sleep(at.saturating_sub(rt::now_ms())))).await;
+async fn idle(c: &Client, delay: Option<u64>) {
+    let (tx, rx) = oneshot::channel();
+    c.history.borrow_mut().wake = Some(tx);
+    if let Some(ms) = delay {
+        let _ = futures_util::future::select(rx, Box::pin(rt::sleep(ms))).await;
     } else {
         let _ = rx.await;
     }
-    c.history.borrow_mut().wake = None;
+    c.history.borrow_mut().wake.take();
 }
 
-/// Starts reading, once the first sync has brought the list in.
-pub fn start(c: &Client) {
-    let c = c.clone();
-    rt::spawn(async move {
-        while !c.list_loaded.get() || c.sync.borrow().pos.is_none() {
-            if c.stopped.get() {
-                return;
-            }
-            wait(&c).await;
+async fn read(c: &Client, id: &str, preview: bool) -> Result<()> {
+    if preview {
+        c.history.borrow_mut().repair.insert(id.to_owned());
+        paginate::back_low(c, id, 30).await?;
+    } else {
+        // A smaller batch limits the time that synchronous OPFS work occupies
+        // a wasm worker. Native has a dedicated database thread.
+        let count = if cfg!(target_arch = "wasm32") {
+            96
+        } else {
+            500
+        };
+        paginate::page(c, id, count, true).await?;
+        if c.views.borrow().values().any(|v| v.room == id) {
+            c.refresh(&BTreeSet::from([id.to_owned()]));
         }
-        c.history.borrow_mut().started = true;
-        // A moment for what the UI asks first.
-        rt::sleep(2_000).await;
-        let mut pages = 0u32;
-        while !c.stopped.get() {
-            let Some(room) = next(&c) else {
-                keys(&c).await;
-                compact(&c).await;
-                // Maintenance yielded. Check again before installing the waiter.
-                if c.stopped.get() || next(&c).is_some() { continue }
-                reading(&c, false);
-                wait(&c).await;
-                if c.stopped.get() { return }
-                reading(&c, true);
-                continue;
-            };
-            c.history.borrow_mut().active = Some(room.clone());
-            let result = page(&c, &room).await;
-            let maintain = match &result {
-                Ok(done) => {
-                    pages += 1;
-                    *done || pages % KEYS_EVERY == 0
-                }
-                Err(e) => {
-                    rt::warn(&format!("[history] {room}: {e}"));
-                    c.history.borrow_mut().failed.insert(room.clone(), rt::now_ms() + RETRY_MS);
-                    false
-                }
-            };
-            if maintain {
-                keys(&c).await;
-            }
-            c.history.borrow_mut().active = None;
-            if let Some(waiters) = c.history.borrow_mut().waiting.remove(&room) {
-                for tx in waiters {
-                    let _ = tx.send(result.as_ref().map(|_| ()).map_err(|e| Error::Network(e.to_string())));
-                }
-            }
-            if maintain {
-                compact(&c).await;
-            }
-        }
-    });
-}
-
-/// A paused reader may still have failed rooms waiting for a retry.
-fn reading(c: &Client, now: bool) {
-    c.emit("history", "snapshot", &serde_json::json!({ "reading": now }).to_string());
-}
-
-/// Reads one page of a room's history into the store; answers whether it has all of it now.
-/// The hole nearest the present first, then back from its oldest event (`timeline::chunks`).
-pub async fn page(c: &Client, room: &str) -> Result<bool> {
-    paginate::page(c, room, PAGE, true).await?;
-    if c.views.borrow().values().any(|v| v.room == room) {
-        c.refresh(&BTreeSet::from([room.to_owned()]));
     }
-    Ok(c.with_room(room, |r| chunks::complete(&r.rec)).unwrap_or(true))
+    Ok(())
+}
+
+pub fn start(c: &Client) {
+    if c.sync.borrow().pos.is_some() && c.list_loaded.get() {
+        notify(c, &BTreeSet::new());
+    }
+    c.runtime.clone().spawn(run(c.clone()));
+}
+
+async fn run(c: Client) {
+    while !c.history.borrow().initialized {
+        idle(&c, None).await;
+    }
+    if c.history.borrow().waiting.is_empty() {
+        idle(&c, Some(1500)).await;
+    }
+    let mut pages = 0usize;
+    loop {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let delay = {
+                let h = c.history.borrow();
+                if h.waiting.is_empty() {
+                    h.defer_until
+                        .saturating_sub(rt::now_ms())
+                        .min(NAVIGATION_GRACE_MS)
+                } else {
+                    0
+                }
+            };
+            if delay > 0 {
+                idle(&c, Some(delay)).await;
+                continue;
+            }
+        }
+        let work = c.history.borrow_mut().select(&c);
+        let Some((id, preview)) = work else {
+            keys(&c).await;
+            compact(&c).await;
+            // Maintenance awaits the store, so check for intervening work.
+            if c.history.borrow_mut().select(&c).is_some() {
+                continue;
+            }
+            #[cfg(target_arch = "wasm32")]
+            if c.history.borrow().defer_until > rt::now_ms() {
+                continue;
+            }
+            let delay = c
+                .history
+                .borrow()
+                .retry
+                .values()
+                .min()
+                .map(|at| at.saturating_sub(rt::now_ms()));
+            c.emit("history", "snapshot", r#"{"reading":false}"#);
+            idle(&c, delay).await;
+            c.emit("history", "snapshot", r#"{"reading":true}"#);
+            continue;
+        };
+        #[cfg(target_arch = "wasm32")]
+        if c.history.borrow().waiting.is_empty() {
+            rt::background().await;
+            if !c.history.borrow().waiting.is_empty()
+                || c.history.borrow().defer_until > rt::now_ms()
+            {
+                continue;
+            }
+        }
+        c.history.borrow_mut().active = Some(id.clone());
+        let result = read(&c, &id, preview).await;
+        if result.is_ok() {
+            pages += 1;
+            if pages.is_multiple_of(20)
+                || c.with_room(&id, |r| r.rec.is_encrypted() && chunks::complete(&r.rec))
+                    .unwrap_or(false)
+            {
+                keys(&c).await;
+            }
+        }
+        {
+            let mut h = c.history.borrow_mut();
+            h.active = None;
+            if let Err(e) = &result {
+                rt::warn(&format!("[history] {id}: {e}"));
+                h.retry.insert(id.clone(), rt::now_ms() + 300_000);
+            }
+            h.update(&c, &id);
+            for tx in h.waiting.remove(&id).unwrap_or_default() {
+                let _ = tx.send(
+                    result
+                        .as_ref()
+                        .map(|_| ())
+                        .map_err(|e| Error::Network(e.to_string())),
+                );
+            }
+        }
+        if pages > 0 && pages.is_multiple_of(20) && c.history.borrow().waiting.is_empty() {
+            if let Err(e) = c.store.compact().await {
+                rt::warn(&format!("[history] {e}"))
+            }
+        }
+    }
 }
 
 /// The store's compression, to the end of what there is to do (a page of rows a step), yielding
@@ -190,7 +296,17 @@ pub async fn page(c: &Client, room: &str) -> Result<bool> {
 async fn compact(c: &Client) {
     loop {
         match c.store.compact().await {
-            Ok(true) if !c.stopped.get() => rt::sleep(0).await,
+            Ok(true) if !c.stopped.get() && c.history.borrow().waiting.is_empty() => {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    rt::background().await;
+                    if c.history.borrow().defer_until > rt::now_ms() {
+                        break;
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                rt::sleep(0).await;
+            }
             Ok(_) => return,
             Err(e) => return rt::warn(&format!("[history] compressing the store: {e}")),
         }
@@ -200,10 +316,15 @@ async fn compact(c: &Client) {
 /// Asks the key backup for the sessions stored events wait for (each once a run): many at
 /// once is the whole backup in one request.
 async fn keys(c: &Client) {
-    let Ok(missing) = c.store.missing_sessions().await else { return };
+    let Ok(missing) = c.store.missing_sessions().await else {
+        return;
+    };
     let (wanted, all) = {
         let mut h = c.history.borrow_mut();
-        let wanted: Vec<(String, String)> = missing.into_iter().filter(|(_, s)| h.asked.insert(s.clone())).collect();
+        let wanted: Vec<(String, String)> = missing
+            .into_iter()
+            .filter(|(_, s)| h.asked.insert(s.clone()))
+            .collect();
         let all = wanted.len() > 25 && !h.all;
         if all {
             h.all = true;
@@ -213,7 +334,11 @@ async fn keys(c: &Client) {
     if wanted.is_empty() {
         return;
     }
-    let out = if all { crate::crypto::recovery::download_all(c).await } else { crate::crypto::recovery::download_sessions(c, &wanted).await };
+    let out = if all {
+        crate::crypto::recovery::download_all(c).await
+    } else {
+        crate::crypto::recovery::download_sessions(c, &wanted).await
+    };
     if let Err(e) = out {
         rt::warn(&format!("[history] the key backup: {e}"));
     }

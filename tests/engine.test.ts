@@ -37,7 +37,10 @@ beforeAll(async () => {
 	await ben.join(roomId);
 
 	// Read to the end, and three after what was read.
-	readId = await ana.createRoom({ name: 'Read', invite: [ben.userId] });
+	readId = await ana.createRoom({ name: 'Read', invite: [ben.userId], initial_state: [
+		{ type: 'im.ponies.room_emotes', state_key: 'test-pack', content: { images: { wave: { url: 'mxc://test.local/wave' } } } },
+		{ type: 'm.bridge', state_key: 'test-bridge', content: { protocol: { id: 'test' } } }
+	] });
 	unreadId = await ana.createRoom({ name: 'Unread', invite: [ben.userId] });
 	await ben.join(readId);
 	await ben.join(unreadId);
@@ -86,6 +89,15 @@ test('signs in, syncs the chats, and an encrypted message reaches the other acco
 	const md = await ana.until(`timeline:${roomId}`, 'and https://aza.network');
 	expect(JSON.stringify(md.data)).toContain('<strong>Bold</strong> and <a href=\\"https://aza.network\\">https://aza.network</a>');
 }, 180_000);
+
+test('sync supplies room emoji and bridge state to both clients without a full state request', async () => {
+	const [, ben] = engines;
+	await ben.until('rooms', '"Read"');
+	const packs = await ben.call('roomState', { roomId: readId, type: 'im.ponies.room_emotes' });
+	expect(packs).toMatchObject([{ state_key: 'test-pack', content: { images: { wave: { url: 'mxc://test.local/wave' } } } }]);
+	expect(await ben.call('isBridged', readId)).toBe(true);
+	expect(await ben.call('isBridged', roomId)).toBe(false);
+}, 30_000);
 
 /** A room's summary as the engine last sent it. */
 function summary(e: Engine, id: string) {

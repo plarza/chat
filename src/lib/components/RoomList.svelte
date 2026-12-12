@@ -3,6 +3,7 @@
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
+	import { prepareNearby } from '#lib/client/nearby.ts';
 	import { MessageSearch } from '#lib/client/search.svelte.ts';
 	import SearchFooter from './SearchFooter.svelte';
 	import { crypto, prefetchRoom, rooms, shortName, ui } from '#lib/client/state.svelte.ts';
@@ -75,6 +76,11 @@
 	// With your settings open, the search finds settings instead of chats.
 	let settingsQuery = $state('');
 	const inSettings = $derived(!!ui.account);
+	$effect(() => {
+		if (!rooms.loaded || inSettings || filter.trim() || !nearby.size) return;
+		const ids = new Set(Array.from(nearby, (key) => JSON.parse(key)[1] as string));
+		return prepareNearby(ids);
+	});
 	let settingsEl = $state<ReturnType<typeof AccountSettings>>();
 	let searchEl = $state<HTMLInputElement>();
 	// Settings opened: their search is ready to type in (not on a touch screen, where it would

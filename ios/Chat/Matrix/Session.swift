@@ -7,6 +7,36 @@ import os
 
 private let log = Logger(subsystem: "network.aza.chat", category: "session")
 
+/// The app only waits for outgoing work while iOS gives it background time.
+/// Any change to the queue or the foreground state wakes this single waiter.
+@MainActor
+final class OutgoingWork {
+    private var preparing = 0
+    private var sending = 0
+    private var wake: AsyncStream<Void>.Continuation?
+
+    func begin() { preparing += 1 }
+    func end() { preparing -= 1; signal() }
+    func set(_ count: Int) {
+        if count != sending { sending = count; signal() }
+    }
+    func signal() { wake?.yield() }
+
+    func drain(until deadline: ContinuousClock.Instant, whileAway: () -> Bool) async {
+        guard preparing > 0 || sending > 0 else { return }
+        let (stream, sender) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        wake = sender
+        let timeout = Task {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            sender.finish()
+        }
+        defer { timeout.cancel(); sender.finish(); wake = nil }
+        for await _ in stream {
+            if !whileAway() || (preparing == 0 && sending == 0) { break }
+        }
+    }
+}
+
 /// The signed-in account, on Chat's engine: sign-in (OAuth, as the web app does), restoring,
 /// syncing, the background, and signing out.
 @Observable
@@ -40,12 +70,12 @@ final class Session {
     @ObservationIgnored private var foreground = true
     @ObservationIgnored private var paused = false
     @ObservationIgnored private var settling: Task<Void, Never>?
-    @ObservationIgnored private var waiting: [CheckedContinuation<Void, Never>] = []
-    /// Whether messages are still on their way out (the room list knows).
-    @ObservationIgnored var sending: () -> Bool = { false }
-    /// Messages being made ready to send (photos and videos encoding): the engine stays open for
-    /// them, as long as iOS allows.
-    @ObservationIgnored static var preparing = 0
+    @ObservationIgnored private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var ending: Task<Void, Never>?
+    @ObservationIgnored private(set) var outgoing = OutgoingWork()
+    func outgoingChanged(_ count: Int) { outgoing.set(count) }
+
     /// The time iOS gives to finish up in the background.
     @ObservationIgnored private var grace = UIBackgroundTaskIdentifier.invalid
 
@@ -57,14 +87,18 @@ final class Session {
 
     // MARK: Boot
 
+    @ObservationIgnored private var booting = false
     func boot() async {
+        guard !booting, ending == nil, client == nil else { return }
+        booting = true
+        defer { booting = false }
         // Started before the phone's first unlock (iOS can): the account can't be read until
         // then, which isn't the same as there being none.
         var stored: Account?
         while true {
             let unlocked = NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification)
             do { stored = try Account.read(); break } catch {
-                if UIApplication.shared.isProtectedDataAvailable { continue }
+                if UIApplication.shared.isProtectedDataAvailable { fail(error); return }
                 log.info("the Keychain is locked: waiting for the first unlock")
                 for await _ in unlocked { break }
             }
@@ -127,6 +161,8 @@ final class Session {
     }
 
     private func finishSignIn() async {
+        // The previous account may still be revoking its server session.
+        await ending?.value
         await open(Account.new(), fresh: true)
     }
 
@@ -166,18 +202,39 @@ final class Session {
             // A store with no session in it never will have one: signed out, and it goes.
             let none = (error as? ChatError)?.message == "Not signed in"
             if fresh || none { try? await translating { try await deleteStores(dir: account.dir) } }
-            if none, !fresh { Account.delete(); status = .signedOut; return }
+            if none, !fresh {
+                do { try Account.delete(); status = .signedOut } catch { fail(error) }
+                return
+            }
             if fresh { status = .signedOut; Toasts.shared.error(error) } else { fail(error) }
             return
         }
-        if fresh { account.save() }
+        if fresh {
+            do { try account.save() }
+            catch {
+                if (try? await client.logout()) == nil {
+                    await client.finish()
+                    try? await translating { try await deleteStores(dir: client.dir) }
+                }
+                status = .signedOut
+                Toasts.shared.error(error)
+                return
+            }
+        }
         self.client = client
         userId = client.userId
         Media.shared.client = client
         listen(client)
         status = .ready
-        for fn in started { await fn(client) }
-        Task { await loadPrivacy(); await updatePresence(active: true) }
+        for fn in started {
+            guard self.client === client, ending == nil else { return }
+            await fn(client)
+        }
+        guard self.client === client, ending == nil else { return }
+        tasks.append(Task {
+            await loadPrivacy()
+            if !Task.isCancelled, self.client === client, foreground { await updatePresence(active: true) }
+        })
         mark()
         settle()
     }
@@ -186,12 +243,14 @@ final class Session {
     private func listen(_ client: EngineClient) {
         tasks.append(Task { [weak self] in
             for await u in client.updates("session") {
+                guard !Task.isCancelled, self?.client === client else { return }
                 guard let s = Wire.decode(Wire.Session.self, u.data) else { continue }
                 self?.apply(s)
             }
         })
         tasks.append(Task { [weak self] in
             for await u in client.updates("crypto") {
+                guard !Task.isCancelled, self?.client === client else { return }
                 guard let c = Wire.decode(Wire.Crypto.self, u.data) else { continue }
                 self?.verified = c.verification == "unknown" ? nil : c.verification == "verified"
                 self?.recovery = switch c.recovery { case "enabled": .enabled; case "disabled": .disabled; case "incomplete": .incomplete; default: .unknown }
@@ -199,7 +258,11 @@ final class Session {
             }
         })
         tasks.append(Task { [weak self] in
-            for await _ in client.updates("signedOut") { await self?.signOut(callServer: false) }
+            for await _ in client.updates("signedOut") {
+                guard !Task.isCancelled, self?.client === client else { return }
+                await self?.signOut(callServer: false)
+                return
+            }
         })
     }
 
@@ -211,37 +274,61 @@ final class Session {
     }
 
     func signOut(callServer: Bool = true) async {
-        // The engine must be open to sign out, and not closing under it.
+        if let ending { await ending.value; return }
+        let task = Task { await teardown(callServer: callServer) }
+        ending = task
+        await task.value
+        ending = nil
+    }
+
+    private func teardown(callServer: Bool) async {
+        retry?.cancel()
+        retry = nil
+        outgoing.signal()
         await settling?.value
         let client = self.client
+        self.client = nil
+        Media.shared.client = nil
+        mark()
         for fn in stopped { fn() }
         for t in tasks { t.cancel() }
         tasks = []
-        if let client {
-            if callServer, (try? await client.logout()) != nil {
-                // Signed out at the server, and the store deleted.
-            } else {
-                await client.pause()
-                try? await translating { try await deleteStores(dir: client.dir) }
-            }
-        }
         topics.reset()
-        self.client = nil
-        Media.shared.client = nil
+        outgoing = OutgoingWork()
+        endGrace()
         Emotes.shared.clear()
         paused = false
         wakeWaiting()
-        Account.delete()
         mark()
         userId = nil
         displayName = nil
         avatarURL = nil
         verified = nil
+        syncing = false
+        offline = false
+        hasOtherDevices = nil
         recovery = .unknown
         sendReceipts = true
         sendTyping = true
         sharePresence = true
-        status = .signedOut
+        // Remove the shared key before returning to sign-in. Network
+        // revocation may take several seconds. Keep it inside the existing
+        // teardown task so a new engine waits for the old store to close.
+        do {
+            try Account.delete()
+            status = .signedOut
+        } catch {
+            status = .failed("Chat couldn’t remove the saved account")
+            Toasts.shared.error(error)
+        }
+        if let client {
+            if callServer, (try? await client.logout()) != nil {
+                // Signed out at the server, and the store deleted.
+            } else {
+                await client.finish()
+                try? await translating { try await deleteStores(dir: client.dir) }
+            }
+        }
     }
 
     // MARK: Foreground and background
@@ -251,7 +338,9 @@ final class Session {
 
     func setForeground(_ on: Bool) {
         foreground = on
-        if !on { beginGrace() }
+        outgoing.signal()
+        if !on && client != nil { beginGrace() }
+        if on { retry?.cancel(); retry = nil }
         mark()
         settle()
     }
@@ -276,51 +365,74 @@ final class Session {
     /// such as a tapped notification's chat.
     func awake() async {
         guard paused else { return }
-        await withCheckedContinuation { waiting.append($0) }
-    }
-
-    private func wakeWaiting() {
-        let w = waiting
-        waiting = []
-        for c in w { c.resume() }
-    }
-
-    /// Opens or closes the engine to match where the app is, one change at a time.
-    private func settle() {
-        guard settling == nil, status == .ready else { return }
-        guard let client else { paused = false; wakeWaiting(); endGrace(); return }
-        settling = Task {
-            while foreground == paused {
-                if foreground {
-                    do { try await client.resume() } catch {
-                        log.error("resume failed: \(error.localizedDescription, privacy: .public)")
-                        Toasts.shared.error(error)
-                        break
-                    }
-                    paused = false
-                    wakeWaiting()
-                    client.wake()
-                    Task { await updatePresence(active: true) }
-                } else {
-                    await pause(client)
-                }
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled || !paused || retry != nil { continuation.resume() }
+                else { waiting[id] = continuation }
             }
-            settling = nil
-            if foreground || paused { endGrace() }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.waiting.removeValue(forKey: id)?.resume() }
         }
     }
 
-    private func pause(_ client: EngineClient) async {
+    private func wakeWaiting() {
+        let w = waiting.values
+        waiting = [:]
+        for c in w { c.resume() }
+    }
+
+    /// Reconcile a single desired state after every suspension point. Sign-out
+    /// joins the running transition before it touches the underlying files.
+    private func settle() {
+        guard settling == nil, ending == nil, status == .ready, let client else { return }
+        settling = Task { [self] in
+            defer {
+                settling = nil
+                if foreground || paused { endGrace() }
+            }
+            while self.client === client && ending == nil && foreground == paused {
+                if !foreground {
+                    await park(client)
+                    continue
+                }
+                do { try await client.resume() }
+                catch {
+                    log.error("resume failed: \(error.localizedDescription, privacy: .public)")
+                    offline = true
+                    wakeWaiting()
+                    guard foreground, ending == nil else { return }
+                    retry = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                        guard let self, self.client === client else { return }
+                        retry = nil
+                        if foreground { settle() }
+                    }
+                    return
+                }
+                paused = false
+                wakeWaiting()
+                if foreground {
+                    client.wake()
+                    Task { if self.client === client && foreground { await updatePresence(active: true) } }
+                }
+            }
+        }
+    }
+
+    private func park(_ client: EngineClient) async {
         let away = Task { await updatePresence(active: false) }
-        // A message just sent goes out first, if it can in the time iOS allows (what doesn't
-        // waits in the store, and goes when the app's back).
-        let allowed = min(max(UIApplication.shared.backgroundTimeRemaining - 6, 5), 25)
+        let allowed = min(max(UIApplication.shared.backgroundTimeRemaining - 6, 0), 25)
         let deadline = ContinuousClock.now + .seconds(allowed)
-        while sending() || Self.preparing > 0, !foreground, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(100)) }
-        // So does being away, unless the network is slow.
-        _ = await first(of: away, within: .seconds(3))
-        guard !foreground else { Task { await updatePresence(active: true) }; return }
-        // Set first: calls from here wait for the engine to open again.
+        await outgoing.drain(until: deadline) { !foreground && ending == nil }
+        if !foreground && ending == nil {
+            await first(of: away, within: max(.zero, min(.seconds(3), ContinuousClock.now.duration(to: deadline))))
+        }
+        guard !foreground && ending == nil else {
+            away.cancel()
+            if foreground && ending == nil { Task { await updatePresence(active: true) } }
+            return
+        }
         paused = true
         await client.pause()
     }
@@ -352,7 +464,7 @@ final class Session {
     static let privacyType = "network.aza.chat.privacy"
 
     private func loadPrivacy() async {
-        guard let obj = try? await client?.call("getAccountData", Self.privacyType) as? [String: Any] else { return }
+        guard let client, let obj = try? await client.call("getAccountData", Self.privacyType) as? [String: Any], self.client === client, !Task.isCancelled else { return }
         sendReceipts = obj["readReceipts"] as? Bool ?? true
         sendTyping = obj["typing"] as? Bool ?? true
         sharePresence = obj["presence"] as? Bool ?? true

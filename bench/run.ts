@@ -16,6 +16,10 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { proxyHomeserver, sent, serveApp, setLink } from './serve.ts';
 import { account, hs } from './matrix.ts';
+import { storageProbe } from './storage-trace.ts';
+
+const traceStorage = process.env.BENCH_IO === '1';
+const stalls: [number, Record<string, number[]>][] = [];
 
 const [buildDir, label] = process.argv.slice(2);
 if (!buildDir || !label) throw new Error('usage: node bench/run.ts <build dir> <label>');
@@ -87,11 +91,15 @@ const watcher = setInterval(async () => {
 			const ws = new WebSocket(w.webSocketDebuggerUrl);
 			sockets.add(ws);
 			ws.onclose = () => sockets.delete(ws);
-			ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: 'Runtime.enable' }));
+			ws.onopen = () => {
+				ws.send(JSON.stringify({ id: 1, method: 'Runtime.enable' }));
+				if (traceStorage) ws.send(JSON.stringify({ id: 2, method: 'Runtime.evaluate', params: { expression: storageProbe } }));
+			};
 			ws.onmessage = (ev) => {
 				const m = JSON.parse(String(ev.data));
 				const text = m.method === 'Runtime.consoleAPICalled' ? String(m.params.args?.[0]?.value ?? '') : m.method === 'Runtime.exceptionThrown' ? String(m.params.exceptionDetails?.exception?.description ?? '') : '';
 				if (/^panicked at|RuntimeError/.test(text)) crashes++;
+				if (traceStorage && text.startsWith('[storage] ')) stalls.push(JSON.parse(text.slice(10)));
 			};
 		}
 	} catch {}
@@ -245,23 +253,28 @@ await settle(page, 3000);
 async function switchTo(index: number) {
 	return page.evaluate(
 		(i) =>
-			new Promise<{ ms: number; long: number }>((resolve, reject) => {
+			new Promise<{ ms: number; live: number; shell: number; long: number }>((resolve, reject) => {
 				const section = () => document.querySelector('section');
 				section()?.querySelectorAll('[data-item-id]').forEach((e) => e.setAttribute('data-bench-old', ''));
 				const target = document.querySelectorAll<HTMLButtonElement>('aside ul li button')[i];
 				if (!target) return reject(new Error(`no room ${i}`));
-				if (target.getAttribute('aria-current') === 'page') return resolve({ ms: -1, long: 0 });
+				if (target.getAttribute('aria-current') === 'page') return resolve({ ms: -1, live: -1, shell: -1, long: 0 });
 				let long = 0;
 				const po = new PerformanceObserver((l) => (long += l.getEntries().reduce((a, e) => a + e.duration, 0)));
 				po.observe({ type: 'longtask' });
 				const t0 = performance.now();
+				const old = section();
+				let shell = -1, ms = -1;
 				target.click();
 				const end = t0 + 20_000;
 				const tick = () => {
 					const s = section();
-					if (s?.querySelector('[data-item-id]:not([data-bench-old])') && !s.querySelector('[data-bench-old]')) {
-						const ms = performance.now() - t0;
-						setTimeout(() => (po.disconnect(), resolve({ ms, long })), 500);
+					if (shell < 0 && s && old !== s) shell = performance.now() - t0;
+					const content = s?.querySelector('[data-item-id]:not([data-bench-old])') && !s.querySelector('[data-bench-old]');
+					if (content && ms < 0) ms = performance.now() - t0;
+					if (content && s?.querySelector('[data-timeline][data-live]')) {
+						const live = performance.now() - t0;
+						setTimeout(() => (po.disconnect(), resolve({ ms, live, shell, long })), Math.max(0, 500 + ms - live));
 					} else if (performance.now() > end) reject(new Error('switch timed out'));
 					else requestAnimationFrame(tick);
 				};
@@ -276,15 +289,20 @@ const stats = (xs: number[]) => {
 };
 await phase('switch', async () => {
 	for (const pass of ['first', 'again']) {
-		const ms: number[] = [];
+		const ms: number[] = [], live: number[] = [], shell: number[] = [];
 		const long: number[] = [];
 		for (let i = 0; i < 25; i++) {
 			const r = await switchTo(i);
 			if (r.ms < 0) continue;
 			ms.push(r.ms);
+			live.push(r.live);
+			shell.push(r.shell);
 			long.push(r.long);
 		}
 		note(`switch.${pass}`, stats(ms));
+		note(`switch.${pass}.shell`, stats(shell));
+		note(`switch.${pass}.live`, stats(live));
+		note(`switch.${pass}.samples`, { ms, live, shell });
 		note(`switch.${pass}.longTaskMs`, long.reduce((a, b) => a + b, 0));
 	}
 });
@@ -345,10 +363,12 @@ await phase('scroll', async () => {
 	if (loaded < 1500) throw new Error('History ended before 1500 messages');
 	// Validate the actual rendered content separately, outside the timed run.
 	// A low DOM count alone would also reward a blank viewport.
-	const seen = await page.evaluate(async () => {
+	const jumps = await page.evaluate(async (rounds) => {
 		const area = document.querySelector<HTMLElement>('section [data-timeline]')!;
 		const ids = new Set<string>();
-		for (const fraction of [0.75, 0.25, 0.5, 1]) {
+		const counts: number[] = [];
+		for (let i = 0; i < rounds * 4; i++) {
+			const fraction = [0.75, 0.25, 0.5, 1][i % 4];
 			area.scrollTop = (area.scrollHeight - area.clientHeight) * fraction;
 			for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
 			const box = area.getBoundingClientRect();
@@ -358,11 +378,13 @@ await phase('scroll', async () => {
 				return r.height > 0 && r.bottom >= center - 50 && r.top <= center + 50;
 			});
 			if (row) ids.add(row.dataset.itemId!);
+			if (i % 4 === 3) { counts.push(ids.size); ids.clear(); }
 		}
-		return ids.size;
-	});
-	note('scroll.distinctJumpTargets', seen);
-	if (seen !== 4) throw new Error('Blank or stuck viewport after a large scroll');
+		return counts;
+	}, traceStorage ? 20 : 1);
+	note('scroll.distinctJumpTargets', Math.min(...jumps));
+	if (traceStorage) note('scroll.jumpGroups', jumps);
+	if (jumps.some((count) => count !== 4)) throw new Error('Blank or stuck viewport after a large scroll');
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -544,6 +566,11 @@ await phase('end', async () => {
 	}
 	note('end.processesMB', each);
 });
+if (traceStorage) {
+	stalls.sort(([a], [b]) => b - a);
+	note('storage.slowIntervals', stalls.length);
+	note('storage.slowest', stalls[0]);
+}
 note('crashes', crashes);
 
 mkdirSync(new URL('.data/', import.meta.url), { recursive: true });

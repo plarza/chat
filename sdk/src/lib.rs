@@ -16,9 +16,9 @@ mod history;
 mod markdown;
 mod media;
 mod model;
-mod optimistic;
 mod notification;
 mod ops;
+mod optimistic;
 mod room;
 mod rt;
 mod search;
@@ -34,289 +34,48 @@ mod web;
 #[cfg(not(target_arch = "wasm32"))]
 uniffi::setup_scaffolding!();
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
+mod account;
+mod directory;
+mod runtime;
+mod signin;
+pub use account::{close, logout, open, session_ended, wake};
+pub use signin::{
+    abort_oauth, discover, finish_oauth, login_password, new_session_user, start_oauth,
+};
 
-use serde_json::{Value, json};
-
-use crate::api::{Api, Session};
-use crate::client::{Client, Inner, RoomState, Status};
+use crate::client::Client;
 use crate::error::{Error, Result};
-use crate::store::{Batch, Store};
-
-thread_local! {
-    static SERVER: RefCell<Option<auth::Server>> = const { RefCell::new(None) };
-    static OAUTH: RefCell<Option<auth::PendingOAuth>> = const { RefCell::new(None) };
-    static SIGNED_IN: RefCell<Option<Session>> = const { RefCell::new(None) };
-}
+use serde_json::Value;
 
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// Finds a server and how to sign in there.
-pub async fn discover(server: &str) -> Result<Value> {
-    let s = auth::discover(server).await?;
-    let details = json!({
-        "homeserver": s.homeserver,
-        "supportsOAuth": s.oauth.is_some(),
-        "supportsPassword": s.password,
-        "slidingSync": s.sliding_sync,
-    });
-    SERVER.with(|x| *x.borrow_mut() = Some(s));
-    OAUTH.with(|x| *x.borrow_mut() = None);
-    Ok(details)
-}
-
-fn server() -> Result<auth::Server> {
-    SERVER.with(|x| x.borrow().clone()).ok_or_else(|| Error::invalid("Pick a server first"))
-}
-
-/// The URL to sign in at.
-pub async fn start_oauth(redirect_uri: &str, client_uri: &str, client_name: &str, logo_uri: Option<&str>) -> Result<String> {
-    let s = server()?;
-    let (url, pending) = auth::start_oauth(&s, redirect_uri, client_uri, client_name, logo_uri).await?;
-    OAUTH.with(|x| *x.borrow_mut() = Some(pending));
-    Ok(url)
-}
-
-pub async fn finish_oauth(callback: &str) -> Result<()> {
-    let s = server()?;
-    let pending = OAUTH.with(|x| x.borrow().clone()).ok_or_else(|| Error::invalid("No sign-in in progress"))?;
-    let session = auth::finish_oauth(&s, &pending, callback).await?;
-    OAUTH.with(|x| *x.borrow_mut() = None);
-    signed_in(&s, session)
-}
-
-pub fn abort_oauth() {
-    OAUTH.with(|x| *x.borrow_mut() = None);
-}
-
-pub async fn login_password(username: &str, password: &str, device_name: &str) -> Result<()> {
-    let s = server()?;
-    let session = auth::login_password(&s, username, password, device_name).await?;
-    signed_in(&s, session)
-}
-
-fn signed_in(s: &auth::Server, session: Session) -> Result<()> {
-    if !s.sliding_sync {
-        return Err(Error::invalid("This server doesn't support sliding sync"));
-    }
-    SIGNED_IN.with(|x| *x.borrow_mut() = Some(session));
-    Ok(())
-}
-
-/// The account's user id, of a sign-in that finished and waits for its store.
-pub fn new_session_user() -> Option<String> {
-    SIGNED_IN.with(|x| x.borrow().as_ref().map(|s| s.user_id.clone()))
-}
-
-/// Deletes an account's stores (its own and the crypto store).
 pub async fn delete_stores(prefix: &str) -> Result<()> {
     rt::delete_account(prefix).await.map_err(Error::Store)
 }
 
-/// The session is over: the server signed us out, or the token can't be renewed.
-pub fn session_ended(c: &Inner, soft: bool) {
-    c.stopped.set(true);
-    history::stop(c);
-    c.set_status("terminated", false, Some(if soft { "Your server signed you out. Sign in again.".into() } else { "Signed out".into() }));
-    c.emit("signedOut", "event", &json!({ "soft": soft }).to_string());
-}
-
-/// Opens an account: its store (`prefix`, with its 32-byte `key`), the session in it, or the
-/// sign-in that just finished. Starts syncing unless `sync` is false (a notification's look).
-pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, sync: bool) -> Result<Client> {
-    let key: [u8; 32] = key.try_into().map_err(|_| Error::invalid("The store key must be 32 bytes"))?;
-    let store = Store::open(prefix, &key).await?;
-    let fresh = SIGNED_IN.with(|x| x.borrow_mut().take());
-    let session = match fresh {
-        Some(s) => {
-            let mut b = Batch::default();
-            b.meta("session", &s)?;
-            store.commit(b, true).await?;
-            s
-        }
-        None => store.meta::<Session>("session").await?.ok_or(Error::NotSignedIn)?,
-    };
-    let api = Api::new(session.clone());
-    let user = ruma::UserId::parse(session.user_id.as_str()).map_err(|_| Error::invalid("Bad user id"))?;
-    let device: ruma::OwnedDeviceId = session.device_id.as_str().into();
-    let crypto_store = rt::crypto_store(prefix, &key).await.map_err(Error::Store)?;
-    let olm = matrix_sdk_crypto::OlmMachineBuilder::new(&user, &device).with_crypto_store(crypto_store).build().await.map_err(Error::from)?;
-    let inner = Rc::new(Inner {
-        api: api.clone(),
-        store,
-        olm,
-        me: session.user_id.clone(),
-        device: session.device_id.clone(),
-        rooms: RefCell::new(HashMap::new()),
-        account: RefCell::new(BTreeMap::new()),
-        sync: RefCell::new(Default::default()),
-        status: RefCell::new(Status { sync: "idle", syncing: false, error: None }),
-        emitter,
-        views: RefCell::new(BTreeMap::new()),
-        list: RefCell::new(Default::default()),
-        list_loaded: Cell::new(false),
-        stopped: Cell::new(false),
-        subscribed: RefCell::new(BTreeSet::new()),
-        crypto_busy: Cell::new(false),
-        crypto_again: Cell::new(false),
-        sends: RefCell::new(Default::default()),
-        profile: RefCell::new((None, None)),
-        backfills: RefCell::new((Vec::new(), BTreeSet::new(), false)),
-        fetched: RefCell::new(HashMap::new()),
-        fetching: RefCell::new(BTreeSet::new()),
-        threads: RefCell::new(HashMap::new()),
-        encrypting: async_lock::Mutex::new(()),
-        verification: RefCell::new(Default::default()),
-        qr: RefCell::new(None),
-        spaces_json: RefCell::new(None),
-        crypto_state: RefCell::new(String::new()),
-        history: RefCell::new(Default::default()),
-        recovery: RefCell::new(Default::default()),
-        watched: RefCell::new(BTreeSet::new()),
-        derived: RefCell::new(None),
-    });
-    // The session is kept in the store, which the iPhone's notification extension shares
-    // (taking turns by a lock file); in the browser one engine has it at a time.
-    {
-        let weak = Rc::downgrade(&inner);
-        api.share(api::Shared {
-            lock: if cfg!(target_arch = "wasm32") { None } else { Some(format!("{prefix}/session.lock")) },
-            stored: Rc::new(move || {
-                let weak = weak.clone();
-                Box::pin(async move {
-                    let c = weak.upgrade().ok_or(Error::Cancelled)?;
-                    c.store.meta::<Session>("session").await
-                })
-            }),
-            save: {
-                let weak = Rc::downgrade(&inner);
-                Rc::new(move |s: Session| {
-                    let weak = weak.clone();
-                    Box::pin(async move {
-                        let c = weak.upgrade().ok_or(Error::Cancelled)?;
-                        let mut b = Batch::default();
-                        b.meta("session", &s)?;
-                        c.store.commit(b, true).await.inspect_err(|e| rt::error(&format!("[session] couldn't store refreshed tokens: {e}")))
-                    })
-                })
-            },
-        });
-    }
-    if sync {
-        restore(&inner).await?;
-        start(&inner);
-    } else {
-        // A quick look (the iPhone's notification extension, with little memory): no rooms
-        // loaded until one is asked for.
-        if let Some(pos) = inner.store.meta("sync").await? {
-            *inner.sync.borrow_mut() = pos;
-        }
-        if let Some(account) = inner.store.meta::<BTreeMap<String, Value>>("account").await? {
-            *inner.account.borrow_mut() = account;
-            inner.account_changed();
-        }
-        inner.stopped.set(true);
-    }
-    Ok(inner)
-}
-
-/// Stops everything and lets go of the store.
-pub fn close(c: &Inner) {
-    c.stopped.set(true);
-    history::stop(c);
-    sync::wake();
-    c.store.close();
-}
-
-/// Wakes sync: the network came back, or the machine woke.
-pub fn wake(c: &Client) {
-    sync::wake();
-    if c.stopped.get() {
-        return;
-    }
-    timeline::send::resume(c);
-    crypto::pump(c);
-}
-
-/// Signs out: tells the server, and deletes this account's stores.
-pub async fn logout(c: &Inner, prefix: &str) -> Result<()> {
-    c.stopped.set(true);
-    history::stop(c);
-    sync::wake();
-    let session = c.api.session();
-    c.api.revoke();
-    auth::logout(&session).await;
-    c.store.close();
-    delete_stores(prefix).await
-}
-
-/// Any request of the UI's (protocol.ts `Api`), its argument and answer as JSON.
 pub async fn call(c: &Client, method: &str, arg: &str) -> Result<String> {
-    let arg: Value = if arg.is_empty() { Value::Null } else { serde_json::from_str(arg)? };
-    let v = ops::call(c, method, arg).await?;
-    Ok(serde_json::to_string(&v)?)
+    // A preview consists of already-serialized timeline rows. Preserve those
+    // bytes across the binding instead of parsing them back into a JSON tree.
+    if method == "roomPreview" {
+        return ops::preview(c, &serde_json::from_str::<String>(arg)?).await;
+    }
+    let input = if arg.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(arg)?
+    };
+    let output = ops::call(c, method, input).await?;
+    Ok(serde_json::to_string(&output)?)
 }
 
-/// Media bytes: a thumbnail (`size`: width, height, animated) or the whole file.
-pub async fn media(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<media::Fetched> {
+pub async fn media(
+    c: &Client,
+    source: &str,
+    size: Option<(u32, u32, bool)>,
+) -> Result<media::Fetched> {
     media::load(c, source, size).await
-}
-
-/// What the store holds, shown before the network answers.
-async fn restore(c: &Client) -> Result<()> {
-    let t = rt::monotonic();
-    if let Some(pos) = c.store.meta("sync").await? {
-        *c.sync.borrow_mut() = pos;
-    }
-    if let Some(account) = c.store.meta::<BTreeMap<String, Value>>("account").await? {
-        *c.account.borrow_mut() = account;
-        c.account_changed();
-    }
-    if let Some(p) = c.store.meta::<(Option<String>, Option<String>)>("profile").await? {
-        *c.profile.borrow_mut() = p;
-    }
-    let rooms = c.store.rooms().await?;
-    let had = !rooms.is_empty();
-    {
-        let mut map = c.rooms.borrow_mut();
-        for r in rooms {
-            map.insert(r.id.clone(), RoomState::new(r));
-        }
-    }
-    // A list from last time is the list until sync says otherwise.
-    if had {
-        c.list_loaded.set(true);
-    }
-    // What was on its way out when it closed, so the first list shows it where it was.
-    timeline::send::restore(c).await;
-    let all: BTreeSet<String> = c.rooms.borrow().keys().cloned().collect();
-    c.refresh(&all);
-    rt::info(&format!("[engine] {} rooms from the store in {} ms", all.len(), (rt::monotonic() - t).round()));
-    Ok(())
-}
-
-fn start(c: &Client) {
-    c.set_status("running", true, None);
-    rt::spawn(sync::run(c.clone()));
-    crypto::pump(c);
-    crypto::recovery::watch(c);
-    history::start(c);
-    let c2 = c.clone();
-    rt::spawn(async move {
-        if let Ok(v) = c2.api.get(&format!("/_matrix/client/v3/profile/{}", api::encode(&c2.me))).await {
-            let p = (v["displayname"].as_str().map(str::to_owned), v["avatar_url"].as_str().map(str::to_owned));
-            *c2.profile.borrow_mut() = p.clone();
-            c2.emit_session();
-            let mut b = Batch::default();
-            if b.meta("profile", &p).is_ok() {
-                let _ = c2.store.commit(b, false).await;
-            }
-        }
-    });
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

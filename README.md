@@ -56,7 +56,7 @@ the store. A SharedWorker connects tabs to the dedicated worker that holds the s
 open view and passes it to [Svelte](src/lib/components/). The [iPhone app](ios/README.md)
 uses the same engine through Swift bindings. Calls use Element Call.
 
-The [performance study](bench/rebuild.md) covers the engine, browser and Swift benchmarks, with workloads, tradeoffs and limits.
+The [engine and client rebuild study](bench/overnight.md) covers interaction latency, memory, search and recovery tests. The [first study](bench/rebuild.md) records the earlier performance refactor.
 
 ## Build and test
 

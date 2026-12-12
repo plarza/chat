@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { lastEditable } from '#lib/client/compose.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { rooms, shortName, TimelineView, ui } from '#lib/client/state.svelte.ts';
+	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Composer from './Composer.svelte';
 	import MemberPane from './MemberPane.svelte';
@@ -16,7 +16,7 @@
 	import { untrack } from 'svelte';
 	import { declineInvite, unignoreUser } from '#lib/client/actions.ts';
 	import { people } from '#lib/client/people.svelte.ts';
-	import { emotes } from '#lib/client/emotes.svelte.ts';
+	import { Conversation } from '#lib/client/conversation.svelte.ts';
 	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { touch } from '#lib/client/device.ts';
 
@@ -29,91 +29,29 @@
 		const t = setTimeout(() => (fresh = false), 400);
 		return () => clearTimeout(t);
 	});
-	let view = $state<TimelineView>();
 	let composer = $state<ReturnType<typeof Composer>>();
 	let dragging = $state(0);
-	let canSend = $state(true);
 	let joining = $state(false);
-
-	// Only the membership matters here: the room summary changes on every message, and
-	// depending on it would rebuild the timeline each time.
-	const membership = $derived(room?.membership);
+	let visit = $state.raw<Conversation>();
+	const view = $derived(visit?.live);
+	const invited = $derived(room?.membership === 'invited');
 
 	$effect(() => {
-		if (membership === 'invited') return;
-		const v = new TimelineView(roomId);
-		view = v;
+		if (invited) return;
+		const current = new Conversation(roomId, () => toast('Couldn’t load that message', 'danger'));
+		visit = current;
 		return () => {
-			v.destroy();
-			view = undefined;
+			current.destroy();
+			visit = undefined;
 		};
 	});
 
-	// Jumping to a message: the live timeline scrolls to it if it's loaded; otherwise a timeline
-	// around it takes its place until you go back to the present.
-	let focused = $state<TimelineView>();
-	let focus = $state<{ id: string; n: number }>();
-	let pending = $state<{ id: string; view: TimelineView }>();
-	let jumps = 0;
-	const contains = (v: TimelineView, id: string) => v.items.some((i) => i.kind === 'event' && i.eventId === id);
-	function show(id: string, around?: TimelineView) {
-		focused?.destroy();
-		focused = around;
-		focus = { id, n: ++jumps };
-	}
 	$effect(() => {
-		const f = ui.focus;
-		const live = view;
-		if (!f || f.roomId !== roomId || !live) return;
-		untrack(() => {
-			// Each jump belongs to this visit. Reopening the chat should show the live timeline.
-			ui.focus = undefined;
-			pending?.view.destroy();
-			pending = undefined;
-			if (contains(live, f.eventId)) show(f.eventId);
-			else pending = { id: f.eventId, view: new TimelineView(roomId, `at:${f.eventId}`) };
-		});
-	});
-	// Keep the current list and its scroll position until the requested message is available.
-	$effect(() => {
-		if (!pending?.view.ready) return;
-		const { id, view: next } = pending;
-		pending = undefined;
-		if (contains(next, id)) show(id, next);
-		else {
-			next.destroy();
-			toast('Couldn’t load that message', 'danger');
-		}
-	});
-	function present() {
-		pending?.view.destroy();
-		pending = undefined;
-		focused?.destroy();
-		focused = undefined;
-		focus = undefined;
+		const request = ui.focus;
+		const screen = visit;
+		if (!screen || !request || request.roomId !== roomId) return;
 		ui.focus = undefined;
-	}
-	$effect(() => () => {
-		pending?.view.destroy();
-		focused?.destroy();
-	});
-	// Sending while looking at old history goes back to the present.
-	let lastLive: string | undefined;
-	$effect(() => {
-		const last = view?.items.at(-1);
-		if (!last || last.id === lastLive) return;
-		const own = last.kind === 'event' && last.isOwn && last.isLocal;
-		if (lastLive && own && untrack(() => focused || pending)) present();
-		lastLive = last.id;
-	});
-
-	$effect(() => {
-		if (membership === 'joined') void emotes.loadRoom(roomId);
-	});
-
-	$effect(() => {
-		canSend = true;
-		if (membership === 'joined') sdk.permissions(roomId).then((p) => (canSend = p.canSend)).catch(() => {});
+		untrack(() => screen.jump(request.eventId));
 	});
 
 	const lastOwn = () => lastEditable(view?.items);
@@ -123,7 +61,9 @@
 		try {
 			await sdk.joinRoom({ idOrAlias: roomId });
 			// A space has no chat of its own: show its chats.
-			if (room?.isSpace) ui.go(roomId);
+			if (ui.roomId === roomId && room?.isSpace) ui.go(roomId);
+		} catch (e) {
+			toast((e as Error).message, 'danger');
 		} finally {
 			joining = false;
 		}
@@ -267,9 +207,9 @@
 					</div>
 				</div>
 			</div>
-		{:else if view}
-			{#key focused ?? view}
-				<Timeline view={focused ?? view} {roomId} {intro} {focus} onpresent={present} />
+		{:else if visit}
+			{#key visit.display}
+				<Timeline view={visit.display} {roomId} {intro} focus={visit.focus} onpresent={() => visit?.present()} />
 			{/key}
 			<div class="composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 *:pointer-events-auto" style="padding-right: var(--pane-w)" bind:clientHeight={composerH}>
 				{#if dmPeer && people.ignored.includes(dmPeer.userId)}
@@ -280,7 +220,7 @@
 					</div>
 				{/if}
 				<div class="read-col">
-					<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.name ?? ''}`} {lastOwn} disabled={!canSend} />
+					<Composer bind:this={composer} {roomId} placeholder={`Message ${room?.name ?? ''}`} {lastOwn} disabled={!visit.canSend} />
 				</div>
 			</div>
 		{/if}

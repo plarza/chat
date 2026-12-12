@@ -11,7 +11,7 @@
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
-	import { shortName, ui } from '#lib/client/state.svelte.ts';
+	import { sendMessage, shortName, ui } from '#lib/client/state.svelte.ts';
 	import { toast } from './Toast.svelte';
 	import { COMMANDS, type Command } from '#lib/client/commands.ts';
 	import { emotes, type Emote } from '#lib/client/emotes.svelte.ts';
@@ -307,6 +307,7 @@
 		textarea?.focus();
 		await state.enqueue(async () => {
 			try {
+				if (!state.active) return;
 				if (editing) {
 					await sdk.edit({ ...target, itemId: editing.id, body: md, caption: editing.content.type === 'media', mentions, emotes: used });
 				} else {
@@ -319,7 +320,7 @@
 						}
 						unsent = '';
 					} else if (md && !queued.length) {
-						await sdk.send({ ...target, body: text, mentions, replyTo, emotes: used });
+						await sendMessage({ ...target, body: text, mentions, replyTo, emotes: used });
 						unsent = '';
 					}
 					// One message: the first carries the text (and the reply); any others follow it.
@@ -328,26 +329,27 @@
 						const label = `Preparing ${p.file.name}`;
 						state.preparing = label;
 						const withText = first && !isCommand && !!text;
-						await sdk.sendAttachment(
-							await prepare(
-								p,
-								{
-									...target,
-									replyTo: first && !isCommand ? replyTo : undefined,
-									...(withText ? { caption: text, mentions, emotes: used } : {})
-								},
-								{
-									bridged: compresses(p) && !p.original && await bridged(target.roomId),
-									progress: (n) => (state.preparing = n ? `${label} · ${Math.round(n * 100)}%` : label)
-								}
-							)
+						const attachment = await prepare(
+							p,
+							{
+								...target,
+								replyTo: first && !isCommand ? replyTo : undefined,
+								...(withText ? { caption: text, mentions, emotes: used } : {})
+							},
+							{
+								bridged: compresses(p) && !p.original && await bridged(target.roomId),
+								progress: (n) => (state.preparing = n ? `${label} · ${Math.round(n * 100)}%` : label)
+							}
 						);
+						if (!state.active) return;
+						await sdk.sendAttachment(attachment);
 						unsent = '';
 						queued = queued.slice(1);
 						if (p.preview) URL.revokeObjectURL(p.preview);
 					}
 				}
 			} catch (e) {
+				if (!state.active) return;
 				console.error('[composer] send failed', e);
 				// Back in the box to try again: as the edit it was, or as the draft.
 				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
@@ -359,6 +361,7 @@
 					restoreDraft();
 				}
 			} finally {
+				if (!state.active) for (const file of queued) if (file.preview) URL.revokeObjectURL(file.preview);
 				state.preparing = '';
 			}
 		});
@@ -384,17 +387,17 @@
 			switch (c.name) {
 				case 'me':
 					if (!need(arg)) return false;
-					await sdk.send({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo, emotes });
+					await sendMessage({ roomId, threadRoot, body: arg, kind: 'emote', mentions, replyTo, emotes });
 					break;
 				case 'plain':
 					if (!need(arg)) return false;
-					await sdk.send({ roomId, threadRoot, body: rest, plain: true, replyTo });
+					await sendMessage({ roomId, threadRoot, body: rest, plain: true, replyTo });
 					break;
 				case 'shrug':
 				case 'tableflip':
 				case 'unflip':
 				case 'lenny':
-					await sdk.send({ roomId, threadRoot, body: arg ? `${arg} ${c.text}` : c.text!, plain: true, replyTo });
+					await sendMessage({ roomId, threadRoot, body: arg ? `${arg} ${c.text}` : c.text!, plain: true, replyTo });
 					break;
 				case 'join': {
 					const target = need(arg.split(/\s+/)[0]);

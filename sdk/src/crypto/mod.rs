@@ -189,6 +189,7 @@ pub async fn keys_arrived(c: &Client, keys: &[(String, String)]) {
 
 pub async fn after_sync(c: &Client, to_device: Vec<ProcessedToDeviceEvent>, keys: Vec<RoomKeyInfo>) {
     let keys: Vec<(String, String)> = keys.into_iter().map(|k| (k.room_id.to_string(), k.session_id)).collect();
+    if !keys.is_empty() || !to_device.is_empty() { c.runtime.keys_changed(); }
     keys_arrived(c, &keys).await;
     for ev in &to_device {
         if let ProcessedToDeviceEvent::Decrypted { raw, .. } | ProcessedToDeviceEvent::PlainText(raw) = ev
@@ -231,7 +232,7 @@ pub fn pump(c: &Client) {
     }
     c.crypto_busy.set(true);
     let c = c.clone();
-    rt::spawn(async move {
+    c.runtime.clone().spawn(async move {
         loop {
             c.crypto_again.set(false);
             if let Err(e) = send_outgoing(&c).await {
@@ -247,6 +248,7 @@ pub fn pump(c: &Client) {
             }
         }
         c.crypto_busy.set(false);
+        c.runtime.signal("crypto-ready");
     });
 }
 
@@ -351,6 +353,7 @@ pub async fn encrypt(c: &Client, room: &str, event_type: &str, content: &Value) 
         settings.rotation_period_msgs = n;
     }
     let shares = c.olm.share_room_key(&room_id, users.iter().map(|u| u.as_ref()), settings).await?;
+    if !shares.is_empty() { c.runtime.keys_changed(); }
     for r in shares {
         send_to_device(c, &r).await?;
         c.olm.mark_request_as_sent(&r.txn_id, &send_event_to_device::v3::Response::new()).await?;

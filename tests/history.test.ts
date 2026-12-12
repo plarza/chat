@@ -7,7 +7,7 @@
 // A long chat is read back to its first message, a page at a time; an encrypted chat's history is
 // read on a new device, its keys from the key backup; edits and redactions count; the store
 // compresses what it holds and still reads it; and it answers searches with the network gone.
-import type { ApiArg, MessageHit as Hit } from '../src/lib/protocol.ts';
+import type { ApiArg, MessageHit as Hit, TItem } from '../src/lib/protocol.ts';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, proxyLink, removeStores } from './engine-driver';
 import { removeHomeservers, startHomeserver } from './homeserver';
@@ -182,11 +182,31 @@ test('a page of older history can arrive between two search results', async () =
 	try {
 		await e.signIn(link.url, 'ties', PASSWORD);
 		await e.until('rooms', '"Ties"');
+		// A local read must finish even with /messages completely stalled.
+		// Previewing the room must neither subscribe nor publish a live frame.
+		const preview: TItem[] = await e.call('roomPreview', room);
+		expect(preview.some((item) => item.kind === 'event')).toBe(true);
+		expect(snapshot(e, 'timeline:' + room)).toBeUndefined();
+		const cold = await e.call('searchPage', { term: 'absent', roomIds: [room] });
+		expect(cold).toEqual({ hits: [], pending: true, more: true });
+		const first = await e.call('searchPage', { term: 'okay', roomIds: [room] });
+		expect(first.pending).toBe(true);
+		expect(first.hits.length).toBeGreaterThan(0);
+		expect(first.hits.at(-1)?.cursor).toBeUndefined();
 		const initial = await search(e, 'okay', { roomIds: [room] });
 		expect(initial.length).toBeGreaterThan(0);
 		expect(initial.length).toBeLessThan(101);
 		expect(initial.at(-1)?.cursor).toBeUndefined();
 		gate.resolve();
+		let page = first;
+		for (let i = 0; page.pending && i < 10; i++) {
+			page = await e.call('searchPage', { term: 'okay', roomIds: [room], showing: first.hits.length, advance: true, limit: 50 });
+		}
+		expect(page.pending).toBe(false);
+		expect(page.more).toBe(true);
+		const rest = await e.call('searchPage', { term: 'okay', roomIds: [room], before: page.hits.at(-1)?.cursor });
+		expect(rest.more).toBe(false);
+		expect(new Set([...page.hits, ...rest.hits].map((h) => h.eventId))).toEqual(ids);
 		for (const term of ['okay', 'ok']) {
 			const all = await pages(e, term, room, 50);
 			expect(all.length).toBe(101);
