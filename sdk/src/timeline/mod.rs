@@ -847,6 +847,32 @@ pub(crate) fn next_version() -> u64 {
     VERSION.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Upload ticks change only a pending row. Keep the snapshot and the versioned diff in
+/// sync without recomputing room summaries, relations, receipts or the rest of the page.
+pub fn upload_progress(c: &Client, room: &str, id: &str, progress: &Value) {
+    let mut updates = Vec::new();
+    for (key, view) in c.views.borrow_mut().iter_mut() {
+        if view.room != room {
+            continue;
+        }
+        let Some(index) = view.items.iter().rposition(|item| item.id == id) else { continue };
+        let item = &mut view.items[index];
+        let Ok(mut row) = serde_json::from_str::<Value>(&item.json) else { continue };
+        if row["isLocal"] != true || row["send"]["state"] != "sending" {
+            continue;
+        }
+        row["send"]["progress"] = progress.clone();
+        item.json = row.to_string();
+        let base = view.version;
+        view.version = next_version();
+        let delta = json!({ "kind": "diff", "base": base, "v": view.version, "ops": [{ "op": "set", "index": index, "value": row }] });
+        updates.push((format!("timeline:{key}"), delta));
+    }
+    for (topic, delta) in updates {
+        c.emit(&topic, "delta", &delta.to_string());
+    }
+}
+
 /// Shows a view's changes to its subscribers: the ops from the version they have to the next.
 pub fn refresh(c: &Client, key: &str) {
     let Some(view) = c.views.borrow_mut().remove(key) else { return };

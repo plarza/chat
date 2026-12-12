@@ -287,10 +287,20 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 	// Opened again by the test before: watching its chat again.
 	await ben.until('rooms', `"id":"${roomId}"`);
 	await ben.run('subscribe', `timeline:${roomId}`);
+	const start = ana.events.length;
 	const bytes = new TextEncoder().encode('the native engine uploads this');
 	await ana.run('sendAttachment', { roomId, localId: 'up1', filename: 'note.txt', mimetype: 'text/plain', kind: 'file' }, Buffer.from(bytes).toString('hex'));
 	await ana.until('upload:up1', `"total":${bytes.length}`);
 	const ev = await ben.until(`timeline:${roomId}`, '"filename":"note.txt"');
+	// Progress is one versioned set, even in an encrypted chat. Replaying the whole
+	// stream must still produce a complete view, including when sync beats the response.
+	const progress = ana.events.slice(start).find((e) =>
+		e.ev === `timeline:${roomId}` && JSON.stringify(e.data).includes(`"current":${bytes.length}`)
+	);
+	expect(progress?.data).toMatchObject({ kind: 'diff', ops: [{ op: 'set' }] });
+	expect(timelineOf(ana, `timeline:${roomId}`).items.some((item) =>
+		item.kind === 'event' && item.content.type === 'media' && item.content.filename === 'note.txt'
+	)).toBe(true);
 	const source = JSON.stringify(ev.data).match(/"source":"((?:[^"\\]|\\.)*)"/)?.[1];
 	expect(source).toBeTruthy();
 	const media = await ben.run('media', JSON.parse(`"${source}"`));

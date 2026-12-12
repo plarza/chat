@@ -1,11 +1,13 @@
 // Isolated native SDK test. The tiny sync fixture lets an edit or a redaction arrive
 // independently of its target, even after the room's loaded tail stopped including it.
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, removeStores } from './engine-driver';
 import type { MessageHit, TimelineState } from '../src/lib/protocol.ts';
 
+// Cold Rust builds have their own setup budget, separate from the sync assertions.
+beforeAll(buildDriver, 600_000);
+
 test('search agrees with history about who can edit, deleting an edit and deleting an unloaded message', async () => {
-	await buildDriver();
 	const room = '!room:example.org';
 	const topic = 'timeline:' + room;
 	let ts = 0;

@@ -262,18 +262,21 @@ pub async fn upload_for_send(c: &Client, echo: &Echo, up: &Rc<Upload>) -> Result
     let encrypted = c.with_room(&echo.room, |r| r.rec.is_encrypted()).unwrap_or(false);
     let total = up.size();
     let thumb_len = up.thumbnail.as_ref().map(|t| t.0.len() as u64).unwrap_or(0);
-    let (cc, txn, local) = (c.clone(), echo.txn.clone(), up.local_id.clone());
-    let report = move |done: u64| {
-        if let Some(e) = cc.sends.borrow_mut().echoes.iter_mut().find(|e| e.txn == txn) {
-            e.progress = Some((done.min(total), total));
-        }
-        cc.emit(&format!("upload:{local}"), "event", &json!({ "current": done.min(total), "total": total }).to_string());
-        let room = cc.sends.borrow().echoes.iter().find(|e| e.txn == txn).map(|e| e.room.clone());
-        if let Some(r) = room {
-            let mut set = std::collections::BTreeSet::new();
-            set.insert(r);
-            cc.refresh(&set);
-        }
+    let (cc, id, local) = (c.clone(), echo.id.clone(), up.local_id.clone());
+    let report = move |sent: u64| {
+        let done = sent.min(total);
+        let room = {
+            let mut sends = cc.sends.borrow_mut();
+            let Some(e) = sends.echoes.iter_mut().find(|e| e.id == id) else { return };
+            if e.state != crate::timeline::send::State::Sending || e.progress == Some((done, total)) {
+                return;
+            }
+            e.progress = Some((done, total));
+            e.room.clone()
+        };
+        let progress = json!({ "current": done, "total": total });
+        cc.emit(&format!("upload:{local}"), "event", &progress.to_string());
+        crate::timeline::upload_progress(&cc, &room, &id, &progress);
     };
     let report = Rc::new(report);
     let key = up.abort_key();
