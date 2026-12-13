@@ -68,3 +68,20 @@ test('empty, fully measured and deleted anchors select a valid window', () => {
 		expect(below).toBe(0);
 	}
 });
+
+test('resizing arbitrary rows preserves the same coordinates as rebuilding every offset', () => {
+	const rows = timelineRows()(Array.from({length: 999}, (_, i) => event(String(i))), options);
+	const heights = new WeakMap<(typeof rows)[number], number>(rows.map(row => [row, 40] as const));
+	const view = new Viewport(rows, heights);
+	for (let i = 0; i < 400; i++) {
+		const row = rows[(i * 397) % rows.length];
+		const size = i % 121 * 0.75;
+		heights.set(row, size);
+		view.resize(row, size);
+	}
+	const rebuilt = new Viewport(rows, heights);
+	for (let y = 0; y < 40000; y += 239) expect(view.anchor(y)).toEqual(rebuilt.anchor(y));
+	expect(view.window(view.anchor(21500), 650, ['3', '991'])).toEqual(rebuilt.window(rebuilt.anchor(21500), 650, ['3', '991']));
+	expect(view.resize({...rows[0]}, 400)).toBe(false);
+	expect(view.resize(rows[0], NaN)).toBe(false);
+});

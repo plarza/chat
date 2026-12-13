@@ -18,15 +18,16 @@ struct ChatsView: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        let chats = rooms.rows(in: model.place)
-        let invites = query.isEmpty && model.place == nil ? rooms.invites : []
-        let q = term.lowercased()
-        let list = q.isEmpty ? chats : chats.filter { $0.name.contains(q) }
-        // A new message reorders the chats without changing the search.
-        let ids = model.place != nil && !term.isEmpty ? chats.map(\.id).sorted() : nil
-        let search = MessageSearch.Query(term: term, roomIds: ids)
+        let feed = rooms.catalog(in: model.place)
+        let query = term.lowercased()
+        let matches = query.isEmpty ? feed.chats : feed.chats.filter { $0.name.contains(query) }
+        let sections = query.isEmpty ? feed.sections : [
+            RoomCatalog.Section(id: .recent, title: nil, entries: matches)
+        ]
+        let scope = model.place == nil || query.isEmpty ? nil : feed.chats.map(\.id).sorted()
+        let search = MessageSearch.Query(term: term, roomIds: scope)
         ScrollView {
-            LazyVStack(spacing: 2, pinnedViews: []) {
+            LazyVStack(spacing: 2) {
                 // In a space: which one, and the way back to every chat.
                 if let place = model.place, let space = rooms.spaces.first(where: { $0.id == place }) {
                     HStack(alignment: .firstTextBaseline) {
@@ -43,15 +44,15 @@ struct ChatsView: View {
                     .padding(.horizontal, Spacing.margin - Self.rowInset)
                     .transition(.opacity)
                 }
-                if !invites.isEmpty {
-                    label("Invites")
-                    ForEach(invites) { r in InviteRow(room: r.summary) }
-                }
-                // As on the web: pinned chats first, low priority last, named when there's more than one part.
-                let parts = sections(list, invites: !invites.isEmpty)
-                ForEach(parts, id: \.id) { part in
-                    if let name = part.name { label(name) }
-                    ForEach(part.rooms) { entry in ChatEntryView(entry: entry, query: term, leaving: $leaving) }
+                ForEach(sections) { section in
+                    if let title = section.title { label(title) }
+                    if section.id == .invite {
+                        ForEach(section.entries) { entry in Invitation(entry: entry) }
+                    } else {
+                        ForEach(section.entries) { entry in
+                            ChatEntryView(entry: entry, query: term, leaving: $leaving)
+                        }
+                    }
                 }
                 // Then the messages that say it, in the chats searched.
                 if !messages.hits.isEmpty {
@@ -64,7 +65,7 @@ struct ChatsView: View {
                     }
                 }
                 MessageSearchFooter(messages: messages, query: search)
-                if list.isEmpty, messages.hits.isEmpty, messages.state == .done {
+                if matches.isEmpty, messages.hits.isEmpty, messages.state == .done {
                     if !rooms.loaded {
                         ProgressView().padding(.top, 100)
                     } else if !term.isEmpty, model.place != nil {
@@ -81,19 +82,20 @@ struct ChatsView: View {
                             }
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
-                    } else if invites.isEmpty {
+                    } else if feed.invites.isEmpty {
                         EmptyState(icon: "messages-square", title: "No chats yet")
                     }
                 }
             }
             .padding(.horizontal, Self.rowInset)
             .padding(.bottom, 90)
-            // A chat with something new glides to the top rather than jumping there.
-            .animation(.snappy(duration: 0.3), value: list.map(\.id))
         }
         .scrollDismissesKeyboard(.immediately)
-        .onChange(of: search) { _, q in messages.search(q, client: session.client) }
-        .safeAreaBar(edge: .top, spacing: 0) { header(list) }
+        #if CHAT_BENCHMARK && targetEnvironment(simulator)
+        .onAppear { TouchClock.shared.mark("inbox") }
+        #endif
+        .onChange(of: search, initial: true) { _, q in messages.search(q, client: session.client) }
+        .safeAreaBar(edge: .top, spacing: 0) { header(matches) }
         .overlay(alignment: .bottom) { verifyPrompt }
         .background(theme.main)
         .toolbar(.hidden, for: .navigationBar)
@@ -109,25 +111,9 @@ struct ChatsView: View {
         }
     }
 
-    private struct Part { let id: String; let name: String?; let rooms: [RoomEntry] }
-
-    private func sections(_ list: [RoomEntry], invites: Bool) -> [Part] {
-        guard query.isEmpty else { return [Part(id: "all", name: nil, rooms: list)] }
-        var pinned = [RoomEntry](), recent = [RoomEntry](), low = [RoomEntry]()
-        for entry in list {
-            switch entry.group {
-            case .pinned: pinned.append(entry)
-            case .low: low.append(entry)
-            default: recent.append(entry)
-            }
-        }
-        var parts = [Part]()
-        if !pinned.isEmpty { parts.append(Part(id: "pinned", name: "Pinned", rooms: pinned)) }
-        if !recent.isEmpty {
-            parts.append(Part(id: "recent", name: pinned.isEmpty ? (invites ? "Chats" : nil) : "Recent", rooms: recent))
-        }
-        if !low.isEmpty { parts.append(Part(id: "low", name: "Low priority", rooms: low)) }
-        return parts
+    private struct Invitation: View {
+        let entry: RoomEntry
+        var body: some View { InviteRow(room: entry.summary) }
     }
 
     private func label(_ text: String) -> some View {
@@ -402,73 +388,75 @@ struct RoomRow: View {
     @Environment(\.theme) private var theme
     @Environment(Prefs.self) private var prefs
 
-    /// The row's message: with chat updates hidden, the latest that isn't one.
     private var latest: RoomSummary.Preview? {
-        prefs.showUpdates || room.latest?.isUpdate != true ? room.latest : room.lastMessage
+        !prefs.showUpdates && room.latest?.isUpdate == true ? room.lastMessage : room.latest
     }
 
-    private var name: AttributedString {
-        var out = AttributedString(room.name)
-        guard !match.isEmpty, let r = room.name.range(of: match, options: [.caseInsensitive, .diacriticInsensitive]),
-              let ar = Range(r, in: out) else { return out }
-        out.foregroundColor = theme.muted
-        out[ar].foregroundColor = theme.fg
-        return out
+    private var title: Text {
+        guard !match.isEmpty,
+              let range = room.name.range(of: match, options: [.caseInsensitive, .diacriticInsensitive]) else {
+            return Text(room.name)
+        }
+        var name = AttributedString(room.name)
+        if let hit = Range(range, in: name) {
+            name.foregroundColor = theme.muted
+            name[hit].foregroundColor = theme.fg
+        }
+        return Text(name)
     }
 
     var body: some View {
-        let badge = room.badge
         HStack(spacing: 12) {
-            Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 48, presenceOf: room.isDM ? room.dmUserId : nil)
+            Avatar(url: room.avatarURL, name: room.name, id: room.dmUserId ?? room.id, size: 48,
+                   presenceOf: room.isDM ? room.dmUserId : nil)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(name)
-                        .font(.ui(size: 16, weight: room.isUnread ? .semibold : .medium))
-                        .tracking(-0.15)
-                        .lineLimit(1)
+                    title.font(.ui(size: 16, weight: room.isUnread ? .semibold : .medium)).tracking(-0.15)
                     Spacer(minLength: 4)
-                    if let latest {
-                        Text(Format.listTime(latest.date))
+                    if let date = latest?.date {
+                        Text(Format.listTime(date))
                             .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
                             .foregroundStyle(room.isUnread ? theme.accent : theme.subtle)
+                            .fixedSize()
                     }
                 }
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        if let draft { Text("Draft: ").foregroundStyle(theme.danger) + Text(draft.replacingOccurrences(of: "\n", with: " ")) }
-                        else {
-                            // A photo, video or sticker shows itself, small, before the words.
-                            if let still = latest?.still { StillThumb(still: still, size: 18, corner: 4) }
-                            Text(previewText)
-                        }
+                HStack(spacing: 6) {
+                    if let draft, !draft.isEmpty {
+                        Text("\(Text("Draft: ").foregroundStyle(theme.danger))\(draft.replacingOccurrences(of: "\n", with: " "))")
+                    } else {
+                        if let still = latest?.still { StillThumb(still: still, size: 18, corner: 4) }
+                        Text(previewText)
                     }
-                    .font(.ui(size: 14.5))
-                    .foregroundStyle(room.isUnread ? theme.muted : theme.subtle)
-                    .lineLimit(1)
                     Spacer(minLength: 4)
-                    if room.mode == .mute {
-                        Image(icon: "bell-off").font(.system(size: 12)).foregroundStyle(theme.subtle)
-                            .accessibilityLabel("Muted")
-                    } else if badge.count > 0 {
-                        Text(badge.mention && !room.isDM ? "@\(badge.count)" : "\(badge.count)")
-                            .font(.ui(size: 12, weight: .semibold).monospacedDigit())
-                            .contentTransition(.numericText(value: Double(badge.count)))
-                            .padding(.horizontal, 6)
-                            .frame(minWidth: 20, minHeight: 20)
-                            .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
-                            .foregroundStyle(badge.mention ? theme.accentFg : theme.muted)
-                            .accessibilityLabel(badge.mention ? "\(badge.count) mentions" : "\(badge.count) unread")
-                    } else if badge.dot {
-                        Circle().fill(theme.accent).frame(width: 9, height: 9)
-                            .accessibilityLabel("Unread")
-                    }
+                    status.fixedSize()
                 }
-                .animation(.snappy(duration: 0.25), value: badge.count)
+                .font(.ui(size: 14.5))
+                .foregroundStyle(room.isUnread ? theme.muted : theme.subtle)
             }
+            .lineLimit(1)
         }
         .padding(.horizontal, Spacing.margin - ChatsView.rowInset)
         .frame(minHeight: 68)
         .contentShape(.rect)
+    }
+
+    @ViewBuilder private var status: some View {
+        let badge = room.badge
+        if room.mode == .mute {
+            Image(icon: "bell-off").font(.system(size: 12)).foregroundStyle(theme.subtle).accessibilityLabel("Muted")
+        } else if badge.count > 0 {
+            let prefix = badge.mention && !room.isDM ? "@" : ""
+            Text("\(prefix)\(badge.count)")
+                .font(.ui(size: 12, weight: .semibold).monospacedDigit())
+                .contentTransition(.numericText(value: Double(badge.count)))
+                .padding(.horizontal, 6)
+                .frame(minWidth: 20, minHeight: 20)
+                .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
+                .foregroundStyle(badge.mention ? theme.accentFg : theme.muted)
+                .accessibilityLabel(badge.mention ? "\(badge.count) mentions" : "\(badge.count) unread")
+        } else if badge.dot {
+            Circle().fill(theme.accent).frame(width: 9, height: 9).accessibilityLabel("Unread")
+        }
     }
 
     private var previewText: String {

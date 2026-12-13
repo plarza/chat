@@ -25,16 +25,16 @@ final class Rooms {
     }
 
     var loaded: Bool { mailbox.loaded }
-    var invites: [RoomEntry] { mailbox.ordered.filter { $0.group == .invite } }
+    var invites: [RoomEntry] { mailbox.catalog.invites }
     func summary(_ id: String) -> RoomSummary? { mailbox.entry(id)?.summary }
 
-    func rows(in space: String?) -> [RoomEntry] {
-        if space != nil { _ = spaces }
-        let wanted = space.flatMap { members[$0] }
-        return mailbox.ordered.filter { row in
-            wanted?.contains(row.id) != false && row.group != .invite && row.group != .space
-        }
+    func catalog(in space: String?) -> RoomCatalog {
+        guard let space else { return mailbox.catalog }
+        _ = spaces
+        // A removed space must never fall back to an unscoped search.
+        return mailbox.catalog.scoped(to: members[space] ?? [])
     }
+    func rows(in space: String?) -> [RoomEntry] { catalog(in: space).chats }
     func rooms(in space: String?) -> [RoomSummary] { rows(in: space).map(\.summary) }
 
     func badge(space: SpaceSummary) -> (mentions: Int, unread: Bool) {

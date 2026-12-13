@@ -144,6 +144,13 @@ test('of two emoji with one name, the one picked is sent, and an edit keeps it',
 	await smile().click();
 	await dialog().getByRole('button', { name: ':wave:' }).nth(1).click();
 	expect(await box().inputValue()).toBe(':wave:');
+	const original = await current();
+	await box().press('Alt+ArrowDown');
+	await page.waitForTimeout(350);
+	expect(await current()).not.toBe(original);
+	await box().press('Alt+ArrowUp');
+	await page.waitForTimeout(350);
+	expect(await box().inputValue()).toBe(':wave:');
 	await box().press('Enter');
 	await page.waitForTimeout(500);
 	const second = await emoteSource();

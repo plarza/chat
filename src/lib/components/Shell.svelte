@@ -22,14 +22,9 @@
 	import Empty from './Empty.svelte';
 
 
-	/** The next room up or down the sidebar's list; with `unread`, the next unread one. */
+	let inbox = $state<ReturnType<typeof RoomList>>();
 	function stepRoom(down: boolean, unread: boolean) {
-		const all = [...document.querySelectorAll<HTMLButtonElement>('aside li button.row')];
-		const list = unread ? all.filter((b) => b.dataset.unread || b.getAttribute('aria-current') === 'page') : all;
-		const i = list.findIndex((b) => b.getAttribute('aria-current') === 'page');
-		const next = list[i + (down ? 1 : -1)];
-		next?.click();
-		return !!next;
+		return inbox?.step(down, unread) ?? false;
 	}
 
 	function onkeydown(e: KeyboardEvent) {
@@ -75,9 +70,10 @@
 	let present: string | undefined;
 	$effect(() => {
 		const id = ui.roomId;
-		if (!id) return;
+		if (!id) { present = undefined; return; }
 		if (rooms.live.has(id)) present = id;
 		else if (present === id && rooms.loaded) ui.open(undefined);
+		else if (present !== id) present = undefined;
 	});
 
 	// On a wide screen there's room for a conversation: never leave it blank, open the first one.
@@ -112,10 +108,10 @@
 	$effect(() => {
 		const popping = wasStacked && !stacked;
 		wasStacked = stacked;
-		if (!popping) return;
+		if (!popping) { leaving = false; return; }
 		leaving = true;
 		// The chat's settings go with it: they're its pane, not the list's.
-		if (layout.narrow) untrack(() => ui.closePane());
+		if (narrow()) untrack(() => ui.closePane());
 		const t = setTimeout(() => (leaving = false), DURATION);
 		return () => clearTimeout(t);
 	});
@@ -131,9 +127,9 @@
 	<div
 		bind:this={list}
 		class="relative flex shrink-0 transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] max-md:w-full {stacked ? 'max-md:-translate-x-1/4' : ''}"
-		inert={narrow() && stacked ? true : undefined}
+		inert={layout.narrow && stacked ? true : undefined}
 	>
-		<RoomList />
+		<RoomList bind:this={inbox} />
 		<!-- Dims the list behind a conversation: an opacity the compositor animates, where a filter
 		     on the list would repaint it every frame. -->
 		<div data-scrim class="pointer-events-none absolute inset-0 z-30 bg-black transition-opacity duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)] md:hidden {stacked ? 'opacity-15' : 'opacity-0'}"></div>
@@ -145,7 +141,7 @@
 			: 'max-md:invisible max-md:translate-x-full max-md:shadow-none'}"
 		use:swipeBack={{ enabled: () => narrow() && stacked && !ui.pane, onback: () => (ui.mobileView = 'list'), under: () => list }}
 	>
-		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !narrow())}
+		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !layout.narrow)}
 			{#key ui.roomId}
 				<RoomView roomId={ui.roomId} />
 			{/key}

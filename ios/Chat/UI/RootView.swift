@@ -1,61 +1,76 @@
 import SwiftUI
 
 struct RootView: View {
-    @Environment(AppModel.self) private var model
     @Environment(Session.self) private var session
-    @Environment(Verification.self) private var verification
     @Environment(\.theme) private var theme
-    @State private var confirmSignOut = false
+
+    var body: some View {
+        content.foregroundStyle(theme.fg).toasts()
+            #if CHAT_BENCHMARK && targetEnvironment(simulator)
+            .background(InteractionProbe())
+            #endif
+    }
+
+    @ViewBuilder private var content: some View {
+        switch session.status {
+        case .booting: theme.main.ignoresSafeArea()
+        case .signedOut, .signingIn: SignInView()
+        case .failed(let message) where session.client == nil: StartupFailure(message: message)
+        default: ChatNavigation()
+        }
+    }
+}
+
+private struct StartupFailure: View {
+    let message: String
+    @Environment(Session.self) private var session
+    @Environment(\.theme) private var theme
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text(message).font(.ui(size: 15)).multilineTextAlignment(.center).foregroundStyle(theme.muted)
+            Button("Try again") { Task { await session.boot() } }.buttonStyle(PillButton(prominent: true))
+            Button("Sign out") { confirming = true }.buttonStyle(PillButton(danger: true))
+        }
+        .padding(32)
+        .confirmationDialog("Sign out?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+private struct ChatNavigation: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Verification.self) private var verification
+
+    private var adding: Binding<Bool> {
+        Binding { model.addingTo != nil } set: { if !$0 { model.addingTo = nil } }
+    }
+
+    private var verifying: Binding<Bool> {
+        Binding { verification.showing && !model.showSettings } set: { presented in
+            if !presented && !model.showSettings && verification.showing { verification.cancel() }
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
-        @Bindable var verification = verification
-        Group {
-            switch session.status {
-            case .booting:
-                theme.main.ignoresSafeArea()
-            case .signedOut, .signingIn:
-                SignInView()
-            case .failed(let message) where session.client == nil:
-                VStack(spacing: 14) {
-                    Text(message).font(.ui(size: 15)).foregroundStyle(theme.muted).multilineTextAlignment(.center)
-                    Button("Try again") { Task { await session.boot() } }.buttonStyle(PillButton(prominent: true))
-                    Button("Sign out") { confirmSignOut = true }.buttonStyle(PillButton(danger: true))
-                }
-                .padding(32)
-                .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                    Button("Sign out", role: .destructive) { Task { await session.signOut() } }
-                    Button("Cancel", role: .cancel) {}
-                }
-            default:
-                NavigationStack(path: $model.path) {
-                    ChatsView()
-                        .navigationDestination(for: AppModel.Route.self) { route in
-                            Group {
-                                switch route {
-                                case .room(let id): RoomScreen(roomId: id)
-                                case .thread(let id, let root): RoomScreen(roomId: id, threadRoot: root)
-                                }
-                            }
-                            // Going straight from one chat to another (a tapped notification) keeps the
-                            // stack's place: without this, the last chat's messages and draft stayed.
-                            .id(route)
-                        }
-                }
-                .sheet(isPresented: $model.showSettings) { SettingsView().themedSheet() }
-                .sheet(isPresented: $model.pickingChat, onDismiss: { model.unaddressed = [] }) { SharePicker().themedSheet() }
-                .sheet(isPresented: Binding { model.addingTo != nil } set: { if !$0 { model.addingTo = nil } }) {
-                    if let id = model.addingTo { AddToSpace(spaceId: id).themedSheet() }
-                }
-                .sheet(isPresented: $model.showRecovery) { RecoveryView().themedSheet() }
-                // Over the chats; Settings shows its own while it's open.
-                .sheet(isPresented: Binding(get: { verification.showing && !model.showSettings }, set: { if !$0 { verification.cancel() } })) {
-                    VerificationSheet().themedSheet()
-                }
+        NavigationStack(path: $model.path) {
+            ChatsView().navigationDestination(for: AppModel.Route.self) { route in
+                // Identity includes the thread. A notification can replace the destination at
+                // the same stack depth, with a different draft, scroll position and timeline.
+                RoomScreen(route: route, cached: model.cachedTimeline(route), buffer: model.draft(for: route)).id(route)
             }
         }
-        .foregroundStyle(theme.fg)
-        .toasts()
+        .sheet(isPresented: $model.showSettings) { SettingsView().themedSheet() }
+        .sheet(isPresented: $model.pickingChat, onDismiss: { model.unaddressed = [] }) { SharePicker().themedSheet() }
+        .sheet(isPresented: adding) {
+            if let id = model.addingTo { AddToSpace(spaceId: id).themedSheet() }
+        }
+        .sheet(isPresented: $model.showRecovery) { RecoveryView().themedSheet() }
+        .sheet(isPresented: verifying) { VerificationSheet().themedSheet() }
     }
 }
 

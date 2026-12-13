@@ -4,8 +4,16 @@ import UniformTypeIdentifiers
 
 /// A room, or a thread in it: the header, the messages and the composer.
 struct RoomScreen: View {
-    let roomId: String
-    var threadRoot: String?
+    let route: AppModel.Route
+    let buffer: ChatDraft
+    private var roomId: String { route.id }
+    private var threadRoot: String? { route.threadID }
+
+    init(route: AppModel.Route, cached: TimelineModel?, buffer: ChatDraft) {
+        self.route = route
+        self.buffer = buffer
+        _timeline = State(initialValue: cached)
+    }
 
     @Environment(\.scenePhase) private var phase
     @Environment(AppModel.self) private var model
@@ -15,12 +23,6 @@ struct RoomScreen: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @State private var timeline: TimelineModel?
-    @State private var replying: TEvent?
-    @State private var editing: TEvent?
-    @State private var draft = ""
-    @State private var draftLoaded = false
-    /// What you'd written before editing a message, back when the edit's done or cancelled.
-    @State private var stash: String?
     @State private var showInfo = false
     @State private var searching = false
     @State private var showPinned = false
@@ -33,7 +35,7 @@ struct RoomScreen: View {
 
     struct Viewing: Identifiable { let items: [MediaItem]; let start: String; var id: String { start } }
 
-    private var draftKey: String { threadRoot.map { "\(roomId)|\($0)" } ?? roomId }
+    private var draftKey: String { buffer.key }
 
     var body: some View {
         let room = rooms.summary(roomId)
@@ -46,7 +48,7 @@ struct RoomScreen: View {
                                     ?? timeline.items.lazy.compactMap(\.event).first { $0.eventId == id }
                             },
                             media: media, jump: $jump,
-                            replying: $replying, editing: $editing, draft: $draft,
+                            buffer: buffer,
                             onFar: { await open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
                     viewing = Viewing(items: shown.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
                 }
@@ -59,8 +61,12 @@ struct RoomScreen: View {
         .safeAreaBar(edge: .top, spacing: 0) { header(room) }
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if let timeline, room?.isInvite != true {
-                Composer(timeline: timeline, placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread", replying: $replying, editing: $editing, draft: $draft, stash: $stash,
-                         attachments: Binding(get: { model.attachments[draftKey] ?? [] }, set: { model.attachments[draftKey] = $0.isEmpty ? nil : $0 }),
+                Composer(timeline: timeline, route: route, buffer: buffer,
+                         placeholder: threadRoot == nil ? "Message \(room?.name ?? "")" : "Reply in thread",
+                         attachments: Binding(
+                             get: { model.attachments[draftKey] ?? [] },
+                             set: { model.attachments[draftKey] = $0.isEmpty ? nil : $0 }
+                         ),
                          onSent: {
                              if let room = rooms.summary(roomId) { Suggestions.sent(to: room) }
                              // Sending while reading old history goes back to the present, to what you sent.
@@ -82,9 +88,11 @@ struct RoomScreen: View {
             MediaViewer(items: v.items, current: v.start)
                 .navigationTransition(.zoom(sourceID: v.start, in: media))
         }
-        .task {
-            if !draftLoaded { draft = model.drafts[draftKey] ?? ""; draftLoaded = true }
+        .onAppear {
             takeSharedText()
+            #if CHAT_BENCHMARK && targetEnvironment(simulator)
+            TouchClock.shared.mark("room")
+            #endif
         }
         .onChange(of: model.sharedText[draftKey]) { takeSharedText() }
         // A picture shared here is for a new message, not the one being edited.
@@ -118,19 +126,14 @@ struct RoomScreen: View {
         .onDisappear {
             jump = nil
             around?.close()
-            guard draftLoaded, model.session.client != nil else { return }
+            guard model.session.client != nil else { return }
             saveDraft()
             if around == nil { timeline?.markRead(whole: true) }
             timeline?.typing(false)
         }
     }
 
-    private func saveDraft() {
-        guard draftLoaded, model.session.client != nil else { return }
-        let text = stash ?? draft
-        let saved = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
-        if model.drafts[draftKey] != saved { model.drafts[draftKey] = saved }
-    }
+    private func saveDraft() { model.save(buffer, for: route) }
 
     /// Keep the current list until the requested message is ready. The new list takes
     /// over the same jump, so an older request can never replace a newer selection.
@@ -157,18 +160,13 @@ struct RoomScreen: View {
     }
 
     private func stopEditing() {
-        guard editing != nil else { return }
-        draft = stash ?? ""
-        stash = nil
-        editing = nil
+        if buffer.editing != nil { buffer.cancel() }
     }
 
-    /// From the share sheet: after what you'd written, never over it.
     private func takeSharedText() {
-        guard draftLoaded, let text = model.sharedText[draftKey] else { return }
-        model.sharedText[draftKey] = nil
+        guard let text = model.sharedText.removeValue(forKey: draftKey) else { return }
         stopEditing()
-        draft = draft.isEmpty ? text : "\(draft)\n\(text)"
+        buffer.text = buffer.text.isEmpty ? text : "\(buffer.text)\n\(text)"
     }
 
     private func header(_ room: RoomSummary?) -> some View {
@@ -273,6 +271,37 @@ struct RoomScreen: View {
     }
 }
 
+private struct TimelineCell<Message: View>: View {
+    let row: TimelineRow
+    let items: [TItem]
+    let config: RowConfig
+    @Binding var expanded: Bool
+    @ViewBuilder let message: (TEvent) -> Message
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let indices = row.run {
+            NoticeRun(run: indices.compactMap { items[$0].event }, expanded: $expanded, rows: config.layout == .rows)
+        } else {
+            switch items[row.index].kind {
+            case .event(let event): message(event)
+            case .start: Color.clear.frame(height: 0).accessibilityHidden(true)
+            case .day(let date):
+                Text(Format.day(date))
+                    .font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.subtle)
+                    .padding(.horizontal, 10).frame(minHeight: 24).background(theme.sunken, in: .capsule)
+                    .padding(.top, 18).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+            case .readMarker:
+                HStack(spacing: 8) {
+                    Rectangle().fill(theme.accent.opacity(0.5)).frame(height: 1)
+                    Text("New").font(.ui(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
+                }
+                .padding(.horizontal, Spacing.margin).padding(.vertical, 8)
+            }
+        }
+    }
+}
+
 /// The messages, newest at the bottom; older ones load as you scroll up.
 struct MessageList: View {
     let timeline: TimelineModel
@@ -282,9 +311,7 @@ struct MessageList: View {
     let root: TEvent?
     let media: Namespace.ID
     @Binding var jump: String?
-    @Binding var replying: TEvent?
-    @Binding var editing: TEvent?
-    @Binding var draft: String
+    let buffer: ChatDraft
     /// A message that isn't loaded: the screen opens the history around it.
     let onFar: (String) async -> Void
     /// Showing history around a message: back to the present.
@@ -319,6 +346,23 @@ struct MessageList: View {
                   canPin: canPin)
     }
 
+    private func message(_ event: TEvent, row: TimelineRow, config: RowConfig) -> some View {
+        let pinned = event.eventId.map { room?.pinned.contains($0) == true } ?? false
+        return MessageRow(event: event, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true,
+                          inThread: inThread, highlighted: event.eventId != nil && highlighted == event.eventId,
+                          pinned: pinned, config: config, media: media,
+                          onReact: { timeline.react(event, $0) },
+                          onReply: { buffer.reply(event) }, onEdit: { buffer.edit(event) },
+                          onDelete: { deleting = event }, onRetry: { timeline.retry(event) },
+                          onPin: { timeline.pin(event, !pinned) },
+                          nameOf: { Self.name(of: $0, in: timeline) },
+                          onThread: {
+                              if let root = event.eventId { model.path.append(.thread(room: timeline.roomId, root: root)) }
+                          },
+                          onView: onView, onJump: { jump = $0 }, onMoreReactions: { reacting = event })
+            .equatable()
+    }
+
     var body: some View {
         let items = timeline.items
         let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId)
@@ -330,51 +374,14 @@ struct MessageList: View {
                     .id(prefs.showDeleted && prefs.showUpdates ? 0 : timeline.items.count)
                     .onAppear { Task { await timeline.paginate() } }
                 if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
-                ForEach(rows, id: \.id) { row in
-                    if let run = row.run {
-                        NoticeRun(run: run.compactMap { items[$0].event }, expanded: Binding(
-                            get: { expandedRuns.contains(row.id) },
-                            set: { if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) } }),
-                            rows: config.layout == .rows)
-                            .id(row.id)
-                    } else {
-                    switch items[row.index].kind {
-                    case .event(let e):
-                        MessageRow(event: e, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true, inThread: inThread,
-                                   highlighted: e.eventId != nil && highlighted == e.eventId,
-                                   pinned: e.eventId.map { room?.pinned.contains($0) == true } ?? false, config: config, media: media,
-                                   onReact: { timeline.react(e, $0) },
-                                   onReply: { replying = e; editing = nil },
-                                   onEdit: { editing = e; replying = nil },
-                                   onDelete: { deleting = e },
-                                   onRetry: { timeline.retry(e) },
-                                   onPin: { timeline.pin(e, !(e.eventId.map { room?.pinned.contains($0) == true } ?? false)) },
-                                   nameOf: { id in Self.name(of: id, in: timeline) },
-                                   onThread: { if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) } },
-                                   onView: onView,
-                                   onJump: { jump = $0 },
-                                   onMoreReactions: { reacting = e })
-                            .equatable()
-                            .id(row.id)
-                    case .day(let d):
-                        Text(Format.day(d))
-                            .font(.ui(size: 12, weight: .semibold))
-                            .foregroundStyle(theme.subtle)
-                            .padding(.horizontal, 10).frame(minHeight: 24)
-                            .background(theme.sunken, in: .capsule)
-                            .padding(.top, 18).padding(.bottom, 6)
-                            .accessibilityAddTraits(.isHeader)
-                            .id(row.id)
-                    case .readMarker:
-                        HStack(spacing: 8) {
-                            Rectangle().fill(theme.accent.opacity(0.5)).frame(height: 1)
-                            Text("New").font(.ui(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
-                        }
-                        .padding(.horizontal, Spacing.margin).padding(.vertical, 8)
-                        .id(row.id)
-                    case .start:
-                        EmptyView().id(row.id)
-                    }
+                ForEach(rows) { row in
+                    // One lazy child per logical row. The row and item snapshots belong to
+                    // the same frame even if the next sync arrives before this view mounts.
+                    TimelineCell(row: row, items: items, config: config,
+                                 expanded: Binding(get: { expandedRuns.contains(row.id) }, set: {
+                                     if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) }
+                                 })) { event in
+                        message(event, row: row, config: config)
                     }
                 }
             }
@@ -399,6 +406,11 @@ struct MessageList: View {
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(jump == nil ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
+        #if CHAT_BENCHMARK && targetEnvironment(simulator)
+        .onChange(of: rows.isEmpty, initial: true) { _, empty in
+            if !empty { TouchClock.shared.mark("messages") }
+        }
+        #endif
         .onScrollGeometryChange(for: Bool.self) { g in
             // How far the last message is below the composer's top edge; the header and composer
             // are insets, so they're taken out (the header grows with text size).
@@ -557,11 +569,13 @@ struct Composer: View {
     static let iconColumn: CGFloat = 22
     static let textColumn: CGFloat = 44 + 4
     let timeline: TimelineModel
+    let route: AppModel.Route
+    @Bindable var buffer: ChatDraft
     let placeholder: String
-    @Binding var replying: TEvent?
-    @Binding var editing: TEvent?
-    @Binding var draft: String
-    @Binding var stash: String?
+    @Environment(AppModel.self) private var model
+    private var editing: TEvent? { buffer.editing }
+    private var replying: TEvent? { buffer.replying }
+    private var draft: String { buffer.text }
     @Binding var attachments: [Attachment]
     /// A message went out (not an edit).
     var onSent: () -> Void
@@ -574,9 +588,6 @@ struct Composer: View {
     @State private var pickingPhotos = false
     @State private var pickingFiles = false
     @State private var pickingEmoji = false
-    /// Custom emoji picked here, by shortcode: two packs can have one of the same name.
-    @State private var picked: [String: String] = [:]
-    @State private var pickedStash: [String: String]?
     @Environment(Session.self) private var session
     @Environment(Rooms.self) private var rooms
     @State private var typingSent = Date.distantPast
@@ -639,7 +650,7 @@ struct Composer: View {
                 }
                 .menuOrder(.fixed)
                 .accessibilityLabel("Attach")
-                MessageField(placeholder: placeholder, text: $draft, focused: $focused, emotes: emotes, proxy: field)
+                MessageField(placeholder: placeholder, text: $buffer.text, focused: $focused, emotes: emotes, proxy: field)
                     .accessibilityIdentifier("composer")
                     .padding(.vertical, 11)
                     .onChange(of: draft) { _, text in
@@ -686,25 +697,14 @@ struct Composer: View {
         .animation(.snappy(duration: 0.2), value: attachments.map(\.id))
         .animation(.snappy(duration: 0.2), value: loading)
         .animation(.snappy(duration: 0.2), value: editing?.eventId)
-        .onChange(of: editing?.eventId) { _, id in
-            // What was picked for the draft is set aside with it, and comes back when the edit's over.
-            if let saved = pickedStash { picked = saved }
-            pickedStash = id == nil ? nil : picked
-            // Editing left some other way (replying instead): what you'd written comes back.
-            if id == nil, let saved = stash { draft = saved; stash = nil; return }
-            guard id != nil, let body = editing?.content.words else { return }
-            if stash == nil { stash = draft }
-            picked.merge(editing?.content.html.map(RichText.emotes) ?? [:]) { _, theirs in theirs }
-            draft = body
-            focused = true
-        }
+        .onChange(of: editing?.eventId) { _, id in if id != nil { focused = true } }
         .onChange(of: replying?.eventId) { _, id in if id != nil { focused = true; Haptics.tap() } }
         .task(id: timeline.roomId) { await Emotes.shared.load(session.client, room: timeline.roomId) }
         .sheet(isPresented: $pickingEmoji, onDismiss: { focused = true }) {
             EmojiPicker(roomId: timeline.roomId,
                         // A message being edited can't become a sticker.
                         onSticker: editing == nil ? { timeline.sendSticker($0); onSent() } : nil,
-                        onCustom: { picked[$0.shortcode] = $0.url; field.insert(":\($0.shortcode):", emote: $0.url) },
+                        onCustom: { buffer.emoji[$0.shortcode] = $0.url; field.insert(":\($0.shortcode):", emote: $0.url) },
                         onPick: { field.insert($0) })
                 .themedSheet()
         }
@@ -820,38 +820,35 @@ struct Composer: View {
 
     private var emotes: [String: String] {
         Emotes.shared.named(in: draft, room: timeline.roomId)
-            .merging(picked.filter { draft.contains(":\($0.key):") }) { _, mine in mine }
+            .merging(buffer.emoji.filter { draft.contains(":\($0.key):") }) { _, mine in mine }
     }
 
     private func cancel() {
-        replying = nil
-        if editing != nil { draft = stash ?? ""; stash = nil }
-        editing = nil
+        buffer.cancel()
         Haptics.tap()
     }
 
     private func send() {
-        let text = draft
-        if let e = editing {
-            timeline.edit(e, to: text, emotes: emotes)
-            draft = stash ?? ""
-            stash = nil
+        guard canSend else { return }
+        let text = buffer.text, named = emotes
+        if let event = buffer.editing {
+            timeline.edit(event, to: text, emotes: named)
+            buffer.cancel()
         } else {
-            let sent = attachments, named = emotes
-            picked = [:]
-            draft = ""
+            let files = attachments, reply = buffer.replying
+            let owner = session.client
+            buffer.clearSent()
             attachments = []
-            timeline.send(text, emotes: named, attachments: sent, replyTo: replying) { text, left in
-                // Back in the message, ahead of anything written meanwhile.
-                picked.merge(named) { now, _ in now }
-                if editing != nil { stash = [text, stash ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") }
-                else { draft = [text, draft].filter { !$0.isEmpty }.joined(separator: "\n") }
-                attachments = left + attachments
+            model.save(buffer, for: route)
+            timeline.send(text, emotes: named, attachments: files, replyTo: reply) { [weak model, weak owner, route] text, left in
+                guard let owner, let model, model.session.client === owner else { return }
+                let destination = model.draft(for: route)
+                destination.restore(text, emoji: named, reply: left.count == files.count ? reply : nil)
+                if !left.isEmpty { model.attachments[destination.key, default: []].insert(contentsOf: left, at: 0) }
+                model.save(destination, for: route)
             }
             onSent()
         }
-        editing = nil
-        replying = nil
         timeline.typing(false)
         Haptics.tap()
     }

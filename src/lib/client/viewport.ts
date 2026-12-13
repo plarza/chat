@@ -18,34 +18,56 @@ function estimate(row: Row) {
  * anchor is a row identity plus its distance from the viewport, so neither
  * prepending rows nor replacing estimates above it changes what is on screen. */
 export class Viewport {
-	private readonly offsets: Float64Array;
+	// Fenwick tree of row heights. Loading an image changes one path, even
+	// in a conversation with tens of thousands of already loaded messages.
+	private readonly tree: Float64Array;
 	readonly index = new Map<string, number>();
 	readonly count: number;
 	constructor(readonly rows: Row[], heights: WeakMap<Row, number>) {
-		this.offsets = new Float64Array(rows.length + 1);
+		this.tree = new Float64Array(rows.length + 1);
 		let count = 0;
 		for (let i = 0; i < rows.length; i++) {
 			const row = rows[i];
 			this.index.set(keyOf(row), i);
-			this.offsets[i + 1] = this.offsets[i] + (heights.get(row) ?? estimate(row));
+			const slot = i + 1;
+			this.tree[slot] += heights.get(row) ?? estimate(row);
+			const parent = slot + (slot & -slot);
+			if (parent < this.tree.length) this.tree[parent] += this.tree[slot];
 			if ('item' in row && row.item.kind === 'event' && !['notice', 'call'].includes(row.item.content.type)) count++;
 		}
 		this.count = count;
 	}
 
+	private offset(index: number) {
+		let y = 0;
+		for (let i = index; i > 0; i -= i & -i) y += this.tree[i];
+		return y;
+	}
+
+	resize(row: Row, height: number) {
+		const index = this.index.get(keyOf(row));
+		if (index === undefined || this.rows[index] !== row || !Number.isFinite(height) || height < 0) return false;
+		const delta = height - (this.offset(index + 1) - this.offset(index));
+		if (!delta) return false;
+		for (let i = index + 1; i < this.tree.length; i += i & -i) this.tree[i] += delta;
+		return true;
+	}
+
 	private at(y: number) {
-		let lo = 0, hi = this.rows.length;
-		while (lo < hi) {
-			const mid = (lo + hi) >>> 1;
-			if (this.offsets[mid + 1] <= y) lo = mid + 1;
-			else hi = mid;
+		let index = 0;
+		for (let bit = 1 << (31 - Math.clz32(this.rows.length)); bit > 0; bit >>>= 1) {
+			const next = index + bit;
+			if (next < this.tree.length && this.tree[next] <= y) {
+				index = next;
+				y -= this.tree[next];
+			}
 		}
-		return lo;
+		return index;
 	}
 
 	anchor(y: number): Anchor | undefined {
 		const i = Math.min(this.at(y), this.rows.length - 1);
-		if (i >= 0) return { id: keyOf(this.rows[i]), offset: this.offsets[i] - y };
+		if (i >= 0) return { id: keyOf(this.rows[i]), offset: this.offset(i) - y };
 		return undefined;
 	}
 
@@ -54,7 +76,7 @@ export class Viewport {
 	window(anchor: Anchor | undefined, height: number, keep: readonly string[]) {
 		const n = this.rows.length;
 		const i = anchor && this.index.get(anchor.id);
-		const y = anchor && i !== undefined ? this.offsets[i] - anchor.offset : this.offsets[n] - height;
+		const y = anchor && i !== undefined ? this.offset(i) - anchor.offset : this.offset(n) - height;
 		const buffer = Math.max(640, height);
 		const from = n <= 60 ? 0 : this.at(y - buffer);
 		const to = n <= 60 ? n : Math.min(n, this.at(y + height + buffer) + 1);
@@ -62,13 +84,13 @@ export class Viewport {
 		let end = 0;
 		const add = (k: number) => {
 			if (k < end) return;
-			slots.push({ row: this.rows[k], gap: this.offsets[k] - this.offsets[end] });
+			slots.push({ row: this.rows[k], gap: end === k ? 0 : this.offset(k) - this.offset(end) });
 			end = k + 1;
 		};
 		const pinned = keep.map((key) => this.index.get(key)).filter((at): at is number => at !== undefined).sort((a, b) => a - b);
 		for (const k of pinned) if (k < from) add(k);
 		for (let k = from; k < to; k++) add(k);
 		for (const k of pinned) if (k >= to) add(k);
-		return { slots, below: this.offsets[n] - this.offsets[end] };
+		return { slots, below: this.offset(n) - this.offset(end) };
 	}
 }

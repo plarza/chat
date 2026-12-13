@@ -83,6 +83,26 @@ final class AppModel {
         didSet { UserDefaults.standard.set(drafts, forKey: "drafts") }
     }
 
+    @ObservationIgnored private var buffers = [Route: ChatDraft]()
+
+    func draft(for route: Route) -> ChatDraft {
+        if let existing = buffers[route] { return existing }
+        let key = route.threadID.map { "\(route.id)|\($0)" } ?? route.id
+        let buffer = ChatDraft(key: key, saved: drafts[key])
+        buffers[route] = buffer
+        return buffer
+    }
+
+    func save(_ draft: ChatDraft, for route: Route) {
+        guard buffers[route] === draft, session.client != nil else { return }
+        let body = draft.original
+        let saved = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body
+        if drafts[draft.key] != saved { drafts[draft.key] = saved }
+        if !path.contains(route), saved == nil, draft.replying == nil, draft.editing == nil {
+            buffers[route] = nil
+        }
+    }
+
     /// Photos and files in the message you're writing in each chat (and thread).
     var attachments: [String: [Attachment]] = [:]
     /// Text shared to a chat, for its composer to add to what's there.
@@ -130,6 +150,7 @@ final class AppModel {
             self?.timelines.values.forEach { $0.close() }
             self?.timelines = [:]
             self?.path = []
+            self?.buffers = [:]
             self?.drafts = [:]
             self?.attachments = [:]
             self?.sharedText = [:]
@@ -150,10 +171,11 @@ final class AppModel {
     private func navigate() {
         preloading?.cancel()
         cleanup?.cancel()
-        if let route = path.last, let engine = session.client, rooms.summary(route.id)?.isInvite == false {
+        if let route = path.last, let engine = session.client, rooms.summary(route.id)?.isInvite == false,
+           let destination = timeline(room: route.id, thread: route.threadID) {
             preloading = Task { [weak self] in
                 guard let self, !Task.isCancelled, session.client === engine, path.last == route else { return }
-                await timeline(room: route.id, thread: route.threadID)?.open()
+                await destination.open()
             }
         }
         guard !timelines.isEmpty else { return }
@@ -190,6 +212,8 @@ final class AppModel {
         timelines[route] = model
         return model
     }
+
+    func cachedTimeline(_ route: Route) -> TimelineModel? { timelines[route] }
 
     func openTimeline(room id: String) -> TimelineModel? { timelines[.room(id)] }
 

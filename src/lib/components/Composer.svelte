@@ -30,29 +30,10 @@
 
 	const cs = $derived(composerFor(roomId, threadRoot));
 	let textarea = $state<HTMLTextAreaElement>();
-	/** Display names inserted by mention autocomplete, to turn back into links on send. */
-	let mentioned = new Map<string, string>();
-	/** Custom emoji picked here, by shortcode: two packs can have one of the same name. */
-	let picked = new Map<string, string>();
-	let setAside: Map<string, string> | undefined;
-	const pickedCode = (e: Emote) => (picked.set(e.shortcode, e.url), `:${e.shortcode}:`);
-
-	// The custom emoji a message being edited already has are the ones it keeps; what was picked
-	// for the draft is set aside with it.
-	$effect(() => {
-		const c = cs.editing?.content;
-		if (setAside) picked = setAside;
-		setAside = undefined;
-		if (!c) return;
-		setAside = picked;
-		picked = new Map(picked);
-		const html = c.type === 'text' ? c.html : c.type === 'media' ? c.captionHtml : undefined;
-		for (const img of html ? new DOMParser().parseFromString(html, 'text/html').querySelectorAll('img[data-mx-emoticon]') : []) {
-			const src = img.getAttribute('src');
-			const code = img.getAttribute('alt')?.replace(/^:|:$/g, '');
-			if (code && src?.startsWith('mxc://')) picked.set(code, src);
-		}
-	});
+	const pickedCode = (e: Emote) => {
+		cs.annotations.emotes.set(e.shortcode, e.url);
+		return `:${e.shortcode}:`;
+	};
 
 	// Starting an edit puts the cursor at the end of the message.
 	$effect(() => {
@@ -60,8 +41,9 @@
 		untrack(() => queueMicrotask(() => textarea?.setSelectionRange(cs.text.length, cs.text.length)));
 	});
 	$effect(() => {
-		void cs.focus;
-		textarea?.focus();
+		if (!cs.requestFocus || !textarea) return;
+		cs.requestFocus = false;
+		textarea.focus({ preventScroll: true });
 	});
 	// A mention picked elsewhere (the profile card).
 	$effect(() => {
@@ -69,7 +51,7 @@
 		if (!m) return;
 		cs.pendingMention = undefined;
 		const label = `@${m.name}`;
-		mentioned.set(label, m.userId);
+		cs.annotations.mentions.set(label, m.userId);
 		const at = textarea?.selectionStart ?? cs.text.length;
 		const space = at > 0 && !/\s$/.test(cs.text.slice(0, at)) ? ' ' : '';
 		insertAtCursor(`${space}${label} `);
@@ -134,9 +116,6 @@
 		lookup++;
 		suggestions = [];
 		token = undefined;
-		mentioned = new Map();
-		picked = new Map();
-		setAside = undefined;
 	});
 
 	async function updateSuggestions() {
@@ -205,7 +184,7 @@
 		if (s.kind === 'member') {
 			const name = s.m.displayName ?? shortName(s.m.userId);
 			insert = `@${name} `;
-			mentioned.set(`@${name}`, s.m.userId);
+			cs.annotations.mentions.set(`@${name}`, s.m.userId);
 		} else if (s.kind === 'room') {
 			insert = '@room ';
 		} else if (s.kind === 'command') {
@@ -243,7 +222,7 @@
 		const codes = new Set([...text.matchAll(/:([a-z0-9_-]+):/gi)].map((m) => m[1]));
 		if (!codes.size) return undefined;
 		const out: Record<string, string> = {};
-		for (const c of codes) if (picked.has(c)) out[c] = picked.get(c)!;
+		for (const c of codes) if (cs.annotations.emotes.has(c)) out[c] = cs.annotations.emotes.get(c)!;
 		for (const e of emotes.emoticons(roomId)) if (codes.has(e.shortcode) && !out[e.shortcode]) out[e.shortcode] = e.url;
 		return Object.keys(out).length ? out : undefined;
 	}
@@ -252,7 +231,7 @@
 	function withMentions(body: string) {
 		const userIds = new Set<string>();
 		let out = body;
-		for (const [label, userId] of mentioned) {
+		for (const [label, userId] of cs.annotations.mentions) {
 			if (!out.includes(label)) continue;
 			userIds.add(userId);
 			const name = label.slice(1).replace(/[[\]]/g, '');
@@ -276,34 +255,12 @@
 		typing(false);
 		const reply = cs.replyTo;
 		const replyTo = reply?.eventId;
-		const wasMentioned = mentioned;
 		const editing = cs.editing;
 		const { body: md, mentions } = withMentions(body);
-		// An edit leaves the files where they are, for the message they're part of.
-		let queued = editing ? [] : cs.files;
 		const used = usedEmotes(md);
-		const wasPicked = picked;
-		const initialCount = queued.length;
+		const submission = state.take();
+		let queued = submission.files;
 		let unsent = body;
-		// Sent: the box empties (an edit ends, which brings your draft back).
-		if (editing) cs.stopEditing();
-		else {
-			cs.draft = '';
-			cs.files = [];
-		}
-		cs.replyTo = undefined;
-		mentioned = new Map();
-		// After an edit, what was picked for the draft comes back with it.
-		if (!editing) picked = new Map();
-		function restoreDraft() {
-			state.draft = [unsent, state.draft].filter(Boolean).join('\n');
-			state.files = [...queued, ...state.files];
-			if (queued.length === initialCount && !state.editing) state.replyTo ??= reply;
-			if (cs === state) {
-				picked = new Map([...wasPicked, ...picked]);
-				mentioned = new Map([...wasMentioned, ...mentioned]);
-			}
-		}
 		textarea?.focus();
 		await state.enqueue(async () => {
 			try {
@@ -315,7 +272,7 @@
 					const text = md.startsWith('//') ? md.slice(1) : md;
 					if (isCommand) {
 						if (!(await command(md, mentions, target, replyTo, used))) {
-							restoreDraft();
+							submission.restore(unsent, queued);
 							return;
 						}
 						unsent = '';
@@ -354,12 +311,7 @@
 				// Back in the box to try again: as the edit it was, or as the draft.
 				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
 
-				if (editing && !state.editing) {
-					state.edit(editing);
-					state.editBody = body;
-				} else {
-					restoreDraft();
-				}
+				submission.restore(unsent, queued);
 			} finally {
 				if (!state.active) for (const file of queued) if (file.preview) URL.revokeObjectURL(file.preview);
 				state.preparing = '';

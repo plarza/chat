@@ -146,7 +146,8 @@ async function until(page: Page, cond: string, timeout = 60_000): Promise<number
 	}
 }
 
-const ROWS = `document.querySelectorAll('aside ul li').length`;
+// A virtual list exposes its logical size. Still require painted row controls.
+const ROWS = `(document.querySelector('aside ul li button.row') ? Number(document.querySelector('aside [data-room-count]')?.dataset.roomCount ?? document.querySelectorAll('aside ul li').length) : 0)`;
 const MESSAGES = `document.querySelectorAll('section [data-item-id]').length`;
 const SIGNIN = `!!document.querySelector('input[autocomplete=url]')`;
 const settle = (page: Page, ms = 1500) => page.waitForTimeout(ms);

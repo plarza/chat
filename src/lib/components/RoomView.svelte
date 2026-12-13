@@ -12,13 +12,11 @@
 	import Timeline from './Timeline.svelte';
 	import { toast } from './Toast.svelte';
 	import CallView from './CallView.svelte';
-	import { tip } from '#lib/client/tooltip.ts';
+	import ConversationBar from './ConversationBar.svelte';
 	import { untrack } from 'svelte';
 	import { declineInvite, unignoreUser } from '#lib/client/actions.ts';
 	import { people } from '#lib/client/people.svelte.ts';
 	import { Conversation } from '#lib/client/conversation.svelte.ts';
-	import { openMenu, type MenuItem } from './Menu.svelte';
-	import { touch } from '#lib/client/device.ts';
 
 	let { roomId }: { roomId: string } = $props();
 
@@ -77,17 +75,6 @@
 
 	const dmPeer = $derived(room?.isDm ? room.heroes[0] : undefined);
 
-	/** On a phone the header has room for three buttons; the rest are in this menu. */
-	function moreMenu(e: MouseEvent) {
-		if (!room) return;
-		const items: MenuItem[] = [
-			{ label: 'Video call', icon: 'icon-[lucide--video]', action: () => ui.call(roomId, false) },
-		];
-		if (!solo) items.push({ label: 'Members', icon: 'icon-[lucide--users]', action: () => ui.togglePane('members') });
-		if (room.pinned.length) items.push({ label: `Pinned messages (${room.pinned.length})`, icon: 'icon-[lucide--pin]', action: () => ui.togglePane('pins') });
-		items.push({ label: 'Settings', icon: 'icon-[lucide--settings]', action: () => ui.openRoomSettings(roomId) });
-		openMenu(e, items);
-	}
 	const inCall = $derived(ui.callRoom === roomId);
 
 	// The header and composer float over the timeline; it pads itself by their heights (and by a
@@ -102,8 +89,6 @@
 		if (p?.kind === 'pins' && !room?.pinned.length) return;
 		return p;
 	});
-	// The tools group's buttons: search and settings, pinned when there are pins, members unless it's just two of you.
-	const toolCells = $derived(2 + (room?.pinned.length ? 1 : 0) + (solo ? 0 : 1) + (pane?.kind === 'thread' ? 1 : 0));
 	// Below 1100px a pane overlays the room rather than squeezing it.
 	const paneW = $derived(!roomy || !pane ? 0 : 344);
 </script>
@@ -128,63 +113,7 @@
 		ondragover={(e) => e.preventDefault()}
 		{ondrop}
 	>
-		<header
-			class="room-pill box-content flex h-14 shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)] pr-2 pl-4 shadow-[0_1px_0_var(--color-line)] max-md:material max-md:pl-1 md:absolute md:top-2.5 md:z-30 md:box-border md:p-0 md:shadow-none {inCall
-				? 'relative z-20'
-				: 'absolute inset-x-0 top-0 z-20 md:left-auto'} {room?.membership === 'joined' ? '' : 'md:hidden'}"
-		>
-			<button class="icon-btn -mr-0.5 w-8 md:hidden" aria-label="Back" onclick={() => (ui.mobileView = 'list')}><span class="icon-[lucide--chevron-left] size-7 text-fg"></span></button>
-			<button class="flex min-w-0 items-center gap-1 rounded-lg max-md:-my-1 max-md:py-1 max-md:pr-2 md:hidden" onclick={() => room && ui.openRoomSettings(roomId)} tabindex={touch ? 0 : -1}>
-				<span class="mr-1 shrink-0">
-					{#if room?.isDm}
-						<Avatar mxc={room.avatarUrl} name={room.name} id={dmPeer?.userId ?? room.id} size={28} presenceOf={dmPeer && room.heroes.length === 1 ? dmPeer.userId : undefined} />
-					{:else if room}
-						<Avatar mxc={room.avatarUrl} name={room.name} id={room.id} size={28} />
-					{/if}
-				</span>
-				<h1 class="shrink truncate text-base font-semibold tracking-tight">{room?.name ?? roomId}</h1>
-				{#if room?.isEncrypted}<span class="icon-[lucide--lock] ml-0.5 size-3 shrink-0 text-subtle"></span>{/if}
-			</button>
-			<span class="flex-1 md:hidden"></span>
-			{#if room?.membership === 'joined'}
-				<!-- On a wide screen, two groups spanning the sidebar under them: calling, then the room’s tools. -->
-				<div class="tools max-md:contents" style="--cells: 2">
-					<button class="icon-btn {room.call.active && !inCall ? 'text-accent hover:text-accent' : ''}" use:tip={{ text: inCall && ui.callVoice ? 'In a voice call' : room.call.active ? 'Join call' : 'Voice call', side: 'bottom' }} aria-label={room.call.active && !inCall ? 'Join call' : 'Voice call'} aria-pressed={inCall && ui.callVoice} onclick={() => ui.call(roomId, true)}>
-						<span class="icon-[lucide--phone] size-5"></span>
-					</button>
-					<button class="icon-btn max-md:hidden" use:tip={{ text: inCall && !ui.callVoice ? 'In a video call' : 'Video call', side: 'bottom' }} aria-label="Video call" aria-pressed={inCall && !ui.callVoice} onclick={() => ui.call(roomId, false)}>
-						<span class="icon-[lucide--video] size-5"></span>
-					</button>
-				</div>
-				<div class="tools max-md:contents" style="--cells: {toolCells}">
-					{#if pane?.kind === 'thread'}
-						<!-- An open thread is a pane like the others: pressed here, and pressing it closes it. -->
-						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Close thread', side: 'bottom' }} aria-label="Close thread" aria-pressed="true" onclick={() => ui.closePane()}>
-							<span class="icon-[lucide--messages-square] size-5"></span>
-						</button>
-					{/if}
-					<button class="icon-btn" use:tip={{ text: 'Search', side: 'bottom' }} aria-label="Search" aria-pressed={pane?.kind === 'search'} onclick={() => ui.togglePane('search')}>
-						<span class="icon-[lucide--search] size-5"></span>
-					</button>
-					{#if room.pinned.length}
-						<button class="icon-btn relative max-md:hidden" use:tip={{ text: 'Pinned messages', side: 'bottom' }} aria-label="Pinned messages" aria-pressed={pane?.kind === 'pins'} onclick={() => ui.togglePane('pins')}>
-							<span class="icon-[lucide--pin] size-5"></span>
-						</button>
-					{/if}
-					{#if !solo}
-						<button class="icon-btn max-md:hidden" use:tip={{ text: 'Members', side: 'bottom' }} aria-label="Members" aria-pressed={pane?.kind === 'members'} onclick={() => ui.togglePane('members')}>
-							<span class="icon-[lucide--users] size-5"></span>
-						</button>
-					{/if}
-					<button class="icon-btn max-md:hidden" use:tip={{ text: 'Settings', side: 'bottom' }} aria-label="Room settings" aria-pressed={pane?.kind === 'settings'} onclick={() => ui.openSettings('chat', true)}>
-						<span class="icon-[lucide--settings] size-5"></span>
-					</button>
-				</div>
-				<button class="icon-btn md:hidden" aria-label="More" onclick={moreMenu}>
-					<span class="icon-[lucide--ellipsis] size-5"></span>
-				</button>
-			{/if}
-		</header>
+		{#if room}<ConversationBar {room} active={pane?.kind} />{/if}
 
 		{#if inCall && room}
 			<CallView {roomId} voiceOnly={ui.callVoice} />

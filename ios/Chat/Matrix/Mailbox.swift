@@ -109,6 +109,46 @@ final class RoomEntry: Identifiable {
     }
 }
 
+/// A structural snapshot. A receipt, draft or new preview only invalidates its
+/// own row. A reorder or a move between sections publishes a new snapshot.
+struct RoomCatalog {
+    struct Section: Identifiable {
+        let id: RoomEntry.Group
+        let title: String?
+        let entries: [RoomEntry]
+    }
+
+    private(set) var chats = [RoomEntry]()
+    private(set) var invites = [RoomEntry]()
+    private(set) var sections = [Section]()
+
+    init(_ ordered: [RoomEntry] = []) {
+        var pinned = [RoomEntry](), recent = [RoomEntry](), low = [RoomEntry]()
+        for entry in ordered {
+            switch entry.group {
+            case .space: continue
+            case .invite: invites.append(entry); continue
+            case .pinned: pinned.append(entry)
+            case .recent: recent.append(entry)
+            case .low: low.append(entry)
+            }
+            chats.append(entry)
+        }
+        if !invites.isEmpty { sections.append(Section(id: .invite, title: "Invites", entries: invites)) }
+        if !pinned.isEmpty { sections.append(Section(id: .pinned, title: "Pinned", entries: pinned)) }
+        if !recent.isEmpty {
+            let title = pinned.isEmpty ? (invites.isEmpty ? nil : "Chats") : "Recent"
+            sections.append(Section(id: .recent, title: title, entries: recent))
+        }
+        if !low.isEmpty { sections.append(Section(id: .low, title: "Low priority", entries: low)) }
+    }
+
+    func scoped(to members: Set<String>?) -> RoomCatalog {
+        guard let members else { return self }
+        return RoomCatalog(chats.filter { members.contains($0.id) })
+    }
+}
+
 /// Stream order belongs to the engine. Content updates never copy the order.
 /// Pending edits compose over the latest server row, including any new messages
 /// that arrived during a menu action. Each completion removes just its own edit.
@@ -125,6 +165,8 @@ final class Mailbox {
     @ObservationIgnored private var order: [String] = []
     @ObservationIgnored private(set) var notifications = 0
     @ObservationIgnored private(set) var sending = 0
+    private(set) var catalog = RoomCatalog()
+    @ObservationIgnored private var regroup = false
     private(set) var ordered: [RoomEntry] = []
     private(set) var loaded = false
     private var membership = 0
@@ -147,11 +189,18 @@ final class Mailbox {
         if let row = entries[value.id] {
             if row.summary == updated { return }
             account(row.summary, sign: -1)
+            if row.group != RoomEntry.section(updated) { regroup = true }
             row.replace(updated)
         } else {
             entries[value.id] = RoomEntry(updated)
         }
         account(updated, sign: 1)
+    }
+
+    private func publish() {
+        guard regroup else { return }
+        regroup = false
+        catalog = RoomCatalog(ordered)
     }
 
     func apply(_ event: Wire.RoomsEvent) {
@@ -185,7 +234,9 @@ final class Mailbox {
         if rebuild {
             if changedMembers { membership &+= 1 }
             ordered = order.compactMap { entries[$0] }
+            regroup = true
         }
+        publish()
         if loaded != event.loaded { loaded = event.loaded }
     }
 
@@ -195,6 +246,7 @@ final class Mailbox {
         if overlays[id] == nil { overlays[id] = (row.summary, []) }
         overlays[id]?.edits.append(edit)
         if let source = overlays[id]?.source { display(source) }
+        publish()
         return edit.id
     }
 
@@ -203,5 +255,6 @@ final class Mailbox {
         state.edits.remove(at: i)
         overlays[id] = state.edits.isEmpty ? nil : state
         display(state.source)
+        publish()
     }
 }

@@ -1,12 +1,11 @@
 <script lang="ts">
-	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { prepareNearby } from '#lib/client/nearby.ts';
 	import { MessageSearch } from '#lib/client/search.svelte.ts';
 	import SearchFooter from './SearchFooter.svelte';
-	import { crypto, prefetchRoom, rooms, shortName, ui } from '#lib/client/state.svelte.ts';
+	import { crypto, rooms, shortName, ui } from '#lib/client/state.svelte.ts';
 	import { people } from '#lib/client/people.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
 	import { pieces } from '#lib/client/snippet.ts';
@@ -18,69 +17,24 @@
 	import { toast } from './Toast.svelte';
 	import { openExplore } from './Explore.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
-	import Thumb from './Thumb.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
-	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import SpaceRail from './SpaceRail.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
 	import AccountSettings from './AccountSettings.svelte';
 	import { touch } from '#lib/client/device.ts';
 	import { tick } from 'svelte';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { adjacent, arrange, inboxGroups, pitch, unreadState, visibleRows } from '#lib/client/inbox.ts';
+	import InboxRow from './InboxRow.svelte';
 
-	// The button and its text stay searchable and keyboard accessible. Only
-	// nearby rows need a composer subscription, presence, avatars and media.
-	const nearby = new SvelteSet<string>();
-	let observer: IntersectionObserver | undefined;
-	let focused = $state<string>();
-	function watchRoom(node: HTMLElement, key: string) {
-		if (!('IntersectionObserver' in window)) {
-			nearby.add(key);
-			return { destroy: () => { nearby.delete(key); } };
-		}
-		const root = node.closest('.scroll');
-		if (observer && observer.root !== root) {
-			observer.disconnect();
-			observer = undefined;
-			nearby.clear();
-		}
-		observer ??= new IntersectionObserver((entries) => {
-			for (const entry of entries) {
-				const row = entry.target as HTMLElement;
-				if (!row.isConnected) continue;
-				const id = row.dataset.roomKey!;
-				if (entry.isIntersecting) nearby.add(id);
-				else nearby.delete(id);
-			}
-		}, { root, rootMargin: '900px 0px' });
-		observer.observe(node);
-		return { destroy() {
-			observer?.unobserve(node);
-			nearby.delete(key);
-			if (observer?.root && !observer.root.isConnected) {
-				observer.disconnect();
-				observer = undefined;
-			}
-		} };
-	}
-
-	// The pointer resting on a room for a moment: it's probably next.
-	let intent: ReturnType<typeof setTimeout> | undefined;
-	function hoverIntent(roomId: string) {
-		clearTimeout(intent);
-		intent = setTimeout(() => prefetchRoom(roomId), 80);
-	}
-
+	let scroller = $state<HTMLDivElement>();
+	let scroll = $state(0);
+	let height = $state(800);
+	let focused = $state<{ section: string; id: string }>();
 	let filter = $state('');
 	// With your settings open, the search finds settings instead of chats.
 	let settingsQuery = $state('');
 	const inSettings = $derived(!!ui.account);
-	$effect(() => {
-		if (!rooms.loaded || inSettings || filter.trim() || !nearby.size) return;
-		const ids = new Set(Array.from(nearby, (key) => JSON.parse(key)[1] as string));
-		return prepareNearby(ids);
-	});
 	let settingsEl = $state<ReturnType<typeof AccountSettings>>();
 	let searchEl = $state<HTMLInputElement>();
 	// Settings opened: their search is ready to type in (not on a touch screen, where it would
@@ -125,7 +79,9 @@
 	let editable = $state.raw(new Set<string>());
 	$effect(() => {
 		void rooms.spaces;
-		sdk.editableSpaces().then((ids) => (editable = new Set(ids)), () => {});
+		let current = true;
+		sdk.editableSpaces().then((ids) => { if (current) editable = new Set(ids); }, () => {});
+		return () => { current = false; };
 	});
 
 	/** The space a room sits in directly: the deepest one holding it. */
@@ -162,41 +118,41 @@
 	$effect(() => messages?.schedule());
 	const title = $derived(ui.place === 'chats' ? 'Chats' : (rooms.space(ui.place)?.name ?? 'Space'));
 
-	const sections = $derived.by(() => {
-		const q = filter.trim().toLowerCase();
-		const match = (r: RoomSummary) => !q || r.name.toLowerCase().includes(q);
-		if (ui.place === 'chats') {
-			// Every conversation, most recent first, pinned ones on top.
-			const pinned: RoomSummary[] = [], low: RoomSummary[] = [], rest: RoomSummary[] = [];
-			for (const room of rooms.joined) {
-				if (!match(room)) continue;
-				(room.isFavourite ? pinned : room.isLowPriority ? low : rest).push(room);
-			}
-			const invites = rooms.invites.filter(match);
-			return [
-				{ id: 'invites', name: 'Invites', rooms: invites },
-				{ id: 'pinned', name: 'Pinned', rooms: pinned },
-				// Named when something sits above it, so it doesn't read as part of that.
-				{ id: 'recent', name: pinned.length ? 'Recent' : invites.length ? 'Chats' : '', rooms: rest },
-				{ id: 'low', name: 'Low priority', rooms: low }
-			].filter((s) => s.rooms.length);
+	const sections = $derived(ui.place === 'chats'
+		? inboxGroups(rooms.joined, rooms.invites, filter)
+		: inboxGroups([], [], filter, rooms.categories(ui.place)));
+	const inbox = $derived(arrange(sections, filter.trim() ? {} : collapsed));
+	const page = $derived(Math.floor(scroll / pitch) * pitch);
+	const windows = $derived(inbox.sections.map(section => ({
+		...section,
+		indices: visibleRows(section, page, height, focused?.section === section.group.id ? focused.id : undefined)
+	})));
+
+	$effect(() => {
+		if (!rooms.loaded || inSettings || filter.trim()) return;
+		const ids = new Set<string>();
+		for (const { group, indices } of windows) {
+			for (const i of indices) ids.add(group.rooms[i].id);
 		}
-		return rooms.categories(ui.place).map((c) => ({ ...c, rooms: c.rooms.filter(match) })).filter((c) => c.rooms.length);
+		return ids.size ? prepareNearby(ids) : undefined;
 	});
 
-	/** The row's message: with chat updates hidden, the latest that isn't one. */
-	function latestOf(r: RoomSummary) {
-		return prefs.showUpdates || !r.latest?.update ? r.latest : r.lastMessage;
-	}
+	$effect(() => {
+		void ui.place;
+		void filter;
+		if (scroller) scroller.scrollTop = 0;
+	});
 
-	function preview(r: RoomSummary) {
-		if (r.membership === 'invited') {
-			// What it is first: the end of a long line is what's cut.
-			if (r.isSpace) return r.inviterName ? `Space · ${r.inviterName}` : 'Space';
-			return r.isDm || !r.inviterName ? 'Invited you to chat' : `Invited by ${r.inviterName}`;
-		}
-		// Nothing while its last message is still on its way (a slow link): "No messages yet" only once it's known.
-		return latestOf(r)?.text || r.topic || (r.empty ? 'No messages yet' : '');
+	export function step(down: boolean, unread: boolean) {
+		if (!scroller || inSettings) return false;
+		const next = adjacent(inbox.order, ui.roomId, down, unread);
+		if (!next) return false;
+		const bottom = next.top + pitch;
+		if (next.top < scroll) scroller.scrollTop = next.top;
+		else if (bottom > scroll + height - footerH) scroller.scrollTop = bottom - height + footerH;
+		scroll = scroller.scrollTop;
+		ui.open(next.room.id);
+		return true;
 	}
 
 	// The + beside the search field: everything new, in one menu. In a space, a new room goes in it.
@@ -210,14 +166,6 @@
 			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(space) },
 			{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
 		], { alignEnd: true });
-	}
-
-	function unreadState(r: RoomSummary): 'mention' | 'unread' | undefined {
-		if (r.membership === 'invited') return 'mention';
-		if (r.notificationMode === 'mute') return undefined;
-		if (r.unread.mentions > 0 || (r.isDm && r.unread.notifications > 0)) return 'mention';
-		if (r.unread.marked || r.unread.notifications > 0 || (r.notificationMode !== 'mentions' && r.unread.messages > 0)) return 'unread';
-		return undefined;
 	}
 
 	function roomMenu(e: MouseEvent, r: RoomSummary) {
@@ -260,21 +208,6 @@
 
 </script>
 
-{#snippet indicator(room: RoomSummary, unread: 'mention' | 'unread' | undefined)}
-	{#if room.call.active}
-		<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-accent"></span>
-	{/if}
-	{#if room.membership === 'invited'}
-		<span class="pill h-7 bg-fg px-3.5 text-[13px] font-semibold text-main">Join</span>
-	{:else if unread === 'mention'}
-		<span class="badge">{room.isDm ? room.unread.notifications : room.unread.mentions ? `@${room.unread.mentions}` : '!'}</span>
-	{:else if unread === 'unread'}
-		{#if room.unread.notifications > 0}<span class="badge bg-active text-fg">{room.unread.notifications}</span>{:else}<span class="size-2 shrink-0 rounded-full bg-fg"></span>{/if}
-	{:else if room.notificationMode === 'mute'}
-		<span class="icon-[lucide--bell-off] size-3.5 shrink-0 text-subtle"></span>
-	{/if}
-{/snippet}
-
 <aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
 	<SpaceRail onspacemenu={spaceMenu} />
 
@@ -310,7 +243,8 @@
 	{#if inSettings}
 		<AccountSettings bind:this={settingsEl} query={settingsQuery} onpick={() => (settingsQuery = '')} />
 	{:else}
-	<div class="scroll flex-1 px-[12px]" style="padding-bottom: calc({footerH}px + 12px)">
+	<div class="scroll flex-1 px-[12px]" bind:this={scroller} bind:clientHeight={height}
+		data-room-count={inbox.order.length} onscroll={(e) => scroll = e.currentTarget.scrollTop} style="padding-bottom: calc({footerH}px + 12px)">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
 				<!-- The same box as a room's row: nothing moves when the rooms arrive. -->
@@ -337,67 +271,25 @@
 			</Empty>
 		{/if}
 
-		{#each sections as section (section.id)}
-			{#if section.name}
-				<button class="label group mt-3.5 mb-0.5 flex h-7 w-full items-center gap-1 px-[12px] hover:text-muted" onclick={() => (collapsed[section.id] = !collapsed[section.id])}>
-					{section.name}
-					<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {collapsed[section.id] ? '-rotate-90 opacity-100' : ''}"></span>
-				</button>
-			{:else}
-				<div class="h-1.5"></div>
-			{/if}
-			{#if !collapsed[section.id]}
-				<ul class="space-y-0.5">
-					{#each section.rooms as room, i (room.id)}
-						{@const key = JSON.stringify([section.id, room.id])}
-						{@const unread = unreadState(room)}
-						{@const latest = latestOf(room)}
-						<!-- On a phone the list is all there is: nothing in it is open. -->
-						{@const active = ui.roomId === room.id && !(layout.narrow && ui.mobileView === 'list')}
-						<li data-room-key={key} use:watchRoom={key} style="content-visibility:auto;contain-intrinsic-size:auto 60px">
-							<button
-								class="row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px] {room.notificationMode === 'mute' && !active ? 'opacity-60' : ''}"
-								aria-current={active ? 'page' : undefined}
-								data-unread={unread ? '' : undefined}
-								onfocus={() => focused = key}
-								onblur={() => focused = undefined}
-								onclick={() => ui.open(room.id)}
-								onpointerenter={() => hoverIntent(room.id)}
-								onpointerleave={() => clearTimeout(intent)}
-								onpointerdown={() => prefetchRoom(room.id)}
-								oncontextmenu={(e) => roomMenu(e, room)}
-							>
-								{#if i < 24 || active || focused === key || nearby.has(key)}
-									{@const draft = active ? '' : composerFor(room.id).draft.trim()}
-									<Avatar
-											mxc={room.avatarUrl}
-											name={room.name}
-											id={room.isDm ? (room.heroes[0]?.userId ?? room.id) : room.id}
-											size={42}
-											shape={room.isSpace ? 'squircle' : 'circle'}
-											presenceOf={room.isDm && room.heroes.length === 1 ? room.heroes[0].userId : undefined}
-										/>
-									<span class="min-w-0 flex-1 text-left">
-										<span class="flex items-baseline gap-2">
-											<span class="min-w-0 flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] {unread ? 'font-bold text-fg' : 'font-medium text-fg'}">{room.name}</span>
-											{#if latest}<span class="shrink-0 text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(latest.ts)}</span>{/if}
-										</span>
-										<span class="mt-[3px] flex items-center gap-2">
-											{#if draft}
-												<span class="min-w-0 flex-1 truncate text-[13.5px] leading-[18px] text-subtle"><span class="font-medium text-accent">Draft:</span> {draft}</span>
-											{:else}
-												<span class="flex min-w-0 flex-1 items-center gap-1.5 text-[13.5px] leading-[18px] {unread ? 'font-medium text-fg/85' : 'text-subtle'}">
-													{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
-													<span class="truncate">{#if latest?.emotes && latest.text === preview(room)}{#each pieces(latest.text, '', latest.emotes, false) as p, i (i)}{#if p.mxc}<MxcImage mxc={p.mxc} size={32} class="inline-block size-[16px] object-contain align-[-3px]" alt={p.text} />{:else}{p.text}{/if}{/each}{:else}{preview(room)}{/if}</span>
-												</span>
-											{/if}
-											{@render indicator(room, unread)}
-										</span>
-									</span>
-								{:else}
-									<span class="sr-only">{room.name} {preview(room)} {unread ? 'Unread' : ''}</span>
-								{/if}
-							</button>
+		{#each windows as section (section.group.id)}
+			{@const group = section.group}
+			<div style:height={section.header + 'px'} class="flex items-end pb-0.5">
+				{#if group.name}
+					<button class="label group flex h-7 w-full items-center gap-1 px-[12px] hover:text-muted"
+						aria-expanded={!section.collapsed} disabled={!!filter.trim()}
+						onclick={() => collapsed[group.id] = !section.collapsed}>
+						{group.name}
+						<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {section.collapsed ? '-rotate-90 opacity-100' : ''}"></span>
+					</button>
+				{/if}
+			</div>
+			{#if section.count}
+				<ul class="relative" style:height={section.height + 'px'}>
+					{#each section.indices as index (group.rooms[index].id)}
+						{@const room = group.rooms[index]}
+						<li class="absolute inset-x-0" style:top={index * pitch + 'px'} data-room-key={room.id}
+							aria-setsize={section.count} aria-posinset={index + 1}>
+							<InboxRow {room} menu={roomMenu} focus={(id) => focused = id ? { section: group.id, id } : undefined} />
 						</li>
 					{/each}
 				</ul>

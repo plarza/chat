@@ -63,13 +63,13 @@
 	let target = $state<string>();
 	let stick = !around;
 	let observedTop = -1;
-	const viewport = $derived.by(() => {
+	const viewport = $derived(new Viewport(rows, heights));
+	const visible = $derived.by(() => {
 		void revision;
-		return new Viewport(rows, heights);
+		return viewport.window(anchor, height, [
+			'read-marker', ...pinned, ...(selectedId ? [selectedId] : []), ...(target ? [target] : [])
+		]);
 	});
-	const visible = $derived(viewport.window(anchor, height, [
-		'read-marker', ...pinned, ...(selectedId ? [selectedId] : []), ...(target ? [target] : [])
-	]));
 
 	function track(node: HTMLElement, row: Row) {
 		nodes.set(node, row);
@@ -77,7 +77,11 @@
 		return {
 			update(next: Row) {
 				const old = nodes.get(node);
-				if (old && heights.has(old)) heights.set(next, heights.get(old)!);
+				if (old && heights.has(old)) {
+					const measured = heights.get(old)!;
+					heights.set(next, measured);
+					untrack(() => { if (viewport.resize(next, measured)) revision++; });
+				}
 				nodes.set(node, next);
 			},
 			destroy() {
@@ -88,14 +92,21 @@
 	}
 
 	function pinInteractions() {
-		const keep: string[] = [];
-		const selection = window.getSelection();
-		for (const [el, row] of nodes) {
-			if (el.matches(':focus-within') || el.querySelector('details[open], .shown') ||
-				[...el.querySelectorAll('video, audio')].some((m) => !(m as HTMLMediaElement).paused) ||
-				(selection && !selection.isCollapsed && selection.containsNode(el, true))) keep.push(keyOf(row));
+		if (!list) return;
+		const keep = new Set<string>();
+		function pin(el: Element | null) {
+			const node = el?.closest<HTMLElement>('[data-row]');
+			if (node && nodes.has(node)) keep.add(node.dataset.row!);
 		}
-		if (keep.length || pinned.length) pinned = keep;
+		pin(document.activeElement);
+		for (const el of list.querySelectorAll('details[open], .shown, video, audio')) {
+			if (!(el instanceof HTMLMediaElement) || !el.paused) pin(el);
+		}
+		const selection = window.getSelection();
+		if (selection && !selection.isCollapsed) {
+			for (const [el, row] of nodes) if (selection.containsNode(el, true)) keep.add(keyOf(row));
+		}
+		if (keep.size !== pinned.length || pinned.some(id => !keep.has(id))) pinned = [...keep];
 	}
 
 	function measure() {
@@ -109,11 +120,20 @@
 			return;
 		}
 		const top = scroller.getBoundingClientRect().top;
-		// A thumb drag can jump entirely past the mounted rows.
-		for (const node of list.querySelectorAll<HTMLElement>('[data-row]')) {
-			const box = node.getBoundingClientRect();
-			if (box.bottom > top && box.top <= top + 1) {
-				anchor = { id: node.dataset.row!, offset: box.top - top };
+		// Include spacers in the search. A scrollbar drag can jump into a gap
+		// with no mounted row. Fall back to the measured height index there.
+		const children = list.children;
+		let low = 0, high = children.length;
+		while (low < high) {
+			const middle = (low + high) >>> 1;
+			if (children[middle].getBoundingClientRect().bottom <= top) low = middle + 1;
+			else high = middle;
+		}
+		const node = children[low] as HTMLElement | undefined;
+		if (node?.dataset.row) {
+			const offset = node.getBoundingClientRect().top - top;
+			if (offset <= 1) {
+				anchor = { id: node.dataset.row, offset };
 				return;
 			}
 		}
@@ -223,7 +243,7 @@
 				const size = e.borderBoxSize[0]?.blockSize ?? e.contentRect.height;
 				if (heights.get(row) !== size) {
 					heights.set(row, size);
-					changed = true;
+					if (viewport.resize(row, size)) changed = true;
 				}
 			}
 			// Updating spacers in the observer resizes its own ancestors in

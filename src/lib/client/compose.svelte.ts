@@ -1,15 +1,10 @@
-// Per-conversation composer state: the reply or edit target and the text, one owner for each.
-//
-// What you're writing (`draft`) and a message you're editing (`editBody`) are kept apart: the box
-// shows whichever is current (`text`), so starting an edit never overwrites your draft, and
-// finishing or cancelling it brings the draft back as you left it.
-
 import type { TContent, TEvent, TItem } from '#lib/protocol.ts';
 import { onForget } from './cache.ts';
 import type { Pending } from './attachments.ts';
 
 /** What a message says in words, if anything: its text, or the caption on its photo or file. */
-export const wordsOf = (c: TContent): string | undefined => (c.type === 'text' ? c.body : c.type === 'media' && c.caption ? c.caption : undefined);
+export const wordsOf = (c: TContent): string | undefined =>
+	c.type === 'text' ? c.body : c.type === 'media' && c.caption ? c.caption : undefined;
 
 /** Yours, and with words to change. */
 export const canEdit = (e: TEvent): boolean => e.isOwn && e.editable && wordsOf(e.content) !== undefined;
@@ -17,6 +12,20 @@ export const canEdit = (e: TEvent): boolean => e.isOwn && e.editable && wordsOf(
 export function lastEditable(items?: readonly TItem[]) {
 	return items?.findLast((item): item is TEvent => item.kind === 'event' && canEdit(item));
 }
+
+// The selected identity must survive a component remount. Two users can have
+// the same display name and two packs can share an emoji shortcode.
+class Annotations {
+	mentions = new Map<string, string>();
+	emotes = new Map<string, string>();
+
+	recover(earlier: Annotations) {
+		for (const [key, value] of earlier.mentions) if (!this.mentions.has(key)) this.mentions.set(key, value);
+		for (const [key, value] of earlier.emotes) if (!this.emotes.has(key)) this.emotes.set(key, value);
+	}
+}
+
+type Target = { kind: 'reply'; item: TEvent } | { kind: 'edit'; item: TEvent; annotations: Annotations };
 
 class ComposerState {
 	active = true;
@@ -29,18 +38,23 @@ class ComposerState {
 		return next;
 	}
 
-	replyTo = $state<TEvent | undefined>();
-	editing = $state<TEvent | undefined>();
-	/** The message you're writing. */
+	private target = $state.raw<Target>();
+	private editBody = $state('');
+	private draftAnnotations = new Annotations();
 	draft = $state('');
-	/** Photos and files that go with it: the first carries the text as its caption. */
 	files = $state.raw<Pending[]>([]);
-	/** The message you're editing, while you are. */
-	editBody = $state('');
-	/** Bumped to ask the composer to take focus. */
-	focus = $state(0);
+	requestFocus = $state(false);
+	pendingMention = $state<{ userId: string; name: string }>();
 
-	/** What the box shows and edits. */
+	get replyTo() {
+		return this.target?.kind === 'reply' ? this.target.item : undefined;
+	}
+	get editing() {
+		return this.target?.kind === 'edit' ? this.target.item : undefined;
+	}
+	get annotations() {
+		return this.target?.kind === 'edit' ? this.target.annotations : this.draftAnnotations;
+	}
 	get text() {
 		return this.editing ? this.editBody : this.draft;
 	}
@@ -49,33 +63,77 @@ class ComposerState {
 		else this.draft = v;
 	}
 
-	reply(e: TEvent) {
-		this.stopEditing();
-		this.replyTo = e;
-		this.focus++;
+	reply(item: TEvent) {
+		this.editBody = '';
+		this.target = { kind: 'reply', item };
+		this.requestFocus = true;
 	}
-	edit(e: TEvent) {
-		const words = wordsOf(e.content);
+
+	edit(item: TEvent) {
+		const words = wordsOf(item.content);
 		if (words === undefined) return;
-		this.replyTo = undefined;
-		this.editing = e;
+		const annotations = new Annotations();
+		const c = item.content;
+		const html = c.type === 'text' ? c.html : c.type === 'media' ? c.captionHtml : undefined;
+		if (html) {
+			const doc = new DOMParser().parseFromString(html, 'text/html');
+			for (const image of doc.querySelectorAll('img[data-mx-emoticon]')) {
+				const url = image.getAttribute('src');
+				const code = image.getAttribute('alt')?.replace(/^:|:$/g, '');
+				if (code && url?.startsWith('mxc://')) annotations.emotes.set(code, url);
+			}
+		}
+		this.target = { kind: 'edit', item, annotations };
 		this.editBody = words;
-		this.focus++;
+		this.requestFocus = true;
 	}
-	/** A mention for the composer to insert at the cursor. */
-	pendingMention = $state<{ userId: string; name: string }>();
+
 	mention(userId: string, name: string) {
 		this.pendingMention = { userId, name };
-		this.focus++;
+		this.requestFocus = true;
 	}
-	stopEditing() {
-		this.editing = undefined;
+
+	reset() {
+		this.target = undefined;
 		this.editBody = '';
 	}
-	/** No reply or edit: back to your draft. */
-	reset() {
-		this.replyTo = undefined;
-		this.stopEditing();
+
+	// Capture submission state before the first await. A failure always returns
+	// to its original conversation, even when its view has been destroyed.
+	take() {
+		const target = this.target;
+		const originalDraft = this.draft,
+			originalFiles = this.files;
+		const annotations = this.annotations;
+		const files = this.editing ? [] : this.files;
+		if (!this.editing) {
+			this.draft = '';
+			this.files = [];
+			this.draftAnnotations = new Annotations();
+		}
+		this.reset();
+		return {
+			files,
+			restore: (text: string, remaining: Pending[]) => {
+				if (!this.active) return;
+				if (
+					target?.kind === 'edit' &&
+					!this.target &&
+					this.draft === originalDraft &&
+					this.files === originalFiles
+				) {
+					this.target = target;
+					this.editBody = text;
+					return;
+				}
+				if (text) {
+					this.draft = this.draft ? text + '\n' + this.draft : text;
+					this.draftAnnotations.recover(annotations);
+				}
+				if (remaining.length) this.files = [...remaining, ...this.files];
+				if (target?.kind === 'reply' && !this.target && remaining.length === files.length) this.target = target;
+			}
+		};
 	}
 }
 
@@ -92,7 +150,7 @@ onForget.add(() => {
 });
 
 export function composerFor(roomId: string, threadRoot?: string): ComposerState {
-	const key = threadRoot ? `${roomId}|${threadRoot}` : roomId;
+	const key = JSON.stringify([roomId, threadRoot]);
 	let s = states.get(key);
 	if (!s) states.set(key, (s = new ComposerState()));
 	return s;

@@ -26,9 +26,14 @@ struct StreamBench {
         {"kind":"snapshot","loaded":true,"order":[\(ids)],"rooms":[\(rooms)]}
         """))
         precondition(box.ordered.count == 2000 && box.notifications == 2000)
+        precondition(box.catalog.sections.map(\.id) == [.recent])
+        precondition(box.catalog.scoped(to: []).chats.isEmpty)
+        precondition(box.catalog.scoped(to: ["!3", "!1"]).chats.map(\.id) == ["!1", "!3"])
         let first = box.entry("!0")!
         let edit1 = box.begin("!0") { $0.mode = .mute }!
         let edit2 = box.begin("!0") { $0.isFavourite = true }!
+        precondition(box.catalog.sections.map(\.id) == [.pinned, .recent])
+        precondition(box.catalog.sections.first?.entries.first === first)
         precondition(box.notifications == 1999 && first.group == .pinned)
         try box.apply(decode(Wire.RoomsEvent.self, """
         {"kind":"delta","loaded":true,"ops":[],"rooms":[\(row(0, count: 7, sending: true))]}
@@ -36,6 +41,7 @@ struct StreamBench {
         box.finish("!0", token: edit1)
         precondition(box.notifications == 2006 && box.sending == 1 && first.group == .pinned)
         box.finish("!0", token: edit2)
+        precondition(box.catalog.sections.map(\.id) == [.recent])
         precondition(first.group == .recent && first.summary.unreadMessages == 7)
         try box.apply(decode(Wire.RoomsEvent.self, """
         {"kind":"delta","loaded":true,"ops":[{"op":"set","index":0,"value":"!2000"}],"rooms":[\(row(2000, count: 2))]}
