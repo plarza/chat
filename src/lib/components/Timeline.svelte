@@ -3,7 +3,8 @@
 	import { vanish } from '#lib/client/motion.ts';
 	import { toast } from './Toast.svelte';
 	import type { Snippet } from 'svelte';
-	import { Viewport, keyOf, type Anchor } from '#lib/client/viewport.ts';
+	import { Viewport, keyOf } from '#lib/client/viewport.ts';
+	import { ReadingPosition, type Position } from '#lib/client/reading-position.ts';
 	import { timelineRows, type Row } from '#lib/client/timeline-rows.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
@@ -41,7 +42,7 @@
 	let expanded = $state<Record<string, boolean>>({});
 	const project = timelineRows();
 	const rows = $derived(project(view.items, {
-		fullyRead: view.fullyRead, threadRoot, showDeleted: prefs.showDeleted, showUpdates: prefs.showUpdates
+		reveal: focus?.id, fullyRead: view.fullyRead, threadRoot, showDeleted: prefs.showDeleted, showUpdates: prefs.showUpdates
 	}));
 
 	const noticeText = (e: TEvent) => (e.content.type === 'notice' ? e.content.text : '');
@@ -57,17 +58,17 @@
 	let observer: ResizeObserver | undefined;
 	let revision = $state(0);
 	let height = $state(900);
-	let anchor = $state.raw<Anchor>();
+	const reader = new ReadingPosition();
+	let position = $state.raw<Position>({ mode: 'latest' });
 	let pinned = $state.raw<string[]>([]);
 	let selectedId = $state<string>();
-	let target = $state<string>();
-	let stick = !around;
-	let observedTop = -1;
 	const viewport = $derived(new Viewport(rows, heights));
 	const visible = $derived.by(() => {
 		void revision;
+		const anchor = position.mode === 'jump' ? { id: position.row, offset: height / 2 }
+			: position.mode === 'reading' ? position.row : undefined;
 		return viewport.window(anchor, height, [
-			'read-marker', ...pinned, ...(selectedId ? [selectedId] : []), ...(target ? [target] : [])
+			'read-marker', ...pinned, ...(selectedId ? [selectedId] : [])
 		]);
 	});
 
@@ -109,37 +110,6 @@
 		if (keep.size !== pinned.length || pinned.some(id => !keep.has(id))) pinned = [...keep];
 	}
 
-	function measure() {
-		if (!scroller || !list) return;
-		observedTop = scroller.scrollTop;
-		stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-		atBottom = stick;
-		pinInteractions();
-		if (stick) {
-			anchor = undefined;
-			return;
-		}
-		const top = scroller.getBoundingClientRect().top;
-		// Include spacers in the search. A scrollbar drag can jump into a gap
-		// with no mounted row. Fall back to the measured height index there.
-		const children = list.children;
-		let low = 0, high = children.length;
-		while (low < high) {
-			const middle = (low + high) >>> 1;
-			if (children[middle].getBoundingClientRect().bottom <= top) low = middle + 1;
-			else high = middle;
-		}
-		const node = children[low] as HTMLElement | undefined;
-		if (node?.dataset.row) {
-			const offset = node.getBoundingClientRect().top - top;
-			if (offset <= 1) {
-				anchor = { id: node.dataset.row, offset };
-				return;
-			}
-		}
-		anchor = viewport.anchor(top - list.getBoundingClientRect().top);
-	}
-
 	/** The "New" marker is above the view: offer to jump up to it. */
 	let marker = $state<HTMLDivElement>();
 	let markerAbove = $state(false);
@@ -165,97 +135,93 @@
 		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && document.visibilityState === 'visible') void view.markAllRead();
 	});
 	function toMarker() {
-		observedTop = scroller?.scrollTop ?? -1;
 		marker?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 	}
 
-	function restore() {
-		if (!scroller) return;
-		// A drag or wheel can update scrollTop before the browser delivers
-		// its scroll event. An earlier resize must never restore over that
-		// newer position. Adopt its anchor now, even between animation frames.
-		if (observedTop >= 0 && Math.abs(scroller.scrollTop - observedTop) >= 1) {
-			measure();
-			checkMarker(true);
-			more();
-			return;
-		}
-		checkMarker();
-		if (stick) {
-			scroller.scrollTop = scroller.scrollHeight;
-			atBottom = true;
-		} else if (anchor && list) {
-			const node = list.querySelector(`[data-row="${CSS.escape(anchor.id)}"]`);
-			if (node) {
-				const drift = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
-				if (Math.abs(drift) >= 1) scroller.scrollTop += drift;
-			} else measure();
-		}
-		observedTop = scroller.scrollTop;
+	// Select the destination before computing the render window. A far jump
+	// mounts its neighbours in the same commit as the requested message.
+	let requested: number | undefined;
+	let flashed: number | undefined;
+	let flashTimer: ReturnType<typeof setTimeout>;
+	let flashNode: HTMLElement | undefined;
+	$effect(() => () => clearTimeout(flashTimer));
+	$effect.pre(() => {
+		if (!focus || requested === focus.n) return;
+		const hit = rows.find(row => 'item' in row && row.item.kind === 'event' && row.item.eventId === focus?.id);
+		if (!hit) return;
+		requested = focus.n;
+		position = { mode: 'jump', row: keyOf(hit), id: focus.id, serial: focus.n };
+	});
+
+	function more() {
+		if (!scroller || !view.ready) return;
+		const edge = Math.max(1200, height * 2);
+		if (view.pagination === 'idle' && scroller.scrollTop < edge) void view.paginate();
+		if (view.forward === 'idle' && scroller.scrollHeight - scroller.scrollTop - height < edge) void view.paginateForward();
+	}
+
+	function read() {
+		if (!scroller || !list) return;
+		const next = reader.capture(scroller, list, viewport, !around);
+		if (next) position = next;
+		atBottom = next?.mode === 'latest';
+		checkMarker(true);
+	}
+
+	// The browser already coalesces scroll events. Waiting for the next
+	// animation frame here can expose a spacer for a whole frame.
+	function onscroll() {
+		if (!scroller || !reader.moved(scroller)) return;
+		pinInteractions();
+		read();
 		more();
 	}
 
-	/** Load older messages when near the top (or while the view isn't full yet). */
-	function more() {
-		if (!scroller || !view.ready) return;
-		if (view.pagination === 'idle' && scroller.scrollTop < 1200) view.paginate();
-		if (view.forward === 'idle' && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 1200) view.paginateForward();
-	}
-
-	// Scroll a message into the middle of the view and flash it, once it's rendered.
-	let shown = -1;
-	$effect(() => {
-		const f = focus;
-		if (!f || f.n === shown || !list) return;
-		const row = rows.find((r) => 'run' in r ? r.run.some((e) => e.eventId === f.id) : r.item.kind === 'event' && r.item.eventId === f.id);
-		if (!row) return;
-		if ('run' in row) expanded[row.id] = true;
-		void visible;
-		const el = list.querySelector(`[data-event-id="${CSS.escape(f.id)}"]`);
-		if (!el) {
-			target = keyOf(row);
+	function reconcile() {
+		if (!scroller || !list) return;
+		if (reader.moved(scroller) && !(position.mode === 'jump' && flashed !== position.serial)) {
+			onscroll();
 			return;
 		}
-		shown = f.n;
-		stick = atBottom = false;
-		el.scrollIntoView({ block: 'center' });
-		const node = el.closest<HTMLElement>('[data-row]');
-		if (around && node && scroller) {
-			// A short context page can fit entirely on screen. Anchoring to
-			// the bottom here would follow the next forward page away from
-			// the hit. Keep the selected row until a real scroll takes over.
-			observedTop = scroller.scrollTop;
-			anchor = { id: keyOf(row), offset: node.getBoundingClientRect().top - scroller.getBoundingClientRect().top };
-		} else untrack(measure);
-		target = undefined;
-		el.classList.add('flash');
-		setTimeout(() => el.classList.remove('flash'), 1600);
-	});
+		const target = reader.place(scroller, list, position);
+		if (target === undefined) {
+			// The row was removed or folded. Keep the current physical location.
+			read();
+			return;
+		}
+		atBottom = position.mode === 'latest';
+		if (position.mode === 'jump' && flashed !== position.serial && target) {
+			flashed = position.serial;
+			clearTimeout(flashTimer);
+			flashNode?.classList.remove('flash');
+			flashNode = target;
+			target.classList.add('flash');
+			flashTimer = setTimeout(() => target.classList.remove('flash'), 1600);
+		}
+		checkMarker();
+	}
 
 	$effect(() => {
 		if (!scroller || !content) return;
-		let resizeFrame = 0;
-		let changed = false;
-		const ro = new ResizeObserver((entries) => {
-			for (const e of entries) {
-				const row = nodes.get(e.target);
+		height = scroller.clientHeight;
+		let frame = 0;
+		const ro = new ResizeObserver(entries => {
+			let changed = false;
+			for (const entry of entries) {
+				const row = nodes.get(entry.target);
 				if (!row) continue;
-				const size = e.borderBoxSize[0]?.blockSize ?? e.contentRect.height;
-				if (heights.get(row) !== size) {
-					heights.set(row, size);
-					if (viewport.resize(row, size)) changed = true;
-				}
+				const size = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+				heights.set(row, size);
+				if (viewport.resize(row, size)) changed = true;
 			}
-			// Updating spacers in the observer resizes its own ancestors in
-			// the same layout pass. Coalesce all the reads before one write.
-			resizeFrame ||= requestAnimationFrame(() => {
-				resizeFrame = 0;
+			// Repair measured drift before paint. Changes to the set of
+			// observed rows wait until the next layout to avoid observer loops.
+			if (scroller && list && !reader.moved(scroller)) reader.place(scroller, list, position);
+			if (changed || height !== scroller?.clientHeight) frame ||= requestAnimationFrame(() => {
+				frame = 0;
 				if (!scroller) return;
 				height = scroller.clientHeight;
-				if (changed) {
-					changed = false;
-					revision++;
-				} else restore();
+				revision++;
 			});
 		});
 		observer = ro;
@@ -263,59 +229,37 @@
 		ro.observe(scroller);
 		for (const node of nodes.keys()) ro.observe(node);
 		return () => {
-			cancelAnimationFrame(resizeFrame);
+			cancelAnimationFrame(frame);
 			ro.disconnect();
 			observer = undefined;
 		};
 	});
 
-	// Correct the position against the new spacers, including prepends that
-	// leave the total height unchanged. A user scroll takes precedence.
 	$effect(() => {
 		void visible;
-		if (scroller && list && !scrollFrame) untrack(restore);
+		if (scroller && list) untrack(reconcile);
 	});
 
-	// A finished page may leave the view short of full: keep going, once it has been laid out
-	// and the scroll position restored (two frames on), so pages aren't requested in a burst.
 	$effect(() => {
-		if (!view.ready || view.pagination !== 'idle') return;
-		let f = requestAnimationFrame(() => (f = requestAnimationFrame(more)));
-		return () => cancelAnimationFrame(f);
+		if (!view.ready) return;
+		void view.pagination;
+		void view.forward;
+		void view.items;
+		void height;
+		const frame = requestAnimationFrame(more);
+		return () => cancelAnimationFrame(frame);
 	});
 
-	// Sending a message takes you down to it.
 	let lastId: string | undefined;
 	$effect.pre(() => {
 		const last = view.items.at(-1);
 		if (!last || last.id === lastId) return;
-		if (lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
-			stick = atBottom = true;
-			anchor = undefined;
-			// Writing means you've caught up: clear the divider.
+		if (!around && lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
+			position = { mode: 'latest' };
 			if (untrack(() => rows.some((r) => 'item' in r && r.item.kind === 'readMarker'))) void view.markAllRead();
 		}
 		lastId = last.id;
 	});
-
-	// Measuring reads layout, and a phone sends a scroll event for every frame of a fling: once a
-	// frame is enough.
-	let scrollFrame = 0;
-	function onscroll() {
-		if (scrollFrame) return;
-		scrollFrame = requestAnimationFrame(() => {
-			scrollFrame = 0;
-			// Our own scroll, reported after the content may already have changed again: keep the
-			// current anchor rather than re-measuring against the new layout.
-			const mine = !!scroller && Math.abs(scroller.scrollTop - observedTop) < 1;
-			checkMarker(!mine);
-			if (scroller) atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-			if (mine) return;
-			measure();
-			more();
-		});
-	}
-	$effect(() => () => cancelAnimationFrame(scrollFrame));
 
 	// Read receipts: mark read while the newest message is on screen and the window is in front.
 	// Coming back to the window counts as reading what arrived while it was away.
@@ -384,8 +328,7 @@
 	}
 
 	function toBottom() {
-		observedTop = scroller?.scrollTop ?? -1;
-		scroller?.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+		position = { mode: 'latest' };
 	}
 
 	// Selecting messages with the keyboard: the composer's

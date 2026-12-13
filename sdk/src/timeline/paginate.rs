@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use crate::client::{Client, ViewKind};
+use crate::client::Client;
 use crate::error::Result;
 use crate::model::{EvRecord, Event, Ev};
 use crate::{api, crypto};
@@ -236,87 +236,6 @@ impl ThreadPages {
     }
 }
 
-/// A window of room history centered on a search result.
-pub struct Context {
-    pub target: String,
-    pub events: Vec<Ev>,
-    pub start: Option<String>,
-    pub end: Option<String>,
-}
-
-pub async fn context(c: &Client, room: &str, event: &str) -> Result<Context> {
-    let path = format!("/_matrix/client/v3/rooms/{}/context/{}?limit=30&filter=%7B%22lazy_load_members%22%3Atrue%7D", api::encode(room), api::encode(event));
-    let v = c.api.get(&path).await?;
-    let mut raws: Vec<Value> = v["events_before"].as_array().cloned().unwrap_or_default();
-    raws.reverse();
-    raws.push(v["event"].clone());
-    raws.extend(v["events_after"].as_array().cloned().unwrap_or_default());
-    absorb_members(c, room, v["state"].as_array().map(Vec::as_slice).unwrap_or(&[]));
-    let mut events = Vec::new();
-    let mut seen = HashSet::new();
-    for (k, e) in raws.iter().enumerate() {
-        if !e["event_id"].as_str().is_some_and(|id| seen.insert(id)) {
-            continue;
-        }
-        let mut rec = EvRecord { seq: k as i64, raw: e.to_string(), clear: None, shield: None, utd: None, txn: None, redacted_by: None };
-        crypto::decrypt_record(c, room, &mut rec).await;
-        if let Some(ev) = Event::parse(rec) {
-            events.push(Rc::new(ev));
-        }
-    }
-    // Fold in the same edits search knows, even if /context ends before them.
-    let targets = events.iter().filter(|e| super::shown(e)).map(|e| e.event_id.clone()).collect();
-    for edit in c.store.message_edits(room, targets).await? {
-        if !seen.contains(edit.event_id.as_str()) {
-            events.push(Rc::new(edit));
-        }
-    }
-    Ok(Context {
-        target: event.to_owned(),
-        events,
-        start: v["start"].as_str().map(str::to_owned),
-        end: v["end"].as_str().map(str::to_owned),
-    })
-}
-
-/// Pages a detached window back (`forward` false) or forward; answers whether it reached that end.
-pub async fn detached(c: &Client, room: &str, key: &str, forward: bool, limit: u32) -> Result<bool> {
-    let Some(subscription) = c.subscription(key) else { return Ok(true) };
-    let mut visited = HashSet::new();
-    loop {
-        let from = {
-            let views = c.views.borrow();
-            let Some(ViewKind::Around(d)) = views.get(key).map(|v| &v.kind) else { return Ok(true) };
-            let Some(from) = (if forward { &d.end } else { &d.start }) else { return Ok(true) };
-            from.clone()
-        };
-        if !visited.insert(from.clone()) {
-            return Err(crate::error::Error::invalid("History page repeated"));
-        }
-        let page = messages(c, room, Some(&from), if forward { "f" } else { "b" }, limit, false).await?;
-        if c.subscription(key) != Some(subscription) {
-            return Ok(true);
-        }
-        absorb_members(c, room, &page.state);
-        let reached = page.end.is_none();
-        let added = {
-            // The other direction may have loaded while we waited.
-            let mut views = c.views.borrow_mut();
-            let Some(ViewKind::Around(d)) = views.get_mut(key).map(|v| &mut v.kind) else { return Ok(true) };
-            let cursor = if forward { &mut d.end } else { &mut d.start };
-            if cursor.as_ref() != Some(&from) {
-                return Ok(cursor.is_none());
-            }
-            *cursor = page.end;
-            let old = d.events.len();
-            extend(&mut d.events, page.events, forward);
-            let fresh = if forward { &d.events[old..] } else { &d.events[..d.events.len() - old] };
-            fresh.iter().any(|e| super::shown(e) && e.thread_root().is_none() && !c.derived().ignored.contains(&e.sender))
-        };
-        c.refresh(&BTreeSet::from([room.to_owned()]));
-        // A duplicate-only page doesn't move the scroll edge, so no new scroll fires.
-        if added || reached {
-            return Ok(reached);
-        }
-    }
-}
+#[path = "history_window.rs"]
+mod history_window;
+pub use history_window::{Context, context, detached};

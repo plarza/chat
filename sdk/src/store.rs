@@ -302,6 +302,24 @@ impl Store {
         .await
     }
 
+    /// An indexed range scan in either direction, returned in display order.
+    pub async fn history_range(&self, room: &str, lo: i64, hi: i64, forward: bool, count: u32) -> Result<Vec<EvRecord>> {
+        let room = room.to_owned();
+        let codec = self.codec();
+        self.call(move |c| {
+            let Some(n) = room_n_of(c, &room)? else { return Ok(vec![]) };
+            let sql = if forward {
+                "SELECT v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq LIMIT ?4"
+            } else {
+                "SELECT v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4"
+            };
+            let mut rows = c.prepare_cached(sql)?.query_map(params![n, lo, hi, count], |r| r.get::<_, Vec<u8>>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if !forward { rows.reverse(); }
+            Ok(rows.iter().filter_map(|v| event_of(codec.as_deref(), v)).collect())
+        }).await
+    }
+
     /// Where these events are in a room's history, those of them it has: id → seq.
     pub async fn positions(&self, room: &str, ids: Vec<String>) -> Result<std::collections::HashMap<String, i64>> {
         let room = room.to_owned();

@@ -44,15 +44,15 @@ final class TimelineModel {
     }
 
     // Changes to scroll position, typing or selection can redraw a list with no new items.
-    @ObservationIgnored private var layout: (deleted: Bool, updates: Bool, root: String?, rows: [TimelineRow])?
+    @ObservationIgnored private var layout: (deleted: Bool, updates: Bool, root: String?, reveal: String?, rows: [TimelineRow])?
 
-    func rows(deleted: Bool, updates: Bool, excluding root: String?) -> [TimelineRow] {
+    func rows(deleted: Bool, updates: Bool, excluding root: String?, reveal: String? = nil) -> [TimelineRow] {
         let items = self.items
-        if let layout, layout.deleted == deleted, layout.updates == updates, layout.root == root {
+        if let layout, layout.deleted == deleted, layout.updates == updates, layout.root == root, layout.reveal == reveal {
             return layout.rows
         }
-        let rows = TimelineRow.make(items, deleted: deleted, updates: updates, excluding: root)
-        layout = (deleted, updates, root, rows)
+        let rows = TimelineRow.make(items, deleted: deleted, updates: updates, excluding: root, reveal: reveal)
+        layout = (deleted, updates, root, reveal, rows)
         return rows
     }
 
@@ -175,6 +175,7 @@ final class TimelineModel {
 
     func close() {
         visit += 1
+        fetching.removeAll()
         for task in tasks { task.cancel() }
         tasks.removeAll()
         for waiter in arrivals.values { waiter.finish() }
@@ -237,7 +238,6 @@ final class TimelineModel {
         if busy != paginating { paginating = busy }
         if start != atStart { atStart = start }
         guard frame.revision != version else { return }
-        let first = version == nil
         version = frame.revision
         if !local.isEmpty {
             let confirmed = Set(frame.items.compactMap { $0.event?.txnId })
@@ -269,9 +269,6 @@ final class TimelineModel {
         finishOpening()
         for waiter in arrivals.values { waiter.yield() }
         identifyReaders()
-        if first && !pinned && focus == nil && !atStart && items.lazy.filter({ $0.event != nil }).prefix(20).count < 20 {
-            tasks.append(Task { [weak self] in if !Task.isCancelled { await self?.paginate() } })
-        }
     }
 
     @ObservationIgnored private var displayed: UInt64?
@@ -330,25 +327,39 @@ final class TimelineModel {
         }
     }
 
-    func paginate() async {
-        guard !paginating, !atStart, !pinned else { return }
-        paginating = true
-        defer { paginating = false }
-        var a: [String: Any] = ["roomId": roomId, "count": 40]
-        if let view { a["threadRoot"] = view }
-        // It answers whether it reached the chat's start.
-        if (try? await client.call("paginate", a)) as? Bool == true { atStart = true }
-    }
+    // One request per direction, even while the engine is reporting a
+    // pagination status from another frame. Only the owning visit can commit.
+    private(set) var olderRevision = 0
+    private(set) var newerRevision = 0
+    @ObservationIgnored private var fetching: Set<Bool> = []
 
-    /// Newer messages, in a window around one, until the latest.
-    func paginateForwards() async {
-        guard let focus, !atEnd, !paginatingForwards else { return }
-        paginatingForwards = true
-        defer { paginatingForwards = false }
-        // It answers whether it reached the newest.
-        if (try? await client.call("paginateForward", ["roomId": roomId, "threadRoot": "at:\(focus)", "count": 40])) as? Bool == true { atEnd = true }
+    func page(forward: Bool) async {
+        guard !Task.isCancelled, ready, !pinned, forward ? !atEnd : !atStart,
+              fetching.insert(forward).inserted else { return }
+        let token = visit
+        defer {
+            if token == visit {
+                fetching.remove(forward)
+                if forward { newerRevision += 1 } else { olderRevision += 1; paginating = false }
+            }
+        }
+        if !forward { paginating = true }
+        var args: [String: Any] = ["roomId": roomId, "count": 48]
+        if let view { args["threadRoot"] = view }
+        do {
+            let result = try await client.call(forward ? "paginateForward" : "paginate", args)
+            guard token == visit else { return }
+            if (result as? Bool) == true {
+                if forward { atEnd = true } else { atStart = true }
+            } else {
+                // Allow the published frame to update edge visibility before
+                // rechecking. A fully filtered page still advances revision.
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        } catch {
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
-    @ObservationIgnored private var paginatingForwards = false
 
     /// Whether a chat is bridged (WhatsApp, Discord and the like): a bridge says so in the room's state.
     private func bridged() async -> Bool {

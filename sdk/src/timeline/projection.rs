@@ -231,7 +231,7 @@ pub fn items(c: &Client, view: &mut View) -> Vec<Item> {
     p.start = start;
     let mut out = Vec::with_capacity(p.slots.len() - start + 8);
     if main && start == 0 && chunks::complete(&room.rec) && room.floor <= from
-        || matches!(&view.kind, ViewKind::Around(w) if w.start.is_none())
+        || matches!(&view.kind, ViewKind::Around(w) if w.at_start())
     {
         out.push(diff::item(
             "start".into(),

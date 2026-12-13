@@ -323,12 +323,22 @@ struct MessageList: View {
     @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
     @State private var nearBottom = true
-    // No standing target: the first view is at the bottom through defaultScrollAnchor. A position
-    // that stays "at the bottom edge" is applied again on every change to the items, and while a
-    // chat loads (names, threads, quoted replies arriving) that pulled your scrolling back for the
-    // first seconds. It's set only to jump somewhere.
+    private struct Destination: Equatable {
+        let event: String
+        let row: String
+        let request = UUID()
+    }
     @State private var position = ScrollPosition(idType: String.self)
+    @State private var destination: Destination?
+    @State private var revealed: String?
+    @State private var landed: UUID?
     @State private var highlighted: String?
+    // Keep the full set out of view invalidation. The body only depends
+    // on the edge transitions, not the identities passing by on every fling.
+    private final class VisibleRows { var ids: Set<String> = [] }
+    @State private var visibleRows = VisibleRows()
+    @State private var edges = HistoryEdges()
+    @State private var dragging = false
     @State private var reacting: TEvent?
     @State private var deleting: TEvent?
     /// Messages that arrived while scrolled up.
@@ -365,15 +375,20 @@ struct MessageList: View {
 
     var body: some View {
         let items = timeline.items
-        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId)
+        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: jump ?? revealed)
         let config = config
+        // Don't page from the provisional top of a new history window.
+        // Once the jump lands, the visible IDs decide which edge needs data.
+        let canPage = timeline.ready && jump == nil
+        let older = canPage && !timeline.atStart && (edges.older || rows.count <= 16)
+        let newer = canPage && !timeline.atEnd && (edges.newer || rows.count <= 16)
         ScrollView {
             LazyVStack(spacing: 0) {
-                Color.clear.frame(height: 1)
-                    // With deleted messages or updates hidden a page of history can add nothing to see: ask again.
-                    .id(prefs.showDeleted && prefs.showUpdates ? 0 : timeline.items.count)
-                    .onAppear { Task { await timeline.paginate() } }
-                if let root, timeline.atStart || !timeline.paginating { threadRoot(root, config: config) }
+                if let root, let rootID = root.eventId {
+                    threadRoot(root, config: config)
+                        .id(rootID)
+                        .background { landingProbe(rootID) }
+                }
                 ForEach(rows) { row in
                     // One lazy child per logical row. The row and item snapshots belong to
                     // the same frame even if the next sync arrives before this view mounts.
@@ -383,6 +398,7 @@ struct MessageList: View {
                                  })) { event in
                         message(event, row: row, config: config)
                     }
+                    .background { landingProbe(row.id) }
                 }
             }
             .scrollTargetLayout()
@@ -399,35 +415,76 @@ struct MessageList: View {
         }
         // Until there's something to show: an empty chat right after launch is still loading, not empty.
         .overlay { if !timeline.atStart && !timeline.items.contains(where: { $0.event != nil }) { PatientSpinner() } }
-        .animation(.easeOut(duration: 0.2), value: timeline.paginating)
         .scrollPosition($position)
         // Tapping the conversation puts the keyboard away.
         .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
-        .defaultScrollAnchor(.bottom)
-        .defaultScrollAnchor(jump == nil ? .bottom : nil, for: .sizeChanges)
+        .defaultScrollAnchor(onPresent == nil ? .bottom : .center, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .alignment)
+        .defaultScrollAnchor(onPresent == nil && nearBottom && !dragging && destination == nil && jump == nil ? .bottom : nil, for: .sizeChanges)
         .scrollDismissesKeyboard(.interactively)
         #if CHAT_BENCHMARK && targetEnvironment(simulator)
         .onChange(of: rows.isEmpty, initial: true) { _, empty in
             if !empty { TouchClock.shared.mark("messages") }
         }
         #endif
-        .onScrollGeometryChange(for: Bool.self) { g in
-            // How far the last message is below the composer's top edge; the header and composer
-            // are insets, so they're taken out (the header grows with text size).
-            g.contentSize.height - (g.visibleRect.maxY - g.contentInsets.bottom) < 120
-        } action: { _, near in
-            nearBottom = near
-            guard jump == nil else { return }
-            if near { unseen = 0; timeline.markRead() }
-            // Around a message, the newer ones load as you reach them.
-            if near, onPresent != nil { Task { await timeline.paginateForwards() } }
+        .onScrollPhaseChange { _, phase in
+            dragging = phase == .interacting || phase == .decelerating
+            if phase == .interacting {
+                // A finger takes priority over an outstanding network response
+                // or layout correction. Keep a revealed update in the list.
+                destination = nil
+                jump = nil
+                highlighted = nil
+            }
+        }
+        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { visible in
+            visibleRows.ids = Set(visible)
+            checkEdges(rows)
+            if let target = destination, landed == target.request, !dragging,
+               !visible.isEmpty, !visibleRows.ids.contains(target.row) {
+                position.scrollTo(id: target.row, anchor: .center)
+            }
+        }
+        .onChange(of: rows.count) { _, _ in
+            // Prepending a page can leave the very same IDs on screen.
+            checkEdges(rows)
+            if let target = destination, !dragging {
+                position.scrollTo(id: target.row, anchor: .center)
+            }
+        }
+        .task(id: older ? timeline.olderRevision : nil) {
+            if older { await timeline.page(forward: false) }
+        }
+        .task(id: newer ? timeline.newerRevision : nil) {
+            if newer { await timeline.page(forward: true) }
+        }
+        .task(id: destination?.request) {
+            guard let target = destination else { return }
+            // Reissue an off-screen request only until a measured row appears.
+            // Layout and pagination can supersede the first scroll command.
+            for wait in [0, 80, 200, 500, 1000] {
+                if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
+                guard !Task.isCancelled, destination == target, landed != target.request else { return }
+                position.scrollTo(id: target.row, anchor: .center)
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            if destination == target, landed != target.request, jump == target.event {
+                destination = nil
+                jump = nil
+                toast("Couldn’t load that message", danger: true)
+            }
+        }
+        .task(id: landed) {
+            guard landed != nil else { return }
+            do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
+            highlighted = nil
         }
         .onChange(of: timeline.items.last?.id) { previous, _ in
             // Prepending history increases the count without adding unread
             // messages. Count only arrivals after the last displayed ID.
             guard timeline.ready, !nearBottom, jump == nil, onPresent == nil else { return }
             if let event = timeline.items.last?.event, event.isOwn, event.sending {
-                withAnimation(.snappy(duration: 0.35)) { position.scrollTo(edge: .bottom) }
+                latest()
             } else if let previous, let index = timeline.items.lastIndex(where: { $0.id == previous }) {
                 let incoming = timeline.items[(index + 1)...].filter { $0.event.map { !$0.isOwn && !$0.content.isEvent } ?? false }
                 unseen += incoming.count
@@ -473,7 +530,7 @@ struct MessageList: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if onPresent == nil, !nearBottom {
-                Button { withAnimation(.snappy) { position.scrollTo(edge: .bottom) }; Haptics.tap() } label: {
+                Button { latest(); Haptics.tap() } label: {
                     Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold))
                         .frame(width: 44, height: 44)
                         .glassEffect(.regular.interactive(), in: .circle)
@@ -494,8 +551,6 @@ struct MessageList: View {
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
-        .animation(.snappy(duration: 0.2), value: nearBottom)
-        .animation(.snappy(duration: 0.2), value: unseen)
     }
 
     private func threadRoot(_ e: TEvent, config: RowConfig) -> some View {
@@ -517,6 +572,7 @@ struct MessageList: View {
     private func go(to eventId: String) async {
         guard !Task.isCancelled, jump == eventId else { return }
         highlighted = nil
+        destination = nil
         let found = await timeline.itemForJump(eventId, thread: inThread)
         guard !Task.isCancelled, jump == eventId else { return }
         guard let item = found else {
@@ -528,14 +584,60 @@ struct MessageList: View {
             }
             return
         }
-        // The new window may be thousands of messages away. Move directly
-        // to its registered target before highlighting the selected row.
-        position.scrollTo(id: item.id, anchor: .center)
-        highlighted = eventId
-        Haptics.tap()
-        try? await Task.sleep(for: .seconds(1.4))
-        if highlighted == eventId { highlighted = nil }
-        if !Task.isCancelled, jump == eventId { jump = nil }
+        revealed = eventId
+        destination = Destination(event: eventId, row: root?.eventId == eventId ? eventId : item.id)
+        nearBottom = false
+    }
+
+    private func checkEdges(_ rows: [TimelineRow]) {
+        let next = HistoryEdges(rows: rows, visible: visibleRows.ids)
+        if edges != next { edges = next }
+        guard onPresent == nil, jump == nil, !visibleRows.ids.isEmpty, nearBottom != next.latest else { return }
+        nearBottom = next.latest
+        if next.latest && destination == nil {
+            unseen = 0
+            timeline.markRead()
+        }
+    }
+
+    private func latest() {
+        destination = nil
+        jump = nil
+        highlighted = nil
+        nearBottom = true
+        unseen = 0
+        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: revealed)
+        if let last = rows.last { position.scrollTo(id: last.id, anchor: .bottom) }
+        else { position.scrollTo(edge: .bottom) }
+        timeline.markRead()
+    }
+
+    // Only the selected row reads geometry. Use the scroll container in
+    // row-local coordinates, independent of heights estimated off screen.
+    @ViewBuilder private func landingProbe(_ row: String) -> some View {
+        if let target = destination, target.row == row {
+            Color.clear
+                .id(target.request)
+                .onGeometryChange(for: Int?.self) { proxy in
+                    guard let viewport = proxy.bounds(of: .scrollView), viewport.height > 0,
+                          proxy.size.height > 0 else { return nil }
+                    let middle = proxy.size.height / 2
+                    guard viewport.minY < proxy.size.height, viewport.maxY > 0 else { return nil }
+                    return Int((middle - viewport.midY).rounded())
+                } action: { offset in
+                    guard target == destination, !dragging else { return }
+                    guard let offset else {
+                        position.scrollTo(id: row, anchor: .center)
+                        return
+                    }
+                    if abs(offset) > 2 { position.scrollTo(id: row, anchor: .center) }
+                    guard landed != target.request else { return }
+                    landed = target.request
+                    highlighted = target.event
+                    if jump == target.event { jump = nil }
+                    Haptics.tap()
+                }
+        }
     }
 
     static func name(of id: String, in timeline: TimelineModel) -> String {

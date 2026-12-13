@@ -30,14 +30,29 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		message('tied'), { ...edit('tied', 'winner'), origin_server_ts: 500 }, { ...edit('tied', 'loser'), origin_server_ts: 500 }
 	];
 	const next = [redact('unloaded'), redact('withdrawn'), redact('retracted'), message('synced')];
+	let contextCalls = 0;
 	const release = Promise.withResolvers<void>();
 	const server = Bun.serve({
 		port: 0, hostname: '127.0.0.1',
 		async fetch(req) {
 			const url = new URL(req.url);
 			const path = url.pathname;
-			// The winning edit lies outside the window returned around the search hit.
-			if (path.includes('/context/')) return Response.json({ event: initial.find(e => e.event_id === '$original') });
+			if (path.includes('/context/')) {
+				contextCalls++;
+				if (decodeURIComponent(path).endsWith('/$remote')) return Response.json({
+					event: message('remote'),
+					// The edit of this neighbour is outside the server page.
+					events_before: [message('second'), { ...message('stale'), event_id: '$remote' }, message('first'), initial.find(e => e.event_id === '$original')],
+					events_after: [message('third'), message('fourth')], end: 'cursorA'
+				});
+				return Response.json({ event: message('wrong'), events_after: [message('missing')] });
+			}
+			if (path.endsWith('/messages')) {
+				switch (url.searchParams.get('from')) {
+					case 'cursorA': return Response.json({ chunk: [message('fourth'), message('fifth')], end: 'cursorB' });
+					case 'cursorB': return Response.json({ chunk: [message('sixth')], end: 'cursorA' });
+				}
+			}
 			if (path.endsWith('/versions')) return Response.json({ versions: ['v1.11'], unstable_features: { 'org.matrix.simplified_msc3575': true } });
 			if (path.endsWith('/login')) return Response.json(req.method === 'GET' ? { flows: [{ type: 'm.login.password' }] } : { user_id: '@tester:example.org', access_token: 'test', device_id: 'TEST' });
 			if (path.endsWith('/sync')) {
@@ -91,7 +106,33 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		const jump = topic + '|at:$original';
 		await e.run('subscribe', jump);
 		const context = e.events.findLast(ev => ev.ev === jump && ev.kind === 'snapshot')!.data as TimelineState;
-		expect(context.items.find(i => i.kind === 'event')).toMatchObject({ eventId: '$original', content: { body: 'previous' } });
+		expect(context.items.find(i => i.kind === 'event' && i.eventId === '$original')).toMatchObject({ eventId: '$original', content: { body: 'previous' } });
+		const far = topic + '|at:$filler100';
+		const args = { roomId: room, threadRoot: 'at:$filler100', count: 17 };
+		await e.run('subscribe', far);
+		for (let i = 0; i < 10; i++) {
+			const edges = await Promise.all([e.call('paginate', args), e.call('paginateForward', args)]);
+			if (edges.every(Boolean)) break;
+		}
+		await e.call('timelineSnapshot', { topic: far });
+		const all = e.events.findLast(ev => ev.ev === far && ev.kind === 'snapshot')!.data as TimelineState;
+		const ids = all.items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
+		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 210 }, (_, i) => '$filler' + i));
+		expect(ids.at(-1)).toBe('$synced');
+		expect(contextCalls).toBe(0);
+		// A neighbour with the right ID cannot substitute for an invalid center.
+		const invalid = topic + '|at:$missing';
+		await expect(e.run('subscribe', invalid)).rejects.toThrow();
+		expect(contextCalls).toBe(1);
+		const remote = topic + '|at:$remote';
+		await e.run('subscribe', remote);
+		const remoteArgs = { roomId: room, threadRoot: 'at:$remote' };
+		expect(await e.call('paginateForward', remoteArgs)).toBe(false);
+		expect(await e.call('paginateForward', remoteArgs)).toBe(true);
+		await e.call('timelineSnapshot', { topic: remote });
+		const frame = e.events.findLast(ev => ev.ev === remote && ev.kind === 'snapshot')!.data as TimelineState;
+		expect(frame.items.flatMap(i => i.kind === 'event' && i.content.type === 'text' ? [i.content.body] : []))
+			.toEqual(['previous', 'first', 'second', 'remote', 'third', 'fourth', 'fifth', 'sixth']);
 	} finally {
 		release.resolve();
 		e.stop();

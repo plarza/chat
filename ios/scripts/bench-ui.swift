@@ -43,6 +43,20 @@ func measure(_ rounds: Int, _ body: () -> Int) {
         precondition(rows.first { $0.id == "4" }?.tail == false && rows.first { $0.id == "5" }?.grouped == true)
         let thread = TimelineRow.make(items, deleted: true, updates: true, excluding: "5")
         precondition(thread.contains { $0.id == "10" } && !thread.contains { $0.id == "5" })
+        for hit in ["2", "10", "23"] {
+            let shown = TimelineRow.make(items, deleted: false, updates: false, excluding: nil, reveal: hit)
+            precondition(shown.filter { $0.id == hit }.count == 1)
+            precondition(!shown.contains { $0.run?.contains(Int(hit)!) == true })
+        }
+        let first = HistoryEdges(rows: rows, visible: [rows[0].id])
+        let middle = HistoryEdges(rows: rows, visible: [rows[300].id])
+        let last = HistoryEdges(rows: rows, visible: [rows.last!.id])
+        let short = HistoryEdges(rows: Array(rows.prefix(5)), visible: [rows[2].id])
+        precondition(first.older && !first.newer && !middle.newer && !middle.older)
+        precondition(!last.older && last.newer && last.latest && short.older && short.newer)
+        let shortFrame = HistoryEdges(rows: Array(rows[300...310]), visible: [rows[306].id])
+        let extendedFrame = HistoryEdges(rows: Array(rows[200...410]), visible: [rows[306].id])
+        precondition(shortFrame.older && shortFrame.newer && !extendedFrame.older && !extendedFrame.newer)
         print("Input stride", MemoryLayout<TItem>.stride, "row stride", MemoryLayout<TimelineRow>.stride)
         print("Single-row replacements")
         var source = items

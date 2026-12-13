@@ -2,7 +2,7 @@ import type { TEvent, TItem } from '#lib/protocol.ts';
 
 type MessageRow = { item: TItem; grouped: boolean; tail: boolean; gap?: boolean; at?: number };
 export type Row = MessageRow | { run: TEvent[]; id: string };
-type Options = { fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
+type Options = { reveal?: string; fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
 
 const isMessage = (e: TEvent) => e.content.type !== 'notice' && e.content.type !== 'call';
 const marker: MessageRow = { item: { kind: 'readMarker', id: 'read-marker' }, grouped: false, tail: true };
@@ -37,7 +37,7 @@ export function timelineRows() {
 			}
 			if (item.kind === 'event') {
 				const c = item.content;
-				if (!item.thread && !(opts.threadRoot && item.eventId === opts.threadRoot)) {
+				if (!(opts.reveal && item.eventId === opts.reveal) && !item.thread && !(opts.threadRoot && item.eventId === opts.threadRoot)) {
 					if (c.type === 'redacted' && !opts.showDeleted) continue;
 					if (c.type === 'notice' && c.update && !opts.showUpdates) continue;
 				}
@@ -65,11 +65,11 @@ export function timelineRows() {
 				out.push(row(item, false, true, undefined, next?.kind === 'event' ? next.ts : undefined));
 				continue;
 			}
-			if (item.content.type === 'notice') {
+			if (item.content.type === 'notice' && !(opts.reveal && item.eventId === opts.reveal)) {
 				let end = i + 1;
 				while (end < items.length && end !== divider) {
 					const next = items[end];
-					if (next.kind !== 'event' || next.content.type !== 'notice') break;
+					if (next.kind !== 'event' || next.content.type !== 'notice' || (opts.reveal && next.eventId === opts.reveal)) break;
 					end++;
 				}
 				if (end - i >= 3) {

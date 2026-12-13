@@ -195,7 +195,7 @@ nonisolated struct TimelineRow: Identifiable {
     /// Three or more notices folded into one row.
     var run: [Int]?
 
-    static func make(_ items: [TItem], deleted: Bool, updates: Bool, excluding root: String?) -> [TimelineRow] {
+    static func make(_ items: [TItem], deleted: Bool, updates: Bool, excluding root: String?, reveal: String? = nil) -> [TimelineRow] {
         var rows: [TimelineRow] = []
         rows.reserveCapacity(items.count)
         var previous: (sender: String, date: Date)?
@@ -212,8 +212,9 @@ nonisolated struct TimelineRow: Identifiable {
         }
         for (i, item) in items.enumerated() {
             if let root, item.eventId == root { continue }
+            let selected = reveal != nil && item.eventId == reveal
             switch item.layout {
-            case .notice(true) where !updates, .message(_, _, true) where !deleted: continue
+            case .notice(true) where !updates && !selected, .message(_, _, true) where !deleted && !selected: continue
             case .day:
                 flushNotices()
                 day = i
@@ -225,7 +226,7 @@ nonisolated struct TimelineRow: Identifiable {
                 rows.append(TimelineRow(id: items[index].id, index: index, grouped: false))
                 day = nil
             }
-            if case .notice = item.layout {
+            if case .notice = item.layout, !selected {
                 previous = nil
                 notices.append(i)
                 continue
@@ -243,5 +244,22 @@ nonisolated struct TimelineRow: Identifiable {
         }
         flushNotices()
         return rows
+    }
+}
+
+
+/// Lazy stack offsets are estimates. Look ahead from the visible identities
+/// instead. The two edges can be visible together on a short context page.
+nonisolated struct HistoryEdges: Equatable {
+    var older = false
+    var newer = false
+    var latest = false
+
+    init() {}
+
+    init(rows: [TimelineRow], visible: Set<String>) {
+        older = rows.isEmpty || rows.prefix(16).contains { visible.contains($0.id) }
+        newer = rows.isEmpty || rows.suffix(16).contains { visible.contains($0.id) }
+        latest = rows.last.map { visible.contains($0.id) } ?? true
     }
 }

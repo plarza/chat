@@ -59,6 +59,8 @@ export class TimelineView {
 	private retry?: ReturnType<typeof setTimeout>;
 	private back = false;
 	private attempts = 0;
+	private forwardAttempts = 0;
+	private forwardRetry?: ReturnType<typeof setTimeout>;
 	ready = $state(false);
 	fullyRead = $state<string>();
 	pagination = $state<PaginationState>('idle');
@@ -121,7 +123,15 @@ export class TimelineView {
 		try {
 			const end = await sdk.paginateForward({ roomId: this.roomId, threadRoot: this.threadRoot, count });
 			if (!this.closed) this.forward = end ? 'end' : 'idle';
-		} catch { if (!this.closed) this.forward = 'idle'; }
+			this.forwardAttempts = 0;
+		} catch {
+			if (this.closed) return;
+			// Re-arm edge detection after the delay. A failure must neither
+			// spin a request per frame nor strand a reader at a short page.
+			this.forwardRetry = setTimeout(() => {
+				if (!this.closed) this.forward = 'idle';
+			}, Math.min(30_000, 1000 * 2 ** this.forwardAttempts++));
+		}
 	}
 
 	async markAllRead() {
@@ -138,6 +148,7 @@ export class TimelineView {
 		if (this.closed) return;
 		this.closed = true;
 		clearTimeout(this.retry);
+		clearTimeout(this.forwardRetry);
 		this.stop();
 	}
 }
