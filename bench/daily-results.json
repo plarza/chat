@@ -1,0 +1,1597 @@
+{
+  "baseline": "a6c34a8",
+  "web": {
+    "before": {
+      "mean": {
+        "seconds": 46.407,
+        "meanMB": 848.567,
+        "cpuSeconds": 3.802,
+        "meanCPUPercent": 8.193
+      },
+      "runs": {
+        "day0": {
+          "seconds": 46.4293915,
+          "meanMB": 840.8145376469121,
+          "cpuSeconds": 3.5891410000000015,
+          "meanCPUPercent": 7.730320997207127
+        },
+        "day01": {
+          "seconds": 46.384488125000004,
+          "meanMB": 856.3188125365009,
+          "cpuSeconds": 4.014915,
+          "meanCPUPercent": 8.655727727727296
+        }
+      },
+      "feedbackMs": {
+        "room0": {
+          "n": 2,
+          "mean": 19.25,
+          "p95": 21.7,
+          "worst": 21.7
+        },
+        "all": {
+          "n": 172,
+          "mean": 15.38,
+          "p95": 46.3,
+          "worst": 121.6
+        },
+        "room1": {
+          "n": 2,
+          "mean": 27.45,
+          "p95": 28.3,
+          "worst": 28.3
+        },
+        "room2": {
+          "n": 2,
+          "mean": 25.8,
+          "p95": 29.1,
+          "worst": 29.1
+        },
+        "room3": {
+          "n": 2,
+          "mean": 26.8,
+          "p95": 27.1,
+          "worst": 27.1
+        },
+        "room4": {
+          "n": 2,
+          "mean": 37.3,
+          "p95": 40,
+          "worst": 40
+        },
+        "room5": {
+          "n": 2,
+          "mean": 27.45,
+          "p95": 29.4,
+          "worst": 29.4
+        },
+        "general": {
+          "n": 2,
+          "mean": 36.25,
+          "p95": 36.6,
+          "worst": 36.6
+        },
+        "scroll": {
+          "n": 24,
+          "mean": 45.35,
+          "p95": 49.6,
+          "worst": 121.6
+        },
+        "compose": {
+          "n": 102,
+          "mean": 5.76,
+          "p95": 16.7,
+          "worst": 19.1
+        },
+        "send": {
+          "n": 2,
+          "mean": 17.85,
+          "p95": 19.5,
+          "worst": 19.5
+        },
+        "hideMembers": {
+          "n": 2,
+          "mean": 17.75,
+          "p95": 18,
+          "worst": 18
+        },
+        "members": {
+          "n": 2,
+          "mean": 14.8,
+          "p95": 18.7,
+          "worst": 18.7
+        },
+        "search": {
+          "n": 2,
+          "mean": 16.85,
+          "p95": 16.9,
+          "worst": 16.9
+        },
+        "query": {
+          "n": 4,
+          "mean": 7.7,
+          "p95": 17.8,
+          "worst": 17.8
+        },
+        "closeSearch": {
+          "n": 2,
+          "mean": 16.95,
+          "p95": 17.2,
+          "worst": 17.2
+        },
+        "emoji": {
+          "n": 2,
+          "mean": 41.15,
+          "p95": 46.9,
+          "worst": 46.9
+        },
+        "dismiss": {
+          "n": 2,
+          "mean": 12.0,
+          "p95": 14.3,
+          "worst": 14.3
+        },
+        "roomSettings": {
+          "n": 2,
+          "mean": 16.95,
+          "p95": 17.3,
+          "worst": 17.3
+        },
+        "closeSettings": {
+          "n": 2,
+          "mean": 15.65,
+          "p95": 16.8,
+          "worst": 16.8
+        },
+        "account": {
+          "n": 2,
+          "mean": 17.25,
+          "p95": 17.3,
+          "worst": 17.3
+        },
+        "closeAccount": {
+          "n": 2,
+          "mean": 18.05,
+          "p95": 19.1,
+          "worst": 19.1
+        },
+        "switcher": {
+          "n": 4,
+          "mean": 27.45,
+          "p95": 32,
+          "worst": 32
+        },
+        "closeSwitcher": {
+          "n": 2,
+          "mean": 8.85,
+          "p95": 10.3,
+          "worst": 10.3
+        }
+      },
+      "selectorMs": {
+        "room0": {
+          "n": 2,
+          "mean": 36.15,
+          "p95": 44.1,
+          "worst": 44.1
+        },
+        "room1": {
+          "n": 2,
+          "mean": 35.25,
+          "p95": 36,
+          "worst": 36
+        },
+        "room2": {
+          "n": 2,
+          "mean": 23.4,
+          "p95": 36.2,
+          "worst": 36.2
+        },
+        "room3": {
+          "n": 2,
+          "mean": 31.85,
+          "p95": 33.6,
+          "worst": 33.6
+        },
+        "room4": {
+          "n": 2,
+          "mean": 29.05,
+          "p95": 38.9,
+          "worst": 38.9
+        },
+        "room5": {
+          "n": 2,
+          "mean": 32.9,
+          "p95": 36.5,
+          "worst": 36.5
+        },
+        "general": {
+          "n": 2,
+          "mean": 40.1,
+          "p95": 40.2,
+          "worst": 40.2
+        },
+        "members": {
+          "n": 2,
+          "mean": 15.65,
+          "p95": 19.3,
+          "worst": 19.3
+        },
+        "search": {
+          "n": 2,
+          "mean": 12.65,
+          "p95": 12.8,
+          "worst": 12.8
+        },
+        "query": {
+          "n": 2,
+          "mean": 37.1,
+          "p95": 39.3,
+          "worst": 39.3
+        },
+        "emoji": {
+          "n": 2,
+          "mean": 55.45,
+          "p95": 62.7,
+          "worst": 62.7
+        },
+        "roomSettings": {
+          "n": 2,
+          "mean": 20.05,
+          "p95": 20.6,
+          "worst": 20.6
+        },
+        "account": {
+          "n": 2,
+          "mean": 20.8,
+          "p95": 21,
+          "worst": 21
+        },
+        "switcher": {
+          "n": 2,
+          "mean": 28.1,
+          "p95": 33.7,
+          "worst": 33.7
+        }
+      },
+      "mounted": [
+        null,
+        null
+      ],
+      "listed": [
+        null,
+        null
+      ]
+    },
+    "inboxExperiment": {
+      "mean": {
+        "seconds": 46.278,
+        "meanMB": 813.072,
+        "cpuSeconds": 3.523,
+        "meanCPUPercent": 7.612
+      },
+      "runs": {
+        "day1": {
+          "seconds": 46.385568542,
+          "meanMB": 921.4148067626393,
+          "cpuSeconds": 3.6186880000000006,
+          "meanCPUPercent": 7.801322941042417
+        },
+        "day11": {
+          "seconds": 46.171031208,
+          "meanMB": 704.7284997676984,
+          "cpuSeconds": 3.42685,
+          "meanCPUPercent": 7.42207810902485
+        }
+      },
+      "feedbackMs": {
+        "room0": {
+          "n": 2,
+          "mean": 18.25,
+          "p95": 20,
+          "worst": 20
+        },
+        "all": {
+          "n": 172,
+          "mean": 13.61,
+          "p95": 44.6,
+          "worst": 49.7
+        },
+        "room1": {
+          "n": 2,
+          "mean": 31.55,
+          "p95": 38.7,
+          "worst": 38.7
+        },
+        "room2": {
+          "n": 2,
+          "mean": 25.45,
+          "p95": 28.6,
+          "worst": 28.6
+        },
+        "room3": {
+          "n": 2,
+          "mean": 25.0,
+          "p95": 28.9,
+          "worst": 28.9
+        },
+        "room4": {
+          "n": 2,
+          "mean": 28.5,
+          "p95": 36.5,
+          "worst": 36.5
+        },
+        "room5": {
+          "n": 2,
+          "mean": 24.1,
+          "p95": 28.7,
+          "worst": 28.7
+        },
+        "general": {
+          "n": 2,
+          "mean": 36.75,
+          "p95": 37.2,
+          "worst": 37.2
+        },
+        "scroll": {
+          "n": 24,
+          "mean": 41.4,
+          "p95": 49.3,
+          "worst": 49.7
+        },
+        "compose": {
+          "n": 102,
+          "mean": 4.41,
+          "p95": 12.5,
+          "worst": 14.8
+        },
+        "send": {
+          "n": 2,
+          "mean": 13.45,
+          "p95": 15.4,
+          "worst": 15.4
+        },
+        "hideMembers": {
+          "n": 2,
+          "mean": 16.35,
+          "p95": 16.6,
+          "worst": 16.6
+        },
+        "members": {
+          "n": 2,
+          "mean": 17.25,
+          "p95": 18.2,
+          "worst": 18.2
+        },
+        "search": {
+          "n": 2,
+          "mean": 15.65,
+          "p95": 15.7,
+          "worst": 15.7
+        },
+        "query": {
+          "n": 4,
+          "mean": 5.2,
+          "p95": 8.9,
+          "worst": 8.9
+        },
+        "closeSearch": {
+          "n": 2,
+          "mean": 17.85,
+          "p95": 18,
+          "worst": 18
+        },
+        "emoji": {
+          "n": 2,
+          "mean": 42.15,
+          "p95": 42.6,
+          "worst": 42.6
+        },
+        "dismiss": {
+          "n": 2,
+          "mean": 16.45,
+          "p95": 19.5,
+          "worst": 19.5
+        },
+        "roomSettings": {
+          "n": 2,
+          "mean": 15.9,
+          "p95": 16.9,
+          "worst": 16.9
+        },
+        "closeSettings": {
+          "n": 2,
+          "mean": 17.15,
+          "p95": 18.1,
+          "worst": 18.1
+        },
+        "account": {
+          "n": 2,
+          "mean": 15.95,
+          "p95": 16,
+          "worst": 16
+        },
+        "closeAccount": {
+          "n": 2,
+          "mean": 15.75,
+          "p95": 15.9,
+          "worst": 15.9
+        },
+        "switcher": {
+          "n": 4,
+          "mean": 18.38,
+          "p95": 31.5,
+          "worst": 31.5
+        },
+        "closeSwitcher": {
+          "n": 2,
+          "mean": 8.45,
+          "p95": 9.5,
+          "worst": 9.5
+        }
+      },
+      "selectorMs": {
+        "room0": {
+          "n": 2,
+          "mean": 37.15,
+          "p95": 43.2,
+          "worst": 43.2
+        },
+        "room1": {
+          "n": 2,
+          "mean": 16.05,
+          "p95": 19.7,
+          "worst": 19.7
+        },
+        "room2": {
+          "n": 2,
+          "mean": 21.85,
+          "p95": 33.9,
+          "worst": 33.9
+        },
+        "room3": {
+          "n": 2,
+          "mean": 21.9,
+          "p95": 32,
+          "worst": 32
+        },
+        "room4": {
+          "n": 2,
+          "mean": 25.55,
+          "p95": 40.4,
+          "worst": 40.4
+        },
+        "room5": {
+          "n": 2,
+          "mean": 22.7,
+          "p95": 34.8,
+          "worst": 34.8
+        },
+        "general": {
+          "n": 2,
+          "mean": 41.9,
+          "p95": 42.6,
+          "worst": 42.6
+        },
+        "members": {
+          "n": 2,
+          "mean": 15.8,
+          "p95": 20.3,
+          "worst": 20.3
+        },
+        "search": {
+          "n": 2,
+          "mean": 10.3,
+          "p95": 10.6,
+          "worst": 10.6
+        },
+        "query": {
+          "n": 2,
+          "mean": 33.15,
+          "p95": 33.2,
+          "worst": 33.2
+        },
+        "emoji": {
+          "n": 2,
+          "mean": 57.5,
+          "p95": 58.1,
+          "worst": 58.1
+        },
+        "roomSettings": {
+          "n": 2,
+          "mean": 17.75,
+          "p95": 17.9,
+          "worst": 17.9
+        },
+        "account": {
+          "n": 2,
+          "mean": 7.85,
+          "p95": 9.8,
+          "worst": 9.8
+        },
+        "switcher": {
+          "n": 2,
+          "mean": 16.15,
+          "p95": 24.2,
+          "worst": 24.2
+        }
+      },
+      "mounted": [
+        29,
+        29
+      ],
+      "listed": [
+        177,
+        177
+      ]
+    },
+    "after": {
+      "mean": {
+        "seconds": 46.272,
+        "meanMB": 843.82,
+        "meanGpuMB": 140.44,
+        "cpuSeconds": 3.414,
+        "meanCPUPercent": 7.377
+      },
+      "runs": {
+        "day2": {
+          "seconds": 46.330273625000004,
+          "meanMB": 929.420317282325,
+          "meanGpuMB": 147.36044387399494,
+          "cpuSeconds": 3.6368370000000008,
+          "meanCPUPercent": 7.849806865888116
+        },
+        "day21": {
+          "seconds": 46.214204624999994,
+          "meanMB": 758.2194508953736,
+          "meanGpuMB": 133.51981706838598,
+          "cpuSeconds": 3.1908679999999974,
+          "meanCPUPercent": 6.904517833622671
+        }
+      },
+      "feedbackMs": {
+        "room0": {
+          "n": 2,
+          "mean": 17.6,
+          "p95": 19.5,
+          "worst": 19.5
+        },
+        "all": {
+          "n": 172,
+          "mean": 13.35,
+          "p95": 46.1,
+          "worst": 56.7
+        },
+        "room1": {
+          "n": 2,
+          "mean": 32.0,
+          "p95": 40.2,
+          "worst": 40.2
+        },
+        "room2": {
+          "n": 2,
+          "mean": 38.0,
+          "p95": 44.8,
+          "worst": 44.8
+        },
+        "room3": {
+          "n": 2,
+          "mean": 31.65,
+          "p95": 42,
+          "worst": 42
+        },
+        "room4": {
+          "n": 2,
+          "mean": 31.95,
+          "p95": 37.6,
+          "worst": 37.6
+        },
+        "room5": {
+          "n": 2,
+          "mean": 21.25,
+          "p95": 22.3,
+          "worst": 22.3
+        },
+        "general": {
+          "n": 2,
+          "mean": 30.65,
+          "p95": 35.8,
+          "worst": 35.8
+        },
+        "scroll": {
+          "n": 24,
+          "mean": 42.24,
+          "p95": 49.8,
+          "worst": 51.6
+        },
+        "compose": {
+          "n": 102,
+          "mean": 2.86,
+          "p95": 7.6,
+          "worst": 15.2
+        },
+        "send": {
+          "n": 2,
+          "mean": 14.45,
+          "p95": 15.9,
+          "worst": 15.9
+        },
+        "hideMembers": {
+          "n": 2,
+          "mean": 16.95,
+          "p95": 17,
+          "worst": 17
+        },
+        "members": {
+          "n": 2,
+          "mean": 18.2,
+          "p95": 18.6,
+          "worst": 18.6
+        },
+        "search": {
+          "n": 2,
+          "mean": 13.85,
+          "p95": 17.1,
+          "worst": 17.1
+        },
+        "query": {
+          "n": 4,
+          "mean": 10.1,
+          "p95": 21.3,
+          "worst": 21.3
+        },
+        "closeSearch": {
+          "n": 2,
+          "mean": 19.1,
+          "p95": 19.6,
+          "worst": 19.6
+        },
+        "emoji": {
+          "n": 2,
+          "mean": 53.1,
+          "p95": 56.7,
+          "worst": 56.7
+        },
+        "dismiss": {
+          "n": 2,
+          "mean": 17.6,
+          "p95": 21.7,
+          "worst": 21.7
+        },
+        "roomSettings": {
+          "n": 2,
+          "mean": 17.2,
+          "p95": 17.6,
+          "worst": 17.6
+        },
+        "closeSettings": {
+          "n": 2,
+          "mean": 17.55,
+          "p95": 17.8,
+          "worst": 17.8
+        },
+        "account": {
+          "n": 2,
+          "mean": 14.6,
+          "p95": 16.8,
+          "worst": 16.8
+        },
+        "closeAccount": {
+          "n": 2,
+          "mean": 15.95,
+          "p95": 17,
+          "worst": 17
+        },
+        "switcher": {
+          "n": 4,
+          "mean": 23.35,
+          "p95": 31.6,
+          "worst": 31.6
+        },
+        "closeSwitcher": {
+          "n": 2,
+          "mean": 7.3,
+          "p95": 8.2,
+          "worst": 8.2
+        }
+      },
+      "selectorMs": {
+        "room0": {
+          "n": 2,
+          "mean": 35.45,
+          "p95": 43.6,
+          "worst": 43.6
+        },
+        "room1": {
+          "n": 2,
+          "mean": 19.8,
+          "p95": 24.4,
+          "worst": 24.4
+        },
+        "room2": {
+          "n": 2,
+          "mean": 26.5,
+          "p95": 35.7,
+          "worst": 35.7
+        },
+        "room3": {
+          "n": 2,
+          "mean": 22.55,
+          "p95": 24.5,
+          "worst": 24.5
+        },
+        "room4": {
+          "n": 2,
+          "mean": 35.5,
+          "p95": 41.7,
+          "worst": 41.7
+        },
+        "room5": {
+          "n": 2,
+          "mean": 24.85,
+          "p95": 25.9,
+          "worst": 25.9
+        },
+        "general": {
+          "n": 2,
+          "mean": 34.6,
+          "p95": 40,
+          "worst": 40
+        },
+        "sendEcho": {
+          "n": 2,
+          "mean": 17.7,
+          "p95": 25,
+          "worst": 25
+        },
+        "members": {
+          "n": 2,
+          "mean": 9.4,
+          "p95": 10.2,
+          "worst": 10.2
+        },
+        "search": {
+          "n": 2,
+          "mean": 11.8,
+          "p95": 13,
+          "worst": 13
+        },
+        "query": {
+          "n": 2,
+          "mean": 39.8,
+          "p95": 42.2,
+          "worst": 42.2
+        },
+        "emoji": {
+          "n": 2,
+          "mean": 67.1,
+          "p95": 71.3,
+          "worst": 71.3
+        },
+        "roomSettings": {
+          "n": 2,
+          "mean": 12.85,
+          "p95": 17.7,
+          "worst": 17.7
+        },
+        "account": {
+          "n": 2,
+          "mean": 10.9,
+          "p95": 14.4,
+          "worst": 14.4
+        },
+        "switcher": {
+          "n": 2,
+          "mean": 18.7,
+          "p95": 18.9,
+          "worst": 18.9
+        }
+      },
+      "mounted": [
+        29,
+        29
+      ],
+      "listed": [
+        177,
+        177
+      ]
+    },
+    "blank": {
+      "mean": {
+        "seconds": 12.149,
+        "meanMB": 520.201,
+        "meanGpuMB": 130.919,
+        "cpuSeconds": 0.168,
+        "meanCPUPercent": 1.387
+      },
+      "runs": {
+        "blank": {
+          "seconds": 12.148575167,
+          "meanMB": 520.2005103901314,
+          "meanGpuMB": 130.9189683648745,
+          "cpuSeconds": 0.16845500000000002,
+          "meanCPUPercent": 1.3866235149747088
+        }
+      }
+    }
+  },
+  "simulator": {
+    "before": {
+      "mean": {
+        "seconds": 45.186,
+        "meanMB": 537.273,
+        "meanFootprintMB": 101.43,
+        "cpuSeconds": 6.316,
+        "meanCPUPercent": 13.977
+      },
+      "runs": {
+        "ios0": {
+          "seconds": 45.179309833,
+          "meanMB": 561.4104320138555,
+          "meanFootprintMB": 96.55169840569333,
+          "cpuSeconds": 6.313407083333333,
+          "meanCPUPercent": 13.974111394508014
+        },
+        "ios01": {
+          "seconds": 45.192653875000005,
+          "meanMB": 513.1358493401812,
+          "meanFootprintMB": 106.3092899357,
+          "cpuSeconds": 6.317670416666665,
+          "meanCPUPercent": 13.97941894304534
+        }
+      }
+    },
+    "restoredLoginBefore": {
+      "mean": {
+        "seconds": 45.167,
+        "meanMB": 476.456,
+        "meanFootprintMB": 77.938,
+        "cpuSeconds": 6.76,
+        "meanCPUPercent": 14.966
+      },
+      "runs": {
+        "iosref": {
+          "seconds": 45.197004041,
+          "meanMB": 483.5191940029311,
+          "meanFootprintMB": 70.63219250603922,
+          "cpuSeconds": 7.067883583333332,
+          "meanCPUPercent": 15.637947101364892
+        },
+        "iosref1": {
+          "seconds": 45.136051583,
+          "meanMB": 469.3937218890325,
+          "meanFootprintMB": 85.24443347460239,
+          "cpuSeconds": 6.452189749999999,
+          "meanCPUPercent": 14.2949804506829
+        }
+      }
+    },
+    "inboxExperiment": {
+      "mean": {
+        "seconds": 45.203,
+        "meanMB": 475.238,
+        "meanFootprintMB": 76.344,
+        "cpuSeconds": 6.402,
+        "meanCPUPercent": 14.163
+      },
+      "runs": {
+        "ios1": {
+          "seconds": 45.195860666,
+          "meanMB": 485.3488855065445,
+          "meanFootprintMB": 71.62460252033374,
+          "cpuSeconds": 6.966122791666666,
+          "meanCPUPercent": 15.413187599516496
+        },
+        "ios11": {
+          "seconds": 45.210485709000004,
+          "meanMB": 465.12801788914237,
+          "meanFootprintMB": 81.06259294711305,
+          "cpuSeconds": 5.8380750416666665,
+          "meanCPUPercent": 12.913099583233379
+        }
+      }
+    },
+    "after": {
+      "mean": {
+        "seconds": 45.181,
+        "meanMB": 488.637,
+        "meanFootprintMB": 73.119,
+        "cpuSeconds": 6.463,
+        "meanCPUPercent": 14.304
+      },
+      "runs": {
+        "ios2": {
+          "seconds": 45.233843375,
+          "meanMB": 486.1015615728332,
+          "meanFootprintMB": 74.44784511555542,
+          "cpuSeconds": 7.039618041666666,
+          "meanCPUPercent": 15.562723652081587
+        },
+        "ios21": {
+          "seconds": 45.127809000000006,
+          "meanMB": 491.17303878104804,
+          "meanFootprintMB": 71.79032480524228,
+          "cpuSeconds": 5.886732875,
+          "meanCPUPercent": 13.044579396708578
+        }
+      }
+    },
+    "frameOpportunityMs": {
+      "ios-probe": {
+        "down": [
+          34.77,
+          26.36,
+          33.81,
+          30.48,
+          28.7,
+          26.21,
+          33.32,
+          25.67,
+          21.93,
+          31.26,
+          20.9,
+          25.0,
+          30.32
+        ],
+        "up": [
+          18.11,
+          9.69,
+          89.88,
+          13.81,
+          83.01,
+          9.55,
+          86.95,
+          9.01,
+          73.21,
+          14.59,
+          79.85,
+          8.33,
+          83.91
+        ],
+        "room": [
+          281.32,
+          89.88,
+          83.01,
+          86.95,
+          73.21,
+          79.85,
+          83.91
+        ],
+        "firstMessages": [
+          281.32
+        ],
+        "inbox": [
+          54.17,
+          55.62,
+          49.39,
+          49.99,
+          54.23,
+          51.24
+        ],
+        "messages": [
+          89.88,
+          83.01,
+          86.95,
+          73.21,
+          79.85,
+          83.91
+        ]
+      },
+      "ios-probe2": {
+        "down": [
+          42.74,
+          23.55,
+          21.85,
+          30.69,
+          23.59,
+          25.61,
+          27.32,
+          34.32,
+          30.11,
+          30.71,
+          32.3,
+          20.86,
+          32.17
+        ],
+        "up": [
+          9.41,
+          6.88,
+          85.37,
+          14.02,
+          74.09,
+          8.94,
+          80.47,
+          17.65,
+          98.39,
+          14.04,
+          96.54,
+          4.2,
+          70.08
+        ],
+        "room": [
+          165.82,
+          85.37,
+          74.09,
+          80.47,
+          98.39,
+          96.54,
+          70.08
+        ],
+        "firstMessages": [
+          165.82
+        ],
+        "inbox": [
+          47.01,
+          55.8,
+          50.77,
+          61.65,
+          55.27,
+          45.46
+        ],
+        "messages": [
+          85.37,
+          74.09,
+          80.47,
+          98.39,
+          96.54,
+          70.08
+        ]
+      },
+      "ios-probe3": {
+        "down": [
+          36.25,
+          23.75,
+          22.29,
+          23.14,
+          34.84,
+          27.28,
+          31.7,
+          25.83,
+          27.11,
+          22.3,
+          31.74,
+          27.96,
+          30.66
+        ],
+        "up": [
+          19.58,
+          7.08,
+          81.85,
+          6.48,
+          91.33,
+          10.61,
+          88.14,
+          9.17,
+          77.9,
+          5.63,
+          92.68,
+          11.3,
+          77.88
+        ],
+        "room": [
+          303.77,
+          81.85,
+          91.33,
+          88.14,
+          77.9,
+          92.68,
+          77.88
+        ],
+        "firstMessages": [
+          303.77
+        ],
+        "inbox": [
+          48.75,
+          48.2,
+          48.72,
+          50.82,
+          47.84,
+          51.54
+        ],
+        "messages": [
+          81.85,
+          91.33,
+          88.14,
+          77.9,
+          92.68,
+          77.88
+        ]
+      },
+      "ios-probe4": {
+        "down": [
+          36.9,
+          35.53,
+          29.83,
+          34.04,
+          31.9,
+          21.24,
+          21.39,
+          33.49,
+          26.92,
+          26.32,
+          29.06,
+          34.72,
+          33.49
+        ],
+        "up": [
+          3.57,
+          18.86,
+          92.96,
+          17.38,
+          85.34,
+          5.15,
+          73.67,
+          16.82,
+          89.11,
+          9.65,
+          90.68,
+          18.06,
+          80.62
+        ],
+        "room": [
+          144.88,
+          92.96,
+          85.34,
+          73.67,
+          89.11,
+          90.68,
+          80.62
+        ],
+        "firstMessages": [
+          144.88
+        ],
+        "inbox": [
+          69.02,
+          53.54,
+          43.22,
+          57.57,
+          50.67,
+          55.36
+        ],
+        "messages": [
+          92.96,
+          85.34,
+          73.67,
+          89.11,
+          90.68,
+          80.62
+        ]
+      }
+    }
+  },
+  "browserTests": {
+    "overall": {
+      "n": 252,
+      "mean": 22.93,
+      "p95": 67.3,
+      "worst": 111.2
+    },
+    "over100": 2,
+    "byControl": {
+      "chats/compact/button/click": {
+        "n": 8,
+        "mean": 26.61,
+        "p95": 54.4,
+        "worst": 54.4
+      },
+      "chats/compact/button/touchend": {
+        "n": 3,
+        "mean": 36.97,
+        "p95": 50.2,
+        "worst": 50.2
+      },
+      "chats/compact/button/touchstart": {
+        "n": 3,
+        "mean": 36.83,
+        "p95": 49.9,
+        "worst": 49.9
+      },
+      "chats/compact/input/input": {
+        "n": 1,
+        "mean": 9,
+        "p95": 9,
+        "worst": 9
+      },
+      "chats/wide/button/click": {
+        "n": 14,
+        "mean": 27.77,
+        "p95": 67.3,
+        "worst": 67.3
+      },
+      "chats/wide/button/touchend": {
+        "n": 3,
+        "mean": 62.93,
+        "p95": 67.3,
+        "worst": 67.3
+      },
+      "chats/wide/button/touchstart": {
+        "n": 3,
+        "mean": 62.8,
+        "p95": 67.3,
+        "worst": 67.3
+      },
+      "chats/wide/input/input": {
+        "n": 4,
+        "mean": 8.15,
+        "p95": 11.4,
+        "worst": 11.4
+      },
+      "composer/wide/button/click": {
+        "n": 13,
+        "mean": 21.35,
+        "p95": 48.1,
+        "worst": 48.1
+      },
+      "composer/wide/button/keydown": {
+        "n": 1,
+        "mean": 9.8,
+        "p95": 9.8,
+        "worst": 9.8
+      },
+      "composer/wide/input/input": {
+        "n": 1,
+        "mean": 5.7,
+        "p95": 5.7,
+        "worst": 5.7
+      },
+      "composer/wide/other/keydown": {
+        "n": 3,
+        "mean": 18.43,
+        "p95": 19.7,
+        "worst": 19.7
+      },
+      "composer/wide/textarea/input": {
+        "n": 8,
+        "mean": 15.1,
+        "p95": 33.3,
+        "worst": 33.3
+      },
+      "composer/wide/textarea/keydown": {
+        "n": 27,
+        "mean": 19.46,
+        "p95": 36.1,
+        "worst": 36.6
+      },
+      "emoji/wide/button/click": {
+        "n": 6,
+        "mean": 18.85,
+        "p95": 32,
+        "worst": 32
+      },
+      "emoji/wide/input/input": {
+        "n": 4,
+        "mean": 10.9,
+        "p95": 19.1,
+        "worst": 19.1
+      },
+      "members/wide/button/click": {
+        "n": 8,
+        "mean": 19.2,
+        "p95": 41.8,
+        "worst": 41.8
+      },
+      "members/wide/input/input": {
+        "n": 2,
+        "mean": 9.05,
+        "p95": 15.1,
+        "worst": 15.1
+      },
+      "members/wide/input/keydown": {
+        "n": 1,
+        "mean": 13.7,
+        "p95": 13.7,
+        "worst": 13.7
+      },
+      "pictures/wide/button/click": {
+        "n": 3,
+        "mean": 21.53,
+        "p95": 35,
+        "worst": 35
+      },
+      "pictures/wide/input/input": {
+        "n": 2,
+        "mean": 16.35,
+        "p95": 21.9,
+        "worst": 21.9
+      },
+      "pictures/wide/textarea/input": {
+        "n": 2,
+        "mean": 11.45,
+        "p95": 14.7,
+        "worst": 14.7
+      },
+      "pictures/wide/textarea/keydown": {
+        "n": 2,
+        "mean": 9.55,
+        "p95": 11.9,
+        "worst": 11.9
+      },
+      "playback/wide/button/click": {
+        "n": 7,
+        "mean": 19.96,
+        "p95": 38,
+        "worst": 38
+      },
+      "playback/wide/input/input": {
+        "n": 1,
+        "mean": 21.2,
+        "p95": 21.2,
+        "worst": 21.2
+      },
+      "playback/wide/textarea/keydown": {
+        "n": 2,
+        "mean": 12.65,
+        "p95": 15.7,
+        "worst": 15.7
+      },
+      "reactions/wide/button/click": {
+        "n": 3,
+        "mean": 28.87,
+        "p95": 36.2,
+        "worst": 36.2
+      },
+      "reactions/wide/button/contextmenu": {
+        "n": 2,
+        "mean": 16.1,
+        "p95": 17.4,
+        "worst": 17.4
+      },
+      "reactions/wide/button/keydown": {
+        "n": 1,
+        "mean": 19.1,
+        "p95": 19.1,
+        "worst": 19.1
+      },
+      "session/wide/button/click": {
+        "n": 12,
+        "mean": 21.26,
+        "p95": 37.5,
+        "worst": 37.5
+      },
+      "session/wide/input/input": {
+        "n": 7,
+        "mean": 9.84,
+        "p95": 18.6,
+        "worst": 18.6
+      },
+      "session/wide/input/keydown": {
+        "n": 5,
+        "mean": 7.5,
+        "p95": 16.2,
+        "worst": 16.2
+      },
+      "settings/wide/button/click": {
+        "n": 5,
+        "mean": 20.92,
+        "p95": 36.3,
+        "worst": 36.3
+      },
+      "settings/wide/input/click": {
+        "n": 1,
+        "mean": 5.5,
+        "p95": 5.5,
+        "worst": 5.5
+      },
+      "settings/wide/input/input": {
+        "n": 12,
+        "mean": 11.95,
+        "p95": 28.1,
+        "worst": 28.1
+      },
+      "settings/wide/input/keydown": {
+        "n": 7,
+        "mean": 13.53,
+        "p95": 31.7,
+        "worst": 31.7
+      },
+      "settings/wide/other/keydown": {
+        "n": 2,
+        "mean": 10.6,
+        "p95": 10.8,
+        "worst": 10.8
+      },
+      "spaces/wide/button/click": {
+        "n": 12,
+        "mean": 19.06,
+        "p95": 42.1,
+        "worst": 42.1
+      },
+      "spaces/wide/button/contextmenu": {
+        "n": 3,
+        "mean": 16.37,
+        "p95": 16.8,
+        "worst": 16.8
+      },
+      "spaces/wide/input/input": {
+        "n": 3,
+        "mean": 4.23,
+        "p95": 7.4,
+        "worst": 7.4
+      },
+      "spaces/wide/input/keydown": {
+        "n": 1,
+        "mean": 15,
+        "p95": 15,
+        "worst": 15
+      },
+      "touch/compact/article/click": {
+        "n": 3,
+        "mean": 33.83,
+        "p95": 35.1,
+        "worst": 35.1
+      },
+      "touch/compact/article/touchend": {
+        "n": 7,
+        "mean": 34.01,
+        "p95": 35.5,
+        "worst": 35.5
+      },
+      "touch/compact/article/touchstart": {
+        "n": 7,
+        "mean": 78.94,
+        "p95": 102.5,
+        "worst": 102.5
+      },
+      "touch/compact/button/click": {
+        "n": 3,
+        "mean": 35.97,
+        "p95": 40.3,
+        "worst": 40.3
+      },
+      "touch/compact/button/touchend": {
+        "n": 3,
+        "mean": 33.37,
+        "p95": 34.2,
+        "worst": 34.2
+      },
+      "touch/compact/button/touchstart": {
+        "n": 3,
+        "mean": 91.63,
+        "p95": 111.2,
+        "worst": 111.2
+      },
+      "video/wide/button/click": {
+        "n": 8,
+        "mean": 20.56,
+        "p95": 46.6,
+        "worst": 46.6
+      },
+      "video/wide/input/input": {
+        "n": 4,
+        "mean": 9.42,
+        "p95": 14.1,
+        "worst": 14.1
+      },
+      "video/wide/input/keydown": {
+        "n": 1,
+        "mean": 12.4,
+        "p95": 12.4,
+        "worst": 12.4
+      },
+      "video/wide/textarea/input": {
+        "n": 2,
+        "mean": 26.85,
+        "p95": 32.1,
+        "worst": 32.1
+      },
+      "video/wide/textarea/keydown": {
+        "n": 3,
+        "mean": 18.83,
+        "p95": 26.5,
+        "worst": 26.5
+      }
+    }
+  },
+  "isolatedTouchMs": {
+    "click/dispatch": {
+      "n": 24,
+      "mean": 15.02,
+      "p95": 19.2,
+      "worst": 19.7
+    },
+    "click/frame": {
+      "n": 12,
+      "mean": 34.84,
+      "p95": 39.7,
+      "worst": 39.7
+    },
+    "click/ms": {
+      "n": 24,
+      "mean": 35.37,
+      "p95": 42.2,
+      "worst": 45.5
+    },
+    "touchend/dispatch": {
+      "n": 40,
+      "mean": 16.71,
+      "p95": 18.4,
+      "worst": 18.6
+    },
+    "touchend/frame": {
+      "n": 20,
+      "mean": 33.16,
+      "p95": 34.7,
+      "worst": 34.7
+    },
+    "touchend/ms": {
+      "n": 40,
+      "mean": 33.42,
+      "p95": 35,
+      "worst": 35.8
+    },
+    "touchstart/dispatch": {
+      "n": 40,
+      "mean": 3.39,
+      "p95": 11.9,
+      "worst": 12.1
+    },
+    "touchstart/frame": {
+      "n": 20,
+      "mean": 11.92,
+      "p95": 26.6,
+      "worst": 27.3
+    },
+    "touchstart/ms": {
+      "n": 40,
+      "mean": 84.54,
+      "p95": 108.8,
+      "worst": 111.8
+    }
+  },
+  "resize500BatchesMs": [
+    {
+      "count": 200,
+      "before": [
+        3.4908329999999985,
+        2.802040999999999,
+        2.1545830000000024,
+        2.2281660000000016,
+        2.1867920000000005
+      ],
+      "after": [
+        0.46404200000000273,
+        1.0111670000000004,
+        0.5497920000000001,
+        0.39525000000000077,
+        0.4337499999999963
+      ],
+      "medianRatio": 4.8
+    },
+    {
+      "count": 2000,
+      "before": [
+        24.10312499999999,
+        22.317042,
+        17.910540999999995,
+        17.932500000000005,
+        32.130167
+      ],
+      "after": [
+        0.502791000000002,
+        0.46066599999998914,
+        0.5620410000000078,
+        0.696165999999991,
+        1.5792500000000018
+      ],
+      "medianRatio": 39.71
+    },
+    {
+      "count": 10000,
+      "before": [
+        103.39387500000004,
+        101.55754200000001,
+        103.95970799999992,
+        103.03920800000003,
+        102.49208399999998
+      ],
+      "after": [
+        0.5624159999999847,
+        1.256167000000005,
+        0.5307920000000195,
+        0.4963340000000471,
+        0.5218750000000227
+      ],
+      "medianRatio": 194.12
+    }
+  ]
+}

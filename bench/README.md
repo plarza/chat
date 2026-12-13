@@ -1,5 +1,7 @@
 # Benchmark
 
+The [daily-use report](daily.md) covers the shorter repeated browser and iOS simulator workloads, separate input and readiness timing, and the layout comparison.
+
 The app's production build, end to end against a real homeserver, in headless Chromium: the first
 visit and sign-in, coming back, switching rooms, scrolling back through history, typing, incoming
 traffic, sitting idle, and opening each panel. Timings are taken in the page to the frame; CPU and

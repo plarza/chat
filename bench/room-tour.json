@@ -1,0 +1,106 @@
+[
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 276,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 38,
+   "y": 84,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 344,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 38,
+   "y": 84,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 480,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 38,
+   "y": 84,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 412,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 38,
+   "y": 84,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 276,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 38,
+   "y": 84,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 344,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 38,
+   "y": 84,
+   "settle": true
+  }
+ },
+ {
+  "command": "press",
+  "input": {
+   "x": 201,
+   "y": 208,
+   "settle": true
+  }
+ }
+]

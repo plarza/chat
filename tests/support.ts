@@ -15,6 +15,9 @@ export function setPage(p: Page) {
  * `env` can be a function, for what's only known once an earlier `beforeAll` has run.
  */
 export function serve(env: Record<string, string> | (() => Record<string, string>) = { VITE_DEMO: '1' }) {
+	const suite = process.env.CHAT_INTERACTION_BENCH
+		? new Error().stack?.match(/([\w-]+)\.test\.ts/)?.[1] ?? 'unknown'
+		: undefined;
 	const port = freePort();
 	const url = `http://localhost:${port}/`;
 	let server: Bun.Subprocess<'ignore', 'pipe', 'inherit'>;
@@ -37,6 +40,10 @@ export function serve(env: Record<string, string> | (() => Record<string, string
 		})();
 		// Chrome where it's installed, else Playwright's own Chromium.
 		browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+		if (suite) {
+			const { observeInteractions } = await import('../bench/interaction-probe');
+			browser = observeInteractions(browser, suite);
+		}
 		const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
 		// What the app throws, in the test's output: a failure says why.
 		context.on('weberror', (e) => console.error(`[page] ${e.error().stack ?? e.error().message}`));
