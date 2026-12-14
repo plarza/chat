@@ -1,6 +1,7 @@
 // A busy group chat stays in the server's order: others post in bursts while this device sends,
 // the chat is opened and closed, and the history reader reads in the background. The engine as
-// the iPhone runs it (native, sdk/examples/driver.rs) against vmhs (tests/homeserver.ts).
+// the iPhone runs it (native, sdk/examples/driver.rs) against vmhs (tests/homeserver.ts). Any
+// out-of-order bug starts here: vmhs itself was ruled out on 10 December 2026.
 //
 //   bun test tests/order.test.ts      (needs ssh to azalab-1, or CHAT_TEST_HOST=local; and Rust)
 import { afterAll, beforeAll, expect, test } from 'bun:test';
