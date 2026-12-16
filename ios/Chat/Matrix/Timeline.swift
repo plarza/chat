@@ -456,6 +456,35 @@ final class TimelineModel {
         act("sendSticker", args(["url": s.url, "body": s.body ?? s.shortcode, "info": info]))
     }
 
+    /// A GIF goes out at once, after anything already sending: its file, downloaded, as a moving picture.
+    func sendGif(_ g: Gifs.Gif, replyTo: TEvent? = nil, failed: @escaping @MainActor () -> Void) {
+        let client = client
+        let base = args([:])
+        let outgoing = session?.outgoing
+        outgoing?.begin()
+        let previous = sending
+        sending = Task {
+            defer { outgoing?.end() }
+            await previous?.value
+            do {
+                let data = try await Gifs.data(g.webp)
+                var a = base
+                a["localId"] = UUID().uuidString
+                a["filename"] = g.filename
+                a["mimetype"] = "image/webp"
+                a["kind"] = "image"
+                a["width"] = g.width
+                a["height"] = g.height
+                a["animated"] = true
+                if let id = replyTo?.eventId { a["replyTo"] = id }
+                try await client.sendAttachment(a, data: data, thumbnail: nil)
+            } catch {
+                Toasts.shared.error(error)
+                failed()
+            }
+        }
+    }
+
     func react(_ e: TEvent, _ key: String) {
         guard let id = item(e) else { return }
         act("react", args(["itemId": id, "key": key]), quietly: true)

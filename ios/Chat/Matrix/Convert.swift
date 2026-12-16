@@ -50,6 +50,8 @@ nonisolated struct MediaRef: Equatable, Hashable, Sendable {
     var json: String
     var width: Int?
     var height: Int?
+    /// It moves (a GIF): the timeline plays it.
+    var animated = false
 }
 
 /// What's written with a photo or file.

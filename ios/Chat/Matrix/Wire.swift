@@ -166,6 +166,7 @@ nonisolated enum Wire {
         var width: Int?
         var height: Int?
         var durationMs: Double?
+        var animated: Bool?
     }
 
     struct Answer: Decodable, Sendable { var text: String }
@@ -192,7 +193,7 @@ nonisolated enum Wire {
             case "media":
                 guard let m = media else { return .unsupported }
                 let file = filename ?? ""
-                let main = MediaRef(json: m.source, width: m.width, height: m.height)
+                let main = MediaRef(json: m.source, width: m.width, height: m.height, animated: m.animated ?? false)
                 let thumb = m.thumbnail.map { MediaRef(json: $0, width: m.width, height: m.height) }
                 let cap = caption.flatMap { $0.isEmpty || $0 == file ? nil : Caption(body: $0, html: captionHtml) }
                 switch kind {

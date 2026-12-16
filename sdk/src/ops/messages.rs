@@ -381,7 +381,8 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
     if let Some(b) = opt(&a, "blurhash") {
         info["xyz.amorgan.blurhash"] = b.into();
     }
-    if mimetype == "image/gif" {
+    // A GIF always moves; another format (a GIF picked as animated WebP) moves when the client says so.
+    if mimetype == "image/gif" || a["animated"].as_bool() == Some(true) {
         info["is_animated"] = true.into();
     }
     let thumb = match (thumbnail, a.get("thumbnail")) {

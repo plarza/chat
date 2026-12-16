@@ -806,6 +806,7 @@ struct Composer: View {
             EmojiPicker(roomId: timeline.roomId,
                         // A message being edited can't become a sticker.
                         onSticker: editing == nil ? { timeline.sendSticker($0); onSent() } : nil,
+                        onGif: editing == nil ? { sendGif($0) } : nil,
                         onCustom: { buffer.emoji[$0.shortcode] = $0.url; field.insert(":\($0.shortcode):", emote: $0.url) },
                         onPick: { field.insert($0) })
                 .themedSheet()
@@ -928,6 +929,16 @@ struct Composer: View {
     private func cancel() {
         buffer.cancel()
         Haptics.tap()
+    }
+
+    /// A GIF goes at once, as the reply if one is open; a failure puts the reply back.
+    private func sendGif(_ g: Gifs.Gif) {
+        let reply = buffer.replying
+        if reply != nil { buffer.cancel() }
+        timeline.sendGif(g, replyTo: reply) { [buffer] in
+            if let reply, buffer.replying == nil, buffer.editing == nil { buffer.reply(reply) }
+        }
+        onSent()
     }
 
     private func send() {

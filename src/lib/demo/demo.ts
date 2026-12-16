@@ -349,7 +349,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			case 'sendAttachment': {
 				const source = `sent:${arg.localId}`;
 				sent.set(source, new Blob([arg.data], { type: arg.mimetype }));
-				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: arg.kind, filename: arg.filename, caption: arg.caption, media: { source, mimetype: arg.mimetype, width: arg.width, height: arg.height, size: arg.data.byteLength } }, arg.replyTo);
+				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: arg.kind, filename: arg.filename, caption: arg.caption, media: { source, mimetype: arg.mimetype, width: arg.width, height: arg.height, size: arg.data.byteLength, animated: arg.animated || arg.mimetype === 'image/gif' } }, arg.replyTo);
 				return;
 			}
 			case 'edit': {

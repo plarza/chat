@@ -7,6 +7,7 @@
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { bridged, compresses, pending, prepare } from '#lib/client/attachments.ts';
+	import { attachment as gifAttachment, type Gif } from '#lib/client/gifs.ts';
 	import AttachmentInfo from './AttachmentInfo.svelte';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
@@ -319,6 +320,28 @@
 		});
 	}
 
+	/** A GIF goes out at once, after anything already sending, as the reply if one is open. */
+	function sendGif(g: Gif) {
+		const state = cs;
+		const reply = cs.replyTo;
+		if (reply) cs.reset();
+		const target = { roomId, threadRoot, replyTo: reply?.eventId };
+		textarea?.focus();
+		void state.enqueue(async () => {
+			try {
+				if (!state.active) return;
+				const a = await gifAttachment(g, target);
+				if (!state.active) return;
+				await sdk.sendAttachment(a);
+			} catch (e) {
+				if (!state.active) return;
+				console.error('[composer] GIF send failed', e);
+				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
+				if (reply && !cs.replyTo && !cs.editing) cs.reply(reply);
+			}
+		});
+	}
+
 	/** Run a slash command. False leaves the text in the box (unknown command or bad arguments). */
 	async function command(input: string, mentions: { userIds: string[]; room: boolean }, { roomId, threadRoot }: { roomId: string; threadRoot?: string }, replyTo?: string, emotes?: Record<string, string>): Promise<boolean> {
 		const [, name, rest = ''] = input.match(/^\/(\w+)\s*([\s\S]*)$/) ?? [];
@@ -588,10 +611,11 @@
 			onclick={(e) =>
 				pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? pickedCode(c) : u), {
 					roomId,
-					// A message being edited can't become a sticker.
+					// A message being edited can't become a sticker or a GIF.
 					onsticker: cs.editing
 						? undefined
-						: (s) => void sdk.sendSticker({ roomId, threadRoot, url: s.url, body: s.body ?? s.shortcode, info: s.info }).catch((err) => toast(err.message, 'danger'))
+						: (s) => void sdk.sendSticker({ roomId, threadRoot, url: s.url, body: s.body ?? s.shortcode, info: s.info }).catch((err) => toast(err.message, 'danger')),
+					ongif: cs.editing ? undefined : sendGif
 				})}
 			{disabled}
 		>

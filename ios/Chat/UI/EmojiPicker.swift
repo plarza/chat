@@ -10,6 +10,8 @@ struct EmojiPicker: View {
     /// An emoji, or a custom one's mxc:// address.
     /// Where stickers can be sent: shows their tab.
     var onSticker: ((Emotes.Emote) -> Void)?
+    /// Where GIFs can be sent: shows their tab.
+    var onGif: ((Gifs.Gif) -> Void)?
     /// A custom emoji, for somewhere that takes its shortcode rather than its address.
     var onCustom: ((Emotes.Emote) -> Void)?
     let onPick: (String) -> Void
@@ -29,8 +31,13 @@ struct EmojiPicker: View {
     /// The grid's width, so a section's name can start where its first emoji does.
     @State private var gridWidth: CGFloat = 0
 
-    private enum Tab: String, CaseIterable { case emoji = "Emoji", stickers = "Stickers" }
+    /// Discord's order.
+    private enum Tab: String, CaseIterable { case gifs = "GIFs", stickers = "Stickers", emoji = "Emoji" }
+    private var available: [Tab] { Tab.allCases.filter { $0 == .emoji || ($0 == .gifs ? onGif != nil : onSticker != nil) } }
     private var stickers: Bool { tab == .stickers }
+    private var gifs: Bool { tab == .gifs }
+    /// The GIF tab shows what's trending rather than its tiles.
+    @State private var trending = false
     private var columns: Int { stickers ? 4 : 8 }
     private var rowHeight: CGFloat { stickers ? 92 : Self.headHeight }
 
@@ -92,8 +99,11 @@ struct EmojiPicker: View {
         let (lines, starts) = lines(parts)
         let current = tapped ?? starts.last { $0.y <= top + 8 }?.id ?? parts.first?.id
         VStack(spacing: 0) {
-            if onSticker != nil { tabs }
+            if available.count > 1 { tabs }
             search
+            if gifs {
+                GifGrid(query: query.trimmingCharacters(in: .whitespaces), trending: $trending, onCategory: { query = $0 }) { g in done { onGif?(g) } }
+            } else {
             if words.isEmpty {
                 sections(parts, current) { id in
                     tapped = id
@@ -144,6 +154,7 @@ struct EmojiPicker: View {
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in top = y }
             .onScrollPhaseChange { _, phase in if phase == .interacting { tapped = nil } }
             .onChange(of: words.isEmpty) { position.scrollTo(y: 0); tapped = nil }
+            }
         }
         .background(theme.main)
         .presentationDetents([.medium, .large])
@@ -185,7 +196,7 @@ struct EmojiPicker: View {
 
     private var tabs: some View {
         HStack(spacing: 4) {
-            ForEach(Tab.allCases, id: \.self) { t in
+            ForEach(available, id: \.self) { t in
                 let on = t == tab
                 Button {
                     guard !on else { return }
@@ -193,6 +204,7 @@ struct EmojiPicker: View {
                     position.scrollTo(y: 0)
                     tapped = nil
                     query = ""
+                    trending = false
                     tab = t
                 } label: {
                     Text(t.rawValue).font(.ui(size: 15, weight: .semibold)).foregroundStyle(on ? theme.fg : theme.subtle)
@@ -212,8 +224,13 @@ struct EmojiPicker: View {
 
     private var search: some View {
         HStack(spacing: 8) {
-            Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
-            TextField(stickers ? "Search stickers" : "Search emoji", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
+            if gifs, trending, query.isEmpty {
+                Button { trending = false } label: { Image(icon: "chevron-left").font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.fg).frame(width: 28, height: 40).contentShape(.rect) }
+                    .buttonStyle(.plain).accessibilityLabel("Back")
+            } else {
+                Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
+            }
+            TextField(gifs ? (trending ? "Trending GIFs" : "Search GIFs") : stickers ? "Search stickers" : "Search emoji", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
             if !query.isEmpty {
                 Button { query = "" } label: { Image(icon: "circle-x").foregroundStyle(theme.subtle).frame(width: 36, height: 40).contentShape(.rect) }
                     .buttonStyle(.plain).accessibilityLabel("Clear")
@@ -222,7 +239,7 @@ struct EmojiPicker: View {
         .font(.ui(size: 16))
         .padding(.leading, 14).padding(.trailing, query.isEmpty ? 14 : 4).frame(minHeight: 44)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .padding(.horizontal, Spacing.margin).padding(.top, onSticker == nil ? Spacing.sheetTop : Spacing.gap).padding(.bottom, 4)
+        .padding(.horizontal, Spacing.margin).padding(.top, available.count > 1 ? Spacing.gap : Spacing.sheetTop).padding(.bottom, 4)
     }
 
     private func sections(_ parts: [Part], _ current: String?, jump: @escaping (String) -> Void) -> some View {

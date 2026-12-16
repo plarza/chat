@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	import type { Emote } from '#lib/client/emotes.svelte.ts';
+	import type { Gif } from '#lib/client/gifs.ts';
 
 	declare const __CHAT_FIRST_EMOJI__: [string, string, string[]][];
 
@@ -12,11 +13,13 @@
 		roomId?: string;
 		/** Where stickers can be sent: shows their tab. */
 		onsticker?: (sticker: Emote) => void;
+		/** Where GIFs can be sent: shows their tab. */
+		ongif?: (gif: Gif) => void;
 	}
 	export const picker = $state<{ open?: Open }>({});
 
 	/** Open the picker anchored to an element. */
-	export function pickEmoji(anchor: HTMLElement, onpick: (emoji: string, custom?: Emote) => void, opts: Pick<Open, 'roomId' | 'onsticker'> = {}) {
+	export function pickEmoji(anchor: HTMLElement, onpick: (emoji: string, custom?: Emote) => void, opts: Pick<Open, 'roomId' | 'onsticker' | 'ongif'> = {}) {
 		const r = anchor.getBoundingClientRect();
 		picker.open = { x: r.right, y: r.top, onpick, ...opts };
 	}
@@ -27,6 +30,7 @@
 	import { canDisplay, GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
+	import GifPanel from './GifPanel.svelte';
 	import { haptic, narrow, touch } from '#lib/client/device.ts';
 
 	// Eight 40px cells a row inside a 16px margin; tall enough for six rows under the search and
@@ -88,8 +92,21 @@
 		for (let i = 0; i < items.length; i += BLOCK_SIZE) blocks.push(items.slice(i, i + BLOCK_SIZE));
 		return { ...g, blocks };
 	}));
-	let tab = $state<'emoji' | 'stickers'>('emoji');
+	let tab = $state<'emoji' | 'stickers' | 'gifs'>('emoji');
 	const stickerMode = $derived(tab === 'stickers' && !!picker.open?.onsticker);
+	const gifMode = $derived(tab === 'gifs' && !!picker.open?.ongif);
+	/** Discord's order. */
+	const tabs = $derived(([['gifs', 'GIFs'], ['stickers', 'Stickers'], ['emoji', 'Emoji']] as const).filter(([id]) =>
+		id === 'emoji' || (id === 'gifs' ? !!picker.open?.ongif : !!picker.open?.onsticker)));
+	let gifTrending = $state(false);
+	let firstGif = $state<Gif>();
+	let hoveredGif = $state<Gif>();
+	$effect(() => {
+		// A new search starts at the top.
+		void query;
+		void gifTrending;
+		if (gifMode) grid?.scrollTo({ top: 0 });
+	});
 	const packs = $derived(picker.open ? emotes.byPack(picker.open.roomId, stickerMode ? 'sticker' : 'emoticon') : []);
 	const customResults = $derived.by(() => {
 		const q = query.toLowerCase().trim();
@@ -118,6 +135,10 @@
 		picker.open?.onpick(e);
 		close();
 	}
+	function pickGif(g: Gif) {
+		picker.open?.ongif?.(g);
+		close();
+	}
 	function pickCustom(e: Emote) {
 		if (stickerMode) picker.open?.onsticker?.(e);
 		else picker.open?.onpick(e.url, e);
@@ -130,6 +151,8 @@
 		current = undefined;
 		requested = undefined;
 		tab = 'emoji';
+		gifTrending = false;
+		hoveredGif = undefined;
 	}
 	function showTab(t: typeof tab) {
 		if (t === tab) return;
@@ -137,6 +160,8 @@
 		tab = t;
 		query = '';
 		hovered = undefined;
+		hoveredGif = undefined;
+		gifTrending = false;
 		grid?.scrollTo({ top: 0 });
 	}
 	let requested = $state<string>();
@@ -223,26 +248,32 @@
 		aria-label="Emoji"
 	>
 		{#if sheet}<div class="mx-auto mt-2 h-[5px] w-9 shrink-0 rounded-full bg-line-strong" aria-hidden="true"></div>{/if}
-		{#if picker.open.onsticker}
+		{#if tabs.length > 1}
 			<div class="flex shrink-0 gap-1 px-3 {sheet ? 'pt-2.5' : 'pt-3'}" role="tablist">
-				{#each [['emoji', 'Emoji'], ['stickers', 'Stickers']] as const as [id, label] (id)}
+				{#each tabs as [id, label] (id)}
 					<button class="tab {tab === id ? 'on' : ''}" role="tab" aria-selected={tab === id} onclick={() => showTab(id)}>{label}</button>
 				{/each}
 			</div>
 		{/if}
-		<div class="shrink-0 px-3 {sheet || picker.open.onsticker ? 'pt-2.5' : 'pt-3'}">
-			<label class="flex h-10 items-center gap-2 rounded-full bg-sunken pr-2 pl-3.5 text-subtle focus-within:text-fg">
-				<span class="icon-[lucide--search] size-4 shrink-0"></span>
+		<div class="shrink-0 px-3 {sheet || tabs.length > 1 ? 'pt-2.5' : 'pt-3'}">
+			<label class="flex h-10 items-center gap-2 rounded-full bg-sunken pr-2 text-subtle focus-within:text-fg {gifMode && gifTrending && !query ? 'pl-1' : 'pl-3.5'}">
+				{#if gifMode && gifTrending && !query}
+					<button class="grid size-8 shrink-0 place-items-center rounded-full hover:bg-active hover:text-fg" aria-label="Back" onclick={() => (gifTrending = false)}><span class="icon-[lucide--arrow-left] size-4"></span></button>
+				{:else}
+					<span class="icon-[lucide--search] size-4 shrink-0"></span>
+				{/if}
 				<!-- svelte-ignore a11y_autofocus -->
 				<input
 					class="h-full min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle"
-					placeholder={stickerMode ? 'Search stickers' : 'Search emoji'}
+					placeholder={gifMode ? (gifTrending ? 'Trending GIFs' : 'Search GIFs') : stickerMode ? 'Search stickers' : 'Search emoji'}
 					bind:value={query}
 					autofocus={!touch}
 					onkeydown={(e) => {
 						if (e.key === 'Escape') close();
 						if (e.key === 'Enter') {
-							if (customResults[0]) pickCustom(customResults[0]);
+							if (gifMode) {
+								if (firstGif) pickGif(firstGif);
+							} else if (customResults[0]) pickCustom(customResults[0]);
 							else if (results[0] && !stickerMode) pick(results[0].unicode);
 						}
 					}}
@@ -253,7 +284,7 @@
 			</label>
 		</div>
 
-		{#if !query && sections.length}
+		{#if !query && sections.length && !gifMode}
 			<nav class="sections flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto px-3 pt-2 pb-1" class:more={overflowing} aria-label="Sections" bind:this={nav} onscroll={measureNav}>
 				{#each sections as sec (sec.id)}
 					<button class="section {current === sec.id ? 'on' : ''}" data-id={sec.id} aria-label={sec.name} title={sec.name} onclick={() => jump(sec.id)}>
@@ -268,8 +299,10 @@
 		{/if}
 
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div bind:this={grid} class="scroll relative min-h-0 flex-1 px-4 pb-2" onscroll={spy} onpointerleave={() => (hovered = undefined)}>
-			{#if stickerMode && !packs.length}
+		<div bind:this={grid} class="scroll relative min-h-0 flex-1 px-4 pb-2" onscroll={spy} onpointerleave={() => ((hovered = undefined), (hoveredGif = undefined))}>
+			{#if gifMode}
+				<GifPanel bind:query bind:showTrending={gifTrending} bind:first={firstGif} onpick={pickGif} onhover={(g) => (hoveredGif = g)} />
+			{:else if stickerMode && !packs.length}
 				<p class="px-6 py-16 text-center text-sm text-subtle">No stickers yet</p>
 			{:else if query}
 				{#if customResults.length}
@@ -322,7 +355,9 @@
 		     the sheet on a phone leaves it out and gives the grid the room. -->
 		{#if !sheet}
 		<div class="flex h-12 shrink-0 items-center gap-2.5 px-4">
-			{#if hovered}
+			{#if gifMode}
+				<span class="min-w-0 truncate text-[14px] {hoveredGif ? 'font-medium text-fg' : 'text-subtle'}">{hoveredGif?.title ?? 'Pick a GIF'}</span>
+			{:else if hovered}
 				{#if hovered.url}<MxcImage mxc={hovered.url} size={32} class="size-7 object-contain" />{:else}<span class="text-[26px] leading-none">{hovered.glyph}</span>{/if}
 				<span class="min-w-0 truncate text-[14px] font-medium text-fg">{hovered.code ? `:${hovered.code}:` : hovered.name}</span>
 			{:else}

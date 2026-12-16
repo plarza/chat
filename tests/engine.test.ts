@@ -300,6 +300,16 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 	await ana.when(() => (latest(ana, roomId)?.text === 'note.txt' && !latest(ana, roomId)?.sending ? true : undefined), 'note.txt sent and back');
 }, 120_000);
 
+test('a GIF picked as animated WebP goes out as a moving picture', async () => {
+	const [ana, ben] = engines;
+	const bytes = await Bun.file(new URL('./loop.webp', import.meta.url)).bytes();
+	await ana.run('sendAttachment', { roomId, localId: 'gif1', filename: 'Loop.webp', mimetype: 'image/webp', kind: 'image', width: 64, height: 48, animated: true }, Buffer.from(bytes).toString('hex'));
+	const ev = await ben.until(`timeline:${roomId}`, '"filename":"Loop.webp"');
+	const item = timelineOf(ben, `timeline:${roomId}`).items.find((i) => i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'Loop.webp');
+	expect(item?.kind === 'event' && item.content.type === 'media' && item.content.media.animated).toBe(true);
+	expect(ev).toBeTruthy();
+}, 120_000);
+
 /** The room list as the iPhone app keeps it (Rooms.apply): the order it had, with each event since put on it. */
 function roomOrder(events: Ev[], from: string[] = []) {
 	let order = from.slice();

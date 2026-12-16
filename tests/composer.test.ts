@@ -119,13 +119,13 @@ const smile = () => page.locator('section .composer').getByRole('button', { name
 /** Where the newest message's custom emoji comes from. */
 const emoteSource = () => messages().last().locator('[data-mxc*="mxc"], img[data-mx-emoticon]').first().getAttribute('data-mxc');
 
-test('emoji and stickers are tabs of one picker, and a sticker is sent as it is picked', async () => {
+test('GIFs, stickers and emoji are tabs of one picker, in Discord’s order, and a sticker is sent as it is picked', async () => {
 	await openRoom(/^general/);
 	await tray().first().waitFor({ state: 'detached' });
 	expect(await page.locator('section .composer').getByRole('button', { name: 'Stickers' }).count()).toBe(0);
 	const before = await messages().count();
 	await smile().click();
-	expect(await dialog().getByRole('tab').allInnerTexts()).toEqual(['Emoji', 'Stickers']);
+	expect(await dialog().getByRole('tab').allInnerTexts()).toEqual(['GIFs', 'Stickers', 'Emoji']);
 	expect(await dialog().getByRole('button', { name: ':only_sticker:' }).count()).toBe(0);
 	await dialog().getByRole('button', { name: ':wave:' }).first().hover();
 	expect(await dialog().getByText('wave', { exact: true }).count()).toBe(0);

@@ -413,6 +413,8 @@ struct MessageRow: View, Equatable {
                 .frame(width: size.width, height: size.height)
                 .overlay {
                     if video { PlayMark(size: 52) }
+                    // A GIF plays once its whole file is here, over its still.
+                    else if media.animated { AnimatedMedia(json: media.json) }
                 }
                 .contentShape(.rect)
         }

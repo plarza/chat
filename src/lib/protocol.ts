@@ -435,6 +435,8 @@ export interface OutgoingAttachment {
 	height?: number;
 	durationMs?: number;
 	blurhash?: string;
+	/** It moves (an animated WebP): sent with `is_animated`, so clients play it in the timeline. */
+	animated?: boolean;
 	thumbnail?: { data: ArrayBuffer; mimetype: string; width: number; height: number };
 }
 

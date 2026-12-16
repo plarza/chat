@@ -4,8 +4,9 @@ set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."
 SIM="${SIM:-booted}"
-# The engine, then the project around it.
+# The engine and the AV1 encoder, then the project around them.
 (cd ../sdk && cargo xtask ios --dev)
+[ -d build/SvtAv1Enc.xcframework ] || scripts/svtav1.sh
 xcodebuild -project Chat.xcodeproj -scheme Chat -configuration Debug -destination "platform=iOS Simulator,id=$SIM" ARCHS=arm64 \
   -derivedDataPath build/dd build 2>&1 | grep -E 'error:|\*\* BUILD'
 xcrun simctl install "$SIM" build/dd/Build/Products/Debug-iphonesimulator/Chat.app
