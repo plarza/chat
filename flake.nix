@@ -20,7 +20,8 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          inherit (pkgs) lib bun;
+          inherit (pkgs) lib;
+          bun = pkgs.callPackage ./nix/bun.nix { };
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
           # The large files' compressed copies, made ahead of the site: the SDK's wasm and
           # Element Call's change only when they're upgraded, so this is built once per upgrade

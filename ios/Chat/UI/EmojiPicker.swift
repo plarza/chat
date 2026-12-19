@@ -296,7 +296,7 @@ private struct EmojiPress: ButtonStyle {
     }
 }
 
-/// Every emoji, in the web app's groups and order (Resources/emoji.json, from scripts/emoji.py).
+/// Every emoji, in the web app's groups and order (Resources/emoji.json, from scripts/emoji.ts).
 nonisolated enum EmojiCatalog {
     struct Emoji: Hashable, Sendable { let char: String; let group: Int; let label: String; let codes: [String]; let tags: [String] }
     struct Group { let id: Int; let name: String; let icon: String }
