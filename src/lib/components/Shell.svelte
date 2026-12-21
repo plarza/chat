@@ -41,7 +41,7 @@
 	}
 
 	function onkeydown(e: KeyboardEvent) {
-		if (!isChord(e)) return;
+		if (lightbox.open || !isChord(e)) return;
 		const t = e.target as HTMLElement;
 		const inField = t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName);
 		const dialogOpen = !!document.querySelector('dialog[open]');

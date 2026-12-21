@@ -165,10 +165,10 @@
 		grab = undefined;
 		moving = false;
 	}
-</script>
 
-<svelte:window
-	onkeydown={(e) => {
+	// Consume viewer keys before the focused composer or the room's Escape
+	// shortcut can clear a reply, dismiss a thread, or mark history read.
+	function viewerKey(e: KeyboardEvent) {
 		if (!lightbox.open || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === 'Escape') close();
 		else if (e.key === '+' || e.key === '=') zoomAt(zoom * 1.25, innerWidth / 2, innerHeight / 2);
@@ -178,9 +178,15 @@
 			pan = { x: 0, y: 0 };
 		} else return;
 		e.preventDefault();
+		e.stopImmediatePropagation();
 		if (zoom === 1) pan = { x: 0, y: 0 };
-	}}
-/>
+	}
+	$effect(() => {
+		if (!lightbox.open) return;
+		window.addEventListener('keydown', viewerKey, true);
+		return () => window.removeEventListener('keydown', viewerKey, true);
+	});
+</script>
 
 {#if lightbox.open}
 	{const o = $derived(lightbox.open)}

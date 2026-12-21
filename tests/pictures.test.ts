@@ -154,9 +154,12 @@ test('a photo covering the conversation defers read receipts until dismissal', a
 		const { rooms, ui } = await import('/src/lib/client/state.svelte.ts' as string);
 		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
 		const call = Connection.prototype.call;
+		(document.activeElement as HTMLElement)?.blur();
 		document.body.dataset.receipts = '0';
+		document.body.dataset.fully = '0';
 		Connection.prototype.call = function (method: string, arg: unknown) {
 			if (method === 'markRead') {
+				if ((arg as { fully?: boolean }).fully) document.body.dataset.fully = '1';
 				document.body.dataset.receipts = String(Number(document.body.dataset.receipts) + 1);
 				return Promise.resolve();
 			}
@@ -169,6 +172,7 @@ test('a photo covering the conversation defers read receipts until dismissal', a
 	await page.clock.runFor(1024);
 	expect(await page.locator('body').getAttribute('data-receipts')).toBe('0');
 	await page.keyboard.press('Escape');
+	expect(await page.locator('body').getAttribute('data-fully')).toBe('0');
 	await page.clock.runFor(1024);
 	expect(await page.locator('body').getAttribute('data-receipts')).toBe('1');
 }, 16_384);
