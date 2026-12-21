@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 # The AV1 encoder the app links, built once.
 [ -d build/SvtAv1Enc.xcframework ] || scripts/svtav1.sh
 # The engine, then the project around it.
-(cd ../sdk && cargo xtask ios)
+# Invoke Cargo's run command directly so Forge selects its compiler for xtask and the engine.
+(cd ../sdk && cargo run --quiet --target-dir target/tools --package xtask -- ios)
 # Exporting, Xcode's rsync starts another from the PATH, and only Apple's understands it: any other
 # fails the export ("Copy failed"). So from here the system's tools come first.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
