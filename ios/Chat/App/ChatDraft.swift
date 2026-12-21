@@ -13,11 +13,31 @@ final class ChatDraft {
     private var correction = ""
     private var originalEmoji = [String: String]()
     private var correctionEmoji = [String: String]()
-    private(set) var original: String
+    @ObservationIgnored private var pendingSave: Task<Void, Never>?
+    private let save: (ChatDraft) -> Void
+    private(set) var original: String {
+        didSet {
+            guard original != oldValue else { return }
+            pendingSave?.cancel()
+            pendingSave = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(256)) } catch { return }
+                self?.flush()
+            }
+        }
+    }
 
-    init(key: String, saved: String?) {
+    init(key: String, saved: String?, save: @escaping (ChatDraft) -> Void) {
         self.key = key
+        self.save = save
         original = saved ?? ""
+    }
+
+    /// iOS can terminate a foreground scene without a phase change.
+    /// Flush immediately on navigation, backgrounding and send.
+    func flush() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        save(self)
     }
 
     var editing: TEvent? {

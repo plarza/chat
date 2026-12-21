@@ -121,19 +121,17 @@ struct RoomScreen: View {
             jump = event
         }
         .onChange(of: phase) { _, current in
-            if current != .active { saveDraft() }
+            if current != .active { buffer.flush() }
         }
         .onDisappear {
             jump = nil
             around?.close()
             guard model.session.client != nil else { return }
-            saveDraft()
+            buffer.flush()
             if around == nil { timeline?.markRead(whole: true) }
             timeline?.typing(false)
         }
     }
-
-    private func saveDraft() { model.save(buffer, for: route) }
 
     /// Keep the current list until the requested message is ready. The new list takes
     /// over the same jump, so an older request can never replace a newer selection.
@@ -959,13 +957,13 @@ struct Composer: View {
             let owner = session.client
             buffer.clearSent()
             attachments = []
-            model.save(buffer, for: route)
+            buffer.flush()
             timeline.send(text, emotes: named, attachments: files, replyTo: reply) { [weak model, weak owner, route] text, left in
                 guard let owner, let model, model.session.client === owner else { return }
                 let destination = model.draft(for: route)
                 destination.restore(text, emoji: named, reply: left.count == files.count ? reply : nil)
                 if !left.isEmpty { model.attachments[destination.key, default: []].insert(contentsOf: left, at: 0) }
-                model.save(destination, for: route)
+                destination.flush()
             }
             onSent()
         }

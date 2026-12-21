@@ -180,7 +180,11 @@ fn ios(dev: bool) -> Result<()> {
     eprintln!("==> Swift bindings");
     uniffi_bindgen::bindings::generate(uniffi_bindgen::bindings::GenerateOptions {
         languages: vec![uniffi_bindgen::bindings::TargetLanguage::Swift],
-        source: Utf8PathBuf::from_path_buf(lib(IOS[0])).map_err(|p| anyhow::anyhow!("not UTF-8: {}", p.display()))?,
+        // UniFFI sorts Mach-O sections by address before indexing them by
+        // ordinal. Zero-fill sections in a release object can break that
+        // ordering. Read the linked image's exports from the same build.
+        // The XCFramework below still ships only static libraries.
+        source: Utf8PathBuf::from_path_buf(lib(IOS[0]).with_extension("dylib")).map_err(|p| anyhow::anyhow!("not UTF-8: {}", p.display()))?,
         out_dir: Utf8PathBuf::from_path_buf(generated.clone()).map_err(|p| anyhow::anyhow!("not UTF-8: {}", p.display()))?,
         // The crate's own uniffi.toml names the module: `import ChatEngine`.
         config_override: None,

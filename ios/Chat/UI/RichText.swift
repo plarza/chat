@@ -23,27 +23,45 @@ struct MessageText: View {
     var body: some View {
         let urls = urls
         if urls.isEmpty {
-            join(prefix.isEmpty ? Text(text) : Text(prefix) + Text(text))
+            join(prefix.isEmpty ? Text(text) : Text("\(prefix)\(text)"))
         } else {
             let height = TextScale.scaled(alone && prefix.isEmpty ? 44 : 22)
-            join(text.runs.reduce(Text(prefix)) { out, run in
-                let part = Text(AttributedString(text[run.range]))
-                guard let url = run[EmoteKey.self], let image = images[url] ?? Media.shared.cached(Media.key(mxc: url, json: nil, size: 48)) else { return out + part }
-                return out + Text(Image(uiImage: Self.fit(image, height))).baselineOffset(-height * 0.22)
-            })
-            .task(id: urls) {
-                for url in urls { if let image = await Media.shared.image(mxc: url, size: 48) { images[url] = image } }
-            }
+            join(inline(height: height))
+                .task(id: urls) {
+                    images = images.filter { urls.contains($0.key) }
+                    for url in urls where images[url] == nil {
+                        let image = await Media.shared.image(mxc: url, size: 48)
+                        guard !Task.isCancelled else { return }
+                        images[url] = image
+                    }
+                }
         }
     }
+
+    private func inline(height: CGFloat) -> Text {
+        var parts = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: text.runs.count)
+        parts.appendInterpolation(Text(verbatim: prefix))
+        for run in text.runs {
+            if let url = run[EmoteKey.self],
+               let image = images[url] ?? Media.shared.cached(Media.key(mxc: url, json: nil, size: 48)) {
+                let fitted = Self.fit(image, url: url, height)
+                parts.appendInterpolation(Text(Image(uiImage: fitted)).baselineOffset(-height * 0.22))
+            } else {
+                parts.appendInterpolation(Text(AttributedString(text[run.range])))
+            }
+        }
+        return Text(LocalizedStringKey(stringInterpolation: parts))
+    }
+
+    static func clear() { sized.removeAllObjects() }
 
     private func join(_ t: Text) -> Text { italic ? t.italic() : t }
 
     private static let sized: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.countLimit = 300; return c }()
 
     /// In a line of text an image is drawn at its own size: it's made to the line's.
-    private static func fit(_ image: UIImage, _ height: CGFloat) -> UIImage {
-        let key = "\(ObjectIdentifier(image).hashValue)#\(height)" as NSString
+    private static func fit(_ image: UIImage, url: String, _ height: CGFloat) -> UIImage {
+        let key = "\(url)#\(height)" as NSString
         if let hit = sized.object(forKey: key) { return hit }
         let size = CGSize(width: min(height * 3, image.size.width / max(image.size.height, 1) * height), height: height)
         let out = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
@@ -58,10 +76,12 @@ nonisolated enum RichText {
     nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 3000; return c }()
     private final class Box { let value: AttributedString; init(_ v: AttributedString) { value = v } }
 
+    static func clear() { cache.removeAllObjects() }
+
     /// `style` names the colours passed in (theme and whose bubble), so a cached body never shows
     /// another theme's or bubble's colours.
     static func attributed(body: String, html: String?, style: String, mention: Color, code: Color, quote: Color) -> AttributedString {
-        let key = html.map { "\(style)\u{1F}\($0)" } ?? body
+        let key = html.map { "html:\(style)\u{1F}\($0)" } ?? "plain:" + body
         if let hit = cache.object(forKey: key as NSString) { return hit.value }
         let out = html.map { parse($0, mention: mention, code: code, quote: quote) } ?? plain(body)
         cache.setObject(Box(out), forKey: key as NSString)

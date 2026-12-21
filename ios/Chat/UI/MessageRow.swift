@@ -327,7 +327,7 @@ struct MessageRow: View, Equatable {
                     .tint(mine ? fg : theme.accent)
                     .textSelection(.disabled)
                     // Who said it and when, which the screen shows only once per run.
-                    .accessibilityLabel(kind == .emote ? Text("\(event.displayName) ") + text : Text("\(event.isOwn ? "You" : event.displayName): ") + text)
+                    .accessibilityLabel(kind == .emote ? Text("\(event.displayName) \(text)") : Text("\(event.isOwn ? "You" : event.displayName): \(text)"))
                     .accessibilityValue(spokenTime)
                 if event.edited, rows { Text("(edited)").font(.ui(size: 11)).foregroundStyle(theme.subtle) }
             }
@@ -646,8 +646,8 @@ struct LinkCard: View {
     }
 
     var body: some View {
-        Group {
-            if let info {
+        ZStack {
+            if let info, info.url == url {
                 Button { openURL(info.url) } label: {
                     VStack(alignment: .leading, spacing: 0) {
                         if let image = info.image {
@@ -675,8 +675,10 @@ struct LinkCard: View {
             }
         }
         .task(id: url) {
-            guard info == nil else { return }
+            guard info?.url != url else { return }
+            info = nil
             let fetched = await LinkPreviews.shared.fetch(url)
+            guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: 0.2)) { info = fetched }
         }
     }

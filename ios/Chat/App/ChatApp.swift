@@ -88,12 +88,14 @@ final class AppModel {
     func draft(for route: Route) -> ChatDraft {
         if let existing = buffers[route] { return existing }
         let key = route.threadID.map { "\(route.id)|\($0)" } ?? route.id
-        let buffer = ChatDraft(key: key, saved: drafts[key])
+        let buffer = ChatDraft(key: key, saved: drafts[key]) { [weak self] draft in
+            self?.save(draft, for: route)
+        }
         buffers[route] = buffer
         return buffer
     }
 
-    func save(_ draft: ChatDraft, for route: Route) {
+    private func save(_ draft: ChatDraft, for route: Route) {
         guard buffers[route] === draft, session.client != nil else { return }
         let body = draft.original
         let saved = body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : body

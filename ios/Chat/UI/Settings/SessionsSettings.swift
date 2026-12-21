@@ -78,8 +78,9 @@ struct SessionsSettings: View {
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Group {
                     if isMe {
-                        Text(session.verified == true ? "Verified" : "Not verified").foregroundStyle(session.verified == true ? theme.success : theme.warning)
-                            + Text(" · \(d.id)")
+                        let status = Text(session.verified == true ? "Verified" : "Not verified")
+                            .foregroundStyle(session.verified == true ? theme.success : theme.warning)
+                        Text("\(status) · \(d.id)")
                     } else {
                         Text(detail(d))
                     }

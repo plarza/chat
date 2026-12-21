@@ -311,6 +311,8 @@ final class Session {
         outgoing = OutgoingWork()
         endGrace()
         Emotes.shared.clear()
+        MessageText.clear()
+        RichText.clear()
         paused = false
         wakeWaiting()
         mark()

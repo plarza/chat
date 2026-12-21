@@ -150,7 +150,11 @@ struct RemoteImage<Placeholder: View>: View {
     var fit: Bool
     var placeholder: () -> Placeholder
 
-    @State private var image: UIImage?
+    private struct Loaded {
+        let key: String
+        let image: UIImage
+    }
+    @State private var loaded: Loaded?
 
     init(mxc: String? = nil, json: String? = nil, size: CGFloat?, fit: Bool = false, @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.mxc = mxc
@@ -158,25 +162,26 @@ struct RemoteImage<Placeholder: View>: View {
         self.size = size
         self.fit = fit
         self.placeholder = placeholder
-        _image = State(initialValue: Media.shared.cached(Media.key(mxc: mxc, json: json, size: size)))
     }
 
     var body: some View {
+        let key = Media.key(mxc: mxc, json: json, size: size)
+        // A reused view can still hold the previous row's state for one frame.
+        let current = loaded?.key == key ? loaded?.image : Media.shared.cached(key)
         ZStack {
-            if let image {
+            if let image = current {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
                     .transition(.opacity.animation(.easeOut(duration: 0.15)))
             } else {
                 placeholder()
             }
         }
-        .task(id: Media.key(mxc: mxc, json: json, size: size)) {
-            let key = Media.key(mxc: mxc, json: json, size: size)
-            if let hit = Media.shared.cached(key) { if image !== hit { image = hit }; return }
-            image = nil
-            guard mxc != nil || json != nil else { return }
-            let loaded = await Media.shared.image(mxc: mxc, json: json, size: size)
-            if !Task.isCancelled { image = loaded }
+        .task(id: key) {
+            if loaded?.key == key { return }
+            loaded = nil
+            guard let image = await Media.shared.image(mxc: mxc, json: json, size: size),
+                  !Task.isCancelled else { return }
+            loaded = Loaded(key: key, image: image)
         }
     }
 }

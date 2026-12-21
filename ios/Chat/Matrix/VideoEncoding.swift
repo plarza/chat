@@ -40,36 +40,30 @@ nonisolated enum VideoEncoding {
         let width = halfWidth * 2, height = halfHeight * 2
 
         // Decoded upright and to size by AVFoundation's own compositor.
-        let composition = AVMutableVideoComposition()
-        composition.renderSize = CGSize(width: width, height: height)
-        // An iPhone's HDR (HLG) brought to the SDR the stream says it is.
-        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         let rate = fps > 0 ? fps : 30
         guard rate <= 240, let timescale = CMTimeScale(exactly: (rate * 1000).rounded()), timescale > 0 else { throw Failure.noVideo }
-        composition.frameDuration = CMTime(value: 1000, timescale: timescale)
-        let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: length)
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+        let frameDuration = CMTime(value: 1000, timescale: timescale)
+        var layer = AVVideoCompositionLayerInstruction.Configuration(assetTrack: track)
         // The track's own turn, moved back into view, then scaled.
         layer.setTransform(transform.concatenating(CGAffineTransform(translationX: -turned.minX, y: -turned.minY)).concatenating(CGAffineTransform(scaleX: scale, y: scale)), at: .zero)
-        instruction.layerInstructions = [layer]
-        composition.instructions = [instruction]
+        let instruction = AVVideoCompositionInstruction(configuration: .init(
+            layerInstructions: [AVVideoCompositionLayerInstruction(configuration: layer)],
+            timeRange: CMTimeRange(start: .zero, duration: length)))
+        // The compositor maps HDR to the SDR color space written in the AV1 stream.
+        let composition = AVVideoComposition(configuration: .init(
+            colorPrimaries: AVVideoColorPrimaries_ITU_R_709_2,
+            colorTransferFunction: AVVideoTransferFunction_ITU_R_709_2,
+            colorYCbCrMatrix: AVVideoYCbCrMatrix_ITU_R_709_2,
+            frameDuration: frameDuration,
+            instructions: [instruction],
+            renderSize: CGSize(width: width, height: height)))
 
         let reader = try AVAssetReader(asset: asset)
         let frames = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange])
         frames.videoComposition = composition
-        frames.alwaysCopiesSampleData = false
         guard reader.canAdd(frames) else { throw Failure.noVideo }
-        reader.add(frames)
-        // The sound as it is (an iPhone's is AAC already).
+        let pictures = reader.outputProvider(for: frames)
         let audioTrack = try await asset.loadTracks(withMediaType: .audio).first
-        let sound = audioTrack.map { AVAssetReaderTrackOutput(track: $0, outputSettings: nil) }
-        if let sound {
-            guard reader.canAdd(sound) else { throw Failure.writer("Unsupported audio input") }
-            reader.add(sound)
-        }
 
         let encoder = try Encoder(width: width, height: height, fps: Double(rate))
         defer { encoder.close() }
@@ -79,83 +73,83 @@ nonisolated enum VideoEncoding {
         defer { if !saved { try? FileManager.default.removeItem(at: out) } }
         let writer = try AVAssetWriter(outputURL: out, fileType: .mp4)
         let videoIn = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: try encoder.format())
-        videoIn.expectsMediaDataInRealTime = false
-        // Adding one the writer won't take raises rather than returns: asked first.
+        // Avoid rounding frame boundaries to the writer's default 600 Hz.
+        videoIn.mediaTimeScale = timescale
+        writer.movieTimeScale = timescale
         guard writer.canAdd(videoIn) else { throw Failure.writer("MP4 won't take AV1") }
-        writer.add(videoIn)
-        var audioIn: AVAssetWriterInput?
-        if let audioTrack, let hint = try await audioTrack.load(.formatDescriptions).first {
-            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint)
-            a.expectsMediaDataInRealTime = false
-            if writer.canAdd(a) {
-                writer.add(a)
-                audioIn = a
+        let video = writer.inputReceiver(for: videoIn)
+        let audio: Audio?
+        if let audioTrack {
+            let source = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: nil)
+            guard reader.canAdd(source), let hint = try await audioTrack.load(.formatDescriptions).first else {
+                throw Failure.writer("Unsupported audio input")
             }
+            let target = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: hint)
+            guard writer.canAdd(target) else { throw Failure.writer("MP4 won't take the audio track") }
+            audio = Audio(source: reader.outputProvider(for: source), target: writer.inputReceiver(for: target))
+        } else {
+            audio = nil
         }
 
-        guard sound == nil || audioIn != nil else { throw Failure.writer("MP4 won't take the audio track") }
-        guard reader.startReading() else { throw Failure.writer(reader.error?.localizedDescription ?? "reader") }
-        guard writer.startWriting() else { throw Failure.writer(writer.error?.localizedDescription ?? "writer") }
+        try reader.start()
+        defer { if reader.status == .reading { reader.cancelReading() } }
+        try writer.start()
+        defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
 
-        // The sound goes in beside the pictures: the writer interleaves the two, and stops taking
-        // pictures that run too far ahead of the sound.
-        var heldSound: CMSampleBuffer?
-        var soundDone = sound == nil || audioIn == nil
-        func pumpSound(until t: CMTime) throws {
-            guard let sound, let audioIn, !soundDone else { return }
-            while audioIn.isReadyForMoreMediaData {
-                guard let next = heldSound ?? sound.copyNextSampleBuffer() else { soundDone = true; audioIn.markAsFinished(); return }
-                heldSound = nil
-                // Held only when it's timed after `t`: an untimed one (an invalid time sorts after
-                // everything, even +infinity) would otherwise be held for ever.
-                let at = CMSampleBufferGetPresentationTimeStamp(next)
-                if at.isValid, at > t { heldSound = next; return }
-                guard audioIn.append(next) else { throw Failure.writer(writer.error?.localizedDescription ?? "audio") }
-            }
-        }
-
-        // Pictures in, packets out, written as they come.
+        // Each track waits for its own writer capacity. Finishing one track
+        // must unblock the other, even if the tracks end at different times.
+        async let sound: Void = copySound(audio)
         func write(_ packets: [Encoder.Packet]) async throws {
-            for p in packets {
-                try pumpSound(until: p.pts + CMTime(value: 1, timescale: 2))
-                while !videoIn.isReadyForMoreMediaData {
-                    if writer.status == .failed { throw Failure.writer(writer.error?.localizedDescription ?? "failed") }
-                    try pumpSound(until: .positiveInfinity)
-                    try await Task.sleep(for: .milliseconds(5))
+            for packet in packets {
+                try Task.checkCancellation()
+                guard let sample = packet.sample(format: try encoder.format(), duration: frameDuration) else {
+                    throw Failure.writer("Invalid AV1 sample")
                 }
-                guard let sample = p.sample(format: try encoder.format()), videoIn.append(sample) else {
-                    throw Failure.writer(writer.error?.localizedDescription ?? "append")
-                }
+                try await video.append(CMReadySampleBuffer(unsafeBuffer: sample))
             }
         }
-        var hasFrame = false
-        while let buffer = frames.copyNextSampleBuffer() {
-            try Task.checkCancellation()
-            guard let pixels = CMSampleBufferGetImageBuffer(buffer) else { throw Failure.noVideo }
-            let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
-            guard pts.isNumeric else { throw Failure.noVideo }
-            try encoder.send(pixels, pts: pts)
-            hasFrame = true
-            try await write(encoder.packets(done: false))
-            if duration > 0 { progress(min(0.99, pts.seconds / duration)) }
+        do {
+            defer { video.finish() }
+            var hasFrame = false
+            while let buffer = try await pictures.next() {
+                try Task.checkCancellation()
+                let pts = buffer.presentationTimeStamp
+                guard pts.isNumeric else { throw Failure.noVideo }
+                try buffer.withUnsafeSampleBuffer { sample in
+                    guard let pixels = CMSampleBufferGetImageBuffer(sample) else { throw Failure.noVideo }
+                    try encoder.send(pixels, pts: pts)
+                }
+                hasFrame = true
+                try await write(encoder.packets(done: false))
+                progress(min(0.99, pts.seconds / duration))
+            }
+            guard hasFrame else { throw Failure.noVideo }
+            try encoder.finish()
+            try await write(encoder.packets(done: true))
         }
-        guard hasFrame else { throw Failure.noVideo }
-        try encoder.finish()
-        try await write(encoder.packets(done: true))
-        videoIn.markAsFinished()
-
-        while !soundDone {
-            if writer.status == .failed { throw Failure.writer(writer.error?.localizedDescription ?? "failed") }
-            try pumpSound(until: .positiveInfinity)
-            if !soundDone { try await Task.sleep(for: .milliseconds(5)) }
-        }
+        try await sound
+        try Task.checkCancellation()
         guard reader.status == .completed else { throw Failure.writer(reader.error?.localizedDescription ?? "incomplete input") }
         await writer.finishWriting()
         if writer.status != .completed { throw Failure.writer(writer.error?.localizedDescription ?? "finish") }
         saved = true
         progress(1)
         return Made(url: out, width: width, height: height, duration: duration)
+    }
+
+    private struct Audio {
+        let source: AVAssetReaderOutput.Provider<CMReadySampleBuffer<CMSampleBuffer.DynamicContent>>
+        let target: AVAssetWriterInput.SampleBufferReceiver
+    }
+
+    private static func copySound(_ audio: sending Audio?) async throws {
+        guard let audio else { return }
+        defer { audio.target.finish() }
+        while let buffer = try await audio.source.next() {
+            try Task.checkCancellation()
+            try await audio.target.append(buffer)
+        }
     }
 
     /// SVT-AV1, a picture at a time.
@@ -165,12 +159,12 @@ nonisolated enum VideoEncoding {
             let pts: CMTime
             let key: Bool
 
-            func sample(format: CMFormatDescription) -> CMSampleBuffer? {
+            func sample(format: CMFormatDescription, duration: CMTime) -> CMSampleBuffer? {
                 var block: CMBlockBuffer?
                 let n = data.count
                 guard CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: n, blockAllocator: nil, customBlockSource: nil, offsetToData: 0, dataLength: n, flags: 0, blockBufferOut: &block) == noErr, let block else { return nil }
-                _ = data.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: n) }
-                var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: pts)
+                guard n > 0, data.withUnsafeBytes({ CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: n) }) == noErr else { return nil }
+                var timing = CMSampleTimingInfo(duration: duration, presentationTimeStamp: pts, decodeTimeStamp: pts)
                 var size = n
                 var sample: CMSampleBuffer?
                 guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return nil }
