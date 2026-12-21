@@ -47,6 +47,8 @@ struct RoomScreen: View {
                                 (model.openTimeline(room: roomId)?.items ?? []).lazy.compactMap(\.event).first { $0.eventId == id }
                                     ?? timeline.items.lazy.compactMap(\.event).first { $0.eventId == id }
                             },
+                            readable: phase == .active && model.path.last == route && model.jumps[roomId] == nil
+                                && !showInfo && !searching && !showPinned && viewing == nil,
                             media: media, jump: $jump,
                             buffer: buffer,
                             onFar: { await open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
@@ -111,10 +113,6 @@ struct RoomScreen: View {
             // Opened at a message (a search result): go to it, however far back.
             if threadRoot == nil, let event = model.jumps.removeValue(forKey: roomId) { jump = event }
         }
-        .onChange(of: timeline?.ready, initial: true) { _, ready in
-            guard ready == true, around == nil, jump == nil, model.jumps[roomId] == nil else { return }
-            timeline?.markRead(whole: true)
-        }
         .onChange(of: model.jumps[roomId]) { _, event in
             guard threadRoot == nil, let event, timeline != nil else { return }
             model.jumps[roomId] = nil
@@ -128,7 +126,6 @@ struct RoomScreen: View {
             around?.close()
             guard model.session.client != nil else { return }
             buffer.flush()
-            if around == nil { timeline?.markRead(whole: true) }
             timeline?.typing(false)
         }
     }
@@ -307,6 +304,7 @@ struct MessageList: View {
     let inThread: Bool
     /// In a thread, the message it's about.
     let root: TEvent?
+    let readable: Bool
     let media: Namespace.ID
     @Binding var jump: String?
     let buffer: ChatDraft
@@ -321,6 +319,7 @@ struct MessageList: View {
     @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
     @State private var nearBottom = true
+    @State private var atEndOfContent = false
     @State private var returningToLatest = false
     private struct Destination: Equatable {
         let event: String
@@ -379,6 +378,9 @@ struct MessageList: View {
         // Don't page from the provisional top of a new history window.
         // Once the jump lands, the visible IDs decide which edge needs data.
         let canPage = timeline.ready && jump == nil
+        let canRead = readable && canPage && onPresent == nil && destination == nil
+            && !dragging && !returningToLatest && nearBottom && atEndOfContent
+        let receipt = canRead ? items.last?.id : nil
         let older = canPage && !timeline.atStart && (edges.older || rows.count <= 16)
         let newer = canPage && !timeline.atEnd && (edges.newer || rows.count <= 16)
         ScrollView {
@@ -435,6 +437,29 @@ struct MessageList: View {
             if !empty { TouchClock.shared.mark("messages") }
         }
         #endif
+        // Visibility callbacks can describe an earlier layout while a lazy
+        // stack estimates the heights of newly inserted rows. Only a scroll
+        // or an explicit jump should release the bottom anchor.
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.containerSize.height > 0 &&
+                geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY <= 8
+        } action: { _, atEnd in
+            atEndOfContent = atEnd
+            if atEnd, jump == nil, destination == nil {
+                nearBottom = true
+                unseen = 0
+            } else if dragging && !atEnd {
+                nearBottom = false
+            }
+        }
+        .task(id: receipt) {
+            guard let receipt else { return }
+            // Coalesce bursts and cancel a pending receipt on navigation,
+            // backgrounding or a scroll back into history.
+            do { try await Task.sleep(for: .milliseconds(256)) } catch { return }
+            guard !Task.isCancelled, timeline.items.last?.id == receipt else { return }
+            timeline.markRead(whole: true)
+        }
         .onScrollPhaseChange { _, phase in
             dragging = phase == .interacting || phase == .decelerating
             if phase == .interacting {
@@ -552,7 +577,7 @@ struct MessageList: View {
                 }
                 .buttonStyle(.plain)
                 .padding(Spacing.margin)
-                .accessibilityLabel(unseen > 0 ? "\(unseen) new messages" : "Jump to the latest")
+                .accessibilityLabel(unseen == 1 ? "1 new message" : unseen > 0 ? "\(unseen) new messages" : "Jump to the latest")
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
         }
@@ -598,12 +623,6 @@ struct MessageList: View {
     private func checkEdges(_ rows: [TimelineRow]) {
         let next = HistoryEdges(rows: rows, visible: visibleRows.ids)
         if edges != next { edges = next }
-        guard onPresent == nil, jump == nil, !returningToLatest, !visibleRows.ids.isEmpty, nearBottom != next.latest else { return }
-        nearBottom = next.latest
-        if next.latest && destination == nil {
-            unseen = 0
-            timeline.markRead()
-        }
     }
 
     private func latest() {
@@ -618,7 +637,6 @@ struct MessageList: View {
         returningToLatest = !rows.isEmpty
         if let last = rows.last { position.scrollTo(id: last.id, anchor: .bottom) }
         else { position.scrollTo(edge: .bottom) }
-        timeline.markRead()
     }
 
     // Only the selected row reads geometry. Use the scroll container in
@@ -640,6 +658,7 @@ struct MessageList: View {
                     landed = target.request
                     highlighted = target.event
                     if jump == target.event { jump = nil }
+                    if atEndOfContent && edges.latest { nearBottom = true }
                     Haptics.tap()
                 }
         }
