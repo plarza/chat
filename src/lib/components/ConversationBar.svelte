@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { ui } from '#lib/client/state.svelte.ts';
@@ -51,7 +52,7 @@
 {#snippet button(tool: Tool)}
 	<button class="icon-btn {tool.key === 'voice' && join ? 'text-accent hover:text-accent' : ''}"
 		aria-label={tool.label} aria-pressed={tool.pressed} onclick={tool.invoke}
-		use:tip={{ text: tool.hint ?? tool.label, side: 'bottom' }}>
+		{@attach fromAction(tip, () => ({ text: tool.hint ?? tool.label, side: 'bottom' as const }))}>
 		<span class="{tool.icon} size-5"></span>
 	</button>
 {/snippet}

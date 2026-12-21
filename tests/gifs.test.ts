@@ -17,13 +17,15 @@ beforeAll(async () => {
 	await page.route('https://discord.com/api/v9/gifs/**', (route) => {
 		const url = new URL(route.request().url());
 		asked.push(url);
+		if (url.searchParams.get('q') === 'retry' && asked.filter((u) => u.searchParams.get('q') === 'retry').length === 1)
+			return route.fulfill({ status: 503, headers: { 'access-control-allow-origin': '*' } });
 		const body = url.pathname.endsWith('/trending')
-			? { categories: [{ name: 'hello', src: 'https://static.klipy.com/hello.webp' }], gifs: [gif('trend-1', 'Trending one', 64, 48)] }
+			? { categories: [null, { name: 'hello', src: 'bad' }, { name: 'hello', src: 'https://static.klipy.com/hello.webp' }, { name: 'hello', src: 'https://static.klipy.com/duplicate.webp' }], gifs: [gif('trend-1', 'Trending one', 64, 48)] }
 			: url.pathname.endsWith('/trending-gifs')
 				? [gif('trend-1', 'Trending one', 64, 48), gif('trend-2', 'Trending two', 48, 64)]
 				: url.searchParams.get('q') === 'nothing'
 					? []
-					: [gif('cat-1', 'Chatty: Cat?', 64, 48), gif('cat-2', 'Shocked cat', 48, 64), gif('cat-3', 'Cat dance', 64, 64)];
+					: [gif('cat-1', 'Chatty: Cat?', 64, 48), gif('cat-2', 'Shocked cat', 48, 64), gif('cat-3', 'Cat dance', 64, 64), gif('cat-1', 'Duplicate', 64, 48), { id: 'missing' }, null, { id: 1, gif_src: 'https://static.klipy.com/number.webp' }, { id: 'bad', gif_src: 'file:///bad.webp' }];
 		return route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
 	});
 	await page.route('https://static.klipy.com/**', (route) => route.fulfill({ body: LOOP, contentType: 'image/webp', headers: { 'access-control-allow-origin': '*' } }));
@@ -53,6 +55,7 @@ test('a tile searches its category, Trending lists what’s trending, and Back r
 	await picker().getByRole('button', { name: 'hello' }).click();
 	await expect(picker().getByPlaceholder('Search GIFs').inputValue()).resolves.toBe('hello');
 	await picker().getByRole('button', { name: 'Chatty: Cat?' }).waitFor();
+	expect(await picker().locator('button.gif').count()).toBe(3);
 	await picker().getByRole('button', { name: 'Clear' }).click();
 	await picker().getByRole('button', { name: 'Trending GIFs' }).click();
 	await picker().getByRole('button', { name: 'Trending two' }).waitFor();
@@ -85,4 +88,20 @@ test('Enter sends the first result as a moving picture named for it', async () =
 		return { width: img.naturalWidth, type: (await (await fetch(img.src)).blob()).type };
 	});
 	expect(media).toEqual({ width: 64, type: 'image/webp' });
+});
+
+test('a failed follow-up replaces old GIFs with Retry and retries the current query once', async () => {
+	await openGifs();
+	const input = picker().getByPlaceholder('Search GIFs');
+	await input.fill('first');
+	const result = picker().getByRole('button', { name: 'Chatty: Cat?' });
+	await result.waitFor();
+	await input.fill('retry');
+	await picker().getByText('GIF search failed (503)').waitFor();
+	expect(await result.count()).toBe(0);
+	await input.press('Enter');
+	await picker().getByRole('button', { name: 'Retry' }).click();
+	await result.waitFor();
+	expect(asked.filter((u) => u.searchParams.get('q') === 'retry')).toHaveLength(2);
+	await page.keyboard.press('Escape');
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { api } from '#lib/client/api.ts';
 	import { crypto, session } from '#lib/client/state.svelte.ts';
@@ -91,8 +92,8 @@
 			</span>
 		</span>
 		<span class="flex shrink-0 gap-1">
-			<button class="icon-btn size-8 rounded-full" aria-label="Rename" use:tip={{ text: 'Rename' }} onclick={() => ((renaming = d.device_id), (newName = d.display_name ?? ''))}><span class="icon-[lucide--pencil] size-4"></span></button>
-			{#if !isMe}<button class="icon-btn size-8 rounded-full hover:bg-danger/10 hover:text-danger" aria-label="Sign out" use:tip={{ text: 'Sign out' }} disabled={busy} onclick={() => signOut([d.device_id])}><span class="icon-[lucide--log-out] size-4"></span></button>{/if}
+			<button class="icon-btn size-8 rounded-full" aria-label="Rename" {@attach fromAction(tip, () => ({ text: 'Rename' }))} onclick={() => ((renaming = d.device_id), (newName = d.display_name ?? ''))}><span class="icon-[lucide--pencil] size-4"></span></button>
+			{#if !isMe}<button class="icon-btn size-8 rounded-full hover:bg-danger/10 hover:text-danger" aria-label="Sign out" {@attach fromAction(tip, () => ({ text: 'Sign out' }))} disabled={busy} onclick={() => signOut([d.device_id])}><span class="icon-[lucide--log-out] size-4"></span></button>{/if}
 		</span>
 	</div>
 {/snippet}

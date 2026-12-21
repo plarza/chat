@@ -16,8 +16,6 @@ export const DEBOUNCE_MS = 256;
 export interface Gif {
 	id: string;
 	title: string;
-	/** Its page on klipy.com. */
-	url: string;
 	/** Animated WebP: shown in the picker and sent. */
 	webp: string;
 	width: number;
@@ -33,7 +31,6 @@ export interface Category {
 interface Raw {
 	id: string;
 	title?: string;
-	url: string;
 	gif_src: string;
 	width: number;
 	height: number;
@@ -48,19 +45,41 @@ async function get<T>(path: string, query: Record<string, string | number>, sign
 	return res.json();
 }
 
-const gif = (r: Raw): Gif => ({ id: r.id, title: r.title || r.id, url: r.url, webp: r.gif_src, width: r.width || 1, height: r.height || 1 });
+function unique<T>(items: T[], key: (item: T) => string) {
+	const seen = new Set<string>();
+	return items.filter((item) => {
+		const id = key(item);
+		if (seen.has(id)) return false;
+		seen.add(id);
+		return true;
+	});
+}
+
+function imageUrl(src: string) {
+	return typeof src === 'string' && URL.parse(src)?.protocol === 'https:';
+}
+
+function gifs(items: Raw[]) {
+	const valid = items.filter((r) => typeof r?.id === 'string' && r.id && imageUrl(r.gif_src));
+	return unique(valid, (r) => r.id).map((r): Gif => ({
+		id: r.id, title: typeof r.title === 'string' && r.title || r.id, webp: r.gif_src,
+		width: Number.isSafeInteger(r.width) && r.width > 0 ? r.width : 1,
+		height: Number.isSafeInteger(r.height) && r.height > 0 ? r.height : 1
+	}));
+}
 
 export async function trending(signal?: AbortSignal): Promise<{ categories: Category[]; preview?: Gif }> {
 	const d = await get<{ categories: Category[]; gifs: Raw[] }>('trending', {}, signal);
-	return { categories: d.categories ?? [], preview: d.gifs?.[0] && gif(d.gifs[0]) };
+	const valid = (d.categories ?? []).filter((c) => typeof c?.name === 'string' && c.name && imageUrl(c.src));
+	return { categories: unique(valid, (c) => c.name), preview: gifs(d.gifs ?? [])[0] };
 }
 
 export async function trendingGifs(signal?: AbortSignal): Promise<Gif[]> {
-	return (await get<Raw[]>('trending-gifs', { limit: LIMIT }, signal)).map(gif);
+	return gifs(await get<Raw[]>('trending-gifs', { limit: LIMIT }, signal));
 }
 
 export async function search(q: string, signal?: AbortSignal): Promise<Gif[]> {
-	return (await get<Raw[]>('search', { q, limit: LIMIT }, signal)).map(gif);
+	return gifs(await get<Raw[]>('search', { q, limit: LIMIT }, signal));
 }
 
 /** Two columns, each GIF under the shorter one, in order: Discord's layout. */

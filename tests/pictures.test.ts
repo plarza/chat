@@ -66,3 +66,22 @@ test('the timeline and lightbox share one URL and one decode of the cached origi
 	});
 	expect(result).toEqual({ shared: true, readable: true, checks: 1 });
 }, 30_000);
+
+test('forgetting an account revokes cached media and rejects late downloads', async () => {
+	await page.reload();
+	await page.getByRole('button', { name: /^general/ }).first().click();
+	const result = await page.evaluate(async () => {
+		const path = '/src/lib/client/';
+		const media = await import(path + 'media.ts');
+		const cache = await import(path + 'cache.ts');
+		const source = 'demo:fern.png';
+		const url = await media.mediaUrl(source);
+		const retained = media.mediaNow(source) === url;
+		const pending = media.mediaUrl('demo:lorenz.png', { width: 128, height: 64 })
+			.then(() => 'loaded', (e: Error) => e.name);
+		await cache.forget();
+		const revoked = await fetch(url).then(() => false, () => true);
+		return { retained, revoked, pending: await pending, cleared: !media.mediaNow(source) };
+	});
+	expect(result).toEqual({ retained: true, revoked: true, pending: 'AbortError', cleared: true });
+});

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { shortcodeFrom, type PackContent, type PackImage, type Usage } from '#lib/client/emotes.svelte.ts';
 	import { confirmAction } from '#lib/client/feedback.svelte.ts';
@@ -211,13 +212,13 @@
 								/>
 								<span class="colon">:</span>
 							</label>
-							<button class="kind" aria-label="Use :{code}: as" use:tip={'Offered as'} onclick={(e) => kindMenu(e, code, img)}>
+							<button class="kind" aria-label="Use :{code}: as" {@attach fromAction(tip, () => ('Offered as'))} onclick={(e) => kindMenu(e, code, img)}>
 								{KINDS.find(([k]) => k === kindOf(img))?.[1]}<span class="icon-[lucide--chevron-down] size-3.5 opacity-60"></span>
 							</button>
 							<button
 								class="delete {held.shift ? 'now' : ''}"
 								aria-label={held.shift ? `Delete :${code}: now` : `Delete :${code}:`}
-								use:tip={held.shift ? 'Delete now' : 'Delete'}
+								{@attach fromAction(tip, () => (held.shift ? 'Delete now' : 'Delete'))}
 								onclick={() => remove(code)}
 							>
 								<span class="icon-[lucide--trash-2] size-4"></span>

@@ -13,6 +13,7 @@
 </script>
 
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { columns, DEBOUNCE_MS, search, trendingGifs } from '#lib/client/gifs.ts';
 
 	let {
@@ -34,15 +35,17 @@
 	let results = $state.raw<Gif[]>();
 	/** What `results` answer: a query, or the trending list. */
 	let answered = $state<string>();
-	let error = $state<string>();
+	let homeError = $state<string>();
+	let searchError = $state<string>();
 	let attempt = $state(0);
 
 	$effect(() => {
 		void attempt;
 		let live = true;
+		homeError = undefined;
 		loadHome().then(
-			(t) => live && ((tiles = t), (error = undefined)),
-			(e) => live && (error = (e as Error).message)
+			(t) => live && (tiles = t),
+			(e) => live && (homeError = (e as Error).message)
 		);
 		return () => (live = false);
 	});
@@ -52,21 +55,25 @@
 	$effect(() => {
 		const key = wanted;
 		void attempt;
+		searchError = undefined;
 		if (!key) return;
 		const ctrl = new AbortController();
 		const run = () =>
 			(key === 'trending' ? trendingGifs(ctrl.signal) : search(key.slice(2), ctrl.signal)).then(
 				(r) => {
+					if (ctrl.signal.aborted) return;
 					results = r;
 					answered = key;
-					error = undefined;
 				},
 				(e) => {
-					if (!ctrl.signal.aborted) error = (e as Error).message;
+					if (ctrl.signal.aborted) return;
+					results = undefined;
+					answered = undefined;
+					searchError = (e as Error).message;
 				}
 			);
 		// Typing waits for a pause; a tile answers at once.
-		const timer = key === 'trending' || answered === undefined ? (run(), 0) : setTimeout(run, DEBOUNCE_MS);
+		const timer = key === 'trending' || untrack(() => answered) === undefined ? (run(), 0) : setTimeout(run, DEBOUNCE_MS);
 		return () => {
 			clearTimeout(timer);
 			ctrl.abort();
@@ -74,6 +81,7 @@
 	});
 
 	// The last answer stays up while the next one loads, so the grid never empties between them.
+	const error = $derived(wanted ? searchError : homeError);
 	const shown = $derived(wanted ? results : undefined);
 	$effect(() => {
 		first = answered === wanted ? results?.[0] : undefined;
@@ -81,7 +89,7 @@
 	const cols = $derived(shown ? columns(shown) : []);
 </script>
 
-{#if error && !(wanted ? shown : tiles)}
+{#if error}
 	<div class="flex flex-col items-center gap-3 py-14">
 		<p class="text-[14px] text-subtle">{error}</p>
 		<button class="h-9 rounded-full bg-hover px-4 text-[14px] font-medium text-fg hover:bg-active" onclick={() => attempt++}>Retry</button>

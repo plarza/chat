@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import type { TContent } from '#lib/protocol.ts';
 	import { bytes, duration } from '#lib/client/format.ts';
 	import { download, mediaBlob, mediaNow } from '#lib/client/media.ts';
@@ -84,6 +85,11 @@
 		playbackError = false;
 		requested = true;
 	}
+	// Only mounted after the user pressed Play. Leave native controls available
+	// if the browser requires another gesture after the download.
+	function startPlayback(player: HTMLMediaElement) {
+		void player.play().catch(() => {});
+	}
 	function playbackFailed() {
 		playbackError = true;
 		requested = false;
@@ -139,7 +145,7 @@
 
 {#if content.kind === 'image' || content.kind === 'sticker'}
 	<button
-		use:lazy
+		{@attach fromAction(lazy)}
 		class="relative mt-1 block overflow-hidden rounded-[18px] {content.kind === 'sticker' ? '' : 'bg-raised'}"
 		style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%"
 		onclick={() => failed ? attempt++ : open()}
@@ -155,10 +161,10 @@
 		{@render uploading()}
 	</button>
 {:else if content.kind === 'video'}
-	<div use:lazy class="relative mt-1 overflow-hidden rounded-[18px] bg-black" style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%">
+	<div {@attach fromAction(lazy)} class="relative mt-1 overflow-hidden rounded-[18px] bg-black" style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%">
 		{#if playing}
 			<!-- svelte-ignore a11y_media_has_caption -->
-			<video src={playing} poster={src} controls autoplay class="size-full" playsinline onerror={playbackFailed}></video>
+			<video src={playing} poster={src} controls {@attach startPlayback} class="size-full" playsinline onerror={playbackFailed}></video>
 		{:else if playbackError}
 			<div class="grid size-full place-items-center text-white">{@render recovery()}</div>
 		{:else}
@@ -177,7 +183,7 @@
 {:else if content.kind === 'audio' || content.kind === 'voice'}
 	<div class="mt-1.5 flex h-14 w-full max-w-[360px] items-center gap-3 rounded-full border border-line pr-4 pl-2.5">
 		{#if playing}
-			<audio src={playing} controls autoplay class="h-9 w-full" onerror={playbackFailed}></audio>
+			<audio src={playing} controls {@attach startPlayback} class="h-9 w-full" onerror={playbackFailed}></audio>
 		{:else if playbackError}
 			{@render recovery()}
 		{:else}

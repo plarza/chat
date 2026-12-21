@@ -133,7 +133,7 @@
 {/snippet}
 
 {#if menu.open && touch}
-	{@const o = menu.open}
+	{const o = $derived(menu.open)}
 	<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 	<div class="animate-backdrop fixed inset-0 z-50 bg-black/40 transition-opacity duration-200 {closing ? 'opacity-0' : ''}" onclick={close}></div>
 	<div
@@ -147,7 +147,7 @@
 		ontouchcancel={dragEnd}
 	>
 		{#if o.reactions}
-			{@const r = o.reactions}
+			{const r = $derived(o.reactions)}
 			<div class="mb-2 flex items-center justify-between rounded-[22px] bg-float px-2 py-1.5 shadow-[0_8px_24px_oklch(0_0_0/0.2)]">
 				{#each r.quick as q (q)}
 					<button
@@ -191,7 +191,7 @@
 		{onkeydown}
 	>
 		{#if menu.open.reactions}
-			{@const r = menu.open.reactions}
+			{const r = $derived(menu.open.reactions)}
 			<div class="flex items-center justify-between px-0.5 pt-0.5 pb-1">
 				{#each r.quick as q (q)}
 					<button class="grid size-9 place-items-center rounded-full text-[19px] leading-none transition-[background-color,transform] duration-75 hover:bg-hover active:scale-110 {r.mine.includes(q) ? 'bg-accent-soft hover:bg-accent-soft' : ''}" aria-label={`React ${q}`} onclick={() => react(r, q)}>

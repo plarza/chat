@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { segmented } from '#lib/client/motion.ts';
 	import type { IdentityReset } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -439,7 +440,7 @@
 					<div class="settings-group">
 						<div class="setting">
 							<span>Mode</span>
-							<span class="flex rounded-full bg-raised p-0.5" use:segmented>
+							<span class="flex rounded-full bg-raised p-0.5" {@attach fromAction(segmented)}>
 								{#each [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const as [id, label] (id)}
 									<button
 										class="h-8 rounded-full px-3.5 text-sm font-medium transition-colors {theme.mode === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
@@ -451,9 +452,9 @@
 						</div>
 						<div class="setting">
 							<span>Messages</span>
-							<span class="flex shrink-0 rounded-full bg-raised p-0.5" use:segmented>
+							<span class="flex shrink-0 rounded-full bg-raised p-0.5" {@attach fromAction(segmented)}>
 								{#each [['bubbles', 'Bubbles'], ['rows', 'Rows']] as const as [id, label] (id)}
-									{@const on = (id === 'bubbles') === layout.bubbles}
+									{const on = $derived((id === 'bubbles') === layout.bubbles)}
 									<button
 										class="h-8 rounded-full px-3.5 text-sm font-medium transition-colors {on ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}"
 										aria-pressed={on}
@@ -479,13 +480,13 @@
 					<!-- Each theme as itself: its background, a message to you and one from you. Names are in
 					     the tooltip; the colours say which is which. -->
 					{#snippet themeCard(t: { id: string; name: string; swatch: readonly string[] }, selected: boolean, pick: () => void)}
-						{@const [, , main, raised, , accent] = t.swatch}
+						{const [, , main, raised, , accent] = $derived(t.swatch)}
 						<button
 							class="theme-tile {selected ? 'selected' : ''}"
 							style="background:{main}"
 							aria-label={t.name}
 							aria-pressed={selected}
-							use:tip={t.name}
+							{@attach fromAction(tip, () => (t.name))}
 							onclick={pick}
 						>
 							<span class="h-[18%] w-[64%] rounded-full" style="background:{raised}"></span>

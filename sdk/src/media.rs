@@ -7,7 +7,7 @@ use std::io::Read;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use futures_util::future::{FutureExt, LocalBoxFuture, Shared};
+use futures_util::future::{FutureExt, LocalBoxFuture, WeakShared};
 use matrix_sdk_crypto::{AttachmentDecryptor, AttachmentEncryptor, MediaEncryptionInfo};
 use serde_json::{Value, json};
 
@@ -56,27 +56,14 @@ fn mxc_parts(mxc: &str) -> Result<(&str, &str)> {
 }
 
 pub type Fetched = (Arc<Vec<u8>>, Option<String>);
-type Pending = Shared<LocalBoxFuture<'static, std::result::Result<Fetched, String>>>;
+type Pending = WeakShared<LocalBoxFuture<'static, std::result::Result<Fetched, String>>>;
 
-/// A file being sent, shown from here until it's uploaded: (bytes, mimetype).
-type LocalFile = (Arc<Vec<u8>>, String);
-
-thread_local! {
-    static INFLIGHT: RefCell<HashMap<String, Pending>> = RefCell::new(HashMap::new());
-    static LOCAL: RefCell<HashMap<String, LocalFile>> = RefCell::new(HashMap::new());
-}
-
-/// Keeps a file this device is sending, to show before it's uploaded.
-pub fn keep_local(id: &str, bytes: Arc<Vec<u8>>, mimetype: &str) {
-    LOCAL.with(|l| l.borrow_mut().insert(id.to_owned(), (bytes, mimetype.to_owned())));
-}
-
-pub fn forget_local(id: &str) {
-    LOCAL.with(|l| {
-        let mut l = l.borrow_mut();
-        l.remove(id);
-        l.remove(&format!("{id}#thumb"));
-    });
+/// A worker can serve successive accounts. Each store owns its own eviction
+/// order and shares downloads only between callers on that account.
+#[derive(Default)]
+pub struct Cache {
+    inflight: RefCell<HashMap<String, Pending>>,
+    index: RefCell<Option<std::collections::VecDeque<(String, u64)>>>,
 }
 
 async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
@@ -111,17 +98,22 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
 /// One download, shared by everyone who asks for it while it's going.
 async fn fetch_shared(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
     let key = format!("{mxc}|{size:?}");
-    let fut = INFLIGHT.with(|m| {
-        m.borrow_mut()
-            .entry(key.clone())
-            .or_insert_with(|| {
-                let (c, mxc) = (c.clone(), mxc.to_owned());
-                async move { fetch(&c, &mxc, size).await.map_err(|e| e.to_string()) }.boxed_local().shared()
-            })
-            .clone()
-    });
-    let out = fut.await;
-    INFLIGHT.with(|m| m.borrow_mut().remove(&key));
+    let fut = {
+        let mut downloads = c.media.inflight.borrow_mut();
+        if let Some(current) = downloads.get(&key).and_then(Pending::upgrade) {
+            current
+        } else {
+            let (c, mxc) = (c.clone(), mxc.to_owned());
+            let next = async move { fetch(&c, &mxc, size).await.map_err(|e| e.to_string()) }.boxed_local().shared();
+            downloads.insert(key.clone(), next.downgrade().expect("new download"));
+            next
+        }
+    };
+    let out = fut.clone().await;
+    let mut downloads = c.media.inflight.borrow_mut();
+    if downloads.get(&key).and_then(Pending::upgrade).is_some_and(|current| current.ptr_eq(&fut)) {
+        downloads.remove(&key);
+    }
     out.map_err(Error::Network)
 }
 
@@ -129,21 +121,12 @@ async fn fetch_shared(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> 
 const CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const CACHE_ITEM: usize = 16 * 1024 * 1024;
 
-thread_local! {
-    static INDEX: RefCell<Option<std::collections::VecDeque<(String, u64)>>> = const { RefCell::new(None) };
-}
-
 async fn index(c: &Client) {
-    if INDEX.with(|i| i.borrow().is_some()) {
+    if c.media.index.borrow().is_some() {
         return;
     }
     let loaded: Vec<(String, u64)> = c.store.meta("media_index").await.ok().flatten().unwrap_or_default();
-    INDEX.with(|i| {
-        let mut i = i.borrow_mut();
-        if i.is_none() {
-            *i = Some(loaded.into());
-        }
-    });
+    c.media.index.borrow_mut().get_or_insert_with(|| loaded.into());
 }
 
 /// Media seen before, from this device's store: a reload shows it without the network.
@@ -170,8 +153,8 @@ fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
         raw.extend_from_slice(m.as_bytes());
         raw.extend_from_slice(&bytes);
         let mut batch = crate::store::Batch::default();
-        let gone = INDEX.with(|i| {
-            let mut i = i.borrow_mut();
+        let gone = {
+            let mut i = c.media.index.borrow_mut();
             let idx = i.as_mut().expect("loaded above");
             idx.retain(|(k, _)| *k != key);
             idx.push_back((key.clone(), raw.len() as u64));
@@ -183,14 +166,14 @@ fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
                 gone.push(k);
             }
             gone
-        });
+        };
         for k in gone {
             batch.del_media(&k);
         }
         if batch.media(&key, Arc::new(raw)).is_err() {
             return;
         }
-        let idx: Vec<(String, u64)> = INDEX.with(|i| i.borrow().as_ref().map(|x| x.iter().cloned().collect()).unwrap_or_default());
+        let idx: Vec<(String, u64)> = c.media.index.borrow().as_ref().map(|x| x.iter().cloned().collect()).unwrap_or_default();
         if batch.meta("media_index", &idx).is_ok() {
             let _ = c.store.commit(batch, false).await;
         }
@@ -214,7 +197,12 @@ pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> R
 async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
     let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
     if let Some(local) = src["local"].as_str() {
-        return LOCAL.with(|l| l.borrow().get(local).map(|(b, m)| (b.clone(), Some(m.clone())))).ok_or_else(|| Error::invalid("That file has gone"));
+        // The queue already owns the bytes, including after a restart.
+        let queue = c.sends.borrow();
+        let (id, thumbnail) = local.strip_suffix("#thumb").map_or((local, false), |id| (id, true));
+        let file = queue.echoes.iter().filter_map(|e| e.upload.as_ref()).find(|u| u.local_id == id);
+        let bytes = file.and_then(|u| if thumbnail { u.thumbnail.clone() } else { Some((u.data.clone(), u.mimetype.clone())) });
+        return bytes.map(|(data, mime)| (data, Some(mime))).ok_or_else(|| Error::invalid("That file has gone"));
     }
     if let Some(file) = src.get("file") {
         let url = file["url"].as_str().ok_or_else(|| Error::invalid("An encrypted file without a URL"))?;

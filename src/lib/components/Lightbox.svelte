@@ -142,7 +142,7 @@
 />
 
 {#if lightbox.open}
-	{@const o = lightbox.open}
+	{const o = $derived(lightbox.open)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		out:vanish={{ scale: 1, duration: 180 }}

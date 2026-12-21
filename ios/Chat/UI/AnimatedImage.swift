@@ -127,6 +127,7 @@ struct RemoteGif<Placeholder: View>: View {
             if let data { AnimatedImage(data: data, fill: fill) } else { placeholder() }
         }
         .task(id: url) {
+            data = Gifs.cached(url)
             if data == nil, let loaded = try? await Gifs.data(url), !Task.isCancelled { data = loaded }
         }
     }

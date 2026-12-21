@@ -35,7 +35,7 @@
 	<Dialog title="Move to space" onclose={close}>
 		<ul class="space-y-0.5">
 			{#each spaces as s (s.id)}
-				{@const here = s.id === parent}
+				{const here = $derived(s.id === parent)}
 				<li>
 					<button class="row h-14 w-full gap-3 rounded-full pr-4 pl-2" aria-pressed={here} onclick={() => (here ? close() : move(s.id, s.name))}>
 						<Avatar mxc={s.avatarUrl} name={s.name} id={s.id} size={40} shape="squircle" />

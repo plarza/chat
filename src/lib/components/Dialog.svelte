@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	/** Marks the scroll area while there's more of it below the fold. */
 	function moreBelow(el: HTMLElement) {
 		const check = () => el.toggleAttribute('data-more', el.scrollHeight - el.scrollTop - el.clientHeight > 1);
@@ -59,7 +60,7 @@
 		{/if}
 		<!-- More below: the last rows fade out rather than end on a hard cut. A field at the top
 		     keeps its focus ring: the scroll area starts 4px above it, the header 4px shorter. -->
-		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? 'pt-1' : 'pt-6'}" use:moreBelow>
+		<div class="scroll min-h-0 flex-1 px-6 pb-6 {title ? 'pt-1' : 'pt-6'}" {@attach fromAction(moreBelow)}>
 			{@render children()}
 		</div>
 		{#if footer}

@@ -87,7 +87,7 @@
 	</div>
 	<ul bind:this={list} class="max-h-[50vh] scroll-py-1.5 overflow-y-auto p-1.5 {anchor ? 'pt-0' : ''}">
 		{#each results as r, i (r.id)}
-			{@const where = r.isDm ? 'Direct message' : (rooms.topSpaces.find((s) => s.descendants.includes(r.id))?.name ?? '')}
+			{const where = $derived(r.isDm ? 'Direct message' : (rooms.topSpaces.find((s) => s.descendants.includes(r.id))?.name ?? ''))}
 			<li>
 				<button class="flex h-11 w-full items-center gap-2.5 rounded-full px-2.5 text-left {i === selected ? 'bg-active' : ''}" onclick={() => go(r.id)} onpointerenter={() => (selected = i)}>
 					<Avatar mxc={r.avatarUrl} name={r.name} id={r.isDm ? (r.heroes[0]?.userId ?? r.id) : r.id} size={26} />

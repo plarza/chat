@@ -226,6 +226,7 @@ pub struct Inner {
     pub crypto_busy: Cell<bool>,
     pub crypto_again: Cell<bool>,
     /// Sends waiting or failed, per room: their local echoes.
+    pub media: crate::media::Cache,
     pub sends: RefCell<crate::timeline::send::Queue>,
     pub profile: RefCell<(Option<String>, Option<String>)>,
     /// Events fetched outside the timelines (quotes, thread roots, pins); `None`: not there.

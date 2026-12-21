@@ -11,7 +11,7 @@ import { compressible, encode, PHOTO_SIDE, renamed, strip, strippable, type Enco
 let limit: { server: string; value: Promise<number | undefined> } | undefined;
 
 /** Start on selection. Older homeservers may not advertise a limit. */
-function uploadLimit() {
+export function uploadLimit() {
 	const server = session.value.homeserver;
 	if (!server) return;
 	if (limit?.server === server) return limit.value;

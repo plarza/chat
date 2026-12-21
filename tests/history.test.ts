@@ -121,9 +121,9 @@ test("on a new device, an encrypted chat's history is read with keys from the ba
 	await ana.until('rooms', '"Secret"');
 	await ana.run('subscribe', `timeline:${secretId}`);
 	for (let i = 0; i < 30; i++) await ana.call('send', { roomId: secretId, body: `secret number ${pad(i)}` });
-	await ana.until(`timeline:${secretId}`, `secret number ${pad(29)}`);
-	// Ben's device reads them, and backs their keys up.
-	await found(ben, `secret number ${pad(0)}`);
+	// Ana's local echoes appear before upload. Start recovery only after
+	// Ben can read the last message in the queue and has backed up its keys.
+	await found(ben, `secret number ${pad(29)}`, { roomIds: [secretId] });
 	await ben.when(() => { const k = snapshot(ben, 'crypto')?.keys; return k?.total > 0 && k.backedUp === k.total ? k : undefined; }, 'every key backed up', 120_000);
 
 	const fresh = new Engine();

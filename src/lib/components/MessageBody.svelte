@@ -17,6 +17,7 @@
 </script>
 
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { avatarUrl } from '#lib/client/media.ts';
 	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -74,7 +75,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div
 	class="prose-msg {html ? 'html' : ''} {jumbo ? 'text-[2.6rem] leading-tight' : ''} {emote ? 'italic' : ''}"
-	use:enhance
+	{@attach fromAction(enhance)}
 	{onclick}
 >
 	{#if emote}<span class="not-italic">* {emote} </span>{/if}{@html rendered}{#if edited}<span class="edited ml-1 text-[11px] select-none">(edited)</span>{/if}

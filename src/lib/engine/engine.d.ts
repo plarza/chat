@@ -142,10 +142,9 @@ export interface InitOutput {
     readonly rust_zstd_wasm_shim_malloc: (a: number) => number;
     readonly rust_zstd_wasm_shim_memcmp: (a: number, b: number, c: number) => number;
     readonly rust_zstd_wasm_shim_memcpy: (a: number, b: number, c: number) => number;
-    readonly rust_zstd_wasm_shim_memmove: (a: number, b: number, c: number) => number;
     readonly rust_zstd_wasm_shim_memset: (a: number, b: number, c: number) => number;
     readonly rust_zstd_wasm_shim_qsort: (a: number, b: number, c: number, d: number) => void;
-    readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
+    readonly rust_zstd_wasm_shim_memmove: (a: number, b: number, c: number) => number;
     readonly rust_sqlite_wasm_abort: () => void;
     readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
     readonly rust_sqlite_wasm_calloc: (a: number, b: number) => number;
@@ -155,6 +154,7 @@ export interface InitOutput {
     readonly rust_sqlite_wasm_host_fill_entropy: (a: number, b: number) => number;
     readonly rust_sqlite_wasm_host_localtime: (a: bigint, b: number) => number;
     readonly rust_sqlite_wasm_host_random: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
     readonly rust_sqlite_wasm_localtime: (a: number) => number;
     readonly rust_sqlite_wasm_malloc: (a: number) => number;
     readonly rust_sqlite_wasm_realloc: (a: number, b: number) => number;

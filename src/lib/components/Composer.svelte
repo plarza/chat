@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { vanish } from '#lib/client/motion.ts';
 	import { shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { untrack } from 'svelte';
@@ -6,7 +7,8 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { composerFor } from '#lib/client/compose.svelte.ts';
 	import { loadEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
-	import { bridged, compresses, pending, prepare } from '#lib/client/attachments.ts';
+	import { bytes } from '#lib/client/format.ts';
+	import { bridged, compresses, pending, prepare, uploadLimit } from '#lib/client/attachments.ts';
 	import { attachment as gifAttachment, type Gif } from '#lib/client/gifs.ts';
 	import AttachmentInfo from './AttachmentInfo.svelte';
 	import Avatar from './Avatar.svelte';
@@ -320,8 +322,8 @@
 		});
 	}
 
-	/** A GIF goes out at once, after anything already sending, as the reply if one is open. */
-	function sendGif(g: Gif) {
+	/** Picker sends share the draft's queue and consume only its reply. */
+	function sendPick(pick: Gif | Emote) {
 		const state = cs;
 		const reply = cs.replyTo;
 		if (reply) cs.reset();
@@ -330,14 +332,18 @@
 		void state.enqueue(async () => {
 			try {
 				if (!state.active) return;
-				const a = await gifAttachment(g, target);
-				if (!state.active) return;
-				await sdk.sendAttachment(a);
+				if ('webp' in pick) {
+					const [a, max] = await Promise.all([gifAttachment(pick, target), uploadLimit()]);
+					if (max && a.data.byteLength > max) throw new Error(`${a.filename} exceeds the server’s ${bytes(max)} upload limit.`);
+					if (state.active) await sdk.sendAttachment(a);
+				} else {
+					await sdk.sendSticker({ ...target, url: pick.url, body: pick.body ?? pick.shortcode, info: pick.info });
+				}
 			} catch (e) {
 				if (!state.active) return;
-				console.error('[composer] GIF send failed', e);
+				console.error('[composer] picker send failed', e);
 				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
-				if (reply && !cs.replyTo && !cs.editing) cs.reply(reply);
+				if (reply && !state.replyTo && !state.editing) state.reply(reply);
 			}
 		});
 	}
@@ -507,7 +513,7 @@
 	{/if}
 
 	{#if cs.replyTo || cs.editing}
-		{@const target = cs.replyTo ?? cs.editing!}
+		{const target = $derived(cs.replyTo ?? cs.editing!)}
 		<div out:vanish={{ y: 4, duration: 100 }} class="floating animate-pop mb-2 flex h-9 w-max max-w-full items-center gap-2 rounded-full pr-1.5 pl-3.5 text-sm text-muted">
 			<span class="{cs.editing ? 'icon-[lucide--pencil]' : 'icon-[lucide--reply]'} size-3.5 shrink-0"></span>
 			<span class="shrink-0 whitespace-nowrap">
@@ -528,7 +534,7 @@
 	{/if}
 
 	{#if info}
-		{@const f = cs.files.find((x) => x.localId === info)}
+		{const f = $derived(cs.files.find((x) => x.localId === info))}
 		{#if f}
 			<AttachmentInfo file={f} {roomId} onchange={(next) => (cs.files = cs.files.map((x) => (x.localId === next.localId ? next : x)))} onclose={() => (info = undefined)} />
 		{/if}
@@ -574,7 +580,7 @@
 	{/if}
 
 	<div class="material flex items-end gap-1 rounded-[24px] p-1.5 shadow-[var(--shadow-float)]">
-		<button class="grid size-9 shrink-0 place-items-center rounded-full bg-hover text-muted transition-colors hover:bg-active hover:text-fg disabled:opacity-50" use:tip={'Attach'} aria-label="Attach" onclick={() => picker?.click()} {disabled}>
+		<button class="grid size-9 shrink-0 place-items-center rounded-full bg-hover text-muted transition-colors hover:bg-active hover:text-fg disabled:opacity-50" {@attach fromAction(tip, () => ('Attach'))} aria-label="Attach" onclick={() => picker?.click()} {disabled}>
 			<span class="icon-[lucide--plus] size-5"></span>
 		</button>
 		<input bind:this={picker} type="file" multiple hidden onchange={(e) => (addFiles(e.currentTarget.files!), (e.currentTarget.value = ''))} />
@@ -606,16 +612,14 @@
 		</div>
 		<button
 			class="icon-btn rounded-full"
-			use:tip={'Emoji'}
+			{@attach fromAction(tip, () => ('Emoji'))}
 			aria-label="Emoji"
 			onclick={(e) =>
 				pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? pickedCode(c) : u), {
 					roomId,
 					// A message being edited can't become a sticker or a GIF.
-					onsticker: cs.editing
-						? undefined
-						: (s) => void sdk.sendSticker({ roomId, threadRoot, url: s.url, body: s.body ?? s.shortcode, info: s.info }).catch((err) => toast(err.message, 'danger')),
-					ongif: cs.editing ? undefined : sendGif
+					onsticker: cs.editing ? undefined : sendPick,
+					ongif: cs.editing ? undefined : sendPick
 				})}
 			{disabled}
 		>
@@ -626,7 +630,7 @@
 			<button
 				out:vanish={{ scale: 0.6, duration: 150 }}
 				class="animate-pop grid size-9 shrink-0 place-items-center rounded-full bg-fg text-main transition-[filter] hover:brightness-110 active:brightness-90"
-				use:tip={cs.editing ? 'Save' : 'Send'}
+				{@attach fromAction(tip, () => (cs.editing ? 'Save' : 'Send'))}
 				aria-label={cs.editing ? 'Save' : 'Send'}
 				onpointerdown={(e) => e.preventDefault()}
 				onclick={() => (haptic(), void send())}

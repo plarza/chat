@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { paneOut } from '#lib/client/motion.ts';
 	// The open chat's settings, in the right sidebar (from its gear): a menu whose rows open a
 	// page, with a way back. Yours are in the left sidebar (AccountSettings).
@@ -46,7 +47,7 @@
 	<p class="label mt-7 mb-2 flex h-6 items-center first:mt-0">{text}</p>
 {/snippet}
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
+<aside bind:this={paneEl} {@attach fromAction(swipeBack, () => ({ enabled: narrow, onback: closePane }))} out:paneOut class="pane animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
 		<SettingsHeader title={tab === 'chat' ? 'Chat settings' : CHAT[tab].label} onback={tab === 'chat' ? (narrow() ? back : undefined) : () => ui.openSettings('chat')} />
 		<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
 			{#key tab}

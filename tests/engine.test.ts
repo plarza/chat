@@ -90,6 +90,19 @@ test('signs in, syncs the chats, and an encrypted message reaches the other acco
 	expect(JSON.stringify(md.data)).toContain('<strong>Bold</strong> and <a href=\\"https://aza.network\\">https://aza.network</a>');
 }, 180_000);
 
+test('an encrypted sticker quotes the selected message on the other device', async () => {
+	const [ana, ben] = engines;
+	const topic = `timeline:${roomId}`;
+	const received = await ana.until(topic, 'Hello from the native engine');
+	const replyTo = itemWith(received.data, 'Hello from the native engine')?.eventId;
+	expect(replyTo).toStartWith('$');
+	await ana.call('sendSticker', { roomId, body: 'wave sticker', url: 'mxc://test.local/wave', replyTo });
+	await ben.until(topic, 'wave sticker');
+	const sticker = timelineOf(ben, topic).items.find((i) =>
+		i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'wave sticker');
+	expect(sticker).toMatchObject({ content: { kind: 'sticker' }, replyTo: { eventId: replyTo } });
+}, 32_768);
+
 test('sync supplies room emoji and bridge state to both clients without a full state request', async () => {
 	const [, ben] = engines;
 	await ben.until('rooms', '"Read"');

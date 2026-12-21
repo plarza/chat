@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { segmented } from '#lib/client/motion.ts';
 	import type { NotificationSettingsState } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -57,7 +58,7 @@
 {#snippet mode(label: string, value: NotificationSettingsState['groups'], pick: (v: NotificationSettingsState['groups']) => void)}
 	<div class="setting">
 		<span>{label}</span>
-		<span class="flex rounded-full bg-raised p-0.5" use:segmented>
+		<span class="flex rounded-full bg-raised p-0.5" {@attach fromAction(segmented)}>
 			{#each [['all', 'All'], ['mentions', 'Mentions'], ['mute', 'Off']] as const as [id, text] (id)}
 				<button class="h-8 rounded-full px-3 text-sm font-medium transition-colors {value === id ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" aria-pressed={value === id} onclick={() => pick(id)}>{text}</button>
 			{/each}

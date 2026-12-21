@@ -26,6 +26,7 @@
 </script>
 
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { sheetOrVanish, vanish } from '#lib/client/motion.ts';
 	import { canDisplay, GROUPS, loadEmoji, recentEmoji, searchEmoji, useEmoji, type Emoji } from '#lib/client/emoji.ts';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
@@ -105,7 +106,10 @@
 		// A new search starts at the top.
 		void query;
 		void gifTrending;
-		if (gifMode) grid?.scrollTo({ top: 0 });
+		if (gifMode) {
+			hoveredGif = undefined;
+			grid?.scrollTo({ top: 0 });
+		}
 	});
 	const packs = $derived(picker.open ? emotes.byPack(picker.open.roomId, stickerMode ? 'sticker' : 'emoticon') : []);
 	const customResults = $derived.by(() => {
@@ -239,7 +243,7 @@
 {#if picker.open}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div out:vanish={{ scale: 1, duration: 200 }} class="fixed inset-0 z-50 {narrow() ? 'animate-backdrop bg-black/30' : ''}" onpointerdown={close}></div>
-	{@const sheet = narrow()}
+	{const sheet = $derived(narrow())}
 	<div
 		out:sheetOrVanish={sheet}
 		class="picker fixed z-50 flex flex-col overflow-hidden bg-main {sheet ? 'animate-sheet inset-x-0 rounded-t-[26px] pb-[env(safe-area-inset-bottom)]' : 'animate-pop rounded-[26px]'}"
@@ -269,6 +273,7 @@
 					bind:value={query}
 					autofocus={!touch}
 					onkeydown={(e) => {
+						if (e.isComposing) return;
 						if (e.key === 'Escape') close();
 						if (e.key === 'Enter') {
 							if (gifMode) {
@@ -285,7 +290,7 @@
 		</div>
 
 		{#if !query && sections.length && !gifMode}
-			<nav class="sections flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto px-3 pt-2 pb-1" class:more={overflowing} aria-label="Sections" bind:this={nav} onscroll={measureNav}>
+			<nav class={['sections flex shrink-0 items-center justify-between gap-0.5 overflow-x-auto px-3 pt-2 pb-1', { 'more': overflowing }]} aria-label="Sections" bind:this={nav} onscroll={measureNav}>
 				{#each sections as sec (sec.id)}
 					<button class="section {current === sec.id ? 'on' : ''}" data-id={sec.id} aria-label={sec.name} title={sec.name} onclick={() => jump(sec.id)}>
 						{#if 'pack' in sec && sec.pack}
@@ -323,7 +328,7 @@
 					{@render heading('recent', 'Recent')}
 					<div class="cells">
 						{#each recent as u (u)}
-							{@const e = byUnicode.get(u)}
+							{const e = $derived(byUnicode.get(u))}
 							{#if e}{@render cell(e)}{:else}<button class="cell text-[26px]" onclick={() => pick(u)}>{u}</button>{/if}
 						{/each}
 					</div>
@@ -338,9 +343,9 @@
 					{#each byGroup as g (g.id)}
 						{@render heading(`g:${g.id}`, g.name)}
 						{#each g.blocks as entries, index (index)}
-							{@const block = new Section()}
-							{@const visible = block.near || (index < 3 && (current === `g:${g.id}` || (!current && !packs.length && g.id === 0)))}
-							<div class="cells" use:observe={block} style:height={visible ? undefined : `${Math.ceil(entries.length / COLS) * 40}px`}>
+							{const block = $derived(new Section())}
+							{const visible = $derived(block.near || (index < 3 && (current === `g:${g.id}` || (!current && !packs.length && g.id === 0))))}
+							<div class="cells" {@attach fromAction(observe, () => (block))} style:height={visible ? undefined : `${Math.ceil(entries.length / COLS) * 40}px`}>
 								{#if visible}
 									{#each entries as e (e.unicode)}{#if canDisplay(e)}{@render cell(e)}{/if}{/each}
 								{/if}

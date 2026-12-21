@@ -38,10 +38,12 @@ final class ShareController: UIViewController {
                 // A link or plain text goes in the message; anything else is a file.
                 if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier), !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
                    !provider.hasItemConformingToTypeIdentifier(UTType.image.identifier), !provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                    if let url = await Self.url(provider) { words.append(url.absoluteString) }
+                    guard let url = await Self.url(provider) else { throw CocoaError(.fileReadUnknown) }
+                    words.append(url.absoluteString)
                 } else if provider.canLoadObject(ofClass: String.self), provider.suggestedName == nil,
                           !provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                    if let text = await Self.text(provider) { words.append(text) }
+                    guard let text = await Self.text(provider) else { throw CocoaError(.fileReadUnknown) }
+                    words.append(text)
                 } else {
                     items.files.append(try await Self.file(provider, number: items.files.count + 1, into: target))
                 }
@@ -55,7 +57,7 @@ final class ShareController: UIViewController {
         }
         // If the app can't be opened from here, what's shared waits for it.
         guard await openApp() else { return fail("Open Chat to finish sending.") }
-        await context.completeRequest(returningItems: nil)
+        context.completeRequest(returningItems: nil)
     }
 
     private func fail(_ message: String) {

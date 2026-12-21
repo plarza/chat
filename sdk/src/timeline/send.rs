@@ -94,13 +94,7 @@ impl Queue {
     /// Drops the echoes `gone` picks, and the files they were showing from.
     pub fn drop_where(&mut self, mut gone: impl FnMut(&Echo) -> bool) -> usize {
         let before = self.echoes.len();
-        self.echoes.retain(|e| {
-            let drop = gone(e);
-            if drop && let Some(u) = &e.upload {
-                media::forget_local(&u.local_id);
-            }
-            !drop
-        });
+        self.echoes.retain(|e| !gone(e));
         before - self.echoes.len()
     }
     /// A room sends one at a time. If sync skipped earlier confirmed messages, they
@@ -498,10 +492,6 @@ pub async fn restore(c: &Client) {
             None => None,
         };
         let data = std::sync::Arc::new(data);
-        media::keep_local(&f.local_id, data.clone(), &f.mimetype);
-        if let Some((t, m)) = &thumbnail {
-            media::keep_local(&format!("{}#thumb", f.local_id), t.clone(), m);
-        }
         let up = media::Upload { local_id: f.local_id.clone(), data, mimetype: f.mimetype.clone(), filename: f.filename.clone(), thumbnail, cancelled: std::cell::Cell::new(false) };
         if !uploaded && e.state == State::Sending {
             e.progress = Some((0, up.size()));

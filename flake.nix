@@ -73,6 +73,8 @@
               };
               nativeBuildInputs = [
                 bun
+                # SvelteKit uses TypeScript 7's synchronous API, which needs Node's pipe handles.
+                pkgs.nodejs_26
                 bun2nix.packages.${system}.default.hook
               ];
               inherit bunDeps;
@@ -86,7 +88,7 @@
               VITE_HOMESERVER = homeserver;
               buildPhase = ''
                 runHook preBuild
-                bun run build
+                node node_modules/.bin/vite build
                 # Its own step: under Bun, a command chained after vite can start before the
                 # adapter has written build/.
                 bun run compress
@@ -126,7 +128,8 @@
             pname = "chat-check";
             buildPhase = ''
               runHook preBuild
-              bun run check
+              node node_modules/.bin/svelte-kit sync
+              node node_modules/.bin/svelte-check --tsgo --tsconfig ./tsconfig.json
               runHook postBuild
             '';
             installPhase = "touch $out";

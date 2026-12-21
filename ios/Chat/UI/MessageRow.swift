@@ -260,12 +260,16 @@ struct MessageRow: View, Equatable {
             .overlay((rows ? AnyShape(.rect(cornerRadius: 14, style: .continuous)) : AnyShape(corners)).stroke(theme.line, lineWidth: 0.5))
             .opacity(event.sending ? 0.6 : 1)
         case .sticker(let media, let body):
-            RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12, style: .continuous)) }
-                .frame(width: 160, height: 160)
-                .accessibilityElement()
-                .accessibilityLabel("Sticker: \(body)")
+            unframed {
+                RemoteImage(json: media.json, size: 160, fit: true) { theme.raised.clipShape(.rect(cornerRadius: 12, style: .continuous)) }
+                    .frame(width: 160, height: 160)
+                    .accessibilityElement()
+                    .accessibilityLabel("Sticker: \(body)")
+            }
         case .text(_, _, _) where event.jumbo:
-            Text(Convert.preview(event.content)).font(.ui(size: 44)).padding(.vertical, 2)
+            unframed {
+                Text(Convert.preview(event.content)).font(.ui(size: 44)).padding(.vertical, 2)
+            }
         default:
             VStack(alignment: .leading, spacing: 4) {
                 if let q = event.replyTo { quote(q, fg: fg) }
@@ -279,6 +283,19 @@ struct MessageRow: View, Equatable {
             .foregroundStyle(fg)
             .opacity(event.sending ? 0.7 : 1)
         }
+    }
+
+    /// Stickers and large emoji have no bubble. Their reply still needs its own jump target.
+    private func unframed<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+            if let q = event.replyTo {
+                quote(q, fg: rows ? theme.fg : mine ? theme.mineFg : theme.theirsFg)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(rows ? theme.raised : mine ? theme.mine : theme.theirs, in: .rect(cornerRadius: 14))
+            }
+            content()
+        }
+        .opacity(event.sending ? 0.6 : 1)
     }
 
     private func captionText(_ caption: Caption, fg: Color) -> some View {

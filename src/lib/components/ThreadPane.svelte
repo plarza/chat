@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { lastEditable } from '#lib/client/compose.svelte.ts';
 	import { paneOut } from '#lib/client/motion.ts';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
@@ -37,7 +38,7 @@
 	{/if}
 {/snippet}
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Thread">
+<aside bind:this={paneEl} {@attach fromAction(swipeBack, () => ({ enabled: narrow, onback: closePane }))} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Thread">
 	<PaneHeader title="Thread" onback={() => slideAway(paneEl, closePane)} />
 	{#if view}
 		{#key view}

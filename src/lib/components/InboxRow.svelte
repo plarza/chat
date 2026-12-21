@@ -38,7 +38,7 @@
 	onDestroy(cancel);
 </script>
 
-<button class="row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px]" class:dim={muted && !active}
+<button class={['row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px]', { 'dim': muted && !active }]}
 	aria-current={active ? 'page' : undefined} data-unread={unread}
 	onfocus={() => focus(room.id)} onblur={() => focus()}
 	onpointerenter={anticipate} onpointerleave={cancel}

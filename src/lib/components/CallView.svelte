@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { untrack } from 'svelte';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
@@ -146,7 +147,7 @@
 					<span>{voiceOnly ? 'Voice call' : 'Video call'}</span>
 					{#if elapsed}<span class="font-mono text-[12px] text-subtle tabular-nums">{elapsed}</span>{/if}
 				</span>
-				<button class="icon-btn size-8 rounded-full max-md:size-10" use:tip={{ text: expanded ? 'Shrink' : 'Expand', side: 'bottom' }} aria-label={expanded ? 'Shrink call' : 'Expand call'} onclick={() => (expanded = !expanded)}>
+				<button class="icon-btn size-8 rounded-full max-md:size-10" {@attach fromAction(tip, () => ({ text: expanded ? 'Shrink' : 'Expand', side: 'bottom' as const }))} aria-label={expanded ? 'Shrink call' : 'Expand call'} onclick={() => (expanded = !expanded)}>
 					<span class="{expanded ? 'icon-[lucide--minimize-2]' : 'icon-[lucide--maximize-2]'} size-4"></span>
 				</button>
 				<button class="inline-flex h-8 items-center gap-1.5 rounded-full bg-danger px-3.5 max-md:h-10 max-md:px-4 text-[13px] font-medium text-white transition-[filter] duration-100 hover:brightness-110" onclick={end}>

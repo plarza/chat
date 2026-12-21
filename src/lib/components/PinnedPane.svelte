@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { paneOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
@@ -24,7 +25,7 @@
 	const closePane = () => ui.closePane();
 </script>
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Pinned messages">
+<aside bind:this={paneEl} {@attach fromAction(swipeBack, () => ({ enabled: narrow, onback: closePane }))} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Pinned messages">
 	<PaneHeader title="Pinned" count={pins.length} onback={() => slideAway(paneEl, closePane)} />
 	<div class="scroll flex-1 pb-4">
 		{#if !view?.ready}

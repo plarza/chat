@@ -344,7 +344,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				return;
 			case 'sendSticker':
 				sent.set(arg.url, await fetch(photo(arg.url.replace('mxc://demo/', ''))).then((r) => r.blob()));
-				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: 'sticker', filename: arg.body, media: { source: arg.url, width: 160, height: 160 } });
+				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: 'sticker', filename: arg.body, media: { source: arg.url, width: 160, height: 160 } }, arg.replyTo);
 				return;
 			case 'sendAttachment': {
 				const source = `sent:${arg.localId}`;

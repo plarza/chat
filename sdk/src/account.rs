@@ -110,6 +110,7 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         list: Default::default(),
         views: Default::default(),
         subscribed: Default::default(),
+        media: Default::default(),
         sends: Default::default(),
         fetched: Default::default(),
         fetching: Default::default(),

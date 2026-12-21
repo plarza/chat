@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { vanish } from '#lib/client/motion.ts';
 	import { toast } from './Toast.svelte';
@@ -437,10 +438,10 @@
 					</div>
 				{/if}
 			</div>
-			<div bind:this={list} class="read-col" use:messageGestures={{ reply, like }}>
+			<div bind:this={list} class="read-col" {@attach fromAction(messageGestures, () => ({ reply, like }))}>
 				{#each visible.slots as { row, gap } (keyOf(row))}
 					{#if gap}<div aria-hidden="true" style:height={`${gap}px`}></div>{/if}
-					<div class="flow-root" data-row={keyOf(row)} use:track={row}>
+					<div class="flow-root" data-row={keyOf(row)} {@attach fromAction(track, () => (row))}>
 					{#if 'run' in row}
 						<div data-event="1">
 							<button
@@ -456,11 +457,11 @@
 							{/if}
 						</div>
 					{:else if row.item.kind === 'event'}
-						{@const item = row.item}
-						{@const grouped = row.grouped}
+						{const item = $derived(row.item)}
+						{const grouped = $derived(row.grouped)}
 						<Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} />
 						{#if threadRoot && item.eventId === threadRoot}
-							{@const n = view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length}
+							{const n = $derived(view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length)}
 							<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">
 								<span class="text-xs font-medium text-subtle">{n === 1 ? '1 reply' : `${n} replies`}</span>
 								<span class="h-px flex-1 bg-line"></span>

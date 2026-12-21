@@ -14,7 +14,8 @@ struct GifGrid: View {
     @State private var results: [Gifs.Gif]?
     /// What `results` answer: a query, or the trending list.
     @State private var answered: String?
-    @State private var error: String?
+    @State private var homeError: String?
+    @State private var searchError: String?
     @State private var attempt = 0
 
     // The tiles change slowly: fetched once while the app runs, again after a failure.
@@ -28,15 +29,17 @@ struct GifGrid: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .task(id: attempt) {
+            homeError = nil
             if let home = Self.home { tiles = home; return }
             do {
                 let t = try await Gifs.trending()
+                guard !Task.isCancelled else { return }
                 Self.home = t
                 tiles = t
-                error = nil
-            } catch where !Task.isCancelled { self.error = error.localizedDescription } catch {}
+            } catch where !Task.isCancelled { homeError = error.localizedDescription } catch {}
         }
         .task(id: "\(wanted ?? "")#\(attempt)") {
+            searchError = nil
             guard let key = wanted else { return }
             // Typing waits for a pause; a tile answers at once.
             if key != "trending", answered != nil { try? await Task.sleep(for: Gifs.debounce) }
@@ -46,13 +49,16 @@ struct GifGrid: View {
                 guard !Task.isCancelled else { return }
                 results = r
                 answered = key
-                error = nil
-            } catch where !Task.isCancelled { self.error = error.localizedDescription } catch {}
+            } catch where !Task.isCancelled {
+                results = nil
+                answered = nil
+                searchError = error.localizedDescription
+            } catch {}
         }
     }
 
     @ViewBuilder private var content: some View {
-        if let error, wanted == nil ? tiles == nil : results == nil {
+        if let error = wanted == nil ? homeError : searchError {
             VStack(spacing: 12) {
                 Text(error).font(.ui(size: 15)).foregroundStyle(theme.subtle).multilineTextAlignment(.center)
                 Button("Retry") { attempt += 1 }.buttonStyle(.glass)

@@ -49,9 +49,11 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
         "sendSticker" => {
             let room = s(a, "roomId")?;
             let mut content = json!({ "body": s(a, "body")?, "url": s(a, "url")?, "info": a.get("info").cloned().unwrap_or(json!({})) });
-            if let Some(rel) = relation(c, room, opt(a, "threadRoot"), None) {
+            let reply = opt(a, "replyTo");
+            if let Some(rel) = relation(c, room, opt(a, "threadRoot"), reply) {
                 content["m.relates_to"] = rel;
             }
+            mention_quoted(c, room, reply, &mut content);
             json!(send::enqueue(c, room, "m.sticker", content, opt(a, "threadRoot").map(str::to_owned), None).await?)
         }
         "redact" => {
@@ -408,10 +410,6 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
     }
     mention_quoted(c, &room, reply, &mut content);
     let data = std::sync::Arc::new(data);
-    media::keep_local(&local, data.clone(), &mimetype);
-    if let Some((b, m)) = &thumb {
-        media::keep_local(&format!("{local}#thumb"), b.clone(), m);
-    }
     let up = Rc::new(media::Upload {
         local_id: local.clone(),
         data,

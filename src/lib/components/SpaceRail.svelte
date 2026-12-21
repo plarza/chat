@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import Avatar from './Avatar.svelte';
 	import { tip } from '#lib/client/tooltip.ts';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
@@ -70,10 +71,10 @@
 {/snippet}
 
 <div class="flex shrink-0 items-center gap-2 pt-[calc(env(safe-area-inset-top)+4px)] pr-[12px]">
-	<nav bind:this={strip} class="strip flex min-w-0 flex-1 items-center overflow-x-auto" class:more-left={more.left} class:more-right={more.right} aria-label="Spaces" onscroll={measure}>
+	<nav bind:this={strip} class={['strip flex min-w-0 flex-1 items-center overflow-x-auto', { 'more-left': more.left, 'more-right': more.right }]} aria-label="Spaces" onscroll={measure}>
 		{#each rooms.topSpaces as space (space.id)}
-			{@const active = ui.place === space.id}
-			{@const badge = rooms.spaceBadge(space.id)}
+			{const active = $derived(ui.place === space.id)}
+			{const badge = $derived(rooms.spaceBadge(space.id))}
 			<span
 				class="relative flex shrink-0 {dragging === space.id ? 'opacity-40' : ''}"
 				draggable="true"
@@ -90,7 +91,7 @@
 				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[5px]"></span>{/if}
 				<button
 					class="tile {active ? 'current' : ''}"
-					use:tip={{ text: active ? `${space.name} · again for all chats` : space.name, side: 'bottom' }}
+					{@attach fromAction(tip, () => ({ text: active ? `${space.name} · again for all chats` : space.name, side: 'bottom' as const }))}
 					aria-label={space.name}
 					aria-current={active ? 'page' : undefined}
 					onclick={() => ui.go(active ? 'chats' : space.id)}

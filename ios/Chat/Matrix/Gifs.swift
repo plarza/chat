@@ -10,8 +10,6 @@ nonisolated enum Gifs {
     struct Gif: Identifiable, Hashable, Sendable {
         let id: String
         let title: String
-        /// Its page on klipy.com.
-        let url: URL
         /// Animated WebP: shown in the picker and sent.
         let webp: URL
         let width: Int
@@ -37,20 +35,36 @@ nonisolated enum Gifs {
     /// Typing pauses this long before a search goes out.
     static let debounce = Duration.milliseconds(256)
 
+    /// A malformed tile shouldn't discard its neighbours.
+    private struct Item<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) { value = try? T(from: decoder) }
+    }
+
+    private static func imageURL(_ src: String) -> URL? {
+        guard let url = URL(string: src), url.scheme?.lowercased() == "https", url.host?.isEmpty == false else { return nil }
+        return url
+    }
+
     private struct Raw: Decodable {
         let id: String
         let title: String?
-        let url: String
         let gif_src: String
         let width: Int?
         let height: Int?
         var gif: Gif? {
-            guard let page = URL(string: url), let webp = URL(string: gif_src) else { return nil }
-            return Gif(id: id, title: title ?? id, url: page, webp: webp, width: max(1, width ?? 1), height: max(1, height ?? 1))
+            guard !id.isEmpty, let webp = imageURL(gif_src) else { return nil }
+            return Gif(id: id, title: title ?? id, webp: webp, width: max(1, width ?? 1), height: max(1, height ?? 1))
         }
     }
+
+    private static func unique<T: Identifiable>(_ items: [T]) -> [T] {
+        var seen = Set<T.ID>()
+        return items.filter { seen.insert($0.id).inserted }
+    }
+
     private struct RawCategory: Decodable { let name: String; let src: String }
-    private struct Trending: Decodable { let categories: [RawCategory]?; let gifs: [Raw]? }
+    private struct Trending: Decodable { let categories: [Item<RawCategory>]?; let gifs: [Item<Raw>]? }
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -71,18 +85,21 @@ nonisolated enum Gifs {
 
     static func trending() async throws -> (categories: [Category], preview: Gif?) {
         let t: Trending = try await get("trending")
-        let categories = (t.categories ?? []).compactMap { c in URL(string: c.src).map { Category(name: c.name, src: $0) } }
-        return (categories, t.gifs?.first?.gif)
+        let categories = (t.categories ?? []).compactMap { item -> Category? in
+            guard let c = item.value, !c.name.isEmpty, let url = imageURL(c.src) else { return nil }
+            return Category(name: c.name, src: url)
+        }
+        return (unique(categories), t.gifs?.lazy.compactMap(\.value?.gif).first)
     }
 
     static func trendingGifs() async throws -> [Gif] {
-        let raw: [Raw] = try await get("trending-gifs", ["limit": "\(limit)"])
-        return raw.compactMap(\.gif)
+        let raw: [Item<Raw>] = try await get("trending-gifs", ["limit": "\(limit)"])
+        return unique(raw.compactMap(\.value?.gif))
     }
 
     static func search(_ q: String) async throws -> [Gif] {
-        let raw: [Raw] = try await get("search", ["q": q, "limit": "\(limit)"])
-        return raw.compactMap(\.gif)
+        let raw: [Item<Raw>] = try await get("search", ["q": q, "limit": "\(limit)"])
+        return unique(raw.compactMap(\.value?.gif))
     }
 
     // MARK: Bytes

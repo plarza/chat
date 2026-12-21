@@ -2,6 +2,7 @@
 // Never a bare <img src="mxc…">. Requests are deduplicated and the URLs kept in an LRU.
 
 import { sdk } from './bridge.ts';
+import { onForget } from './cache.ts';
 
 interface Entry {
 	blob: Blob;
@@ -16,6 +17,21 @@ const MAX_BYTES = 96 * 1024 * 1024;
 const cache = new Map<string, Entry>();
 const inflight = new Map<string, Promise<Entry>>();
 let total = 0;
+let generation = 0;
+
+onForget.add(() => {
+	generation++;
+	inflight.clear();
+	for (const entry of cache.values()) {
+		entry.cached = false;
+		if (entry.url) URL.revokeObjectURL(entry.url);
+		entry.url = undefined;
+	}
+	cache.clear();
+	total = 0;
+	avatarStore = undefined;
+	stored = 0;
+});
 
 function touch(key: string, e: Entry) {
 	cache.delete(key);
@@ -43,8 +59,10 @@ async function fetchEntry(key: string, fetcher: () => Promise<{ data: ArrayBuffe
 	}
 	let p = inflight.get(key);
 	if (!p) {
+		const owner = generation;
 		p = fetcher()
 			.then((got) => {
+				if (generation !== owner) throw new DOMException('Signed out', 'AbortError');
 				const type = got instanceof Blob ? got.type : got.mimetype;
 				const mime = !type || type === 'application/octet-stream' ? mimetype ?? type : type;
 				const blob = got instanceof Blob ? got : new Blob([got.data], { type: mime });
@@ -57,7 +75,9 @@ async function fetchEntry(key: string, fetcher: () => Promise<{ data: ArrayBuffe
 				}
 				return entry;
 			})
-			.finally(() => inflight.delete(key));
+			.finally(() => {
+				if (inflight.get(key) === p) inflight.delete(key);
+			});
 		inflight.set(key, p);
 	}
 	return p;
@@ -148,6 +168,7 @@ export function avatarNow(mxc: string, size: number): string | undefined {
 
 /** A square thumbnail of an mxc:// URL (avatars). */
 export function avatarUrl(mxc: string, size: number): Promise<string> {
+	const owner = generation;
 	const bucket = bucketOf(size);
 	return fetchEntry(
 		`${mxc}|${bucket}`,
@@ -155,9 +176,10 @@ export function avatarUrl(mxc: string, size: number): Promise<string> {
 			const store = await avatars();
 			const url = `https://avatar.invalid/${bucket}/${encodeURIComponent(mxc)}`;
 			const kept = await store?.match(url).catch(() => undefined);
+			if (generation !== owner) throw new DOMException('Signed out', 'AbortError');
 			if (kept) return kept.blob();
 			const got = await sdk.mxcThumbnail({ mxc, size: bucket });
-			if (store) {
+			if (store && generation === owner) {
 				void store
 					.put(url, new Response(got.data, { headers: { 'content-type': 'image/jpeg' } }))
 					.then(async () => {

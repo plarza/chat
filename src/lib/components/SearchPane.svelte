@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { paneOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { slideAway, swipeBack } from '#lib/client/gestures.ts';
@@ -29,12 +30,12 @@
 	const closePane = () => ui.closePane();
 </script>
 
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: closePane }} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
+<aside bind:this={paneEl} {@attach fromAction(swipeBack, () => ({ enabled: narrow, onback: closePane }))} out:paneOut class="pane animate-fade flex w-full max-w-[420px] shrink-0 flex-col border-l border-line bg-main max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl" aria-label="Search">
 	<PaneHeader title="Search" onback={() => slideAway(paneEl, closePane)} />
 	<form class="space-y-[10px] px-[12px] pt-1 pb-3 max-md:pt-3" onsubmit={(e) => (e.preventDefault(), messages?.status === 'waiting' && messages.load())}>
 		<label class="flex h-[40px] items-center gap-2 rounded-full bg-sunken pr-3 pl-3.5 text-subtle transition-colors focus-within:text-fg">
 			<span class="icon-[lucide--search] size-4 shrink-0"></span>
-			<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} use:focusOnOpen enterkeyhint="search" />
+			<input class="min-w-0 flex-1 bg-transparent text-[14.5px] text-fg outline-none placeholder:text-subtle" placeholder="Search messages" bind:value={term} {@attach fromAction(focusOnOpen)} enterkeyhint="search" />
 		</label>
 		<!-- Where to look: the same pills as the settings sections. -->
 		<div class="flex gap-[6px]">

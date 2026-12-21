@@ -9,7 +9,7 @@
 </script>
 
 {#if asking.ask}
-	{@const a = asking.ask}
+	{const a = $derived(asking.ask)}
 	<Dialog title={a.title} width={420} onclose={() => answer(false)}>
 		{#if a.body}<p class="text-[15px] leading-relaxed text-muted">{a.body}</p>{/if}
 		{#snippet footer()}

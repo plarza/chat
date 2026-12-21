@@ -323,6 +323,7 @@ struct MessageList: View {
     @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
     @State private var nearBottom = true
+    @State private var returningToLatest = false
     private struct Destination: Equatable {
         let event: String
         let row: String
@@ -398,7 +399,16 @@ struct MessageList: View {
                                  })) { event in
                         message(event, row: row, config: config)
                     }
-                    .background { landingProbe(row.id) }
+                    .background {
+                        landingProbe(row.id)
+                        if returningToLatest, row.id == rows.last?.id {
+                            Color.clear.onAppear {
+                                guard returningToLatest else { return }
+                                returningToLatest = false
+                                position.scrollTo(edge: .bottom)
+                            }
+                        }
+                    }
                 }
             }
             .scrollTargetLayout()
@@ -432,6 +442,7 @@ struct MessageList: View {
             if phase == .interacting {
                 // A finger takes priority over an outstanding network response
                 // or layout correction. Keep a revealed update in the list.
+                returningToLatest = false
                 destination = nil
                 jump = nil
                 highlighted = nil
@@ -440,10 +451,6 @@ struct MessageList: View {
         .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { visible in
             visibleRows.ids = Set(visible)
             checkEdges(rows)
-            if let target = destination, landed == target.request, !dragging,
-               !visible.isEmpty, !visibleRows.ids.contains(target.row) {
-                position.scrollTo(id: target.row, anchor: .center)
-            }
         }
         .onChange(of: rows.count) { _, _ in
             // Prepending a page can leave the very same IDs on screen.
@@ -464,11 +471,11 @@ struct MessageList: View {
             // Layout and pagination can supersede the first scroll command.
             for wait in [0, 80, 200, 500, 1000] {
                 if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
-                guard !Task.isCancelled, destination == target, landed != target.request else { return }
+                guard !Task.isCancelled, destination == target else { return }
                 position.scrollTo(id: target.row, anchor: .center)
             }
             do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            if destination == target, landed != target.request, jump == target.event {
+            if destination == target, jump == target.event {
                 destination = nil
                 jump = nil
                 toast("Couldn’t load that message", danger: true)
@@ -572,6 +579,7 @@ struct MessageList: View {
     private func go(to eventId: String) async {
         guard !Task.isCancelled, jump == eventId else { return }
         highlighted = nil
+        returningToLatest = false
         destination = nil
         let found = await timeline.itemForJump(eventId, thread: inThread)
         guard !Task.isCancelled, jump == eventId else { return }
@@ -592,7 +600,7 @@ struct MessageList: View {
     private func checkEdges(_ rows: [TimelineRow]) {
         let next = HistoryEdges(rows: rows, visible: visibleRows.ids)
         if edges != next { edges = next }
-        guard onPresent == nil, jump == nil, !visibleRows.ids.isEmpty, nearBottom != next.latest else { return }
+        guard onPresent == nil, jump == nil, !returningToLatest, !visibleRows.ids.isEmpty, nearBottom != next.latest else { return }
         nearBottom = next.latest
         if next.latest && destination == nil {
             unseen = 0
@@ -604,9 +612,12 @@ struct MessageList: View {
         destination = nil
         jump = nil
         highlighted = nil
-        nearBottom = true
         unseen = 0
+        // Find the final row first. Once it's mounted, align the measured
+        // content edge so estimated offscreen heights can't shorten the jump.
+        nearBottom = true
         let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: revealed)
+        returningToLatest = !rows.isEmpty
         if let last = rows.last { position.scrollTo(id: last.id, anchor: .bottom) }
         else { position.scrollTo(edge: .bottom) }
         timeline.markRead()
@@ -618,20 +629,16 @@ struct MessageList: View {
         if let target = destination, target.row == row {
             Color.clear
                 .id(target.request)
-                .onGeometryChange(for: Int?.self) { proxy in
+                .onGeometryChange(for: Bool.self) { proxy in
                     guard let viewport = proxy.bounds(of: .scrollView), viewport.height > 0,
-                          proxy.size.height > 0 else { return nil }
-                    let middle = proxy.size.height / 2
-                    guard viewport.minY < proxy.size.height, viewport.maxY > 0 else { return nil }
-                    return Int((middle - viewport.midY).rounded())
-                } action: { offset in
-                    guard target == destination, !dragging else { return }
-                    guard let offset else {
-                        position.scrollTo(id: row, anchor: .center)
-                        return
-                    }
-                    if abs(offset) > 2 { position.scrollTo(id: row, anchor: .center) }
-                    guard landed != target.request else { return }
+                          proxy.size.height > 0 else { return false }
+                    return viewport.minY < proxy.size.height && viewport.maxY > 0
+                } action: { visible in
+                    guard visible, target == destination, !dragging else { return }
+                    // The first and last rows can't always be centred. Retire the
+                    // request before aligning once, so layout can't reissue it.
+                    destination = nil
+                    position.scrollTo(id: row, anchor: .center)
                     landed = target.request
                     highlighted = target.event
                     if jump == target.event { jump = nil }
@@ -805,8 +812,8 @@ struct Composer: View {
         .sheet(isPresented: $pickingEmoji, onDismiss: { focused = true }) {
             EmojiPicker(roomId: timeline.roomId,
                         // A message being edited can't become a sticker.
-                        onSticker: editing == nil ? { timeline.sendSticker($0); onSent() } : nil,
-                        onGif: editing == nil ? { sendGif($0) } : nil,
+                        onSticker: editing == nil ? { sendPick(.sticker($0)) } : nil,
+                        onGif: editing == nil ? { sendPick(.gif($0)) } : nil,
                         onCustom: { buffer.emoji[$0.shortcode] = $0.url; field.insert(":\($0.shortcode):", emote: $0.url) },
                         onPick: { field.insert($0) })
                 .themedSheet()
@@ -931,11 +938,11 @@ struct Composer: View {
         Haptics.tap()
     }
 
-    /// A GIF goes at once, as the reply if one is open; a failure puts the reply back.
-    private func sendGif(_ g: Gifs.Gif) {
+    /// A sticker or GIF goes at once, as the reply if one is open; a failure puts the reply back.
+    private func sendPick(_ pick: TimelineModel.Pick) {
         let reply = buffer.replying
         if reply != nil { buffer.cancel() }
-        timeline.sendGif(g, replyTo: reply) { [buffer] in
+        timeline.sendPick(pick, replyTo: reply) { [buffer] in
             if let reply, buffer.replying == nil, buffer.editing == nil { buffer.reply(reply) }
         }
         onSent()

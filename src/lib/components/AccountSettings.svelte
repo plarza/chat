@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	// Your settings, in the left sidebar in place of the chats (from your avatar). The sidebar's
 	// search finds settings here: as you type, every match across the pages, best first, each with
 	// where it is and what it's set to; a switch or a choice can be changed right in the list, and
@@ -65,8 +66,8 @@
 </script>
 
 {#snippet result(h: Hit, i: number)}
-	{@const e = h.entry}
-	{@const detail = e.value?.()}
+	{const e = $derived(h.entry)}
+	{const detail = $derived(e.value?.())}
 	<!-- The row opens it; a switch or choice in it changes it where it is. -->
 	<div class="hit {e.danger ? 'danger' : ''}" role="option" aria-selected={i === active} data-active={i === active ? '' : undefined} tabindex="-1" onpointermove={() => (active = i)}>
 		<button class="open" onclick={() => pick(e)} aria-label={`${e.label}${where(e) ? `, in ${where(e)}` : ''}`}></button>
@@ -80,9 +81,9 @@
 		{#if e.toggle}
 			<span class="control"><Toggle checked={e.toggle.get()} onchange={e.toggle.set} label={e.label} /></span>
 		{:else if e.choices}
-			<span class="control flex shrink-0 rounded-full bg-raised p-0.5" use:segmented>
+			<span class="control flex shrink-0 rounded-full bg-raised p-0.5" {@attach fromAction(segmented)}>
 				{#each e.choices.options as [id, text] (id)}
-					{@const on = e.choices.get() === id}
+					{const on = $derived(e.choices.get() === id)}
 					<button class="h-7 rounded-full px-2.5 text-[12.5px] font-medium transition-colors {on ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" aria-pressed={on} onclick={() => e.choices!.set(id)}>{text}</button>
 				{/each}
 			</span>

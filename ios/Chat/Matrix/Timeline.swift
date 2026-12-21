@@ -381,6 +381,12 @@ final class TimelineModel {
         }
     }
 
+    private func checkSize(_ count: Int, filename: String) throws {
+        guard let uploadLimit, count > uploadLimit else { return }
+        let limit = ByteCountFormatter.string(fromByteCount: Int64(uploadLimit), countStyle: .binary)
+        throw ChatError("\(filename) exceeds the server’s \(limit) upload limit.")
+    }
+
     /// One message: the first photo or file carries the text (and the reply), any others follow it.
     /// Anything that can't be put on its way out is handed back.
     func send(_ text: String, emotes: [String: String] = [:], attachments: [Attachment] = [], replyTo: TEvent? = nil, failed: @escaping @MainActor (String, [Attachment]) -> Void) {
@@ -414,17 +420,17 @@ final class TimelineModel {
                 let bridged = attachments.contains { $0.original != nil || $0.kind == .video } ? await self.bridged() : false
                 for (i, picked) in attachments.enumerated() {
                     let a = await picked.ready(bridged: bridged, uploadLimit: uploadLimit)
-                    if let uploadLimit, a.data.count > uploadLimit {
-                        let limit = ByteCountFormatter.string(fromByteCount: Int64(uploadLimit), countStyle: .binary)
-                        throw ChatError("\(a.filename) exceeds the server’s \(limit) upload limit.")
-                    }
+                    try checkSize(a.data.count, filename: a.filename)
                     var args = base
                     args["localId"] = a.id.uuidString
                     args["filename"] = a.filename
                     args["mimetype"] = a.mimetype
                     args["kind"] = switch a.kind { case .image: "image"; case .video: "video"; case .audio: "audio"; case .file: "file" }
-                    if let s = a.size { args["width"] = Int(s.width); args["height"] = Int(s.height) }
-                    if let d = a.duration { args["durationMs"] = Int(d * 1000) }
+                    if let s = a.size, let w = Int(exactly: s.width.rounded()), let h = Int(exactly: s.height.rounded()), w > 0, h > 0 {
+                        args["width"] = w
+                        args["height"] = h
+                    }
+                    if let d = a.duration, let ms = Int(exactly: (d * 1000).rounded()), ms >= 0 { args["durationMs"] = ms }
                     if let t = a.thumb { args["thumbnail"] = ["mimetype": "image/jpeg", "width": Int(t.size.width), "height": Int(t.size.height)] }
                     if !body.isEmpty { args["caption"] = body; args["emotes"] = emotes; args["mentions"] = NSNull() }
                     if i == 0, let id = replyTo?.eventId { args["replyTo"] = id }
@@ -447,17 +453,12 @@ final class TimelineModel {
         act("edit", args(["itemId": id, "body": body, "emotes": emotes, "caption": e.content.caption != nil]))
     }
 
-    func sendSticker(_ s: Emotes.Emote) {
-        var info: [String: Any] = [:]
-        if let w = s.width { info["w"] = w }
-        if let h = s.height { info["h"] = h }
-        if let m = s.mimetype { info["mimetype"] = m }
-        if let size = s.size { info["size"] = size }
-        act("sendSticker", args(["url": s.url, "body": s.body ?? s.shortcode, "info": info]))
+    enum Pick {
+        case sticker(Emotes.Emote)
+        case gif(Gifs.Gif)
     }
 
-    /// A GIF goes out at once, after anything already sending: its file, downloaded, as a moving picture.
-    func sendGif(_ g: Gifs.Gif, replyTo: TEvent? = nil, failed: @escaping @MainActor () -> Void) {
+    func sendPick(_ pick: Pick, replyTo: TEvent? = nil, failed: @escaping @MainActor () -> Void) {
         let client = client
         let base = args([:])
         let outgoing = session?.outgoing
@@ -467,17 +468,32 @@ final class TimelineModel {
             defer { outgoing?.end() }
             await previous?.value
             do {
-                let data = try await Gifs.data(g.webp)
                 var a = base
-                a["localId"] = UUID().uuidString
-                a["filename"] = g.filename
-                a["mimetype"] = "image/webp"
-                a["kind"] = "image"
-                a["width"] = g.width
-                a["height"] = g.height
-                a["animated"] = true
                 if let id = replyTo?.eventId { a["replyTo"] = id }
-                try await client.sendAttachment(a, data: data, thumbnail: nil)
+                switch pick {
+                case .sticker(let s):
+                    var info: [String: Any] = [:]
+                    if let w = s.width { info["w"] = w }
+                    if let h = s.height { info["h"] = h }
+                    if let m = s.mimetype { info["mimetype"] = m }
+                    if let size = s.size { info["size"] = size }
+                    a["url"] = s.url
+                    a["body"] = s.body ?? s.shortcode
+                    a["info"] = info
+                    try await client.call("sendSticker", a)
+                case .gif(let g):
+                    let data = try await Gifs.data(g.webp)
+                    await loadUploadLimit()
+                    try checkSize(data.count, filename: g.filename)
+                    a["localId"] = UUID().uuidString
+                    a["filename"] = g.filename
+                    a["mimetype"] = "image/webp"
+                    a["kind"] = "image"
+                    a["width"] = g.width
+                    a["height"] = g.height
+                    a["animated"] = true
+                    try await client.sendAttachment(a, data: data, thumbnail: nil)
+                }
             } catch {
                 Toasts.shared.error(error)
                 failed()

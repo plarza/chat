@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { api, roomState, serverOf, setState, type StateEvent } from '#lib/client/api.ts';
@@ -347,7 +348,7 @@
 					</div>
 				{:else if tab === 'access'}
 					<h2 class="text-lg font-semibold tracking-tight">Access</h2>
-					{@const canJoinRule = canSet('m.room.join_rules')}
+					{const canJoinRule = $derived(canSet('m.room.join_rules'))}
 					<p class="label mt-6 mb-2 px-1">Who can join</p>
 					<div class="settings-group">
 						{@render choice('Invited people', joinRule === 'invite', !canJoinRule, () => setJoinRule('invite'))}
@@ -366,7 +367,7 @@
 					{/if}
 
 					{#if !isSpace}
-						{@const canHistory = canSet('m.room.history_visibility')}
+						{const canHistory = $derived(canSet('m.room.history_visibility'))}
 						<p class="label mt-8 mb-2 px-1">Who can read history</p>
 						<div class="settings-group">
 							{@render choice('Members', history === 'shared', !canHistory, () => save('m.room.history_visibility', { history_visibility: 'shared' }))}
@@ -401,7 +402,7 @@
 					</div>
 					<div class="settings-group mt-6">
 						{#each children as id (id)}
-							{@const r = rooms.get(id)}
+							{const r = $derived(rooms.get(id))}
 							<div class="setting">
 								<span class="flex min-w-0 items-center gap-3">
 									<Avatar mxc={r?.avatarUrl} name={r?.name ?? id} {id} size={32} shape={r?.isSpace ? 'squircle' : 'circle'} />
@@ -427,7 +428,7 @@
 							<input class="min-w-0 flex-1 bg-transparent text-[15px] outline-none placeholder:text-subtle" placeholder="Find someone to change their role" bind:value={roleQuery} />
 						</label>
 						{#each people as m (m.userId)}
-							{@const lvl = levelOf(m.userId)}
+							{const lvl = $derived(levelOf(m.userId))}
 							<div class="setting">
 								<span class="flex min-w-0 items-center gap-3">
 									<Avatar mxc={m.avatarUrl} name={m.displayName ?? m.userId} id={m.userId} size={32} />
@@ -497,7 +498,7 @@
 		{#each show as t (t)}<section class="settings-embedded">{@render body(t)}</section>{/each}
 	{/if}
 {:else}
-<aside bind:this={paneEl} use:swipeBack={{ enabled: narrow, onback: close }} out:paneOut class="pane room-settings animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
+<aside bind:this={paneEl} {@attach fromAction(swipeBack, () => ({ enabled: narrow, onback: close }))} out:paneOut class="pane room-settings animate-fade flex shrink-0 flex-col bg-sidebar" aria-label="Settings">
 		<SettingsHeader title={at === 'home' ? (isSpace || room?.isSpace ? 'Space settings' : 'Chat settings') : (tabs.find((t) => t.id === at)?.label ?? '')} onback={at === 'home' ? (narrow() ? () => slideAway(paneEl, close) : undefined) : () => (at = 'home')} onclose={narrow() ? undefined : close} />
 		<div class="settings-pane scroll min-h-0 flex-1 px-4 pb-8">
 			{#key at}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { rooms, ui, verification } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { reportFocus } from '#lib/client/notifications.ts';
@@ -139,7 +140,7 @@
 		class="flex min-w-0 flex-1 max-md:absolute max-md:inset-0 max-md:z-20 max-md:shadow-[-8px_0_24px_oklch(0_0_0/0.18)] max-md:transition-[transform,visibility] max-md:duration-[420ms] max-md:ease-[cubic-bezier(0.32,0.72,0,1)] {stacked
 			? ''
 			: 'max-md:invisible max-md:translate-x-full max-md:shadow-none'}"
-		use:swipeBack={{ enabled: () => narrow() && stacked && !ui.pane, onback: () => (ui.mobileView = 'list'), under: () => list }}
+		{@attach fromAction(swipeBack, () => ({ enabled: () => narrow() && stacked && !ui.pane, onback: () => (ui.mobileView = 'list'), under: () => list }))}
 	>
 		{#if ui.roomId && rooms.get(ui.roomId) && (stacked || leaving || !layout.narrow)}
 			{#key ui.roomId}

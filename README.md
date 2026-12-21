@@ -11,6 +11,8 @@ copy on each device. Search works offline for messages the device has already re
 
 ## Run the web app
 
+Install Bun 1.5 and Node.js 26. SvelteKit uses Node to talk to TypeScript 7.
+
 ```sh
 bun install
 VITE_DEMO=1 bun run dev    # sample chats, no account

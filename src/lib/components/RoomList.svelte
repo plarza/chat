@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -230,11 +231,11 @@
 		</label>
 		<!-- New things, or with your settings open, the way back to the chats. -->
 		{#if inSettings}
-			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" use:tip={'Close settings'} aria-label="Close settings" onclick={() => (ui.account = undefined)}>
+			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" {@attach fromAction(tip, () => ('Close settings'))} aria-label="Close settings" onclick={() => (ui.account = undefined)}>
 				<span class="icon-[lucide--x] size-[18px]"></span>
 			</button>
 		{:else}
-			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" use:tip={'New'} aria-label="New" onclick={addMenu}>
+			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" {@attach fromAction(tip, () => ('New'))} aria-label="New" onclick={addMenu}>
 				<span class="icon-[lucide--plus] size-[18px]"></span>
 			</button>
 		{/if}
@@ -272,7 +273,7 @@
 		{/if}
 
 		{#each windows as section (section.group.id)}
-			{@const group = section.group}
+			{const group = $derived(section.group)}
 			<div style:height={section.header + 'px'} class="flex items-end pb-0.5">
 				{#if group.name}
 					<button class="label group flex h-7 w-full items-center gap-1 px-[12px] hover:text-muted"
@@ -286,7 +287,7 @@
 			{#if section.count}
 				<ul class="relative" style:height={section.height + 'px'}>
 					{#each section.indices as index (group.rooms[index].id)}
-						{@const room = group.rooms[index]}
+						{const room = $derived(group.rooms[index])}
 						<li class="absolute inset-x-0" style:top={index * pitch + 'px'} data-room-key={room.id}
 							aria-setsize={section.count} aria-posinset={index + 1}>
 							<InboxRow {room} menu={roomMenu} focus={(id) => focused = id ? { section: group.id, id } : undefined} />
@@ -300,7 +301,7 @@
 			<div class="label mt-3.5 mb-0.5 flex h-7 items-center px-[12px]">Messages</div>
 			<ul class="space-y-0.5">
 				{#each messages.hits as h (h.eventId)}
-					{@const room = rooms.get(h.roomId)}
+					{const room = $derived(rooms.get(h.roomId))}
 					<li>
 						<button class="row w-full gap-3 rounded-[22px] py-2 pr-4 pl-[9px]" onclick={() => { filter = ''; ui.jump(h.roomId, h.eventId); }}>
 							<Avatar mxc={h.senderAvatar ?? people.member(h.roomId, h.senderId)?.avatarUrl} name={h.senderName ?? people.member(h.roomId, h.senderId)?.displayName ?? shortName(h.senderId)} id={h.senderId} size={42} />
@@ -344,7 +345,7 @@
 {/if}
 
 {#if adding}
-	{@const spaceId = adding}
+	{const spaceId = $derived(adding)}
 	<Switcher
 		placeholder="Add a room to {rooms.space(spaceId)?.name ?? 'this space'}"
 		only="joined"

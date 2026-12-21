@@ -123,7 +123,13 @@ test('GIFs, stickers and emoji are tabs of one picker, in Discord’s order, and
 	await openRoom(/^general/);
 	await tray().first().waitFor({ state: 'detached' });
 	expect(await page.locator('section .composer').getByRole('button', { name: 'Stickers' }).count()).toBe(0);
+	await box().fill('reply target');
+	await box().press('Enter');
+	await messages().last().getByText('reply target', { exact: true }).waitFor();
 	const before = await messages().count();
+	await messages().last().hover();
+	await messages().last().getByRole('button', { name: 'Reply', exact: true }).click();
+	await box().fill('keep my draft');
 	await smile().click();
 	expect(await dialog().getByRole('tab').allInnerTexts()).toEqual(['GIFs', 'Stickers', 'Emoji']);
 	expect(await dialog().getByRole('button', { name: ':only_sticker:' }).count()).toBe(0);
@@ -137,6 +143,9 @@ test('GIFs, stickers and emoji are tabs of one picker, in Discord’s order, and
 	await page.waitForTimeout(600);
 	expect(await messages().count()).toBe(before + 1);
 	expect(await messages().last().getByRole('button', { name: 'Open only_sticker' }).count()).toBe(1);
+	expect(await messages().last().getByText('reply target', { exact: true }).count()).toBe(1);
+	expect(await box().inputValue()).toBe('keep my draft');
+	expect(await page.locator('section .composer').getByText(/Replying to/).count()).toBe(0);
 }, 30_000);
 
 test('of two emoji with one name, the one picked is sent, and an edit keeps it', async () => {

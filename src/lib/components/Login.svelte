@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import type { LoginDetails } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session } from '#lib/client/state.svelte.ts';
@@ -195,7 +196,7 @@
 				<form onsubmit={passwordLogin} class="rise mt-8 space-y-3" style="--i: 3">
 					<label class="pill-field">
 						<span class="icon-[lucide--at-sign] size-4 shrink-0"></span>
-						<input placeholder="Username" aria-label="Username" bind:value={username} autocomplete="username" autocapitalize="off" spellcheck="false" required use:autofocus />
+						<input placeholder="Username" aria-label="Username" bind:value={username} autocomplete="username" autocapitalize="off" spellcheck="false" required {@attach fromAction(autofocus)} />
 					</label>
 					<label class="pill-field">
 						<span class="icon-[lucide--lock] size-4 shrink-0"></span>

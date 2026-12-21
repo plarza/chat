@@ -563,7 +563,7 @@ export interface Api {
 	sendAttachment(attachment: OutgoingAttachment): void;
 	/** `caption`: the message is a photo or file, and the body its caption. */
 	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; caption?: boolean; mentions?: { userIds: string[]; room: boolean }; emotes?: Record<string, string> }): void;
-	sendSticker(args: { roomId: string; threadRoot?: string; url: string; body: string; info?: Record<string, unknown> }): void;
+	sendSticker(args: { roomId: string; threadRoot?: string; replyTo?: string; url: string; body: string; info?: Record<string, unknown> }): void;
 	redact(args: { roomId: string; threadRoot?: string; itemId: string; reason?: string }): void;
 	react(args: { roomId: string; threadRoot?: string; itemId: string; key: string }): void;
 	retrySend(args: { roomId: string; threadRoot?: string; itemId: string }): void;

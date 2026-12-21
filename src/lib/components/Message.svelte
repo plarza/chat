@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { held } from '#lib/client/keys.svelte.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { untrack } from 'svelte';
@@ -194,7 +195,7 @@
 				<span class="icon-[lucide--map-pin] size-4 text-muted"></span>{c.body || 'Location'}
 			</a>
 		{:else if c.type === 'poll'}
-			{@const total = c.answers.reduce((n, x) => n + x.votes, 0)}
+			{const total = $derived(c.answers.reduce((n, x) => n + x.votes, 0))}
 			<div class="mt-1.5 w-full max-w-[400px] rounded-[22px] bg-sunken p-3.5">
 				<p class="mb-3 px-4 font-semibold">{c.question}</p>
 				<div class="space-y-1.5">
@@ -233,7 +234,7 @@
 			{#each item.reactions as r (r.key)}
 				<button
 					class="hit press flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
-					use:tip={r.senders.map(nameOf).join(', ')}
+					{@attach fromAction(tip, () => (r.senders.map(nameOf).join(', ')))}
 					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
 					aria-pressed={r.mine}
 					oncontextmenu={(e) => showHeldTip(e, r.senders.map(nameOf).join(', '))}
@@ -248,7 +249,7 @@
 				</button>
 			{/each}
 			{#if canReact}
-			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
+			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" {@attach fromAction(tip, () => ('Add reaction'))} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
 					<span class="icon-[lucide--smile-plus] size-4"></span>
 				</button>
 			{/if}
@@ -275,30 +276,30 @@
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
 				{#each reactions.list as q (q)}
-					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" use:tip={`React ${q.startsWith('mxc://') ? '' : q}`} aria-label={`React ${q}`} onclick={() => react(q)}>
+					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" {@attach fromAction(tip, () => (`React ${q.startsWith('mxc://') ? '' : q}`))} aria-label={`React ${q}`} onclick={() => react(q)}>
 						{#if q.startsWith('mxc://')}<MxcImage mxc={q} size={48} class="size-5 object-contain" />{:else}{q}{/if}
 					</button>
 				{/each}
-				<button class="icon-btn size-8 rounded-full" use:tip={'Add reaction'} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Add reaction'))} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
 				<span class="mx-0.5 h-5 w-px bg-line"></span>
 			{/if}
 			{#if item.canReply}
-				<button class="icon-btn size-8 rounded-full" use:tip={'Reply'} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Reply'))} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
 			{/if}
 			{#if !threadRoot && item.eventId}
-				<button class="icon-btn size-8 rounded-full" use:tip={'Thread'} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Thread'))} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
 			{/if}
 			{#if canEdit(item)}
-				<button class="icon-btn size-8 rounded-full" use:tip={'Edit'} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Edit'))} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
 			{/if}
 			{#if held.shift}
 				<!-- Shift held: everything from the menu, laid out; Delete doesn't ask. -->
 				{#each actions(true).filter((a) => !['Reply', 'Reply in thread', 'Edit'].includes(a.label)) as a (a.label)}
 					{#if a.separator}<span class="mx-0.5 h-5 w-px bg-line"></span>{/if}
-					<button class="icon-btn size-8 rounded-full {a.danger ? 'text-danger hover:bg-danger/12 hover:text-danger' : ''}" use:tip={a.label === 'Delete' ? 'Delete now' : a.label} aria-label={a.label === 'Delete' ? 'Delete now' : a.label} onclick={() => a.action?.()}><span class="{a.icon} size-[18px]"></span></button>
+					<button class="icon-btn size-8 rounded-full {a.danger ? 'text-danger hover:bg-danger/12 hover:text-danger' : ''}" {@attach fromAction(tip, () => (a.label === 'Delete' ? 'Delete now' : a.label))} aria-label={a.label === 'Delete' ? 'Delete now' : a.label} onclick={() => a.action?.()}><span class="{a.icon} size-[18px]"></span></button>
 				{/each}
 			{:else}
-				<button class="icon-btn size-8 rounded-full" use:tip={'More'} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('More'))} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
 			{/if}
 		</div>
 	{/if}
@@ -374,7 +375,7 @@
 			{@render reactionRow()}
 			{@render threadChip()}
 			{#if receipts.length}
-				<span class="flex items-center gap-1.5 px-1 text-[11px] text-subtle" use:tip={readText} aria-label={readText}>
+				<span class="flex items-center gap-1.5 px-1 text-[11px] text-subtle" {@attach fromAction(tip, () => (readText))} aria-label={readText}>
 					{#if item.isOwn}Seen{/if}
 					<span class="flex -space-x-1">{#each receipts as r (r.userId)}<Avatar name={nameOf(r.userId)} id={r.userId} mxc={memberAvatar(r.userId)?.avatarUrl} size={14} class="ring-[1.5px] ring-main" />{/each}</span>
 					{#if item.readBy.length > 5}<span>+{item.readBy.length - 5}</span>{/if}
@@ -424,7 +425,7 @@
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
 				<time class="select-none shrink-0 text-[12.5px] text-subtle tabular-nums" title={fullTime(item.ts)}>{time(item.ts)}</time>
 				{#if item.shield}
-					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" use:tip={item.shield.reason}></span>
+					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" {@attach fromAction(tip, () => item.shield?.reason ?? '')}></span>
 				{/if}
 			</header>
 		{/if}
@@ -436,7 +437,7 @@
 		{@render threadChip()}
 
 		{#if receipts.length}
-			<div class="absolute right-4 bottom-1 flex -space-x-1" use:tip={readText} aria-label={readText}>
+			<div class="absolute right-4 bottom-1 flex -space-x-1" {@attach fromAction(tip, () => (readText))} aria-label={readText}>
 				{#each receipts as r (r.userId)}
 					<Avatar name={nameOf(r.userId)} id={r.userId} mxc={memberAvatar(r.userId)?.avatarUrl} size={18} class="ring-2 ring-main" />
 				{/each}

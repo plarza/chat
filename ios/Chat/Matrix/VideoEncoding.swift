@@ -25,12 +25,19 @@ nonisolated enum VideoEncoding {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.noVideo }
         let (natural, transform, fps) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
-        let duration = try await asset.load(.duration).seconds
-        let upright = natural.applying(transform)
-        let (w0, h0) = (abs(upright.width), abs(upright.height))
+        let length = try await asset.load(.duration)
+        let duration = length.seconds
+        let turned = CGRect(origin: .zero, size: natural).applying(transform)
+        let (w0, h0) = (turned.width, turned.height)
+        guard duration.isFinite, duration > 0, w0.isFinite, h0.isFinite, w0 > 0, h0 > 0,
+              turned.minX.isFinite, turned.minY.isFinite else { throw Failure.noVideo }
         let scale = min(1, CGFloat(shortSide) / min(w0, h0))
         // Even sides, as 4:2:0 needs.
-        let width = Int((w0 * scale / 2).rounded()) * 2, height = Int((h0 * scale / 2).rounded()) * 2
+        // Validate before allocating frame buffers. SVT rejects larger dimensions and rates.
+        guard let halfWidth = Int(exactly: (w0 * scale / 2).rounded()),
+              let halfHeight = Int(exactly: (h0 * scale / 2).rounded()),
+              (1...8192).contains(halfWidth), (1...4352).contains(halfHeight) else { throw Failure.noVideo }
+        let width = halfWidth * 2, height = halfHeight * 2
 
         // Decoded upright and to size by AVFoundation's own compositor.
         let composition = AVMutableVideoComposition()
@@ -40,12 +47,12 @@ nonisolated enum VideoEncoding {
         composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
         let rate = fps > 0 ? fps : 30
-        composition.frameDuration = CMTime(value: 1000, timescale: CMTimeScale((rate * 1000).rounded()))
+        guard rate <= 240, let timescale = CMTimeScale(exactly: (rate * 1000).rounded()), timescale > 0 else { throw Failure.noVideo }
+        composition.frameDuration = CMTime(value: 1000, timescale: timescale)
         let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
+        instruction.timeRange = CMTimeRange(start: .zero, duration: length)
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
         // The track's own turn, moved back into view, then scaled.
-        let turned = CGRect(origin: .zero, size: natural).applying(transform)
         layer.setTransform(transform.concatenating(CGAffineTransform(translationX: -turned.minX, y: -turned.minY)).concatenating(CGAffineTransform(scaleX: scale, y: scale)), at: .zero)
         instruction.layerInstructions = [layer]
         composition.instructions = [instruction]
@@ -54,11 +61,15 @@ nonisolated enum VideoEncoding {
         let frames = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange])
         frames.videoComposition = composition
         frames.alwaysCopiesSampleData = false
+        guard reader.canAdd(frames) else { throw Failure.noVideo }
         reader.add(frames)
         // The sound as it is (an iPhone's is AAC already).
         let audioTrack = try await asset.loadTracks(withMediaType: .audio).first
         let sound = audioTrack.map { AVAssetReaderTrackOutput(track: $0, outputSettings: nil) }
-        if let sound { reader.add(sound) }
+        if let sound {
+            guard reader.canAdd(sound) else { throw Failure.writer("Unsupported audio input") }
+            reader.add(sound)
+        }
 
         let encoder = try Encoder(width: width, height: height, fps: Double(rate))
         defer { encoder.close() }
@@ -118,14 +129,18 @@ nonisolated enum VideoEncoding {
                 }
             }
         }
+        var hasFrame = false
         while let buffer = frames.copyNextSampleBuffer() {
             try Task.checkCancellation()
-            guard let pixels = CMSampleBufferGetImageBuffer(buffer) else { continue }
+            guard let pixels = CMSampleBufferGetImageBuffer(buffer) else { throw Failure.noVideo }
             let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
+            guard pts.isNumeric else { throw Failure.noVideo }
             try encoder.send(pixels, pts: pts)
+            hasFrame = true
             try await write(encoder.packets(done: false))
             if duration > 0 { progress(min(0.99, pts.seconds / duration)) }
         }
+        guard hasFrame else { throw Failure.noVideo }
         try encoder.finish()
         try await write(encoder.packets(done: true))
         videoIn.markAsFinished()
@@ -183,7 +198,7 @@ nonisolated enum VideoEncoding {
             var config = EbSvtAv1EncConfiguration()
             var h: UnsafeMutablePointer<EbComponentType>?
             guard svt_av1_enc_init_handle(&h, &config) == EB_ErrorNone, let h else { throw Failure.encoder("init_handle") }
-            handle = h
+            defer { if handle == nil { svt_av1_enc_deinit_handle(h) } }
             let fpsNum = Int((fps * 1000).rounded())
             // A phone's: quick (preset 9: 10 and up are, SVT-AV1 says, for tools, with artefacts), tuned
             // for the eye rather than PSNR, crf 35, a key picture every 2 seconds, BT.709 as the
@@ -196,6 +211,7 @@ nonisolated enum VideoEncoding {
             }
             guard svt_av1_enc_set_parameter(h, &config) == EB_ErrorNone else { throw Failure.encoder("set_parameter") }
             guard svt_av1_enc_init(h) == EB_ErrorNone else { throw Failure.encoder("init") }
+            handle = h
         }
 
         func close() {
@@ -228,20 +244,25 @@ nonisolated enum VideoEncoding {
 
         func send(_ pixels: CVPixelBuffer, pts: CMTime) throws {
             guard let handle else { throw Failure.encoder("closed") }
-            CVPixelBufferLockBaseAddress(pixels, .readOnly)
+            guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                  CVPixelBufferGetPlaneCount(pixels) == 2,
+                  CVPixelBufferGetWidthOfPlane(pixels, 0) >= width,
+                  CVPixelBufferGetHeightOfPlane(pixels, 0) >= height,
+                  CVPixelBufferGetWidthOfPlane(pixels, 1) >= width / 2,
+                  CVPixelBufferGetHeightOfPlane(pixels, 1) >= height / 2,
+                  CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { throw Failure.noVideo }
             defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
             // 10-bit NV12 (each sample in the high 10 of 16) to planar 4:2:0 in the low 10, as SVT-AV1 takes it.
             let ys = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0) / 2, cs = CVPixelBufferGetBytesPerRowOfPlane(pixels, 1) / 2
-            let pw = min(width, CVPixelBufferGetWidthOfPlane(pixels, 0)), ph = min(height, CVPixelBufferGetHeightOfPlane(pixels, 0))
             guard let yp = CVPixelBufferGetBaseAddressOfPlane(pixels, 0)?.assumingMemoryBound(to: UInt16.self),
-                  let cp = CVPixelBufferGetBaseAddressOfPlane(pixels, 1)?.assumingMemoryBound(to: UInt16.self) else { return }
+                  let cp = CVPixelBufferGetBaseAddressOfPlane(pixels, 1)?.assumingMemoryBound(to: UInt16.self) else { throw Failure.noVideo }
             y.withUnsafeMutableBufferPointer { dst in
-                for row in 0..<ph {
+                for row in 0..<height {
                     let src = yp + row * ys, out = dst.baseAddress! + row * width
-                    for col in 0..<pw { out[col] = src[col] >> 6 }
+                    for col in 0..<width { out[col] = src[col] >> 6 }
                 }
             }
-            let cw = pw / 2, ch = ph / 2
+            let cw = width / 2, ch = height / 2
             u.withUnsafeMutableBufferPointer { ub in
                 v.withUnsafeMutableBufferPointer { vb in
                     for row in 0..<ch {

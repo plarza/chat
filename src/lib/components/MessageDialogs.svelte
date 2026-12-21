@@ -11,6 +11,7 @@
 </script>
 
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	import { segmented } from '#lib/client/motion.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms } from '#lib/client/state.svelte.ts';
@@ -75,7 +76,7 @@
 {:else if messageDialog.kind === 'source'}
 	<Dialog title="Message source" width={680} onclose={close}>
 		{#if edited}
-			<div class="mb-3 flex w-fit rounded-full bg-raised p-0.5" use:segmented>
+			<div class="mb-3 flex w-fit rounded-full bg-raised p-0.5" {@attach fromAction(segmented)}>
 				{#each [[false, 'Original'], [true, 'Latest edit']] as const as [latest, label] (label)}
 					<button class="h-8 rounded-full px-3.5 text-sm font-medium transition-colors {showLatest === latest ? 'bg-main text-fg shadow-[0_1px_2px_oklch(0_0_0/0.15)]' : 'text-muted hover:text-fg'}" aria-pressed={showLatest === latest} onclick={() => (showLatest = latest)}>{label}</button>
 				{/each}

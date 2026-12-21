@@ -41,12 +41,12 @@
 {/snippet}
 
 {#each groups as g (g)}
-	{@const custom = ids.filter((id) => SHORTCUTS[id].group === g)}
-	{@const fixed = FIXED.filter((f) => f.group === g)}
+	{const custom = $derived(ids.filter((id) => SHORTCUTS[id].group === g))}
+	{const fixed = $derived(FIXED.filter((f) => f.group === g))}
 	<p class="label mt-6 mb-2 px-1">{g}</p>
 	<div class="settings-group">
 		{#each custom as id (id)}
-			{@const changed = id in shortcuts.custom}
+			{const changed = $derived(id in shortcuts.custom)}
 			<div class="setting">
 				<span class="min-w-0">{SHORTCUTS[id].label}</span>
 				<span class="flex shrink-0 items-center justify-end gap-1">

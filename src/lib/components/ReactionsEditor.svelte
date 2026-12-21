@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fromAction } from 'svelte/attachments';
 	// Your four reactions, in one row: tap one to swap it for another emoji, drag it to move it. The
 	// first is what a double tap adds; the hover bar and the menu offer all four, then a + for any other.
 	import { haptic } from '#lib/client/device.ts';
@@ -74,7 +75,7 @@
 				class="slot {drag?.from === i ? 'lifted' : ''} {drag ? '' : 'settle'}"
 				style:transform="translateX({offset(i)}px)"
 				aria-label="{i === 0 ? 'First reaction, added by a double tap' : `Reaction ${i + 1}`}: {r.startsWith('mxc://') ? 'custom emoji' : r}. Change it, or hold Alt and an arrow key to move it."
-				use:tip={i === 0 ? 'Double tap adds this' : ''}
+				{@attach fromAction(tip, () => (i === 0 ? 'Double tap adds this' : ''))}
 				onpointerdown={(e) => down(e, i)}
 				onpointermove={move}
 				onpointerup={(e) => up(e, i)}
