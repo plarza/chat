@@ -105,6 +105,10 @@ impl Runtime {
         }
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.closed.get()
+    }
+
     pub fn shutdown(&self) {
         if self.closed.replace(true) {
             return;
@@ -135,6 +139,8 @@ mod tests {
                     });
                 }
                 a.shutdown();
+                assert!(a.is_closed());
+                assert!(!b.is_closed());
                 a.clone().spawn(async { panic!("started after shutdown") });
                 tokio::task::yield_now().await;
                 assert_eq!(count.get(), 1);

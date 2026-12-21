@@ -179,14 +179,12 @@ pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>, relo
                     return Ok(hit);
                 }
                 let got = load_from(&owner, &src, size).await?;
-                if reload {
-                    // Complete replacement before a subsequent open can see
-                    // the damaged entry again, even for an uncacheable movie.
+                if reload || got.0.len() <= CACHE_ITEM {
+                    // Finish the cache transaction before dropping the shared
+                    // request. Closing the engine can cancel a detached write,
+                    // and a racing retry could otherwise restore stale bytes.
+                    // An oversized replacement still evicts the damaged copy.
                     keep(&owner, entry, got.0.clone(), got.1.clone()).await;
-                } else if got.0.len() <= CACHE_ITEM {
-                    let (bytes, mime) = got.clone();
-                    let runtime = owner.runtime.clone();
-                    runtime.spawn(async move { keep(&owner, entry, bytes, mime).await });
                 }
                 Ok(got)
             }.boxed_local().shared();

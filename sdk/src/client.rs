@@ -371,7 +371,9 @@ impl Inner {
             })
         };
         let _guard = lock.lock().await;
-        if self.stopped.get() { return Err(Error::Cancelled); }
+        // Notification extensions open a usable store without a sync loop.
+        // Only closing that store invalidates a queued account data edit.
+        if self.runtime.is_closed() { return Err(Error::Cancelled); }
         let content = edit(self.account.borrow().get(kind));
         let was = self.account.borrow_mut().insert(kind.to_owned(), content.clone());
         self.account_changed();
