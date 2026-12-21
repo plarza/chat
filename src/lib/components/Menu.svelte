@@ -66,15 +66,21 @@
 	});
 
 	/** The sheet slides back down before it goes. */
-	let closing = $state(false);
+	let dismissing = $state<Open>();
+	const closing = $derived(!!menu.open && dismissing === menu.open);
+	$effect(() => {
+		void menu.open;
+		dragFrom = undefined;
+		dragY = 0;
+	});
 	function close() {
 		if (!touch || !menu.open) return void (menu.open = undefined);
 		if (closing) return;
-		closing = true;
+		const sheet = menu.open;
+		dismissing = sheet;
 		setTimeout(() => {
-			menu.open = undefined;
-			closing = false;
-			dragY = 0;
+			if (menu.open === sheet) menu.open = undefined;
+			if (dismissing === sheet) dismissing = undefined;
 		}, 240);
 	}
 
@@ -100,7 +106,7 @@
 	function run(item: MenuItem) {
 		if (item.disabled) return;
 		menu.open = undefined;
-		closing = false;
+		dismissing = undefined;
 		dragY = 0;
 		item.action?.();
 	}

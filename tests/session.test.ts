@@ -349,6 +349,14 @@ test('sign-out removes local access in every tab while the server is still revok
 	await hello(a);
 	await b.goto(APP);
 	await hello(b);
+	await b.evaluate(async () => {
+		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
+		const { confirmAction, toast } = await import('/src/lib/client/feedback.svelte.ts' as string);
+		lightbox.open = { source: '{"local":"left"}', filename: 'Previous account.png' };
+		toast('Previous account', 'default', () => {});
+		Object.assign(window, { decision: confirmAction({ title: 'Remove previous file?', action: 'Remove' }) });
+	});
+	await b.getByText('Remove previous file?').waitFor();
 	const gate = Promise.withResolvers<void>();
 	const started = Promise.withResolvers<void>();
 	const path = '**/_matrix/client/v3/logout*';
@@ -367,6 +375,12 @@ test('sign-out removes local access in every tab while the server is still revok
 			await tab.getByText('Sign in to Chat').waitFor({ timeout: 5000 });
 			expect(await tab.locator('aside ul li').count()).toBe(0);
 		}
+		expect(await b.evaluate(async () => {
+			const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
+			const { asking, toasts } = await import('/src/lib/client/feedback.svelte.ts' as string);
+			return [!!lightbox.open, !!asking.ask, toasts.items.length];
+		})).toEqual([false, false, 0]);
+		expect(await b.evaluate(() => (window as unknown as { decision: Promise<boolean> }).decision)).toBe(false);
 		const stored = await a.evaluate(async () => {
 			const { kv } = await import('/src/lib/worker/kv.ts' as string);
 			return !!await kv.get('session');

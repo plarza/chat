@@ -4,6 +4,7 @@ import type { RoomSummary, Space, TItem } from '#lib/protocol.ts';
 
 export interface Remembered {
 	userId: string;
+	deviceId?: string;
 	homeserver?: string;
 	displayName?: string;
 	avatarUrl?: string;

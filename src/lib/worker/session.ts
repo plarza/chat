@@ -242,13 +242,12 @@ function signOut(revoke: boolean, soft = false) {
 		if (!soft) await kv.del('session');
 		if (handedOver || token !== generation) return;
 		const client = detach();
-		if (soft) {
-			client?.close();
-			setState({ status: 'error', error: 'Your server signed you out. Sign in again.' });
-			return;
-		}
 		state = { status: 'signedOut', sync: 'idle', syncing: false };
+		if (soft) state.error = 'Your server signed you out. Sign in again.';
 		emit('session', state);
+		// Soft logout retains the worker store for reauthentication, but
+		// releases all visible account data and actions in every tab.
+		if (soft) return client?.close();
 		// Keep revocation and cleanup serialized with the next account, but
 		// the device is already signed out even if the server is slow.
 		if (client && stored && revoke) {

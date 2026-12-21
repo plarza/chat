@@ -3,25 +3,37 @@
 	import { rooms, ui, verification } from '#lib/client/state.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { reportFocus } from '#lib/client/notifications.ts';
-	import EmojiPicker from './EmojiPicker.svelte';
-	import Lightbox from './Lightbox.svelte';
+	import EmojiPicker, { picker } from './EmojiPicker.svelte';
+	import Lightbox, { lightbox } from './Lightbox.svelte';
 	import RoomList from './RoomList.svelte';
 	import RoomView from './RoomView.svelte';
 	import Switcher, { switcher } from './Switcher.svelte';
-	import MessageDialogs from './MessageDialogs.svelte';
+	import MessageDialogs, { messageDialog } from './MessageDialogs.svelte';
 	import RoomSettings from './RoomSettings.svelte';
 	import Explore, { explore } from './Explore.svelte';
 	import LeftRooms, { leftRooms } from './LeftRooms.svelte';
-	import ProfileCard from './ProfileCard.svelte';
+	import ProfileCard, { profileCard } from './ProfileCard.svelte';
 	import Verification from './Verification.svelte';
 	import { swipeBack, DURATION } from '#lib/client/gestures.ts';
 	import { narrow } from '#lib/client/device.ts';
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { isChord, shortcuts, type ShortcutId } from '#lib/client/shortcuts.svelte.ts';
 	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { trackPresence } from '#lib/client/presence.ts';
+	import { moving } from './MoveToSpace.svelte';
+	import { menu } from './Menu.svelte';
+	import { clearFeedback } from '#lib/client/feedback.svelte.ts';
 	import Empty from './Empty.svelte';
 
+	// Module state lives beyond a shell. Drop references to the old account's
+	// media, room actions, and pending destructive confirmations together.
+	onDestroy(() => {
+		clearFeedback();
+		menu.open = picker.open = lightbox.open = profileCard.open = undefined;
+		messageDialog.kind = messageDialog.target = undefined;
+		moving.roomId = explore.spaceId = undefined;
+		switcher.open = leftRooms.open = explore.open = false;
+	});
 
 	let inbox = $state<ReturnType<typeof RoomList>>();
 	function stepRoom(down: boolean, unread: boolean) {

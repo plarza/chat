@@ -12,6 +12,8 @@ export const crypto = $state<{ value: CryptoState }>({ value: { verification: 'u
 export const verification = $state<{ value: VerificationFlow }>({ value: { step: 'idle' } });
 export const warm = $state<{ value: Remembered | undefined }>({ value: undefined });
 
+// Invalidate component-local selections and in-flight work on an account change.
+export const account = $state({ revision: 0 });
 let epoch = 0;
 let identity: string | undefined;
 export async function rememberedStart() {
@@ -22,16 +24,16 @@ export async function rememberedStart() {
 	if (!stored || epoch !== opening || rooms.loaded || rooms.order.length || !['booting', 'restoring'].includes(session.value.status)) return;
 	rooms.restore(stored);
 	warm.value = stored;
-	session.value = { status: 'restoring', userId: stored.userId, homeserver: stored.homeserver, displayName: stored.displayName,
+	session.value = { status: 'restoring', userId: stored.userId, deviceId: stored.deviceId, homeserver: stored.homeserver, displayName: stored.displayName,
 		avatarUrl: stored.avatarUrl, sync: 'idle', syncing: false };
 }
 
 function remember() {
-	const { userId, homeserver, displayName, avatarUrl } = session.value;
+	const { userId, deviceId, homeserver, displayName, avatarUrl } = session.value;
 	if (!rooms.loaded || !userId || identity !== userId) return;
 	const { order, spaces, spaceOrder } = rooms;
 	rememberState(() => ({
-		userId, homeserver, displayName, avatarUrl, order, spaces, spaceOrder,
+		userId, deviceId, homeserver, displayName, avatarUrl, order, spaces, spaceOrder,
 		rooms: order.flatMap((id) => rooms.get(id) ?? [])
 	}));
 }
@@ -49,8 +51,14 @@ async function accountData(token: number) {
 }
 
 function transition(next: SessionState) {
-	const prior = identity ?? warm.value?.userId;
-	if (next.status === 'signedOut' || (prior && next.userId && next.userId !== prior)) {
+	const prior = warm.value;
+	const changed = prior && (
+		(next.userId && next.userId !== prior.userId) ||
+		(next.deviceId && prior.deviceId && next.deviceId !== prior.deviceId) ||
+		(next.homeserver && prior.homeserver && next.homeserver !== prior.homeserver)
+	);
+	if (next.status === 'signedOut' || changed) {
+		account.revision++;
 		epoch++;
 		startup = undefined;
 		if (prior) ui.reset();
@@ -70,7 +78,7 @@ function transition(next: SessionState) {
 	if (identity !== next.userId) {
 		identity = next.userId;
 		const token = ++epoch;
-		warm.value = { userId: identity, homeserver: next.homeserver, order: [], rooms: [], spaces: [], spaceOrder: [] };
+		warm.value = { userId: identity, deviceId: next.deviceId, homeserver: next.homeserver, order: [], rooms: [], spaces: [], spaceOrder: [] };
 		void accountData(token);
 	}
 	remember();
@@ -236,7 +244,9 @@ class Navigation {
 		this.place = 'chats';
 		this.last = {};
 		this.recent = [];
-		this.focus = this.account = this.callRoom = this.roomId = undefined;
+		this.spotlight = this.focus = this.account = this.callRoom = this.roomId = undefined;
+		this.callVoice = false;
+		if (linkedRoom()) void goto(location.pathname + location.search, { shallow: true, replace: true });
 		this.mobileView = 'list';
 		this.pane = undefined;
 		this.revision++;

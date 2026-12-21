@@ -33,5 +33,11 @@ export const asking = $state<{ ask?: Ask }>({});
 /** Ask before doing something that can't be undone. Resolves true to go ahead. */
 export function confirmAction(opts: Omit<Ask, 'resolve'>): Promise<boolean> {
 	asking.ask?.resolve(false);
-	return new Promise((resolve) => (asking.ask = { danger: true, ...opts, resolve }));
+	return new Promise((resolve) => { asking.ask = { danger: true, ...opts, resolve }; });
+}
+
+export function clearFeedback() {
+	asking.ask?.resolve(false);
+	asking.ask = undefined;
+	toasts.items = [];
 }

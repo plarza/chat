@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { connect } from '#lib/client/bridge.ts';
-	import { rememberedStart, session, start, warm } from '#lib/client/state.svelte.ts';
+	import { account, rememberedStart, session, start, warm } from '#lib/client/state.svelte.ts';
 	import { startNotifications } from '#lib/client/notifications.ts';
 	import Login from './Login.svelte';
 	import Shell from './Shell.svelte';
@@ -37,7 +37,7 @@
 		<p>Open in another tab</p>
 	</main>
 {:else if session.value.status === 'ready' || (warm.value && session.value.status === 'restoring')}
-	<Shell />
+	{#key account.revision}<Shell />{/key}
 {:else}
 	<Login />
 {/if}
