@@ -131,3 +131,52 @@ test('holding a reaction shows who reacted, and leaves it as it was', async () =
 	expect(await phone.getByRole('menu').count()).toBe(0);
 	expect(await pill.getAttribute('aria-label')).toBe(label);
 }, 30_000);
+
+test('a cancelled drag, pinch and one-finger continuation never count as taps or dismiss a photo', async () => {
+	await phone.evaluate(async () => {
+		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
+		lightbox.open = { source: 'demo:mandelbrot.png', filename: 'Gesture test' };
+	});
+	const image = phone.locator('img[alt="Gesture test"][src]');
+	await image.evaluate((img: HTMLImageElement) => img.decode());
+	const zoom = () => image.evaluate((img) => Number(img.style.transform.match(/scale\(([^)]+)\)/)?.[1]));
+	const start = (...xs: number[]) => cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: xs.map((x) => ({ x, y: 384 })) });
+	const end = () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	try {
+		await start(192);
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 192, y: 544 }] });
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+		expect(await phone.evaluate(async () => !!(await import('/src/lib/components/Lightbox.svelte' as string)).lightbox.open)).toBe(true);
+		await start(128, 256);
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 64, y: 384 }, { x: 320, y: 384 }] });
+		await end();
+		await start(192);
+		await end();
+		expect(await zoom()).toBeCloseTo(2);
+		await start(192);
+		await end();
+		expect(await zoom()).toBe(1);
+		await start(192);
+		await end();
+		await start(192);
+		await end();
+		expect(await zoom()).toBeCloseTo(2.5);
+	} finally {
+		await phone.keyboard.press('Escape');
+	}
+}, 16_384);
+
+test('cancelling a swipe leaves both the open chat and the composer alone', async () => {
+	const article = phone.locator('article[data-can-reply]').last();
+	const { x, y } = await centre(article);
+	for (const dx of [-128, 256]) {
+		const startX = dx > 0 ? 64 : x;
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: startX, y }] });
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: startX + dx, y }] });
+		if (dx < 0) expect(await article.locator('.swipe-reply[data-armed="1"]').count()).toBe(1);
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+		await phone.waitForFunction(() => !document.querySelector('.swipe-reply, [style*="translate3d("][style*="420ms"]'));
+		expect(await phone.locator('.composer').getByText(/Replying to/).count()).toBe(0);
+		expect(await phone.evaluate(async () => (await import('/src/lib/client/state.svelte.ts' as string)).ui.mobileView)).toBe('room');
+	}
+}, 16_384);

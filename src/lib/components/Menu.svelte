@@ -87,7 +87,12 @@
 	// Drag the sheet down to dismiss it.
 	let dragY = $state(0);
 	let dragFrom = $state<number>();
+	function cancelDrag() {
+		dragFrom = undefined;
+		dragY = 0;
+	}
 	function dragStart(e: TouchEvent) {
+		if (e.touches.length !== 1) return cancelDrag();
 		const list = (e.currentTarget as HTMLElement).querySelector('[data-sheet-list]');
 		if (list && list.scrollTop > 0 && list.contains(e.target as Node)) return;
 		dragFrom = e.touches[0].clientY;
@@ -150,7 +155,7 @@
 		ontouchstart={dragStart}
 		ontouchmove={dragMove}
 		ontouchend={dragEnd}
-		ontouchcancel={dragEnd}
+		ontouchcancel={cancelDrag}
 	>
 		{#if o.reactions}
 			{const r = $derived(o.reactions)}

@@ -24,7 +24,7 @@ interface Drag {
 	/** -1 drags to the left, 1 to the right. */
 	dir: -1 | 1;
 	move(dx: number): void;
-	end(dx: number, velocity: number): void;
+	end(dx: number, velocity: number, cancelled: boolean): void;
 }
 
 /**
@@ -39,8 +39,15 @@ function horizontal(node: HTMLElement, begin: (e: TouchEvent) => Drag | undefine
 	let y0 = 0;
 	let samples: { x: number; t: number }[] = [];
 
-	function start(e: TouchEvent) {
+	// A browser cancellation or a second finger must unwind the visual
+	// displacement without activating the action we were about to take.
+	function cancel() {
+		if (state === 'active') drag?.end(0, 0, true);
 		state = 'ignored';
+		drag = undefined;
+	}
+	function start(e: TouchEvent) {
+		cancel();
 		if (e.touches.length !== 1 || ownsHorizontal(e.target, node)) return;
 		drag = begin(e);
 		if (!drag) return;
@@ -70,18 +77,18 @@ function horizontal(node: HTMLElement, begin: (e: TouchEvent) => Drag | undefine
 		const first = samples.find((s) => last.t - s.t < 100) ?? samples[0];
 		const velocity = last.t > first.t ? (last.x - first.x) / (last.t - first.t) : 0;
 		const dx = (e.changedTouches[0]?.clientX ?? last.x) - x0;
-		drag.end(dx, velocity);
+		drag.end(dx, velocity, false);
 		drag = undefined;
 	}
 	node.addEventListener('touchstart', start, { passive: true });
 	node.addEventListener('touchmove', move, { passive: true });
 	node.addEventListener('touchend', end, { passive: true });
-	node.addEventListener('touchcancel', end, { passive: true });
+	node.addEventListener('touchcancel', cancel, { passive: true });
 	return () => {
 		node.removeEventListener('touchstart', start);
 		node.removeEventListener('touchmove', move);
 		node.removeEventListener('touchend', end);
-		node.removeEventListener('touchcancel', end);
+		node.removeEventListener('touchcancel', cancel);
 	};
 }
 
@@ -104,8 +111,18 @@ interface SwipeBack {
  */
 export function swipeBack(node: HTMLElement, opts: SwipeBack) {
 	let o = opts;
+	let finish: ReturnType<typeof setTimeout> | undefined;
+	let frame = 0;
+	let reset: (() => void) | undefined;
+	function interrupt() {
+		clearTimeout(finish);
+		cancelAnimationFrame(frame);
+		reset?.();
+		reset = undefined;
+	}
 	const destroy = horizontal(node, () => {
 		if (!o.enabled()) return;
+		interrupt();
 		const under = o.under?.() ?? undefined;
 		const width = node.getBoundingClientRect().width || innerWidth;
 		const set = (x: number, animate: boolean) => {
@@ -135,15 +152,19 @@ export function swipeBack(node: HTMLElement, opts: SwipeBack) {
 			dir: 1,
 			move: (dx) => set(Math.max(0, dx), false),
 			end(dx, v) {
+				reset = clear;
 				const done = (dx > width * 0.4 && v > -0.3) || v > 0.5;
 				set(done ? width : 0, true);
-				setTimeout(() => {
-					if (done) {
+				finish = setTimeout(() => {
+					if (done && o.enabled()) {
 						haptic();
 						o.onback();
 					}
 					// Let the layer's own classes take over again, without animating.
-					requestAnimationFrame(clear);
+					frame = requestAnimationFrame(() => {
+						clear();
+						reset = undefined;
+					});
 				}, DURATION);
 			}
 		};
@@ -152,7 +173,10 @@ export function swipeBack(node: HTMLElement, opts: SwipeBack) {
 		update(next: SwipeBack) {
 			o = next;
 		},
-		destroy
+		destroy() {
+			destroy();
+			interrupt();
+		}
 	};
 }
 
@@ -199,7 +223,7 @@ export function messageGestures(node: HTMLElement, opts: MessageGestures) {
 					if (now) haptic();
 				}
 			},
-			end() {
+			end(_dx, _v, cancelled) {
 				article.style.transition = `transform 380ms ${EASE}`;
 				article.style.transform = '';
 				const i = icon;
@@ -209,7 +233,7 @@ export function messageGestures(node: HTMLElement, opts: MessageGestures) {
 					i.style.transform = 'translate3d(0,-50%,0) scale(0.6)';
 					setTimeout(() => i.remove(), 400);
 				}
-				if (armed) o.reply(article.dataset.itemId!);
+				if (armed && !cancelled) o.reply(article.dataset.itemId!);
 			}
 		};
 	});
@@ -217,8 +241,10 @@ export function messageGestures(node: HTMLElement, opts: MessageGestures) {
 	// Double tap: two quick taps in the same place on the same message, not on a control.
 	let last: { id: string; x: number; y: number; t: number } | undefined;
 	let down: { x: number; y: number; t: number } | undefined;
+	function resetTaps() { last = down = undefined; }
 	function tstart(e: TouchEvent) {
-		down = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp } : undefined;
+		if (e.touches.length !== 1) return resetTaps();
+		down = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp };
 	}
 	function tend(e: TouchEvent) {
 		const t = e.changedTouches[0];
@@ -242,6 +268,7 @@ export function messageGestures(node: HTMLElement, opts: MessageGestures) {
 	node.addEventListener('touchstart', tstart, { passive: true });
 	// Not passive: the second tap's click is cancelled.
 	node.addEventListener('touchend', tend);
+	node.addEventListener('touchcancel', resetTaps, { passive: true });
 
 	return {
 		update(next: MessageGestures) {
@@ -251,6 +278,7 @@ export function messageGestures(node: HTMLElement, opts: MessageGestures) {
 			destroySwipe();
 			node.removeEventListener('touchstart', tstart);
 			node.removeEventListener('touchend', tend);
+			node.removeEventListener('touchcancel', resetTaps);
 		}
 	};
 }
@@ -280,9 +308,11 @@ export function installLongPress() {
 	let start: { x: number; y: number; target: Element } | undefined;
 	let opened = false;
 	let pressed: HTMLElement | undefined;
+	let highlight: ReturnType<typeof setTimeout> | undefined;
 
 	const cancel = () => {
 		clearTimeout(timer);
+		clearTimeout(highlight);
 		timer = undefined;
 		start = undefined;
 		pressed?.classList.remove('pressing');
@@ -300,7 +330,7 @@ export function installLongPress() {
 			start = { x: t.clientX, y: t.clientY, target };
 			// The thing being held sinks a little, as iOS does before its menu opens.
 			pressed = target.closest<HTMLElement>('[data-item-id], li > button.row, [data-press]') ?? undefined;
-			if (pressed) setTimeout(() => pressed?.classList.add('pressing'), 120);
+			if (pressed) highlight = setTimeout(() => pressed?.classList.add('pressing'), 120);
 			timer = setTimeout(() => {
 				if (!start) return;
 				const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start.x, clientY: start.y });

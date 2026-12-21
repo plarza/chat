@@ -16,6 +16,7 @@
 
 	$effect(() => {
 		const o = lightbox.open;
+		resetView();
 		full = undefined;
 		failed = false;
 		if (!o) return;
@@ -37,69 +38,108 @@
 		};
 	});
 
-	const close = () => {
-		lightbox.open = undefined;
-		zoom = 1;
-		pan = { x: 0, y: 0 };
-		drag = 0;
-	};
+	const close = () => { lightbox.open = undefined; };
 
-	// Touch: pinch or double-tap to zoom, drag to look around a zoomed image, and drag an
-	// unzoomed one down (or up) to put it away, as in Photos.
+	type Point = { x: number; y: number };
+	type Pan = { kind: 'pan'; start: Point; origin: Point; tap?: number };
+	type Pinch = { kind: 'pinch'; start: Point; origin: Point; distance: number; scale: number };
 	let zoom = $state(1);
 	let pan = $state({ x: 0, y: 0 });
 	let drag = $state(0);
 	let moving = $state(false);
-	let gesture: { kind: 'pinch'; d0: number; z0: number } | { kind: 'pan'; x0: number; y0: number; p0: { x: number; y: number } } | undefined;
-	let lastTap = 0;
+	let gesture: Pinch | Pan | undefined;
+	let lastTap: (Point & { time: number }) | undefined;
+	let width = $state(0);
+	let height = $state(0);
 	const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+	const midpoint = (t: TouchList) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
 
-	function ontouchstart(e: TouchEvent) {
+	function resetView() {
+		clearTimeout(settle);
+		moving = false;
+		grab = gesture = lastTap = undefined;
+		zoom = 1;
+		pan = { x: 0, y: 0 };
+		drag = 0;
+	}
+
+	// Measure the untransformed image on resize, never in the move handler.
+	function constrain(x: number, y: number) {
+		const limit = (n: number, size: number) => {
+			const max = Math.max(0, size * (zoom - 1) / 2);
+			return Math.max(-max, Math.min(max, n));
+		};
+		return { x: limit(x, width), y: limit(y, height) };
+	}
+
+	// Hold the point under the fingers, including when both move together.
+	function scaleAt(z: number, base: number, origin: Point, start: Point, at: Point) {
+		zoom = Math.min(5, Math.max(1, z));
+		const k = zoom / base;
+		pan = constrain(
+			(origin.x - (start.x - innerWidth / 2)) * k + at.x - innerWidth / 2,
+			(origin.y - (start.y - innerHeight / 2)) * k + at.y - innerHeight / 2
+		);
+	}
+	function zoomAt(z: number, x: number, y: number) {
+		scaleAt(z, zoom, pan, { x, y }, { x, y });
+	}
+
+	function begin(touches: TouchList, tap?: number) {
 		moving = true;
-		if (e.touches.length === 2) gesture = { kind: 'pinch', d0: dist(e.touches), z0: zoom };
-		else if (e.touches.length === 1) gesture = { kind: 'pan', x0: e.touches[0].clientX, y0: e.touches[0].clientY, p0: { ...pan } };
+		drag = 0;
+		if (!tap) lastTap = undefined;
+		if (touches.length === 2) {
+			gesture = { kind: 'pinch', start: midpoint(touches), origin: pan, distance: Math.max(1, dist(touches)), scale: zoom };
+		} else if (touches.length === 1) {
+			const { clientX: x, clientY: y } = touches[0];
+			gesture = { kind: 'pan', start: { x, y }, origin: pan, tap };
+		} else gesture = undefined;
+	}
+	function ontouchstart(e: TouchEvent) {
+		if ((e.target as Element).closest('button')) return;
+		clearTimeout(settle);
+		begin(e.touches, e.touches.length === 1 ? e.timeStamp : undefined);
 	}
 	function ontouchmove(e: TouchEvent) {
 		if (!gesture) return;
 		if (gesture.kind === 'pinch' && e.touches.length === 2) {
-			zoom = Math.min(5, Math.max(0.7, (gesture.z0 * dist(e.touches)) / gesture.d0));
+			const g = gesture;
+			scaleAt(g.scale * dist(e.touches) / g.distance, g.scale, g.origin, g.start, midpoint(e.touches));
 		} else if (gesture.kind === 'pan' && e.touches.length === 1) {
-			const dx = e.touches[0].clientX - gesture.x0;
-			const dy = e.touches[0].clientY - gesture.y0;
-			if (zoom > 1.01) pan = { x: gesture.p0.x + dx, y: gesture.p0.y + dy };
+			const dx = e.touches[0].clientX - gesture.start.x;
+			const dy = e.touches[0].clientY - gesture.start.y;
+			if (Math.hypot(dx, dy) > 8) gesture.tap = undefined;
+			if (zoom > 1.01) pan = constrain(gesture.origin.x + dx, gesture.origin.y + dy);
 			else drag = dy;
 		}
 	}
-	function ontouchend(e: TouchEvent) {
-		if (e.touches.length) return;
+	function ontouchcancel() {
 		moving = false;
+		gesture = lastTap = undefined;
+		drag = 0;
+	}
+	function ontouchend(e: TouchEvent) {
+		// A remaining finger may pan, but lifting it cannot complete a tap.
+		if (e.touches.length) return begin(e.touches);
+		const g = gesture;
 		gesture = undefined;
+		moving = false;
 		if (Math.abs(drag) > 110) return close();
 		drag = 0;
-		if (zoom < 1) zoom = 1;
-		if (zoom <= 1.01) pan = { x: 0, y: 0 };
-		// Double tap: zoom in where tapped, or back out.
 		const t = e.changedTouches[0];
-		if (e.timeStamp - lastTap < 300 && t) {
-			lastTap = 0;
-			if (zoom > 1.01) {
-				zoom = 1;
-				pan = { x: 0, y: 0 };
-			} else {
-				zoom = 2.5;
-				pan = { x: (innerWidth / 2 - t.clientX) * 1.5, y: (innerHeight / 2 - t.clientY) * 1.5 };
-			}
-		} else lastTap = e.timeStamp;
+		if (g?.kind !== 'pan' || g.tap === undefined || e.timeStamp - g.tap > 300 || !t ||
+			Math.hypot(t.clientX - g.start.x, t.clientY - g.start.y) > 8) {
+			lastTap = undefined;
+			return;
+		}
+		if (lastTap && e.timeStamp - lastTap.time < 300 && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 32) {
+			lastTap = undefined;
+			if (e.cancelable) e.preventDefault();
+			zoomAt(zoom > 1.01 ? 1 : 2.5, t.clientX, t.clientY);
+		} else lastTap = { x: t.clientX, y: t.clientY, time: e.timeStamp };
 	}
 
-	// With a mouse: double-click to zoom in where clicked (or back out), a pinch on a trackpad or
-	// ⌘/Ctrl and the wheel to zoom, and drag a zoomed picture to look around it.
-	function zoomAt(z: number, x: number, y: number) {
-		const next = Math.min(5, Math.max(1, z));
-		const k = next / zoom;
-		pan = next === 1 ? { x: 0, y: 0 } : { x: (pan.x - (x - innerWidth / 2)) * k + (x - innerWidth / 2), y: (pan.y - (y - innerHeight / 2)) * k + (y - innerHeight / 2) };
-		zoom = next;
-	}
 	function onwheel(e: WheelEvent) {
 		if (!e.ctrlKey && !e.metaKey) return;
 		e.preventDefault();
@@ -118,9 +158,10 @@
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 	}
 	function onpointermove(e: PointerEvent) {
-		if (grab) pan = { x: grab.p.x + e.clientX - grab.x, y: grab.p.y + e.clientY - grab.y };
+		if (grab) pan = constrain(grab.p.x + e.clientX - grab.x, grab.p.y + e.clientY - grab.y);
 	}
 	function onpointerup() {
+		if (!grab) return;
 		grab = undefined;
 		moving = false;
 	}
@@ -130,8 +171,8 @@
 	onkeydown={(e) => {
 		if (!lightbox.open || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === 'Escape') close();
-		else if (e.key === '+' || e.key === '=') zoom = Math.min(5, zoom * 1.25);
-		else if (e.key === '-') zoom = Math.max(1, zoom / 1.25);
+		else if (e.key === '+' || e.key === '=') zoomAt(zoom * 1.25, innerWidth / 2, innerHeight / 2);
+		else if (e.key === '-') zoomAt(zoom / 1.25, innerWidth / 2, innerHeight / 2);
 		else if (e.key === '0') {
 			zoom = 1;
 			pan = { x: 0, y: 0 };
@@ -152,7 +193,7 @@
 		{ontouchstart}
 		{ontouchmove}
 		{ontouchend}
-		ontouchcancel={ontouchend}
+		{ontouchcancel}
 	>
 		<header class="box-content flex h-14 shrink-0 items-center gap-2.5 pr-3 pl-4 pt-[env(safe-area-inset-top)] text-white transition-opacity {drag || zoom > 1.01 ? 'opacity-0' : ''}">
 			{#if o.from}
@@ -172,6 +213,8 @@
 		<div class="relative grid min-h-0 flex-1 place-items-center p-4 pt-0" {onwheel}>
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 			<img
+				bind:clientWidth={width}
+				bind:clientHeight={height}
 				src={full ?? o.preview}
 				alt={o.filename}
 				class="animate-pop max-h-[calc(100dvh-72px)] max-w-[calc(100vw-32px)] rounded object-contain select-none {full || failed ? '' : 'blur-sm'} {moving ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'} {zoom > 1.01 ? (grab ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'}"
