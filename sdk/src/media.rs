@@ -56,7 +56,7 @@ fn mxc_parts(mxc: &str) -> Result<(&str, &str)> {
 }
 
 pub type Fetched = (Arc<Vec<u8>>, Option<String>);
-type Pending = WeakShared<LocalBoxFuture<'static, std::result::Result<Fetched, String>>>;
+type Pending = WeakShared<LocalBoxFuture<'static, Result<Fetched>>>;
 
 /// A worker can serve successive accounts. Each store owns its own eviction
 /// order and shares downloads only between callers on that account.
@@ -93,28 +93,6 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
     };
     let mime = res.header("content-type").map(str::to_owned);
     Ok((Arc::new(res.body), mime))
-}
-
-/// One download, shared by everyone who asks for it while it's going.
-async fn fetch_shared(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
-    let key = format!("{mxc}|{size:?}");
-    let fut = {
-        let mut downloads = c.media.inflight.borrow_mut();
-        if let Some(current) = downloads.get(&key).and_then(Pending::upgrade) {
-            current
-        } else {
-            let (c, mxc) = (c.clone(), mxc.to_owned());
-            let next = async move { fetch(&c, &mxc, size).await.map_err(|e| e.to_string()) }.boxed_local().shared();
-            downloads.insert(key.clone(), next.downgrade().expect("new download"));
-            next
-        }
-    };
-    let out = fut.clone().await;
-    let mut downloads = c.media.inflight.borrow_mut();
-    if downloads.get(&key).and_then(Pending::upgrade).is_some_and(|current| current.ptr_eq(&fut)) {
-        downloads.remove(&key);
-    }
-    out.map_err(Error::Network)
 }
 
 /// What the media cache keeps: its entries, oldest first, with their sizes.
@@ -182,20 +160,44 @@ fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
 
 /// A media reference's bytes (and type): a thumbnail at `size`, or the whole file.
 pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
-    if source.contains("\"local\"") {
-        return load_from(c, source, size).await;
+    let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
+    if src.get("local").is_some() {
+        return load_from(c, &src, None).await;
     }
+    // The server cannot scale encrypted media. Both clients decode the same
+    // original at different display sizes. Keep supplied thumbnails distinct
+    // by using the entire source descriptor (including its keys) as identity.
+    let size = if src.get("file").is_some() { None } else { size };
     let key = format!("{source}|{size:?}");
-    if let Some(hit) = cached(c, &key).await {
-        return Ok(hit);
+    let fut = {
+        let mut downloads = c.media.inflight.borrow_mut();
+        if let Some(current) = downloads.get(&key).and_then(Pending::upgrade) {
+            current
+        } else {
+            // Share the store read, decryption and cache write as well as the
+            // network request. Keep the original error type for all callers.
+            let (owner, entry) = (c.clone(), key.clone());
+            let next = async move {
+                if let Some(hit) = cached(&owner, &entry).await {
+                    return Ok(hit);
+                }
+                let got = load_from(&owner, &src, size).await?;
+                keep(&owner, entry, got.0.clone(), got.1.clone());
+                Ok(got)
+            }.boxed_local().shared();
+            downloads.insert(key.clone(), next.downgrade().expect("new download"));
+            next
+        }
+    };
+    let out = fut.clone().await;
+    let mut downloads = c.media.inflight.borrow_mut();
+    if downloads.get(&key).and_then(Pending::upgrade).is_some_and(|current| current.ptr_eq(&fut)) {
+        downloads.remove(&key);
     }
-    let got = load_from(c, source, size).await?;
-    keep(c, key, got.0.clone(), got.1.clone());
-    Ok(got)
+    out
 }
 
-async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
-    let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
+async fn load_from(c: &Client, src: &Value, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
     if let Some(local) = src["local"].as_str() {
         // The queue already owns the bytes, including after a restart.
         let queue = c.sends.borrow();
@@ -206,7 +208,7 @@ async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> 
     }
     if let Some(file) = src.get("file") {
         let url = file["url"].as_str().ok_or_else(|| Error::invalid("An encrypted file without a URL"))?;
-        let (cipher, _) = fetch_shared(c, url, None).await?;
+        let (cipher, _) = fetch(c, url, None).await?;
         let mut info_json = file.clone();
         if let Some(o) = info_json.as_object_mut() {
             o.remove("url");
@@ -220,7 +222,7 @@ async fn load_from(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> 
         return Ok((Arc::new(out), file["mimetype"].as_str().map(str::to_owned)));
     }
     let url = src["url"].as_str().ok_or_else(|| Error::invalid("No media there"))?;
-    fetch_shared(c, url, size).await
+    fetch(c, url, size).await
 }
 
 /// Uploads bytes to the media repository; answers the `mxc://` URI.

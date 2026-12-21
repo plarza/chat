@@ -96,11 +96,22 @@ function urlOf(entry: Entry): string {
 
 type MediaOpts = { width?: number; height?: number; mimetype?: string; animated?: boolean };
 
+/** Encrypted and outgoing sources are decoded locally, at original size.
+ * A supplied thumbnail has its own source and therefore its own cache key. */
+export function originalOnly(source: string) {
+	if (source?.[0] !== '{') return false;
+	try {
+		const record = JSON.parse(source);
+		return 'file' in record || 'local' in record;
+	} catch { return false; }
+}
+
 function mediaKey(source: string, opts: MediaOpts) {
 	const dpr = Math.min(devicePixelRatio || 1, 2);
-	const w = opts.width ? Math.round(opts.width * dpr) : undefined;
-	const h = opts.height ? Math.round(opts.height * dpr) : undefined;
-	return { key: `${source}|${w ?? ''}x${h ?? ''}|${opts.animated ? 'a' : ''}`, w, h };
+	const sized = opts.width && opts.height && !originalOnly(source);
+	const w = sized ? Math.round(opts.width! * dpr) : undefined;
+	const h = sized ? Math.round(opts.height! * dpr) : undefined;
+	return { key: `${source}|${w ?? ''}x${h ?? ''}|${sized && opts.animated ? 'a' : ''}`, w, h };
 }
 
 /** A media file (or a thumbnail of it, when a size is given). */
@@ -124,9 +135,12 @@ export async function retainMedia(source: string, opts: MediaOpts) {
 	const entry = await mediaEntry(source, opts);
 	entry.readers++;
 	const url = urlOf(entry);
+	let released = false;
 	return {
 		url, blob: entry.blob,
 		release() {
+			if (released) return;
+			released = true;
 			if (--entry.readers === 0 && !entry.cached) {
 				URL.revokeObjectURL(url);
 				entry.url = undefined;

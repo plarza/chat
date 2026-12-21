@@ -85,3 +85,61 @@ test('forgetting an account revokes cached media and rejects late downloads', as
 	});
 	expect(result).toEqual({ retained: true, revoked: true, pending: 'AbortError', cleared: true });
 });
+
+test('encrypted images skip a duplicate scaled request but keep their supplied thumbnail', async () => {
+	await page.goto(app);
+	const choices = await page.evaluate(async () => {
+		const path = '/src/lib/client/picture.ts';
+		const { pictures } = await import(path);
+		const source = JSON.stringify({ file: { url: 'mxc://example/full' } });
+		const thumbnail = JSON.stringify({ file: { url: 'mxc://example/thumb' } });
+		const size = { width: 128, height: 128 };
+		const large = { source, mimetype: 'image/png', size: 524288, thumbnail };
+		return [
+			pictures(large, size, false).map((p: {source: string}) => JSON.parse(p.source).file.url),
+			pictures({ ...large, thumbnail: undefined }, size, false).length,
+			pictures({ ...large, source: 'mxc://example/plain' }, size, false).length,
+			pictures({ ...large, source: '{"local":"outgoing"}' }, size, false).length
+		];
+	});
+	expect(choices).toEqual([['mxc://example/thumb', 'mxc://example/full'], 1, 3, 2]);
+});
+
+test('concurrent viewers share one AVIF conversion when native decoding is unavailable', async () => {
+	await page.goto(app);
+	await page.getByRole('button', { name: /^general/ }).first().click();
+	const bytes = await Bun.file('tests/wide.avif').bytes();
+	const result = await page.evaluate(async (data) => {
+		const { sdk } = await import('/src/lib/client/bridge.ts' as string);
+		const { loadPicture } = await import('/src/lib/client/picture.ts' as string);
+		await sdk.sendAttachment({
+			roomId: '!test:demo', kind: 'image', filename: 'fallback.avif', localId: 'fallback',
+			data: data.buffer, mimetype: 'image/avif'
+		});
+		const WorkerCtor = window.Worker;
+		const decode = HTMLImageElement.prototype.decode;
+		let conversions = 0;
+		window.Worker = class extends WorkerCtor {
+			constructor(...args: ConstructorParameters<typeof WorkerCtor>) {
+				super(...args);
+				if (String(args[0]).includes('avif-decode')) conversions++;
+			}
+		};
+		HTMLImageElement.prototype.decode = async function () {
+			if (this.src.startsWith('blob:')) throw new Error('Native decode unavailable');
+			return decode.call(this);
+		};
+		try {
+			const picture = { source: 'sent:fallback', opts: { mimetype: 'image/avif' } };
+			const [timeline, viewer] = await Promise.all([loadPicture(picture), loadPicture(picture)]);
+			timeline.release();
+			const type = (await fetch(viewer.url)).headers.get('content-type');
+			viewer.release();
+			return { conversions, type };
+		} finally {
+			HTMLImageElement.prototype.decode = decode;
+			window.Worker = WorkerCtor;
+		}
+	}, bytes);
+	expect(result).toEqual({ conversions: 1, type: 'image/png' });
+}, 32_768);

@@ -1,5 +1,5 @@
 import type { MediaInfo } from '#lib/protocol.ts';
-import { retainMedia } from './media.ts';
+import { originalOnly, retainMedia } from './media.ts';
 
 type Size = { width: number; height: number };
 export type Picture = { source: string; opts: Size | { mimetype?: string } };
@@ -12,6 +12,7 @@ export function pictures(m: MediaInfo, size: Size, video: boolean): Picture[] {
 	const full = { source: m.source, opts: { mimetype: m.mimetype } };
 	const scaled = { source: m.source, opts: size };
 	const whole = m.animated || (m.size !== undefined && m.size < 200_000) || m.mimetype === 'image/svg+xml';
+	if (originalOnly(m.source)) return whole ? [full, ...preview] : [...preview, full];
 	if (whole) return [full, ...preview, scaled];
 	return [...preview, scaled, full];
 }
@@ -38,6 +39,18 @@ async function decodeAvif(blob: Blob): Promise<Blob> {
 }
 
 const decoded = new WeakMap<Blob, Promise<void>>();
+const decoding = new WeakMap<Blob, Promise<Blob>>();
+
+// A timeline and lightbox can fail the same native decode in one frame.
+// Share the conversion without keeping the expanded PNG once it finishes.
+function softwareDecode(blob: Blob) {
+	let pending = decoding.get(blob);
+	if (!pending) {
+		pending = decodeAvif(blob).finally(() => decoding.delete(blob));
+		decoding.set(blob, pending);
+	}
+	return pending;
+}
 export interface LoadedPicture { url: string; release(): void }
 
 /** Verify a picture once per cached blob, including when the timeline and
@@ -57,7 +70,7 @@ export async function loadPicture(pic: Picture): Promise<LoadedPicture> {
 	} catch {
 		held.release();
 		decoded.delete(held.blob);
-		const url = URL.createObjectURL(await decodeAvif(held.blob));
+		const url = URL.createObjectURL(await softwareDecode(held.blob));
 		return { url, release: () => URL.revokeObjectURL(url) };
 	}
 }

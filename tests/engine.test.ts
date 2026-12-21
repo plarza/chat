@@ -666,3 +666,44 @@ test('over a slow link, a reaction shows at once and stays, and taken back, stay
 		link.stop();
 	}
 }, 120_000);
+
+test('an encrypted preview and its full-size media need only one download', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const me = await account('photographer');
+	const roomId = await me.createRoom({
+		name: 'Gallery',
+		initial_state: [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }]
+	});
+	const topic = 'timeline:' + roomId;
+	let downloads = 0;
+	const proxy = proxyLink(HS, 0, async (url) => {
+		if (url.pathname.includes('/media/download/')) downloads++;
+		return undefined;
+	});
+	const view = new Engine();
+	try {
+		await view.signIn(proxy.url, 'photographer', PASSWORD);
+		await view.until('rooms', 'Gallery');
+		await view.run('subscribe', topic);
+		const data = await Bun.file(new URL('../static/apple-touch-icon.png', import.meta.url)).bytes();
+		await view.run('sendAttachment', {
+			roomId, localId: 'photo', filename: 'photo.png', mimetype: 'image/png', kind: 'image', width: 180, height: 180
+		}, Buffer.from(data).toString('hex'));
+		const source = await view.when(() => {
+			for (const row of timelineOf(view, topic).items) {
+				if (row.kind === 'event' && !row.isLocal && row.content.type === 'media') return row.content.media.source;
+			}
+		}, 'the synced photo');
+		expect(JSON.parse(source).file).toBeDefined();
+		expect((await view.run('media', source, 128, 128)).bytes).toBe(data.length);
+		// A subsequent durable send also flushes the earlier cache write.
+		await view.call('send', { roomId, body: 'next' });
+		await view.run('close');
+		await view.run('open', view.dir, view.key, false);
+		expect((await view.run('media', source)).bytes).toBe(data.length);
+		expect(downloads).toBe(1);
+	} finally {
+		view.stop();
+		proxy.stop();
+	}
+}, 65_536);

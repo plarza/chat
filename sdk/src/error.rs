@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 /// Everything that can go wrong, classified once where it happens.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 pub enum Error {
     /// No answer: offline, refused, or timed out. Worth trying again.
     #[error("{0}")]
