@@ -56,7 +56,8 @@ export class Engine {
 	private next = 1;
 	private waiting = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>();
 	readonly events: Ev[] = [];
-	private watchers: (() => void)[] = [];
+	private watchers = new Set<() => void>();
+	private ended?: Error;
 	readonly dir: string;
 	readonly key: string;
 	readonly pid: number;
@@ -86,10 +87,18 @@ export class Engine {
 					}
 				}
 			}
-		})();
+		})().then(() => this.end(new Error('Engine driver exited')), (error) => this.end(error));
+	}
+
+	private end(error: Error) {
+		this.ended = error;
+		for (const request of this.waiting.values()) request.fail(error);
+		this.waiting.clear();
+		for (const watcher of this.watchers) watcher();
 	}
 
 	run(fn: string, ...args: unknown[]): Promise<any> {
+		if (this.ended) return Promise.reject(this.ended);
 		const id = this.next++;
 		this.p.stdin.write(`${JSON.stringify({ id, fn, args })}\n`);
 		this.p.stdin.flush();
@@ -103,36 +112,42 @@ export class Engine {
 	/** Waits until `check`, run after each event, answers something; answers that. */
 	when<T>(check: () => T | undefined, what: string, ms = 60_000): Promise<T> {
 		return new Promise((ok, fail) => {
-			const found = check();
-			if (found !== undefined) return ok(found);
-			const timer = setTimeout(() => fail(new Error(`not ${what} in ${ms} ms`)), ms);
-			const w = () => {
-				const f = check();
-				if (f === undefined) return;
+			const finish = () => {
 				clearTimeout(timer);
-				this.watchers.splice(this.watchers.indexOf(w), 1);
-				ok(f);
+				this.watchers.delete(watch);
 			};
-			this.watchers.push(w);
+			const watch = () => {
+				try {
+					const value = check();
+					if (value === undefined) {
+						if (this.ended) throw this.ended;
+						return;
+					}
+					finish();
+					ok(value);
+				} catch (error) {
+					finish();
+					fail(error);
+				}
+			};
+			const timer = setTimeout(() => {
+				finish();
+				fail(new Error(`not ${what} in ${ms} ms`));
+			}, ms);
+			this.watchers.add(watch);
+			watch();
 		});
 	}
 
 	/** Waits until an event on `topic` (or a topic starting `topic:`) carries `text`. */
 	until(topic: string, text: string, ms = 60_000): Promise<Ev> {
-		const hit = () => this.events.find((e) => (e.ev === topic || e.ev.startsWith(`${topic}:`)) && JSON.stringify(e.data).includes(text));
-		return new Promise((ok, fail) => {
-			const found = hit();
-			if (found) return ok(found);
-			const timer = setTimeout(() => fail(new Error(`no ${topic} with ${text} in ${ms} ms`)), ms);
-			const w = () => {
-				const f = hit();
-				if (!f) return;
-				clearTimeout(timer);
-				this.watchers.splice(this.watchers.indexOf(w), 1);
-				ok(f);
-			};
-			this.watchers.push(w);
-		});
+		let index = 0;
+		return this.when(() => {
+			for (; index < this.events.length; index++) {
+				const event = this.events[index];
+				if ((event.ev === topic || event.ev.startsWith(`${topic}:`)) && JSON.stringify(event.data).includes(text)) return event;
+			}
+		}, `${topic} with ${text}`, ms);
 	}
 
 	async signIn(hs: string, user: string, password: string) {

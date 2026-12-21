@@ -65,6 +65,7 @@ try {
 	await page.press('input[autocomplete=current-password]', 'Enter');
 	await open(page);
 	const start = performance.now();
+	let sleeping = false;
 	for (let i = 0; i < count; i++) {
 		const elapsed = performance.now() - start;
 		if (elapsed < i * period) await Bun.sleep(i * period - elapsed);
@@ -95,6 +96,13 @@ try {
 			await Bun.sleep(2048);
 			await context.setOffline(false);
 		}
+		if (sleeping) {
+			phase = `round ${i} reopen native store`;
+			await native.run('open', native.dir, native.key, true);
+			await native.until('rooms', '"Soak"');
+			await native.run('subscribe', topic);
+			sleeping = false;
+		}
 		phase = `round ${i} receive on native`;
 		await native.until(topic, sent, 131_072);
 		if (reload) {
@@ -110,6 +118,11 @@ try {
 		assert.equal(rows.length, 2);
 		assert(rows[0].includes(sent) && rows[1].includes(incoming));
 		assert.deepEqual(errors, []);
+		if (reload && i + 1 < count) {
+			phase = `round ${i} background native`;
+			await native.run('close');
+			sleeping = true;
+		}
 		console.log(new Date().toISOString(), i + 1, handoff ? 'handoff' : reload ? 'reload' : offline ? 'reconnect' : 'exchange',
 			Math.round(performance.now() - tick), 'ms');
 	}
