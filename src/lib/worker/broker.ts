@@ -57,4 +57,5 @@ self.onconnect = (ev: MessageEvent) => {
 		}
 	};
 	port.start();
+	send(port, { t: 'ready' });
 };

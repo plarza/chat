@@ -32,3 +32,13 @@ the longest as a duration plus per-operation arrays of call count, total millise
 longest call in milliseconds and total buffer bytes. Tracing changes timing. Run
 the ordinary benchmark separately for comparison. The [December study](overnight.md)
 includes the native and Swift workloads and the browser results.
+
+## Encrypted session endurance
+
+Run `bun bench/soak.ts build 256 65536` after the production build above.
+The arguments are the site directory, round count and milliseconds between
+round starts. Use `16 0` for a quick run. This starts its own disposable vmhs
+and Chromium, with the native engine as the second participant. It alternates
+normal sends, brief outages, a tab handoff and a reload, checking the order
+and count of decrypted messages across token refreshes. A failed round logs
+its phase and exits with a failure status.

@@ -1,5 +1,5 @@
-// A channel can be replaced when the tab that owns OPFS closes. Requests
-// already dispatched may have committed, so their outcome is never guessed.
+// A channel can be replaced when the tab that owns OPFS closes. Only
+// operations with a stable transaction ID can safely cross that boundary.
 import { applyTimeline, type ApiMethod, type FromWorker, type SessionState, type TimelineEvent, type TimelineState, type ToWorker } from '#lib/protocol.ts';
 
 type Send = (msg: ToWorker, transfers?: Transferable[]) => void;
@@ -7,7 +7,7 @@ type Event = Extract<FromWorker, { t: 'ev' | 'res' }>;
 type Listener = (value: any) => void;
 type Request = {
 	id: number; method: ApiMethod; arg: unknown; buffers: ArrayBuffer[];
-	resolve: Listener; reject: (e: Error) => void; dispatched?: number;
+	resolve: Listener; reject: (e: Error) => void; dispatched?: number; retryable?: boolean;
 };
 type Feed = { listeners: Set<Listener>; active: boolean; repairing: boolean; latest?: unknown };
 
@@ -31,7 +31,7 @@ export class Connection {
 	private next = 1;
 	private send?: Send;
 	private status: SessionState['status'] = 'booting';
-	private account?: string;
+	private account?: SessionState;
 	restoringSince = 0;
 
 	attach(send: Send) {
@@ -39,7 +39,8 @@ export class Connection {
 		this.status = 'booting';
 		this.restoringSince = Date.now();
 		for (const call of this.calls.values()) {
-			if (call.dispatched !== undefined) this.fail(call, 'The connection to the client restarted');
+			if (call.retryable) call.dispatched = undefined;
+			else if (call.dispatched !== undefined) this.fail(call, 'The connection to the client restarted');
 		}
 		for (const feed of this.feeds.values()) {
 			feed.active = false;
@@ -67,11 +68,17 @@ export class Connection {
 			if (this.status === 'signedOut' || this.status === 'error') this.fail(request, 'Sign in to continue');
 			return;
 		}
+		// Both the engine queue and Matrix deduplicate keyed sends on the
+		// same device. A transferred attachment cannot be replayed here.
+		const account = this.account;
+		request.retryable = (method === 'send' || method === 'sendSticker') && !buffers.length
+			&& !!account?.userId && !!account.deviceId && !!account.homeserver
+			&& !!(arg as { transactionId?: string })?.transactionId;
 		request.dispatched = Date.now();
 		try {
 			this.send({ t: 'req', id, method, arg }, buffers);
 			// The worker now owns the input. Never pin a large upload until the reply.
-			request.arg = undefined;
+			if (!request.retryable) request.arg = undefined;
 			request.buffers = [];
 		} catch (error) {
 			this.calls.delete(id);
@@ -85,7 +92,9 @@ export class Connection {
 	}
 
 	private session(next: SessionState) {
-		const changed = next.userId && this.account && this.account !== next.userId;
+		const previous = this.account;
+		const changed = previous && next.status === 'ready' && (previous.userId !== next.userId
+			|| previous.deviceId !== next.deviceId || previous.homeserver !== next.homeserver);
 		if (changed || next.status === 'signedOut' || next.status === 'error') {
 			for (const [key, feed] of this.feeds) {
 				if (globalFeeds.has(key)) continue;
@@ -97,7 +106,7 @@ export class Connection {
 			for (const call of this.calls.values()) if (!publicCalls.has(call.method)) this.fail(call, 'Sign in to continue');
 			this.account = undefined;
 		}
-		if (next.status === 'ready') this.account = next.userId;
+		if (next.status === 'ready') this.account = next;
 		if (next.status === 'booting' || next.status === 'restoring') this.restoringSince ||= Date.now();
 		else this.restoringSince = 0;
 		this.status = next.status;

@@ -96,7 +96,9 @@ test('an encrypted sticker quotes the selected message on the other device', asy
 	const received = await ana.until(topic, 'Hello from the native engine');
 	const replyTo = itemWith(received.data, 'Hello from the native engine')?.eventId;
 	expect(replyTo).toStartWith('$');
-	await ana.call('sendSticker', { roomId, body: 'wave sticker', url: 'mxc://test.local/wave', replyTo });
+	const request = { roomId, transactionId: crypto.randomUUID(), body: 'wave sticker', url: 'mxc://test.local/wave', replyTo };
+	expect(await ana.call('sendSticker', request)).toBe(request.transactionId);
+	expect(await ana.call('sendSticker', request)).toBe(request.transactionId);
 	await ben.until(topic, 'wave sticker');
 	const sticker = timelineOf(ben, topic).items.find((i) =>
 		i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'wave sticker');

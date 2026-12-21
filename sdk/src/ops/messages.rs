@@ -54,7 +54,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
                 content["m.relates_to"] = rel;
             }
             mention_quoted(c, room, reply, &mut content);
-            json!(send::enqueue(c, room, "m.sticker", content, opt(a, "threadRoot").map(str::to_owned), None).await?)
+            json!(send::enqueue_id(c, room, "m.sticker", content, opt(a, "threadRoot").map(str::to_owned), None, opt(a, "transactionId")).await?)
         }
         "redact" => {
             let room = s(a, "roomId")?;

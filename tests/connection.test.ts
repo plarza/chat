@@ -66,3 +66,39 @@ test('logout discards held account work before another account can run it', asyn
 	expect(await done).toContain('Sign in');
 	expect(sent).toEqual([]);
 });
+
+test('a text send keeps its transaction across a handoff to the same Matrix device', async () => {
+	const { link, sent, attach, event } = fixture();
+	const device = { status: 'ready', userId: '@me:test', deviceId: 'one', homeserver: 'https://test' };
+	attach();
+	event('session', device);
+	const original = { roomId: '!a:x', body: 'once', transactionId: crypto.randomUUID() };
+	const result = link.call('send', original).catch((e: Error) => e.message);
+	original.body = 'changed';
+	attach();
+	event('session', { status: 'restoring' });
+	expect(sent).toHaveLength(1);
+	event('session', device);
+	event('session', device);
+	expect(sent).toHaveLength(2);
+	expect(sent[1]).toEqual(sent[0]);
+	expect(sent[1]).toMatchObject({ arg: { transactionId: original.transactionId, body: 'once' } });
+	link.receive({ t: 'res', id: 1, ok: true, value: original.transactionId });
+	expect(await result).toBe(original.transactionId);
+});
+
+test('a replacement login cannot inherit an in-flight text send', async () => {
+	for (const change of [{ deviceId: 'two' }, { userId: '@other:test' }, { homeserver: 'https://other' }, { deviceId: undefined }]) {
+		const { link, sent, attach, event } = fixture();
+		const device = { status: 'ready', userId: '@me:test', deviceId: 'one', homeserver: 'https://test' };
+		attach();
+		event('session', device);
+		const result = link.call('send', { transactionId: crypto.randomUUID(), roomId: '!private:x', body: 'mine' });
+		const rejected = expect(result).rejects.toThrow('Sign in');
+		attach();
+		const held = expect(link.call('markRead', { roomId: '!private:x' })).rejects.toThrow('Sign in');
+		event('session', { ...device, ...change });
+		expect(sent).toHaveLength(1);
+		await Promise.all([held, rejected]);
+	}
+});

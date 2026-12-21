@@ -136,6 +136,7 @@ log(`${dmSpecs.length} DMs`);
 let sent = 0;
 async function fill(r: Made) {
 	const ids: string[] = [];
+	const reactions = new Set<string>();
 	const readAt = rand() < 0.5 ? r.messages : Math.max(0, r.messages - int(1, 15));
 	for (let i = 0; i < r.messages; i++) {
 		const sender = r.kind === 'dm' ? pick(r.members) : rand() < 0.08 ? me : pick(r.members);
@@ -151,10 +152,18 @@ async function fill(r: Made) {
 		ids.push(id);
 		sent++;
 		if (ids.length > 3 && rand() < 0.06) {
-			await pick(r.members).send(r.id, { 'm.relates_to': { rel_type: 'm.annotation', event_id: pick(ids.slice(-10)), key: pick(['👍', '❤️', '😂', '🎉', '👀']) } }, 'm.reaction');
+			const who = pick(r.members);
+			const event_id = pick(ids.slice(-10));
+			const key = pick(['👍', '❤️', '😂', '🎉', '👀']);
+			const annotation = JSON.stringify([who.userId, event_id, key]);
+			if (!reactions.has(annotation)) {
+				await who.send(r.id, { 'm.relates_to': { rel_type: 'm.annotation', event_id, key } }, 'm.reaction');
+				reactions.add(annotation);
+			}
 		}
 		if (sender === me && rand() < 0.1) {
-			await me.send(r.id, { msgtype: 'm.text', body: `* ${sentence()}`, 'm.new_content': { msgtype: 'm.text', body: sentence() }, 'm.relates_to': { rel_type: 'm.replace', event_id: id } });
+			const body = sentence();
+			await me.send(r.id, { msgtype: 'm.text', body: `* ${body}`, 'm.new_content': { msgtype: 'm.text', body }, 'm.relates_to': { rel_type: 'm.replace', event_id: id } });
 		}
 		if (i + 1 === readAt) await me.receipt(r.id, id);
 	}

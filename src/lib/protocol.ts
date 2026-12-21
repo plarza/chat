@@ -23,7 +23,10 @@ export interface SessionState {
 	error?: string;
 }
 
+export const expiredLogin = 'Sign-in changed. Select the homeserver again.';
+
 export interface LoginDetails {
+	flowId: string;
 	homeserver: string;
 	supportsOAuth: boolean;
 	supportsPassword: boolean;
@@ -469,10 +472,10 @@ export interface OAuthStart {
 export interface Api {
 	// session
 	discover(server: string): LoginDetails;
-	startOAuth(args: { redirectUri: string; clientUri: string; clientName: string; logoUri?: string }): OAuthStart;
-	finishOAuth(callbackUrl: string): void;
-	abortOAuth(): void;
-	loginPassword(args: { username: string; password: string; deviceName: string }): void;
+	startOAuth(args: { flowId: string; redirectUri: string; clientUri: string; clientName: string; logoUri?: string }): OAuthStart;
+	finishOAuth(args: { flowId: string; callbackUrl: string }): void;
+	abortOAuth(flowId: string): void;
+	loginPassword(args: { flowId: string; username: string; password: string; deviceName: string }): void;
 	logout(): void;
 	accountUrl(): string | undefined;
 	setDisplayName(name: string): void;
@@ -563,7 +566,7 @@ export interface Api {
 	sendAttachment(attachment: OutgoingAttachment): void;
 	/** `caption`: the message is a photo or file, and the body its caption. */
 	edit(args: { roomId: string; threadRoot?: string; itemId: string; body: string; caption?: boolean; mentions?: { userIds: string[]; room: boolean }; emotes?: Record<string, string> }): void;
-	sendSticker(args: { roomId: string; threadRoot?: string; replyTo?: string; url: string; body: string; info?: Record<string, unknown> }): void;
+	sendSticker(args: { transactionId?: string; roomId: string; threadRoot?: string; replyTo?: string; url: string; body: string; info?: Record<string, unknown> }): void;
 	redact(args: { roomId: string; threadRoot?: string; itemId: string; reason?: string }): void;
 	react(args: { roomId: string; threadRoot?: string; itemId: string; key: string }): void;
 	retrySend(args: { roomId: string; threadRoot?: string; itemId: string }): void;
@@ -654,6 +657,7 @@ export type ToBroker =
 
 /** The broker to a tab. */
 export type FromBroker =
+	| { t: 'ready' }
 	/** A channel to the engine (the message's one port): use it from now on. */
 	| { t: 'port' }
 	/** To the tab running the engine: hand the engine this channel (the message's port) to a tab. */

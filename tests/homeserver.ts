@@ -164,8 +164,12 @@ export async function stopHomeserver(name: string) {
 	if (!ssh) return;
 	running.delete(name);
 	ssh.stdin.end();
-	await Promise.race([ssh.exited, new Promise((r) => setTimeout(r, 30_000))]);
-	ssh.kill();
+	const timeout = setTimeout(() => ssh.kill(), 32_768);
+	try {
+		await ssh.exited;
+	} finally {
+		clearTimeout(timeout);
+	}
 }
 
 /** Keeps a stopped homeserver's directory as the saved world `as`. */

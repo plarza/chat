@@ -123,6 +123,33 @@ class Transport {
 		this.schedule();
 	};
 
+	// Some browsers expose SharedWorker even when constructing one or
+	// loading a module worker is blocked. Wait for its script before
+	// entering the leadership queue so fallback cannot start two engines.
+	private async openBroker() {
+		if (typeof SharedWorker === 'undefined') return;
+		let worker: SharedWorker;
+		try {
+			worker = new SharedWorker(new URL('../worker/broker.ts', import.meta.url), { type: 'module', name: 'chat-broker:' + engineUrl });
+		} catch { return; }
+		const port = worker.port;
+		const ready = await new Promise<boolean>((resolve) => {
+			const done = (ok: boolean) => {
+				clearTimeout(timer);
+				worker.removeEventListener('error', failed);
+				port.onmessage = null;
+				resolve(ok);
+			};
+			const failed = () => done(false);
+			const timer = setTimeout(failed, 16_384);
+			worker.addEventListener('error', failed);
+			port.onmessage = (event: MessageEvent<FromBroker>) => done(event.data.t === 'ready');
+		});
+		if (ready) return port;
+		port.close();
+		return undefined;
+	}
+
 	async join(): Promise<boolean> {
 		if (import.meta.env.VITE_DEMO === '1') {
 			const demo = (await import('#lib/demo/demo.ts')).createDemoPort(this.receive);
@@ -130,7 +157,10 @@ class Transport {
 			return true;
 		}
 		const lifetime = new Promise<void>(() => {});
-		void navigator.locks.request('tab:' + tabId, () => lifetime);
+		// Both worker types use this lock to detect a closed tab.
+		await new Promise<void>((resolve, reject) => {
+			void navigator.locks.request('tab:' + tabId, () => { resolve(); return lifetime; }).catch(reject);
+		});
 		document.addEventListener('visibilitychange', this.resume);
 		window.addEventListener('pageshow', this.resume);
 		window.addEventListener('pagehide', (event) => {
@@ -139,7 +169,9 @@ class Transport {
 			this.detach();
 			this.broker?.close();
 		});
-		if (typeof SharedWorker === 'undefined') {
+		const port = await this.openBroker();
+		if (this.closing) { port?.close(); return false; }
+		if (!port) {
 			return new Promise<boolean>((resolve, reject) => {
 				void navigator.locks.request(this.lock, { ifAvailable: true }, (lock) => {
 					if (!lock) { resolve(false); return; }
@@ -149,9 +181,8 @@ class Transport {
 				}).catch(reject);
 			});
 		}
-		const broker = new SharedWorker(new URL('../worker/broker.ts', import.meta.url), { type: 'module', name: 'chat-broker:' + engineUrl });
-		this.broker = broker.port;
-		broker.port.onmessage = ({ data, ports }: MessageEvent<FromBroker>) => {
+		this.broker = port;
+		port.onmessage = ({ data, ports }: MessageEvent<FromBroker>) => {
 			if (this.closing) return;
 			switch (data.t) {
 				case 'port': this.attach(ports[0]); break;
@@ -160,8 +191,15 @@ class Transport {
 			}
 		};
 		this.request({ t: 'join', tabId });
-		void navigator.locks.request(this.lock, () => { this.launch(); return lifetime; });
-		return true;
+		return new Promise<boolean>((resolve, reject) => {
+			void navigator.locks.request(this.lock, () => {
+				this.launch();
+				resolve(true);
+				return lifetime;
+			}).catch(reject);
+			// A follower joins through its port while its lock request waits.
+			port.addEventListener('message', () => resolve(true), { once: true });
+		});
 	}
 }
 

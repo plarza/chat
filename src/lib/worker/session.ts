@@ -2,7 +2,7 @@
 // fallback), restoring the session, and signing out. The engine (sdk/) does the rest: it
 // syncs, keeps the store, and tells the UI what changed through `route` below.
 
-import type { LoginDetails, SessionState } from '#lib/protocol.ts';
+import { expiredLogin, type LoginDetails, type SessionState } from '#lib/protocol.ts';
 import { broadcast, emit, errorMessage, handle, resetStreams } from './hub';
 import { deleteDatabase, kv } from './kv';
 import { Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
@@ -259,22 +259,51 @@ function signOut(revoke: boolean, soft = false) {
 	});
 }
 
+// All tabs share the engine's single sign-in flow. Tie each form to the
+// discovery that created it, including after the engine moves to another tab.
+let loginFlow: string | undefined;
+let accepting = false;
+function checkFlow(flowId: string) {
+	if (!flowId || flowId !== loginFlow || accepting || ctx.client) throw new Error(expiredLogin);
+}
+
 handle('discover', async (server: string): Promise<LoginDetails> => {
 	await loadEngine();
-	return JSON.parse(await discover(server.trim()));
+	if (accepting || ctx.client) throw new Error(expiredLogin);
+	const flowId = loginFlow = crypto.randomUUID();
+	const result = await discover(server.trim());
+	checkFlow(flowId);
+	return { ...JSON.parse(result), flowId };
 });
-handle('startOAuth', async ({ redirectUri, clientUri, clientName, logoUri }) => ({
-	url: await startOAuth(redirectUri, clientUri, clientName, logoUri)
-}));
-handle('abortOAuth', () => abortOAuth());
-handle('finishOAuth', (callback: string) => exclusive(async () => {
-	await finishOAuth(callback);
-	await signedIn();
-}));
-handle('loginPassword', ({ username, password, deviceName }) => exclusive(async () => {
-	await loginPassword(username, password, deviceName);
-	await signedIn();
-}));
+handle('startOAuth', async ({ flowId, redirectUri, clientUri, clientName, logoUri }) => {
+	checkFlow(flowId);
+	const url = await startOAuth(redirectUri, clientUri, clientName, logoUri);
+	checkFlow(flowId);
+	return { url };
+});
+handle('abortOAuth', (flowId: string) => {
+	if (flowId && flowId === loginFlow && !accepting) {
+		loginFlow = undefined;
+		abortOAuth();
+	}
+});
+
+function completeLogin(flowId: string, authenticate: () => Promise<void>) {
+	return exclusive(async () => {
+		checkFlow(flowId);
+		accepting = true;
+		try {
+			await authenticate();
+			loginFlow = undefined;
+			await signedIn();
+		} finally {
+			accepting = false;
+		}
+	});
+}
+handle('finishOAuth', ({ flowId, callbackUrl }) => completeLogin(flowId, () => finishOAuth(callbackUrl)));
+handle('loginPassword', ({ flowId, username, password, deviceName }) =>
+	completeLogin(flowId, () => loginPassword(username, password, deviceName)));
 handle('logout', () => signOut(true));
 
 self.addEventListener('online', () => ctx.client?.wake());
@@ -282,7 +311,9 @@ self.addEventListener('online', () => ctx.client?.wake());
 handle('accountUrl', () => call('accountUrl'));
 handle('setDisplayName', (name: string) => call('setDisplayName', name));
 handle('setAvatar', async (a: { data: ArrayBuffer; mimetype: string }) => {
-	const url = await requireClient().uploadMedia(new Uint8Array(a.data), a.mimetype);
+	const client = requireClient();
+	const url = await client.uploadMedia(new Uint8Array(a.data), a.mimetype);
+	if (client !== ctx.client) throw new Error('The active account changed');
 	await call('setAvatarUrl', { url });
 });
 

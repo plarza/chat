@@ -53,7 +53,13 @@ struct SignInView: View {
                         .frame(minHeight: 44)
                         .submitLabel(.go)
                         .onSubmit(signIn)
-                        .onChange(of: server) { needsPassword = false }
+                        .disabled(busy)
+                        .onChange(of: server) {
+                            needsPassword = false
+                            user = ""
+                            password = ""
+                            error = nil
+                        }
                         .focused($focus, equals: .server)
                 }
                 .padding(.horizontal, 18)
@@ -115,7 +121,8 @@ struct SignInView: View {
     }
 
     private func signIn() {
-        guard !busy else { return }
+        guard !busy, !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !needsPassword || (!user.isEmpty && !password.isEmpty) else { return }
         busy = true
         error = nil
         Task {
@@ -125,7 +132,9 @@ struct SignInView: View {
                     try await session.signInPassword(user: user, password: password)
                     return
                 }
-                let ways = try await session.discover(server: server)
+                let selected = server
+                let ways = try await session.discover(server: selected)
+                guard selected == server else { return }
                 if ways.oauth {
                     guard let anchor = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                         .first(where: { $0.activationState == .foregroundActive })?.keyWindow else {

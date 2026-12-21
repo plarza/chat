@@ -337,7 +337,7 @@
 					if (max && a.data.byteLength > max) throw new Error(`${a.filename} exceeds the server’s ${bytes(max)} upload limit.`);
 					if (state.active) await sdk.sendAttachment(a);
 				} else {
-					await sdk.sendSticker({ ...target, url: pick.url, body: pick.body ?? pick.shortcode, info: pick.info });
+					await sdk.sendSticker({ ...target, transactionId: crypto.randomUUID(), url: pick.url, body: pick.body ?? pick.shortcode, info: pick.info });
 				}
 			} catch (e) {
 				if (!state.active) return;

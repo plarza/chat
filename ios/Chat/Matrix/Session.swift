@@ -135,7 +135,10 @@ final class Session {
     /// Signs in with OAuth in the system's sign-in sheet.
     func signInOAuth(anchor: ASPresentationAnchor) async throws {
         let link = try await translating { try await startOauth(redirectUri: Self.redirect, clientUri: "https://chat.aza.network", clientName: "Chat", logoUri: nil) }
-        guard let url = URL(string: link) else { return }
+        guard let url = URL(string: link), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else {
+            abortOauth()
+            throw SignInError.cannotOpen
+        }
         let callback: URL
         do { callback = try await Self.authenticate(url: url, anchor: anchor) } catch {
             abortOauth()
@@ -167,9 +170,10 @@ final class Session {
     }
 
     enum SignInError: LocalizedError {
-        case noServer(String), noSlidingSync(String)
+        case noServer(String), noSlidingSync(String), cannotOpen
         var errorDescription: String? {
             switch self {
+            case .cannotOpen: "Couldn’t open the sign-in window"
             case .noServer(let s): "No Matrix server at \(s)"
             case .noSlidingSync(let s): "\(s) doesn't support sliding sync"
             }
@@ -177,16 +181,26 @@ final class Session {
     }
 
     private static func authenticate(url: URL, anchor: ASPresentationAnchor) async throws -> URL {
-        try await withCheckedThrowingContinuation { cont in
-            let session = ASWebAuthenticationSession(url: url, callback: .customScheme("network.aza.chat")) { url, error in
-                if let url { cont.resume(returning: url) } else { cont.resume(throwing: error ?? CancellationError()) }
-            }
-            let provider = AnchorProvider(anchor)
-            session.presentationContextProvider = provider
-            session.prefersEphemeralWebBrowserSession = false
-            objc_setAssociatedObject(session, &AnchorProvider.key, provider, .OBJC_ASSOCIATION_RETAIN)
-            session.start()
+        // A failed start need not invoke the callback. A late callback after
+        // cancellation is harmless once the stream has finished.
+        let (result, completion) = AsyncThrowingStream<URL, Error>.makeStream()
+        let session = ASWebAuthenticationSession(url: url, callback: .customScheme("network.aza.chat")) { url, error in
+            if let url { completion.yield(url) }
+            completion.finish(throwing: error)
         }
+        let provider = AnchorProvider(anchor)
+        session.presentationContextProvider = provider
+        defer {
+            completion.finish()
+            if Task.isCancelled { session.cancel() }
+            withExtendedLifetime(provider) {}
+        }
+        try Task.checkCancellation()
+        guard session.start() else { throw SignInError.cannotOpen }
+        var iterator = result.makeAsyncIterator()
+        guard let callback = try await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        return callback
     }
 
     // MARK: Running
@@ -499,7 +513,6 @@ final class Session {
 }
 
 private final class AnchorProvider: NSObject, ASWebAuthenticationPresentationContextProviding {
-    nonisolated(unsafe) static var key = 0
     let anchor: ASPresentationAnchor
     init(_ anchor: ASPresentationAnchor) { self.anchor = anchor }
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

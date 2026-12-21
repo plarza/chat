@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fromAction } from 'svelte/attachments';
-	import type { LoginDetails } from '#lib/protocol.ts';
+	import { onDestroy } from 'svelte';
+	import { expiredLogin, type LoginDetails } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session } from '#lib/client/state.svelte.ts';
 
@@ -18,17 +19,29 @@
 	let popupUrl = $state<string>();
 	let popup: Window | null = null;
 	let stopWatching: (() => void) | undefined;
+	onDestroy(() => stopWatching?.());
+
+	function resetForm() {
+		if (details?.supportsOAuth) void sdk.abortOAuth(details.flowId).catch(() => {});
+		details = undefined;
+		blockedUrl = popupUrl = undefined;
+		password = '';
+		username = '';
+		error = undefined;
+	}
 
 	/** Gives up on a server that doesn't answer, rather than spinning for ever. */
 	function within<T>(ms: number, p: Promise<T>, what: string): Promise<T> {
-		return Promise.race([p, new Promise<T>((_, no) => setTimeout(() => no(new Error(what)), ms))]);
+		let timer: ReturnType<typeof setTimeout>;
+		const timeout = new Promise<T>((_, no) => { timer = setTimeout(() => no(new Error(what)), ms); });
+		return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 	}
 
 	async function discover(e: SubmitEvent) {
 		e.preventDefault();
+		if (busy || waitingForPopup) return;
+		resetForm();
 		busy = true;
-		error = undefined;
-		details = undefined;
 		try {
 			const d = await within(20_000, sdk.discover(server), `${server.trim()} didn’t answer. Check the address, or try again.`);
 			if (!d.slidingSync) {
@@ -41,7 +54,7 @@
 			}
 			localStorage.setItem('login.server', server);
 			details = d;
-			if (d.supportsOAuth) await oauth();
+			if (d.supportsOAuth) await oauth(d.flowId);
 		} catch (err) {
 			error = (err as Error).message;
 		} finally {
@@ -62,18 +75,18 @@
 		};
 	}
 
-	async function oauth() {
+	async function oauth(flowId: string) {
 		busy = true;
 		error = undefined;
 		try {
-			const { url } = await sdk.startOAuth(oauthConfig());
+			const { url } = await sdk.startOAuth({ flowId, ...oauthConfig() });
 			popupUrl = url;
 			const w = window.open(url, 'oauth', 'popup,width=520,height=720');
 			if (!w) {
 				blockedUrl = url;
 				return;
 			}
-			watch(w);
+			watch(w, flowId, url);
 		} catch (err) {
 			error = (err as Error).message;
 		} finally {
@@ -82,10 +95,12 @@
 	}
 
 	function openBlocked() {
-		if (!blockedUrl) return;
+		if (!blockedUrl || !details || busy) return;
+		const url = blockedUrl;
 		const w = window.open(blockedUrl, 'oauth', 'popup,width=520,height=720');
+		if (!w) return;
 		blockedUrl = undefined;
-		if (w) watch(w);
+		watch(w, details.flowId, url);
 	}
 
 	/** Bring the sign-in window back to the front, or open it again if it's gone. */
@@ -97,13 +112,14 @@
 	function cancelOAuth() {
 		stopWatching?.();
 		popup?.close();
-		void sdk.abortOAuth();
+		resetForm();
 	}
 
 	// The sign-in page reports back on a BroadcastChannel from /oauth/callback. Waiting doesn't
 	// end when the window seems closed: a page that cuts itself off from its opener (as some sign-in
 	// providers' do) reads as closed while you're still signing in there.
-	function watch(w: Window) {
+	function watch(w: Window, flowId: string, url: string) {
+		const state = new URL(url).searchParams.get('state');
 		popup = w;
 		waitingForPopup = true;
 		const channel = new BroadcastChannel('chat-oauth');
@@ -113,10 +129,13 @@
 			stopWatching = undefined;
 		};
 		channel.onmessage = async (ev: MessageEvent<{ url: string }>) => {
+			// Every open tab receives every popup's callback.
+			const callback = URL.parse(ev.data?.url);
+			if (!state || callback?.searchParams.get('state') !== state) return;
 			stopWatching?.();
 			busy = true;
 			try {
-				await sdk.finishOAuth(ev.data.url);
+				await sdk.finishOAuth({ flowId, callbackUrl: callback.href });
 			} catch (err) {
 				error = (err as Error).message;
 			} finally {
@@ -127,11 +146,13 @@
 
 	async function passwordLogin(e: SubmitEvent) {
 		e.preventDefault();
+		if (busy || !details) return;
 		busy = true;
 		error = undefined;
 		try {
-			await sdk.loginPassword({ username, password, deviceName: deviceName() });
+			await sdk.loginPassword({ flowId: details.flowId, username, password, deviceName: deviceName() });
 		} catch (err) {
+			if ((err as Error).message === expiredLogin) resetForm();
 			error = (err as Error).message;
 		} finally {
 			busy = false;
@@ -156,7 +177,7 @@
 			<img class="rise mark size-14" style="--i: 0" src="/favicon.svg" alt="" draggable="false" />
 			<h1 class="rise mt-8 text-[36px] leading-[1.05] font-bold tracking-[-0.035em]" style="--i: 1">{details && !details.supportsOAuth ? 'Sign in' : 'Sign in to Chat'}</h1>
 			{#if details && !details.supportsOAuth}
-				<button class="rise -my-1.5 mt-0 flex min-h-11 items-center gap-1.5 rounded-full text-[15px] text-muted transition-colors hover:text-fg" style="--i: 2" onclick={() => ((details = undefined), (error = undefined))}>
+				<button class="rise -my-1.5 mt-0 flex min-h-11 items-center gap-1.5 rounded-full text-[15px] text-muted transition-colors hover:text-fg" style="--i: 2" disabled={busy} onclick={resetForm}>
 					{details.homeserver.replace(/^https?:\/\/|\/$/g, '')}
 					<span class="icon-[lucide--pencil] size-3.5"></span>
 				</button>
@@ -168,7 +189,7 @@
 						<span class="mb-2 block px-1 text-[13px] font-medium text-muted">Homeserver</span>
 						<span class="pill-field">
 							<span class="icon-[lucide--server] size-4 shrink-0"></span>
-							<input bind:value={server} autocomplete="url" spellcheck="false" autocapitalize="off" required disabled={busy || waitingForPopup} />
+							<input bind:value={server} oninput={resetForm} autocomplete="url" spellcheck="false" autocapitalize="off" required disabled={busy || waitingForPopup} />
 						</span>
 					</label>
 					{#if waitingForPopup}

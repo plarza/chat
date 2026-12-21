@@ -11,5 +11,5 @@
     "allowImportingTsExtensions": true,
     "types": ["bun"]
   },
-  "include": ["../tests", "daily.ts", "resize.ts"]
+  "include": ["../tests", "daily.ts", "resize.ts", "soak.ts"]
 }
