@@ -108,6 +108,88 @@ test('closing after sync but before the send response retries only the waiting m
 	}
 }, 90_000);
 
+test('a cancelled queued send cannot reappear after the engine closes', async () => {
+	const me = await account('cancel');
+	const roomId = await me.createRoom({ name: 'Undo' });
+	const topic = `timeline:${roomId}`;
+	const blocked = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let first = true;
+	const link = proxyLink(HS, 0, async (url) => {
+		if (!first || !url.pathname.includes('/send/m.room.message/')) return;
+		first = false;
+		blocked.resolve();
+		await release.promise;
+		return new Response('', { status: 503 });
+	});
+	const e = new Engine();
+	try {
+		await e.signIn(link.url, 'cancel', PASSWORD);
+		await e.until('rooms', 'Undo');
+		await e.run('subscribe', topic);
+		await e.call('send', { roomId, body: 'first' });
+		await blocked.promise;
+		const discarded = await e.call('send', { roomId, body: 'discarded' });
+		const last = await e.call('send', { roomId, body: 'last' });
+		await e.call('redact', { roomId, itemId: 'txn:' + discarded });
+		expect(JSON.stringify(timelineOf(e, topic))).not.toContain('discarded');
+		await e.run('close');
+		release.resolve();
+		e.events.length = 0;
+		await e.run('open', e.dir, e.key, true);
+		await e.run('subscribe', topic);
+		await synced(e, topic, last);
+		expect((await serverOrder(me, roomId)).map((row) => row.body)).toEqual(['first', 'last']);
+	} finally {
+		release.resolve();
+		e.stop();
+		link.stop();
+	}
+}, 65_536);
+
+test('discarding an in-progress file removes the upload before reopening the store', async () => {
+	const me = await account('dropfile');
+	const roomId = await me.createRoom({ name: 'Discard' });
+	const topic = `timeline:${roomId}`;
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let uploads = 0;
+	const link = proxyLink(HS, 0, async (url) => {
+		if (url.pathname !== '/_matrix/media/v3/upload') return;
+		if (++uploads !== 1) return;
+		started.resolve();
+		await release.promise;
+		return Response.json({ content_uri: 'mxc://test.local/discarded' });
+	});
+	const e = new Engine();
+	try {
+		await e.signIn(link.url, 'dropfile', PASSWORD);
+		await e.until('rooms', 'Discard');
+		await e.run('subscribe', topic);
+		await e.run('sendAttachment', {
+			roomId, localId: 'drop', filename: 'discard.txt', mimetype: 'text/plain', kind: 'file'
+		}, Buffer.from('drop me').toString('hex'));
+		await started.promise;
+		const file = timelineOf(e, topic).items.find((i) => i.kind === 'event' && i.isLocal);
+		if (!file) throw new Error('Missing local file');
+		await e.call('redact', { roomId, itemId: file.id });
+		expect(timelineOf(e, topic).items.some((row) => row.id === file.id)).toBe(false);
+		await e.run('close');
+		release.resolve();
+		e.events.length = 0;
+		await e.run('open', e.dir, e.key, true);
+		await e.run('subscribe', topic);
+		const txn = await e.call('send', { roomId, body: 'after' });
+		await synced(e, topic, txn);
+		expect(uploads).toBe(1);
+		expect((await serverOrder(me, roomId)).map((row) => row.body)).toEqual(['after']);
+	} finally {
+		release.resolve();
+		e.stop();
+		link.stop();
+	}
+}, 65_536);
+
 test('a busy group chat shows in the order the server has it, sent here or anywhere, open or closed', async () => {
 	const [me, jakob, merlin] = [await account('aiden'), await account('jakob'), await account('merlin')];
 	const group = await jakob.createRoom({ name: 'Group', invite: [me.userId, merlin.userId] });

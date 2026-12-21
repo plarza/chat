@@ -83,6 +83,9 @@ pub struct Queue {
     pub claimed: u64,
     pub echoes: Vec<Echo>,
     pub running: BTreeSet<String>,
+    /// Only the final Matrix PUT can create a message. While it is in flight
+    /// neither removing the echo nor aborting a completed upload can undo it.
+    submitting: BTreeSet<String>,
     /// Events redacted here, whose redaction the server hasn't sent back yet: one arriving
     /// meanwhile (a reaction taken back before sync brought it) arrives already gone.
     pub taken_back: BTreeSet<String>,
@@ -259,18 +262,15 @@ pub fn write_queue(c: &Client, b: &mut crate::store::Batch) -> Result<()> {
     Ok(())
 }
 
-async fn save_with(c: &Client, mut b: crate::store::Batch) {
-    let saved = match write_queue(c, &mut b) {
-        Ok(()) => c.store.commit(b, true).await,
-        Err(e) => Err(e),
-    };
-    if let Err(e) = saved {
-        rt::warn(&format!("[send] couldn't store the queue: {e}"));
-    }
+async fn save_with(c: &Client, mut b: crate::store::Batch) -> Result<()> {
+    write_queue(c, &mut b)?;
+    c.store.commit(b, true).await
 }
 
 async fn save(c: &Client) {
-    save_with(c, crate::store::Batch::default()).await;
+    if let Err(e) = save_with(c, crate::store::Batch::default()).await {
+        rt::warn(&format!("[send] couldn't store the queue: {e}"));
+    }
 }
 
 /// Puts a send in its room's queue: shown now, sent when its turn comes. Answers its txn id.
@@ -324,7 +324,9 @@ pub async fn enqueue_id(c:&Client,room:&str,kind:&str,content:Value,thread:Optio
     }
     c.sends.borrow_mut().echoes.push(echo);
     changed(c, room);
-    save_with(c, b).await;
+    if let Err(error) = save_with(c, b).await {
+        rt::warn(&format!("[send] couldn't store the queue: {error}"));
+    }
     drive(c, room);
     Ok(txn)
 }
@@ -343,7 +345,12 @@ pub fn drive(c: &Client, room: &str) {
             }
             let next = c.sends.borrow().echoes.iter().find(|e| e.room == room && e.state == State::Sending).cloned();
             let Some(echo) = next else { break };
-            match send_one(&c, &echo).await {
+            let result = send_one(&c, &echo).await;
+            // Sync or a local cancellation may already have retired the echo.
+            if !c.sends.borrow().echoes.iter().any(|e| e.txn == echo.txn) {
+                continue;
+            }
+            match result {
                 Ok(event_id) => {
                     // Sync may already have claimed it by transaction id.
                     let mut q = c.sends.borrow_mut();
@@ -362,7 +369,10 @@ pub fn drive(c: &Client, room: &str) {
                     if let Some(x) = c.sends.borrow_mut().echoes.iter_mut().find(|x| x.txn == echo.txn) {
                         x.attempts += 1;
                     }
-                    rt::sleep(wait).await;
+                    // Cancelling the retry must free the next message now.
+                    c.runtime.until(&echo.id, wait, || {
+                        !c.sends.borrow().echoes.iter().any(|e| e.txn == echo.txn)
+                    }).await;
                 }
                 Err(e) => {
                     rt::warn(&format!("[send] failed in {room}: {e}"));
@@ -394,41 +404,59 @@ async fn send_one(c: &Client, echo: &Echo) -> Result<String> {
     let encrypted = c.with_room(&echo.room, |r| r.rec.is_encrypted()).unwrap_or(false);
     let (kind, body) = if encrypted { ("m.room.encrypted".to_owned(), crypto::encrypt(c, &echo.room, &echo.kind, &content).await?) } else { (echo.kind.clone(), content) };
     let path = format!("/_matrix/client/v3/rooms/{}/send/{}/{}", api::encode(&echo.room), api::encode(&kind), api::encode(&echo.txn));
-    let v = c.api.put(&path, &body).await?;
+    {
+        let mut queue = c.sends.borrow_mut();
+        // The user may have cancelled while we uploaded, saved or encrypted.
+        if !queue.echoes.iter().any(|e| e.txn == echo.txn) {
+            return Err(Error::Cancelled);
+        }
+        queue.submitting.insert(echo.txn.clone());
+    }
+    let response = c.api.put(&path, &body).await;
+    c.sends.borrow_mut().submitting.remove(&echo.txn);
+    let v = response?;
     v["event_id"].as_str().map(str::to_owned).ok_or_else(|| Error::invalid("The server's answer had no event id"))
 }
 
 /// Tries a failed send again.
-pub fn retry(c: &Client, room: &str, id: &str) -> Result<()> {
+pub async fn retry(c: &Client, room: &str, id: &str) -> Result<()> {
     {
         let mut q = c.sends.borrow_mut();
         let i = q.echoes.iter().position(|e| e.room == room && (e.id == id || e.txn == id) && matches!(e.state, State::Failed { .. }))
             .ok_or_else(|| Error::invalid("Nothing to send again"))?;
+        if q.echoes[i].file.is_some() && q.echoes[i].upload.is_none() {
+            return Err(Error::invalid("The file has gone. Attach it again."));
+        }
         q.retry(i);
     }
     changed(c, room);
+    save(c).await;
     drive(c, room);
     Ok(())
 }
 
 /// Drops a send that hasn't gone yet. False when it has (or is going).
-pub fn cancel(c: &Client, room: &str, id: &str) -> bool {
-    let removed = {
-        let mut q = c.sends.borrow_mut();
-        let sending_now = q.running.contains(room) && q.echoes.iter().find(|e| e.room == room && e.state == State::Sending).is_some_and(|e| e.id == id || e.txn == id);
-        if sending_now {
-            if let Some(u) = q.echoes.iter().find(|e| e.id == id || e.txn == id).and_then(|e| e.upload.clone()) {
-                u.cancel();
-                return true;
-            }
-            return false;
+pub async fn cancel(c: &Client, room: &str, id: &str) -> Result<bool> {
+    {
+        let mut queue = c.sends.borrow_mut();
+        let Some(index) = queue.echoes.iter().position(|e| e.room == room && (e.id == id || e.txn == id)) else {
+            return Ok(false);
+        };
+        let echo = &queue.echoes[index];
+        if matches!(echo.state, State::Sent { .. }) || queue.submitting.contains(&echo.txn) {
+            return Ok(false);
         }
-        q.drop_where(|e| e.room == room && (e.id == id || e.txn == id) && !matches!(e.state, State::Sent { .. })) > 0
-    };
-    if removed {
-        changed(c, room);
+        if let Some(upload) = &echo.upload {
+            upload.cancel();
+        }
+        let removed = queue.echoes.remove(index);
+        c.runtime.signal(&removed.id);
     }
-    removed
+    changed(c, room);
+    // This call can be the last action before iOS suspends or a tab closes.
+    // Persist the removal and delete the attachment bytes in one transaction.
+    save_with(c, crate::store::Batch::default()).await?;
+    Ok(true)
 }
 
 /// Events about to be placed in `room`'s history: those this device sent take over their
@@ -468,27 +496,64 @@ pub fn claim_live(c:&Client,room:&str,events:&mut [crate::model::Event]) {
     if q.echoes.len()!=before {q.claimed+=1;}
 }
 
-/// Restores stored sends after a start: waiting ones go again.
-pub async fn restore(c: &Client) {
-    let mut queue = Queue {
-        echoes: c.store.meta("sends").await.ok().flatten().unwrap_or_default(),
-        stored_files: c.store.meta("send_files").await.ok().flatten().unwrap_or_default(),
+/// Read the outbox alongside the account and room records. A read error
+/// must never be mistaken for an empty queue and written back as one.
+pub async fn load(store: &crate::store::Store) -> Result<Queue> {
+    let (echoes, files) = futures_util::try_join!(
+        store.meta::<Vec<Echo>>("sends"),
+        store.meta::<BTreeSet<String>>("send_files")
+    )?;
+    Ok(Queue {
+        echoes: echoes.unwrap_or_default(),
+        stored_files: files.unwrap_or_default(),
         ..Default::default()
-    };
+    })
+}
+
+/// Restores stored sends after a start: waiting ones go again.
+pub async fn restore(c: &Client) -> Result<()> {
+    let mut queue = c.sends.take();
+    if queue.echoes.is_empty() && queue.stored_files.is_empty() {
+        return Ok(());
+    }
     queue.recover();
+
+    // Sync may have stored the server's copy since the queue was last
+    // saved. Look up all confirmed ids in a room together, before fetching
+    // any large uploads that these acknowledgements will retire.
+    let mut sent = std::collections::BTreeMap::<String, Vec<(String, String)>>::new();
+    for e in &queue.echoes {
+        if let State::Sent { event_id } = &e.state {
+            sent.entry(e.room.clone()).or_default().push((event_id.clone(), e.txn.clone()));
+        }
+    }
+    for (room, entries) in sent {
+        let gone = !c.room_exists(&room);
+        let positions = if gone {
+            Default::default()
+        } else {
+            c.store.positions(&room, entries.iter().map(|(id, _)| id.clone()).collect()).await?
+        };
+        for (id, txn) in entries {
+            if gone || positions.contains_key(&id) {
+                queue.arrived(&room, &txn);
+            }
+        }
+    }
     for e in &mut queue.echoes {
         let Some(f) = e.file.clone() else { continue };
-        let data = c.store.media(&file_key(&f.local_id)).await.ok().flatten();
+        let data = c.store.media(&file_key(&f.local_id)).await?;
         let uploaded = e.content.get("url").is_some() || e.content.get("file").is_some();
         let Some(data) = data else {
-            e.file = None;
-            if !uploaded && e.state == State::Sending {
+            if uploaded {
+                e.file = None;
+            } else if e.state == State::Sending {
                 e.state = State::Failed { error: "The file has gone. Attach it again.".into(), recoverable: false };
             }
             continue;
         };
         let thumbnail = match &f.thumb_mime {
-            Some(m) => c.store.media(&format!("{}#thumb", file_key(&f.local_id))).await.ok().flatten().map(|t| (std::sync::Arc::new(t), m.clone())),
+            Some(m) => c.store.media(&format!("{}#thumb", file_key(&f.local_id))).await?.map(|t| (std::sync::Arc::new(t), m.clone())),
             None => None,
         };
         let data = std::sync::Arc::new(data);
@@ -498,24 +563,13 @@ pub async fn restore(c: &Client) {
         }
         e.upload = Some(Rc::new(up));
     }
-    // Sync may have stored the server's copy since the queue was last saved.
-    let mut placed = Vec::new();
-    for e in &queue.echoes {
-        if let State::Sent { event_id } = &e.state
-            && (!c.room_exists(&e.room) || crate::timeline::paginate::positions(c, &e.room, &[Some(event_id.clone())]).await.is_ok_and(|p| !p.is_empty()))
-        {
-            placed.push((e.room.clone(), e.txn.clone()));
-        }
-    }
-    for (room, txn) in placed {
-        queue.arrived(&room, &txn);
-    }
     let rooms: BTreeSet<String> = queue.echoes.iter().filter(|e| e.state == State::Sending).map(|e| e.room.clone()).collect();
     *c.sends.borrow_mut() = queue;
     save(c).await;
     for r in rooms {
         drive(c, &r);
     }
+    Ok(())
 }
 
 /// Back online, or awake: sends the network stopped go again.

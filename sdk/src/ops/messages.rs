@@ -59,7 +59,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
         "redact" => {
             let room = s(a, "roomId")?;
             let item = s(a, "itemId")?;
-            if !send::cancel(c, room, item) {
+            if !send::cancel(c, room, item).await? {
                 let id = event_id(c, room, item).await?;
                 crate::optimistic::redact(c, room, &id, opt(a, "reason")).await?;
             }
@@ -70,7 +70,7 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             Value::Null
         }
         "retrySend" => {
-            send::retry(c, s(a, "roomId")?, s(a, "itemId")?)?;
+            send::retry(c, s(a, "roomId")?, s(a, "itemId")?).await?;
             Value::Null
         }
         "typing" => {
@@ -214,7 +214,7 @@ async fn react(c: &Client, room: &str, item: &str, key: &str) -> Result<()> {
     // Still on its way: taken back where it is (not sent at all, if it can be).
     let pending = c.sends.borrow().pending_reaction(room, &target, key).map(|e| e.id.clone());
     if let Some(id) = pending {
-        if !send::cancel(c, room, &id) {
+        if !send::cancel(c, room, &id).await? {
             let sent = send::event_id_of(c, room, &id).await?;
             crate::optimistic::redact(c, room, &sent, None).await?;
         }

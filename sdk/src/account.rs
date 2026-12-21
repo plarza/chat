@@ -65,14 +65,15 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
     };
     let restore = async {
         if !live {
-            return Ok((None, Vec::new()));
+            return Ok((None, Vec::new(), timeline::send::Queue::default()));
         }
         futures_util::try_join!(
             store.meta::<(Option<String>, Option<String>)>("profile"),
-            store.rooms()
+            store.rooms(),
+            timeline::send::load(&store)
         )
     };
-    let (olm, pos, data, (profile, records)) = futures_util::try_join!(
+    let (olm, pos, data, (profile, records, queue)) = futures_util::try_join!(
         machine(prefix, key, &session),
         store.meta::<crate::client::SyncPos>("sync"),
         store.meta::<BTreeMap<String, Value>>("account"),
@@ -111,7 +112,7 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         views: Default::default(),
         subscribed: Default::default(),
         media: Default::default(),
-        sends: Default::default(),
+        sends: queue.into(),
         fetched: Default::default(),
         fetching: Default::default(),
         threads: Default::default(),
@@ -129,7 +130,7 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
     });
     connect_tokens(&c, prefix);
     if live {
-        timeline::send::restore(&c).await;
+        timeline::send::restore(&c).await?;
         let all: BTreeSet<_> = c.rooms.borrow().keys().cloned().collect();
         c.refresh(&all);
         rt::info(&format!("[engine] restored {} rooms", all.len()));
