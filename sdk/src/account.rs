@@ -100,6 +100,8 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         .into(),
         sync: pos.unwrap_or_default().into(),
         account: data.unwrap_or_default().into(),
+        settings: Default::default(),
+        account_writes: Default::default(),
         profile: profile.unwrap_or_default().into(),
         rooms: std::cell::RefCell::new(
             records
@@ -135,6 +137,7 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         c.refresh(&all);
         rt::info(&format!("[engine] restored {} rooms", all.len()));
         c.set_status("running", true, None);
+        c.emit_settings();
         c.runtime.clone().spawn(sync::run(c.clone()));
         c.runtime.clone().spawn(refresh_profile(c.clone()));
         crypto::pump(&c);

@@ -49,6 +49,18 @@ nonisolated enum Wire {
 
     // MARK: Session and encryption
 
+    struct Settings: Decodable, Sendable, Equatable {
+        struct Privacy: Decodable, Sendable, Equatable {
+            let readReceipts: Bool
+            let typing: Bool
+            let presence: Bool
+        }
+        let privacy: Privacy
+        let reactions: [String]
+        let spaceOrder: [String]
+        let ignored: [String]
+    }
+
     struct Session: Decodable, Sendable {
         var status: String
         var userId: String?

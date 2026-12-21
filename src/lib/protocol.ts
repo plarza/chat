@@ -482,8 +482,6 @@ export interface Api {
 	setAvatar(args: { data: ArrayBuffer; mimetype: string }): void;
 	/** You're using the app: online now, away after five minutes without. */
 	presenceActive(): void;
-	/** Apply the privacy choice for presence now. */
-	presenceRefresh(): void;
 	/** Global account data, as JSON. */
 	getAccountData(type: string): unknown;
 	setAccountData(args: { type: string; content: unknown }): void;
@@ -605,9 +603,18 @@ export interface Api {
 export type ApiMethod = keyof Api;
 export type ApiArg<M extends ApiMethod> = Parameters<Api[M]>[0];
 
+/** Account choices synchronized through Matrix, with defaults applied by the engine. */
+export interface SyncedSettings {
+	reactions: string[];
+	spaceOrder: string[];
+	ignored: string[];
+	privacy: { readReceipts: boolean; typing: boolean; presence: boolean };
+}
+
 /** Topics the UI can subscribe to, and the events each one carries. */
 export interface Topics {
 	session: SessionState;
+	settings: SyncedSettings;
 	crypto: CryptoState;
 	verification: VerificationFlow;
 	rooms: RoomsEvent;

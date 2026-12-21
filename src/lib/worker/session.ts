@@ -2,8 +2,8 @@
 // fallback), restoring the session, and signing out. The engine (sdk/) does the rest: it
 // syncs, keeps the store, and tells the UI what changed through `route` below.
 
-import { expiredLogin, type LoginDetails, type SessionState } from '#lib/protocol.ts';
-import { broadcast, emit, errorMessage, handle, resetStreams } from './hub';
+import { expiredLogin, type LoginDetails, type SessionState, type SyncedSettings } from '#lib/protocol.ts';
+import { broadcast, emit, errorMessage, handle, resetStreams, setSnapshot } from './hub';
 import { deleteDatabase, kv } from './kv';
 import { Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
 
@@ -316,20 +316,22 @@ handle('setAvatar', async (a: { data: ArrayBuffer; mimetype: string }) => {
 	await call('setAvatarUrl', { url });
 });
 
-// Privacy choices, in account data so every device follows them (Settings → Security).
-async function privacy(): Promise<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }> {
-	try {
-		return ((await call('getAccountData', 'network.aza.chat.privacy')) as never) ?? {};
-	} catch {
-		return {};
-	}
-}
+// Wait for this device's first account snapshot before announcing presence.
+// A change on another device also takes effect without another click here.
+let sharePresence: boolean | undefined;
+route('settings', (_, _kind, settings: SyncedSettings) => {
+	emit('settings', settings);
+	if (sharePresence === settings.privacy.presence) return;
+	sharePresence = settings.privacy.presence;
+	void applyPresence();
+});
 
 // Your own presence. Any tab you're using says so (at most every half minute); you're online
 // while one has been used in the last five minutes, and away after. Turned off in Privacy: offline.
 const AWAY_AFTER = 5 * 60_000;
 let lastActive = 0;
 let sentPresence: string | undefined;
+let presenceWriting = false;
 /**
  * Not before then: a failed update (servers allow one every ten seconds, and your other devices
  * send theirs too) waits that out, rather than going again with every click and being refused.
@@ -341,23 +343,35 @@ function schedulePresence(ms: number) {
 	presenceTimer = setTimeout(() => void applyPresence(), Math.max(1, ms));
 }
 async function applyPresence() {
-	if (!ctx.client) return;
+	if (!ctx.client || sharePresence === undefined || presenceWriting) return;
+	// A background tab opening the account isn't an activity signal.
+	if (sharePresence && !lastActive && !sentPresence) return;
 	if (Date.now() < presenceRetryAt) return schedulePresence(presenceRetryAt - Date.now());
 	const token = generation;
-	const want = (await privacy()).presence === false ? 'offline' : Date.now() - lastActive < AWAY_AFTER ? 'online' : 'unavailable';
-	if (generation !== token) return;
+	const want = !sharePresence ? 'offline' : Date.now() - lastActive < AWAY_AFTER ? 'online' : 'unavailable';
 	clearTimeout(presenceTimer);
 	if (want === 'online') schedulePresence(lastActive + AWAY_AFTER - Date.now());
 	if (want === sentPresence) return;
-	sentPresence = want;
-	await call('setPresence', want).catch(() => {
+	presenceWriting = true;
+	try {
+		await call('setPresence', want);
+		if (token === generation) sentPresence = want;
+	} catch {
 		if (token !== generation) return;
 		sentPresence = undefined;
 		presenceRetryAt = Date.now() + 10_000;
-		schedulePresence(10_000);
-	});
+	} finally {
+		if (token === generation) {
+			presenceWriting = false;
+			// Activity and privacy may have changed during the write.
+			void applyPresence();
+		}
+	}
 }
 whenStopped(() => {
+	setSnapshot('settings', undefined);
+	sharePresence = undefined;
+	presenceWriting = false;
 	clearTimeout(presenceTimer);
 	sentPresence = undefined;
 	presenceRetryAt = 0;
@@ -367,11 +381,5 @@ handle('presenceActive', async () => {
 	lastActive = Date.now();
 	await applyPresence();
 });
-/** Privacy changed: apply it now, whatever was sent last. */
-handle('presenceRefresh', async () => {
-	sentPresence = undefined;
-	await applyPresence();
-});
-
 handle('getAccountData', (type: string) => call('getAccountData', type));
 handle('setAccountData', (a: { type: string; content: unknown }) => call('setAccountData', a));

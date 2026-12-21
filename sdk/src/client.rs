@@ -211,6 +211,8 @@ pub struct Inner {
     pub rooms: RefCell<crate::directory::Directory>,
     /// Global account data, by type.
     pub account: RefCell<BTreeMap<String, Value>>,
+    pub settings: RefCell<String>,
+    pub account_writes: RefCell<BTreeMap<String, std::rc::Weak<async_lock::Mutex<()>>>>,
     /// Worked out from `account` (see `derived`); `None` once it changes.
     pub derived: RefCell<Option<Rc<Derived>>>,
     pub sync: RefCell<SyncPos>,
@@ -319,18 +321,70 @@ impl Inner {
         self.account.borrow().get(kind).cloned()
     }
 
-    /// Saves one type of global account data on the server, and here.
-    /// Here at once, then on the server; put back if it refuses.
+    /// Only publish the settings consumed by the clients. Other account
+    /// records, including secret storage, stay inside the engine.
+    pub fn emit_settings(&self) {
+        if self.sync.borrow().pos.is_none() {
+            return;
+        }
+        let snapshot = {
+            let data = self.account.borrow();
+            let field = |key: &str| data.get(key).unwrap_or(&Value::Null);
+            let strings = |value: &Value| {
+                value.as_array().into_iter().flatten().filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>()
+            };
+            let privacy = field("network.aza.chat.privacy");
+            let ignored = field("m.ignored_user_list")["ignored_users"].as_object()
+                .into_iter().flat_map(|m| m.keys()).collect::<Vec<_>>();
+            json!({
+                "reactions": strings(&field("network.aza.chat.reactions")["reactions"]),
+                "spaceOrder": strings(&field("network.aza.chat.space_order")["order"]),
+                "ignored": ignored,
+                "privacy": {
+                    "readReceipts": privacy["readReceipts"] != false,
+                    "typing": privacy["typing"] != false,
+                    "presence": privacy["presence"] != false
+                }
+            }).to_string()
+        };
+        if *self.settings.borrow() == snapshot { return; }
+        self.settings.replace(snapshot.clone());
+        self.emit("settings", "snapshot", &snapshot);
+    }
+
     pub async fn put_account_data(&self, kind: &str, content: Value) -> Result<()> {
+        self.edit_account_data(kind, |_| content).await
+    }
+
+    /// Serialize changes to the same Matrix record across tabs. Edits to
+    /// lists must see the preceding successful value, including after a rollback.
+    pub async fn edit_account_data(&self, kind: &str, edit: impl FnOnce(Option<&Value>) -> Value) -> Result<()> {
+        let lock = {
+            let mut writes = self.account_writes.borrow_mut();
+            writes.retain(|_, lock| lock.strong_count() != 0);
+            let slot = writes.entry(kind.to_owned()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let lock = Rc::new(async_lock::Mutex::new(()));
+                *slot = Rc::downgrade(&lock);
+                lock
+            })
+        };
+        let _guard = lock.lock().await;
+        if self.stopped.get() { return Err(Error::Cancelled); }
+        let content = edit(self.account.borrow().get(kind));
         let was = self.account.borrow_mut().insert(kind.to_owned(), content.clone());
         self.account_changed();
-        if let Err(e) = self.api.put(&format!("/_matrix/client/v3/user/{}/account_data/{}", crate::api::encode(&self.me), crate::api::encode(kind)), &content).await {
+        self.emit_settings();
+        let path = format!("/_matrix/client/v3/user/{}/account_data/{}", crate::api::encode(&self.me), crate::api::encode(kind));
+        if let Err(e) = self.api.put(&path, &content).await {
             if self.account.borrow().get(kind) != Some(&content) { return Err(e) }
             match was {
                 Some(v) => self.account.borrow_mut().insert(kind.to_owned(), v),
                 None => self.account.borrow_mut().remove(kind),
             };
             self.account_changed();
+            self.emit_settings();
             return Err(e);
         }
         Ok(())

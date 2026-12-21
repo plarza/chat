@@ -12,7 +12,7 @@ struct SecuritySettings: View {
 
     @State private var busy: String?
     @State private var shownKey: String?
-    @State private var ignored: [String] = []
+    private var ignored: [String] { session.settings?.ignored ?? [] }
     @State private var confirmReset = false
     @State private var confirmNewKey = false
     @State private var reset: Reset?
@@ -60,12 +60,14 @@ struct SecuritySettings: View {
             }
 
             SettingsGroup("Privacy") {
-                ToggleRow(title: "Send read receipts",
-                          isOn: Binding(get: { session.sendReceipts }, set: { session.setPrivacy(receipts: $0) }))
-                ToggleRow(title: "Show when you’re typing",
-                          isOn: Binding(get: { session.sendTyping }, set: { session.setPrivacy(typing: $0) }))
-                ToggleRow(title: "Show when you’re online",
-                          isOn: Binding(get: { session.sharePresence }, set: { session.setPrivacy(presence: $0) }))
+                if session.settings != nil {
+                    ToggleRow(title: "Send read receipts",
+                              isOn: Binding(get: { session.sendReceipts }, set: { session.setPrivacy(receipts: $0) }))
+                    ToggleRow(title: "Show when you’re typing",
+                              isOn: Binding(get: { session.sendTyping }, set: { session.setPrivacy(typing: $0) }))
+                    ToggleRow(title: "Show when you’re online",
+                              isOn: Binding(get: { session.sharePresence }, set: { session.setPrivacy(presence: $0) }))
+                }
                 ToggleRow(title: "Link previews", isOn: $prefs.linkPreviews)
                 if prefs.linkPreviews {
                     ToggleRow(title: "In encrypted chats", isOn: $prefs.linkPreviewsEncrypted)
@@ -93,7 +95,6 @@ struct SecuritySettings: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: shownKey)
-        .task { ignored = (try? await session.client?.call("ignoredUsers") as? [String]) ?? [] }
         .sheet(isPresented: $enterKey) { RecoveryView().themedSheet() }
         .confirmationDialog("Get a new recovery key?", isPresented: $confirmNewKey, titleVisibility: .visible) {
             Button("New key") { rotate() }
@@ -163,7 +164,6 @@ struct SecuritySettings: View {
     }
 
     private func unignore(_ id: String) {
-        withAnimation(.snappy) { ignored.removeAll { $0 == id } }
         Task { do { try await session.client?.call("unignoreUser", id) } catch { Toasts.shared.error(error) } }
     }
 

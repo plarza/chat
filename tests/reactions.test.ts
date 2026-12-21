@@ -54,3 +54,29 @@ test('a reaction picked from the menu is added', async () => {
 	expect(errors).toEqual([]);
 	expect(await message().locator('button[aria-pressed="true"]').count()).toBe(before + 1);
 }, 30_000);
+
+test('sign-out discards reaction choices and late failures cannot roll back the next account', async () => {
+	await page.goto(APP);
+	await page.waitForSelector('text=paradoxes');
+	const result = await page.evaluate(async () => {
+		const { reactions } = await import('/src/lib/client/reactions.svelte.ts' as string);
+		const { Connection } = await import('/src/lib/client/connection.ts' as string);
+		const { forget } = await import('/src/lib/client/cache.ts' as string);
+		const failed = Promise.withResolvers<void>();
+		const call = Connection.prototype.call;
+		Connection.prototype.call = function (method: string, arg: unknown) {
+			if (method === 'setAccountData') return failed.promise;
+			return call.call(this, method, arg);
+		};
+		try {
+			reactions.replace(0, '🦉');
+			await forget();
+			const first = reactions.first;
+			reactions.apply(['🦔']);
+			failed.reject(new Error('No longer signed in'));
+			await failed.promise.catch(() => {});
+			return [first, reactions.first];
+		} finally { Connection.prototype.call = call; }
+	});
+	expect(result).toEqual(['❤️', '🦔']);
+}, 16_384);

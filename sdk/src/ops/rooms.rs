@@ -203,12 +203,13 @@ async fn create_room(c: &Client, a: &Value) -> Result<String> {
     if is_dm
         && let Some(user) = invite.first()
     {
-        let mut direct = c.account_data("m.direct").unwrap_or(json!({}));
-        let list = direct.as_object_mut().map(|o| o.entry(user.clone()).or_insert(json!([]))).expect("an object");
-        if let Some(l) = list.as_array_mut() {
-            l.push(id.clone().into());
-        }
-        c.put_account_data("m.direct", direct).await?;
+        c.edit_account_data("m.direct", |current| {
+            let mut direct = current.and_then(Value::as_object).cloned().unwrap_or_default();
+            let mut rooms = direct.get(user).and_then(Value::as_array).cloned().unwrap_or_default();
+            rooms.push(id.clone().into());
+            direct.insert(user.clone(), Value::Array(rooms));
+            Value::Object(direct)
+        }).await?;
     }
     if let Some(sp) = opt(a, "spaceId") {
         spaces::add(c, &id, sp, false).await.ok();

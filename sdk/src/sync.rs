@@ -435,7 +435,10 @@ impl Frame {
         if c.sends.borrow().claimed == queue_revision {
             c.sends.borrow_mut().claimed = 0;
         }
-        c.sync.replace(next);
+        let first = c.sync.replace(next).pos.is_none();
+        if first || self.account {
+            c.emit_settings();
+        }
         c.runtime.signal("crypto-ready");
         crate::history::notify(c, &self.changed);
         self.leases.clear();

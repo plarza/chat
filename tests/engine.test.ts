@@ -760,3 +760,63 @@ test('retry replaces a cached incomplete video and normal opens reuse the repair
 		proxy.stop();
 	}
 }, 32_768);
+
+test('shared settings arrive on initial sync, after edits on a second device and on restart', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const other = await account('settings');
+	const key = 'network.aza.chat.reactions';
+	const order = 'network.aza.chat.space_order';
+	const privacy = 'network.aza.chat.privacy';
+	await other.accountData(key, { reactions: ['🌐', '👍', 2, null, '❤️'] });
+	await other.accountData(privacy, { typing: false, presence: false, readReceipts: true });
+	await other.accountData(order, { order: ['!later:test.local', '!earlier:test.local'] });
+	await other.accountData('chat.test.unrelated', { unused: 'keep out of settings' });
+	const device = new Engine();
+	try {
+		await device.signIn(HS, 'settings', PASSWORD);
+		const initial = await device.until('settings', '🌐');
+		expect(initial.data).toEqual({
+			reactions: ['🌐', '👍', '❤️'], spaceOrder: ['!later:test.local', '!earlier:test.local'],
+			privacy: { typing: false, presence: false, readReceipts: true }, ignored: []
+		});
+		await other.accountData(key, { reactions: ['🧭'] });
+		await device.until('settings', '🧭', 16_384);
+		await device.run('close');
+		device.events.length = 0;
+		await device.run('open', device.dir, device.key, true);
+		expect((await device.until('settings', '🧭')).data).toEqual({ ...(initial.data as object), reactions: ['🧭'] });
+	} finally { device.stop(); }
+}, 32_768);
+
+test('overlapping ignore edits do not lose a new entry when the first request fails', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	await account('ignorelist');
+	const first = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let requests = 0;
+	const proxy = proxyLink(HS, 0, async (url) => {
+		if (url.pathname.endsWith('/account_data/m.ignored_user_list') && ++requests === 1) {
+			first.resolve();
+			await release.promise;
+			return Response.json({ error: 'Edit refused', errcode: 'M_FORBIDDEN' }, { status: 403 });
+		}
+	});
+	const device = new Engine();
+	try {
+		await device.signIn(proxy.url, 'ignorelist', PASSWORD);
+		await device.until('settings', 'presence');
+		const rejected = device.call('ignoreUser', '@first:test.local').catch((e: Error) => e.message);
+		await first.promise;
+		const accepted = device.call('ignoreUser', '@second:test.local');
+		release.resolve();
+		expect(await rejected).toBe('Edit refused');
+		await accepted;
+		expect(await device.call('ignoredUsers')).toEqual(['@second:test.local']);
+		const latest = device.events.filter((e) => e.ev === 'settings').at(-1);
+		expect((latest?.data as { ignored: string[] })?.ignored).toEqual(['@second:test.local']);
+	} finally {
+		release.resolve();
+		device.stop();
+		proxy.stop();
+	}
+}, 32_768);

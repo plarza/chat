@@ -42,12 +42,12 @@ function extendedFrom(p: Record<string, unknown>): Extended {
 class People {
 	private generation = 0;
 	private timer?: ReturnType<typeof setTimeout>;
-	private own?: ReturnType<typeof setTimeout>;
+	private nextRefresh = Infinity;
 	private members = new SvelteMap<string, Map<string, Member>>();
 	private lists = new Map<string, { at: number; list: Member[] }>();
 	private loading = new Map<string, Promise<Member[]>>();
 	private profiles = new SvelteMap<string, Extended>();
-	private profilesAt = new Map<string, number>();
+	private profilesAt = new Map<string, { at: number }>();
 	private presences = new SvelteMap<string, Presence>();
 	ignored = $state<string[]>([]);
 
@@ -89,12 +89,14 @@ class People {
 
 	/** Banner and colour, fetched once every ten minutes at most. */
 	extended(userId: string): Extended | undefined {
-		const at = this.profilesAt.get(userId);
-		if (!at || Date.now() - at > 10 * 60_000) {
-			const token = this.generation;
-			this.profilesAt.set(userId, Date.now());
+		const prior = this.profilesAt.get(userId);
+		if (!prior || Date.now() - prior.at > 10 * 60_000) {
+			// Object identity distinguishes two reads started in the same
+			// millisecond, and clearing the map retires the old account.
+			const request = { at: Date.now() };
+			this.profilesAt.set(userId, request);
 			api.get<Record<string, unknown>>(`/_matrix/client/v3/profile/${enc(userId)}`).then(
-				(p) => { if (token === this.generation) this.profiles.set(userId, extendedFrom(p)); },
+				(p) => { if (this.profilesAt.get(userId) === request) this.profiles.set(userId, extendedFrom(p)); },
 				() => {}
 			);
 		}
@@ -102,8 +104,10 @@ class People {
 	}
 
 	async setExtended(userId: string, key: string, value: unknown) {
+		const token = this.generation;
 		if (value === undefined) await api.del(`/_matrix/client/v3/profile/${enc(userId)}/${enc(key)}`);
 		else await api.put(`/_matrix/client/v3/profile/${enc(userId)}/${enc(key)}`, { [key]: value });
+		if (token !== this.generation) return;
 		this.profilesAt.delete(userId);
 		this.extended(userId);
 	}
@@ -119,42 +123,40 @@ class People {
 
 	/** Keep someone's presence fresh while it's shown. Returns the unwatch. */
 	watchPresence(userId: string): () => void {
-		const token = this.generation;
-		const count = this.watchers.get(userId) ?? 0;
-		this.watchers.set(userId, count + 1);
-		if (!count && !document.hidden) {
-			if (this.due(userId) <= 0) void this.refreshPresence(userId);
-			this.schedule();
+		const row = this.watchers.get(userId) ?? {
+			count: 0,
+			// Give a fast scroll a chance to take the avatar back off screen.
+			due: Math.max(Date.now() + 64, (this.fetchedAt.get(userId) ?? 0) + 60_000)
+		};
+		if (++row.count === 1) {
+			this.watchers.set(userId, row);
+			this.schedule(row.due);
 		}
+		let watching = true;
 		return () => {
-			if (token !== this.generation) return;
-			const left = (this.watchers.get(userId) ?? 1) - 1;
-			if (left > 0) this.watchers.set(userId, left);
-			else this.watchers.delete(userId);
+			if (!watching || this.watchers.get(userId) !== row) return;
+			watching = false;
+			if (--row.count === 0) this.watchers.delete(userId);
 			if (!this.watchers.size) this.cancel();
 		};
 	}
 
 	refreshOwn(userId: string | undefined) {
-		clearTimeout(this.own);
-		if (userId) this.own = setTimeout(() => {
-			if (!document.hidden && this.watchers.has(userId)) void this.refreshPresence(userId);
-		}, 1500);
+		const row = userId ? this.watchers.get(userId) : undefined;
+		if (!row) return;
+		row.due = Math.min(row.due, Date.now() + 1500);
+		this.schedule(row.due);
 	}
 
-	private watchers = new Map<string, number>();
+	private watchers = new Map<string, { count: number; due: number }>();
 	private fetchedAt = new Map<string, number>();
 	private inflight = new Set<string>();
-
-	private due(id: string) {
-		return (this.fetchedAt.get(id) ?? 0) + 60_000 - Date.now();
-	}
+	private static readonly concurrent = 4;
 
 	private async refreshPresence(userId: string) {
 		if (this.inflight.has(userId)) return;
 		const token = this.generation;
 		this.inflight.add(userId);
-		this.fetchedAt.set(userId, Date.now());
 		try {
 			const p = await api.get<{ presence: Presence; currently_active?: boolean; last_active_ago?: number }>(`/_matrix/client/v3/presence/${enc(userId)}/status`);
 			if (token !== this.generation) return;
@@ -165,7 +167,20 @@ class People {
 		} finally {
 			if (token === this.generation) {
 				this.inflight.delete(userId);
-				this.schedule();
+				const now = Date.now();
+				this.fetchedAt.delete(userId);
+				this.fetchedAt.set(userId, now);
+				const row = this.watchers.get(userId);
+				if (row) row.due = Math.min(row.due, now + 60_000);
+				// Scrolling through a large directory shouldn't retain every
+				// status for the lifetime of the tab.
+				for (const id of this.fetchedAt.keys()) {
+					if (this.fetchedAt.size <= 256) break;
+					if (this.watchers.has(id)) continue;
+					this.fetchedAt.delete(id);
+					this.presences.delete(id);
+				}
+				this.refresh();
 			}
 		}
 	}
@@ -173,37 +188,48 @@ class People {
 	private cancel() {
 		clearTimeout(this.timer);
 		this.timer = undefined;
+		this.nextRefresh = Infinity;
 	}
 
-	private schedule() {
-		if (this.timer || document.hidden || !this.watchers.size) return;
-		let wait = Infinity;
-		for (const id of this.watchers.keys()) {
-			if (!this.inflight.has(id)) wait = Math.min(wait, this.due(id));
-		}
-		if (!Number.isFinite(wait)) return;
+	private schedule(when: number) {
+		if (when >= this.nextRefresh || document.hidden || this.inflight.size >= People.concurrent) return;
+		clearTimeout(this.timer);
+		this.nextRefresh = when;
 		this.timer = setTimeout(() => {
+			this.nextRefresh = Infinity;
 			this.timer = undefined;
-			this.refresh(1000);
-		}, Math.max(0, wait));
+			this.refresh();
+		}, Math.max(0, when - Date.now()));
 	}
 
-	private refresh(early: number) {
+	private refresh() {
 		if (document.hidden) return;
-		for (const id of this.watchers.keys()) if (this.due(id) <= early) void this.refreshPresence(id);
-		this.schedule();
+		const now = Date.now();
+		let next = Infinity;
+		for (const [id, row] of this.watchers) {
+			if (this.inflight.size >= People.concurrent) return;
+			if (this.inflight.has(id)) continue;
+			if (row.due > now) next = Math.min(next, row.due);
+			else {
+				row.due = Infinity;
+				void this.refreshPresence(id);
+			}
+		}
+		this.schedule(next);
 	}
 
 	constructor() {
 		if (typeof document === 'undefined') return;
 		document.addEventListener('visibilitychange', () => {
 			this.cancel();
-			this.refresh(45_000);
+			if (document.hidden) return;
+			const now = Date.now();
+			for (const row of this.watchers.values()) if (row.due <= now + 45_000) row.due = now;
+			this.refresh();
 		});
 		onForget.add(() => {
 			this.generation++;
 			this.cancel();
-			clearTimeout(this.own);
 			this.members.clear();
 			this.lists.clear();
 			this.loading.clear();
@@ -217,11 +243,6 @@ class People {
 		});
 	}
 
-	async loadIgnored() {
-		const token = this.generation;
-		const ids = await sdk.ignoredUsers().catch(() => []);
-		if (token === this.generation) this.ignored = ids;
-	}
 	async setIgnored(userId: string, on: boolean) {
 		const token = this.generation;
 		await (on ? sdk.ignoreUser(userId) : sdk.unignoreUser(userId));

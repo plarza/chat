@@ -1,8 +1,10 @@
 import { goto } from '$app/navigation';
-import type { CryptoState, SessionState, VerificationFlow, OutgoingMessage } from '#lib/protocol.ts';
+import type { CryptoState, SessionState, VerificationFlow, OutgoingMessage, SyncedSettings } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
 import { forget, remembered, rememberState, type Remembered } from './cache.ts';
-import { rooms, SPACE_ORDER } from './rooms.svelte.ts';
+import { rooms } from './rooms.svelte.ts';
+import { reactions } from './reactions.svelte.ts';
+import { people } from './people.svelte.ts';
 import { prepareRoom, sendText } from './timeline.svelte.ts';
 export { rooms };
 export { TimelineView } from './timeline.svelte.ts';
@@ -38,15 +40,21 @@ function remember() {
 	}));
 }
 
-async function accountData(token: number) {
-	void import('./emotes.svelte.ts').then(({ emotes }) => token === epoch ? emotes.load() : undefined).catch(() => {});
-	void import('./people.svelte.ts').then(({ people }) => token === epoch ? people.loadIgnored() : undefined).catch(() => {});
-	void import('./reactions.svelte.ts').then(({ reactions }) => token === epoch ? reactions.load() : undefined).catch(() => {});
-	const current = rooms.spaceOrder;
-	const data = await sdk.getAccountData(SPACE_ORDER).catch(() => undefined) as { order?: unknown } | undefined;
-	if (epoch === token && current === rooms.spaceOrder && Array.isArray(data?.order)) {
-		rooms.spaceOrder = data.order.filter((s): s is string => typeof s === 'string');
+export const privacy = $state<{ value?: SyncedSettings['privacy'] }>({});
+
+function applySettings(next: SyncedSettings) {
+	if (!identity) return;
+	const initial = !privacy.value;
+	privacy.value = next.privacy;
+	reactions.apply(next.reactions);
+	people.ignored = next.ignored;
+	if (rooms.spaceOrder.length !== next.spaceOrder.length || next.spaceOrder.some((id, i) => rooms.spaceOrder[i] !== id)) {
+		rooms.spaceOrder = next.spaceOrder;
 		remember();
+	}
+	if (initial) {
+		const token = epoch;
+		void import('./emotes.svelte.ts').then(({ emotes }) => token === epoch ? emotes.load() : undefined).catch(() => {});
 	}
 }
 
@@ -63,6 +71,7 @@ function transition(next: SessionState) {
 		startup = undefined;
 		if (prior) ui.reset();
 		identity = undefined;
+		privacy.value = undefined;
 		warm.value = undefined;
 		rooms.reset();
 		verification.value = { step: 'idle' };
@@ -77,9 +86,8 @@ function transition(next: SessionState) {
 	if (next.status !== 'ready' || !next.userId) return;
 	if (identity !== next.userId) {
 		identity = next.userId;
-		const token = ++epoch;
+		epoch++;
 		warm.value = { userId: identity, deviceId: next.deviceId, homeserver: next.homeserver, order: [], rooms: [], spaces: [], spaceOrder: [] };
-		void accountData(token);
 	}
 	remember();
 }
@@ -87,6 +95,7 @@ function transition(next: SessionState) {
 export function start() {
 	const stops = [
 		subscribe('session', transition),
+		subscribe('settings', applySettings),
 		subscribe('crypto', (value) => { crypto.value = value; }),
 		subscribe('verification', (value) => { verification.value = value; }),
 		subscribe('spaces', (list) => {

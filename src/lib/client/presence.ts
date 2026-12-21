@@ -8,7 +8,8 @@ let last = 0;
 function active() {
 	if (document.visibilityState !== 'visible' || Date.now() - last < 30_000) return;
 	last = Date.now();
-	sdk.presenceActive().then(() => people.refreshOwn(session.value.userId), () => {});
+	const id = session.value.userId;
+	sdk.presenceActive().then(() => { if (session.value.userId === id) people.refreshOwn(id); }, () => {});
 }
 
 export function trackPresence() {
@@ -17,6 +18,7 @@ export function trackPresence() {
 	document.addEventListener('visibilitychange', active);
 	active();
 	return () => {
+		last = 0;
 		for (const e of events) removeEventListener(e, active, { capture: true });
 		document.removeEventListener('visibilitychange', active);
 	};

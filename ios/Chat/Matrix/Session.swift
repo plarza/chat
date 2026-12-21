@@ -55,9 +55,15 @@ final class Session {
     /// Whether another of your devices could verify this one.
     var hasOtherDevices: Bool?
     /// Privacy, kept in account data so the web app follows it too.
-    var sendReceipts = true
-    var sendTyping = true
-    var sharePresence = true
+    private(set) var settings: Wire.Settings?
+    @ObservationIgnored private var preferences: [@MainActor (Wire.Settings) -> Void] = []
+    @ObservationIgnored private var savingPrivacy: Task<Void, Never>?
+    @ObservationIgnored private var privacyRevision = UUID()
+    @ObservationIgnored private var presenceWrite: Task<Void, Never>?
+    private var pendingPrivacy: Wire.Settings.Privacy?
+    var sendReceipts: Bool { (pendingPrivacy ?? settings?.privacy)?.readReceipts ?? false }
+    var sendTyping: Bool { (pendingPrivacy ?? settings?.privacy)?.typing ?? false }
+    var sharePresence: Bool { (pendingPrivacy ?? settings?.privacy)?.presence ?? false }
 
     @ObservationIgnored private(set) var client: EngineClient?
     @ObservationIgnored private var topics = Topics()
@@ -83,6 +89,7 @@ final class Session {
 
     /// Run when an account is open and syncing; and when it's signed out.
     func whenStarted(_ fn: @escaping @MainActor (EngineClient) async -> Void) { started.append(fn) }
+    func whenSettingsChange(_ fn: @escaping @MainActor (Wire.Settings) -> Void) { preferences.append(fn) }
     func whenStopped(_ fn: @escaping @MainActor () -> Void) { stopped.append(fn) }
 
     // MARK: Boot
@@ -245,16 +252,23 @@ final class Session {
             await fn(client)
         }
         guard self.client === client, ending == nil else { return }
-        tasks.append(Task {
-            await loadPrivacy()
-            if !Task.isCancelled, self.client === client, foreground { await updatePresence(active: true) }
-        })
         mark()
         settle()
     }
 
     /// The account's state, as the engine sends it.
     private func listen(_ client: EngineClient) {
+        tasks.append(Task { [weak self] in
+            for await next in client.decoded(client.updates("settings"), as: Wire.Settings.self) {
+                guard !Task.isCancelled, let self, self.client === client else { return }
+                let previous = settings?.privacy.presence
+                settings = next
+                for fn in preferences { fn(next) }
+                if previous != next.privacy.presence && foreground {
+                    _ = schedulePresence(active: true)
+                }
+            }
+        })
         tasks.append(Task { [weak self] in
             for await u in client.updates("session") {
                 guard !Task.isCancelled, self?.client === client else { return }
@@ -324,9 +338,12 @@ final class Session {
         offline = false
         hasOtherDevices = nil
         recovery = .unknown
-        sendReceipts = true
-        sendTyping = true
-        sharePresence = true
+        savingPrivacy?.cancel()
+        savingPrivacy = nil
+        presenceWrite?.cancel()
+        presenceWrite = nil
+        pendingPrivacy = nil
+        settings = nil
         // Remove the shared key before returning to sign-in. Network
         // revocation may take several seconds. Keep it inside the existing
         // teardown task so a new engine waits for the old store to close.
@@ -430,14 +447,14 @@ final class Session {
                 wakeWaiting()
                 if foreground {
                     client.wake()
-                    Task { if self.client === client && foreground { await updatePresence(active: true) } }
+                    _ = schedulePresence(active: true)
                 }
             }
         }
     }
 
     private func park(_ client: EngineClient) async {
-        let away = Task { await updatePresence(active: false) }
+        let away = schedulePresence(active: false)
         let allowed = min(max(UIApplication.shared.backgroundTimeRemaining - 6, 0), 25)
         let deadline = ContinuousClock.now + .seconds(allowed)
         await outgoing.drain(until: deadline) { !foreground && ending == nil }
@@ -446,7 +463,7 @@ final class Session {
         }
         guard !foreground && ending == nil else {
             away.cancel()
-            if foreground && ending == nil { Task { await updatePresence(active: true) } }
+            if foreground && ending == nil { _ = schedulePresence(active: true) }
             return
         }
         paused = true
@@ -479,32 +496,45 @@ final class Session {
 
     static let privacyType = "network.aza.chat.privacy"
 
-    private func loadPrivacy() async {
-        guard let client, let obj = try? await client.call("getAccountData", Self.privacyType) as? [String: Any], self.client === client, !Task.isCancelled else { return }
-        sendReceipts = obj["readReceipts"] as? Bool ?? true
-        sendTyping = obj["typing"] as? Bool ?? true
-        sharePresence = obj["presence"] as? Bool ?? true
-    }
-
     // MARK: Presence
 
     /// You're using the app (online) or it's gone to the background (away); offline when you've
     /// chosen not to share it.
-    func updatePresence(active: Bool) async {
-        guard let client else { return }
-        let state = !sharePresence ? "offline" : active ? "online" : "unavailable"
-        _ = try? await client.call("setPresence", state)
+    private func schedulePresence(active: Bool) -> Task<Void, Never> {
+        let previous = presenceWrite
+        previous?.cancel()
+        let next = Task { [weak self, weak client] in
+            await previous?.value
+            guard let self, let client, self.client === client, !Task.isCancelled,
+                  let privacy = settings?.privacy, foreground == active else { return }
+            let state = !privacy.presence ? "offline" : active ? "online" : "unavailable"
+            _ = try? await client.call("setPresence", state)
+        }
+        presenceWrite = next
+        return next
     }
 
     func setPrivacy(receipts: Bool? = nil, typing: Bool? = nil, presence: Bool? = nil) {
-        if let receipts { sendReceipts = receipts }
-        if let typing { sendTyping = typing }
-        if let presence { sharePresence = presence; Task { await updatePresence(active: true) } }
-        let body: [String: Bool] = ["readReceipts": sendReceipts, "typing": sendTyping, "presence": sharePresence]
-        guard let client else { return }
-        Task {
+        guard let client, settings != nil else { return }
+        let next = Wire.Settings.Privacy(readReceipts: receipts ?? sendReceipts, typing: typing ?? sendTyping,
+                                         presence: presence ?? sharePresence)
+        pendingPrivacy = next
+        let previous = savingPrivacy
+        let revision = UUID()
+        privacyRevision = revision
+        savingPrivacy = Task { [weak self] in
+            await previous?.value
+            guard let self, self.client === client, !Task.isCancelled else { return }
+            let body = ["readReceipts": next.readReceipts, "typing": next.typing, "presence": next.presence]
             do { try await client.call("setAccountData", ["type": Self.privacyType, "content": body]) }
-            catch { Toasts.shared.error(error) }
+            catch {
+                guard self.client === client, !Task.isCancelled else { return }
+                Toasts.shared.error(error)
+            }
+            if self.client === client, privacyRevision == revision {
+                pendingPrivacy = nil
+                savingPrivacy = nil
+            }
         }
     }
 

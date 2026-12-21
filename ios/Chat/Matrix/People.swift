@@ -10,7 +10,7 @@ final class NameColors {
 
     private(set) var of: [String: Pair] = [:]
 
-    @ObservationIgnored private var askedAt: [String: Date] = [:]
+    @ObservationIgnored private var askedAt: [String: (date: Date, id: UUID)] = [:]
     @ObservationIgnored private weak var session: Session?
 
     init(session: Session) {
@@ -30,16 +30,18 @@ final class NameColors {
     /// Your own, set from Account: shown at once, before the server's answer.
     func set(_ userId: String, _ pair: Pair?) {
         of[userId] = pair
-        askedAt[userId] = .now
+        askedAt[userId] = (.now, UUID())
     }
 
     private func ask(_ userId: String) {
-        guard Date.now.timeIntervalSince(askedAt[userId] ?? .distantPast) > 600, let client = session?.client else { return }
-        askedAt[userId] = .now
+        guard Date.now.timeIntervalSince(askedAt[userId]?.date ?? .distantPast) > 600, let client = session?.client else { return }
+        let id = UUID()
+        askedAt[userId] = (.now, id)
         Task { [weak self] in
             guard let profile = try? await API.call(client, "GET", "/_matrix/client/v3/profile/\(API.path(userId))") as? [String: Any] else { return }
+            guard let self, session?.client === client, askedAt[userId]?.id == id else { return }
             let pair = Self.pair(profile)
-            if self?.of[userId] != pair { self?.of[userId] = pair }
+            if of[userId] != pair { of[userId] = pair }
         }
     }
 

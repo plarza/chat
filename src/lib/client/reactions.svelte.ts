@@ -3,6 +3,8 @@
 // same four.
 
 import { sdk } from './bridge.ts';
+import { onForget } from './cache.ts';
+import { toast } from './feedback.svelte.ts';
 
 const REACTIONS_KEY = 'network.aza.chat.reactions';
 const DEFAULT_REACTIONS = ['❤️', '👍', '😂', '😮'];
@@ -18,33 +20,44 @@ function normalise(list: unknown): string[] {
 
 class Reactions {
 	list = $state.raw<string[]>(DEFAULT_REACTIONS);
-	private loaded = false;
+	private pending?: string[];
+	private snapshot = DEFAULT_REACTIONS;
+
+	constructor() {
+		onForget.add(() => {
+			this.pending = undefined;
+			this.snapshot = this.list = DEFAULT_REACTIONS;
+		});
+	}
 
 	/** The double-tap reaction. */
 	get first() {
 		return this.list[0];
 	}
 
-	load() {
-		if (this.loaded) return;
-		this.loaded = true;
-		sdk.getAccountData(REACTIONS_KEY).then(
-			(d) => (this.list = normalise((d as { reactions?: unknown } | undefined)?.reactions)),
-			() => (this.loaded = false)
-		);
+	apply(keys: string[]) {
+		this.snapshot = normalise(keys);
+		if (!this.pending && this.snapshot.some((key, i) => this.list[i] !== key)) this.list = this.snapshot;
 	}
 
 	set(list: string[]) {
-		const before = this.list;
-		this.list = normalise(list);
-		sdk.setAccountData({ type: REACTIONS_KEY, content: { reactions: this.list } }).catch((e) => {
-			this.list = before;
-			console.warn('[reactions] saving failed', e);
-		});
+		const next = normalise(list);
+		this.pending = next;
+		this.list = next;
+		void sdk.setAccountData({ type: REACTIONS_KEY, content: { reactions: next } }).then(
+			() => { if (this.pending === next) this.pending = undefined; },
+			(e) => {
+				if (this.pending !== next) return;
+				this.pending = undefined;
+				this.list = this.snapshot;
+				toast(e.message, 'danger');
+			}
+		);
 	}
 
 	/** Puts `key` in slot `i`; if it's already in another slot, the two swap. */
 	replace(i: number, key: string) {
+		if (!key || !this.list[i]) return;
 		const next = [...this.list];
 		const at = next.indexOf(key);
 		if (at === i) return;
@@ -54,7 +67,7 @@ class Reactions {
 	}
 
 	move(from: number, to: number) {
-		if (from === to) return;
+		if (from === to || !this.list[from] || !this.list[to]) return;
 		const next = [...this.list];
 		const [k] = next.splice(from, 1);
 		next.splice(to, 0, k);

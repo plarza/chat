@@ -50,17 +50,17 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
 
         "ignoreUser" | "unignoreUser" => {
             let user = a.as_str().unwrap_or_default();
-            let mut list = c.account_data("m.ignored_user_list").unwrap_or(json!({ "ignored_users": {} }));
-            if !list["ignored_users"].is_object() {
-                list["ignored_users"] = json!({});
-            }
-            let o = list["ignored_users"].as_object_mut().expect("an object");
-            if method == "ignoreUser" {
-                o.insert(user.to_owned(), json!({}));
-            } else {
-                o.remove(user);
-            }
-            c.put_account_data("m.ignored_user_list", list).await?;
+            c.edit_account_data("m.ignored_user_list", |current| {
+                let mut list = current.and_then(Value::as_object).cloned().unwrap_or_default();
+                let mut ignored = list.get("ignored_users").and_then(Value::as_object).cloned().unwrap_or_default();
+                if method == "ignoreUser" {
+                    ignored.insert(user.to_owned(), json!({}));
+                } else {
+                    ignored.remove(user);
+                }
+                list.insert("ignored_users".to_owned(), Value::Object(ignored));
+                Value::Object(list)
+            }).await?;
             let all: BTreeSet<String> = c.rooms.borrow().keys().cloned().collect();
             c.refresh(&all);
             Value::Null

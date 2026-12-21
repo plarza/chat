@@ -52,6 +52,32 @@ test('a second tab shares the client', async () => {
 	await second.close();
 });
 
+test('account data from another device updates quick reactions in both open tabs', async () => {
+	const second = await page.context().newPage();
+	const key = 'network.aza.chat.reactions';
+	const list = ['🧩', '👍', '❤️', '😮'];
+	try {
+		await second.goto(APP);
+		await hello(second);
+		await tester.accountData(key, { reactions: list });
+		await tester.send(roomId, { msgtype: 'm.text', body: 'Check reactions' });
+		for (const tab of [page, second]) {
+			await tab.waitForFunction(async ({ key, first }) => {
+				const { sdk } = await import('/src/lib/client/bridge.ts' as string);
+				return (await sdk.getAccountData(key))?.reactions?.[0] === first;
+			}, { key, first: list[0] }, { timeout: 8192, polling: 128 });
+			const actual = await tab.evaluate(async () => {
+				const { reactions } = await import('/src/lib/client/reactions.svelte.ts' as string);
+				return [...reactions.list];
+			});
+			expect(actual).toEqual(list);
+		}
+	} finally {
+		await tester.accountData(key, { reactions: ['❤️', '👍', '😂', '😮'] });
+		await second.close();
+	}
+}, 32_768);
+
 test('reloading a tab restores its unsent draft without sharing it with a different tab', async () => {
 	const second = await page.context().newPage();
 	const draft = 'Still writing 🌱';

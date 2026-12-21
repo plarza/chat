@@ -3,7 +3,7 @@
 	import { segmented } from '#lib/client/motion.ts';
 	import type { IdentityReset } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { crypto, session, type AccountSettingsTab } from '#lib/client/state.svelte.ts';
+	import { crypto, session, privacy as syncedPrivacy, type AccountSettingsTab } from '#lib/client/state.svelte.ts';
 	import { untrack } from 'svelte';
 	import Avatar from './Avatar.svelte';
 	import Empty from './Empty.svelte';
@@ -116,17 +116,18 @@
 	);
 	// Privacy: stored in account data, read by the worker when it sends receipts and typing.
 	const PRIVACY = 'network.aza.chat.privacy';
-	let privacy = $state<{ readReceipts?: boolean; typing?: boolean; presence?: boolean }>({});
-	$effect(() => {
-		if (tab !== 'security') return;
-		sdk.getAccountData(PRIVACY).then((d) => (privacy = (d as typeof privacy) ?? {})).catch(() => {});
-		void people.loadIgnored();
-	});
-	function setPrivacy(change: typeof privacy) {
-		privacy = { ...privacy, ...change };
-		sdk.setAccountData({ type: PRIVACY, content: privacy })
-			.then(() => 'presence' in change ? sdk.presenceRefresh() : undefined)
-			.catch((e) => toast(e.message, 'danger'));
+	type Privacy = NonNullable<typeof syncedPrivacy.value>;
+	let saving = $state.raw<Privacy>();
+	const privacy = $derived(saving ?? syncedPrivacy.value);
+	function setPrivacy(change: Partial<Privacy>) {
+		if (!privacy) return;
+		const next = { ...privacy, ...change };
+		saving = next;
+		void sdk.setAccountData({ type: PRIVACY, content: next }).catch((e) => {
+			if (saving === next) toast(e.message, 'danger');
+		}).finally(() => {
+			if (saving === next) saving = undefined;
+		});
 	}
 
 	const needsKey = $derived(c.recovery === 'incomplete' || (c.recovery === 'enabled' && c.verification === 'unverified'));
@@ -357,9 +358,11 @@
 
 					<p class="label mt-6 mb-2 px-1">Privacy</p>
 					<div class="settings-group">
-						{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
-						{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
-						{@render toggle('Show when you’re online', privacy.presence !== false, (on) => setPrivacy({ presence: on }))}
+						{#if privacy}
+							{@render toggle('Send read receipts', privacy.readReceipts !== false, (on) => setPrivacy({ readReceipts: on }))}
+							{@render toggle('Show when you’re typing', privacy.typing !== false, (on) => setPrivacy({ typing: on }))}
+							{@render toggle('Show when you’re online', privacy.presence !== false, (on) => setPrivacy({ presence: on }))}
+						{/if}
 						{@render toggle('Link previews', prefs.linkPreviews, (on) => prefs.set('linkPreviews', on))}
 						{#if prefs.linkPreviews}
 							{@render toggle('In encrypted chats', prefs.linkPreviewsEncrypted, (on) => prefs.set('linkPreviewsEncrypted', on))}

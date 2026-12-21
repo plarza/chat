@@ -14,15 +14,21 @@ final class Reactions {
 
     @ObservationIgnored private weak var session: Session?
 
+    @ObservationIgnored private var saving: Task<Void, Never>?
+    @ObservationIgnored private var revision = UUID()
+
     init(session: Session) {
         self.session = session
-        session.whenStarted { [weak self] client in await self?.load(client) }
-        session.whenStopped { [weak self] in self?.list = Reactions.defaults }
-    }
-
-    private func load(_ client: EngineClient) async {
-        guard let obj = try? await client.call("getAccountData", Self.type) as? [String: Any] else { return }
-        list = Self.normalised(obj["reactions"] as? [Any] ?? [])
+        session.whenSettingsChange { [weak self] settings in
+            guard let self, saving == nil else { return }
+            let next = Self.normalised(settings.reactions)
+            if next != list { list = next }
+        }
+        session.whenStopped { [weak self] in
+            self?.saving?.cancel()
+            self?.saving = nil
+            self?.list = Reactions.defaults
+        }
     }
 
     /// Four distinct keys: what was saved (its first four, if it's from when there were six),
@@ -36,6 +42,7 @@ final class Reactions {
 
     /// Puts `key` in slot `i`; if it's already in another slot, the two swap.
     func replace(_ i: Int, with key: String) {
+        guard list.indices.contains(i), !key.isEmpty else { return }
         var next = list
         if let at = next.firstIndex(of: key) {
             if at == i { return }
@@ -53,13 +60,22 @@ final class Reactions {
     }
 
     private func save(_ next: [String]) {
-        let before = list
-        list = Self.normalised(next)
         guard let client = session?.client else { return }
-        let saved = list
-        Task {
+        let saved = Self.normalised(next)
+        list = saved
+        let previous = saving
+        let token = UUID()
+        revision = token
+        saving = Task { [weak self] in
+            await previous?.value
+            guard let self, session?.client === client, !Task.isCancelled else { return }
             do { try await client.call("setAccountData", ["type": Self.type, "content": ["reactions": saved]]) }
-            catch { list = before; Toasts.shared.error(error) }
+            catch {
+                guard session?.client === client, revision == token else { return }
+                list = Self.normalised(session?.settings?.reactions ?? [])
+                Toasts.shared.error(error)
+            }
+            if revision == token { saving = nil }
         }
     }
 }

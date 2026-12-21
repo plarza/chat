@@ -22,6 +22,10 @@ final class Rooms {
         self.session = session
         session.whenStarted { [weak self] engine in self?.start(engine) }
         session.whenStopped { [weak self] in self?.stop() }
+        session.whenSettingsChange { [weak self] settings in
+            guard let self, commands[Self.orderKey] == nil, rank != settings.spaceOrder else { return }
+            arrange(settings.spaceOrder)
+        }
     }
 
     var loaded: Bool { mailbox.loaded }
@@ -76,12 +80,6 @@ final class Rooms {
                     let next = Set(ids)
                     if editable != next { editable = next }
                 }
-            },
-            Task { [weak self] in
-                guard let data = try? await engine.call("getAccountData", Self.orderKey) as? [String: Any],
-                      let ids = data["order"] as? [String], !Task.isCancelled, let self,
-                      client === engine, rank.isEmpty else { return }
-                arrange(ids)
             }
         ]
     }

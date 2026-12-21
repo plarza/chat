@@ -224,6 +224,12 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 
 	function initial(topic: string): unknown {
 		if (topic === 'session') return { status: 'ready', userId: ME, deviceId: 'DEMO', homeserver: `https://${HS}`, displayName: P[ME_KEY as Who].name, avatarUrl: P[ME_KEY as Who].avatar, sync: 'running', syncing: false };
+		if (topic === 'settings') return {
+			reactions: (accountData.get('network.aza.chat.reactions') as { reactions?: string[] })?.reactions ?? [],
+			spaceOrder: (accountData.get('network.aza.chat.space_order') as { order?: string[] })?.order ?? [],
+			privacy: accountData.get('network.aza.chat.privacy') ?? { readReceipts: true, typing: true, presence: true },
+			ignored: []
+		};
 		if (topic === 'crypto') return { verification: 'verified', recovery: 'enabled', backup: 'enabled', hasOtherDevices: true };
 		if (topic === 'verification') return { step: 'idle' };
 		if (topic === 'spaces') return spaces;
@@ -414,6 +420,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				return structuredClone(accountData.get(arg));
 			case 'setAccountData':
 				accountData.set(arg.type, structuredClone(arg.content));
+				if (arg.type.startsWith('network.aza.chat.')) emit('settings', initial('settings'));
 				return undefined;
 			case 'ignoredUsers':
 				return [];

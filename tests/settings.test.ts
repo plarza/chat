@@ -152,3 +152,41 @@ test('a settings page is titled, as on the iPhone', async () => {
 	await sidebar().getByRole('heading', { name: 'Notifications' }).waitFor({ timeout: 5000 });
 	await sidebar().getByRole('button', { name: 'Back' }).click();
 }, 30_000);
+
+test('a delayed profile read cannot replace a newer edit or refresh after logout', async () => {
+	await page.goto(APP);
+	await page.waitForSelector('text=paradoxes');
+	const result = await page.evaluate(async () => {
+		const { people, BANNER_KEY } = await import('/src/lib/client/people.svelte.ts' as string);
+		const { api } = await import('/src/lib/client/api.ts' as string);
+		const { forget } = await import('/src/lib/client/cache.ts' as string);
+		const id = '@profile:demo';
+		const stale = Promise.withResolvers<object>();
+		const write = Promise.withResolvers<void>();
+		const get = api.get, put = api.put;
+		let reads = 0;
+		api.get = (path: string) => {
+			if (!path.endsWith(encodeURIComponent(id))) return get(path);
+			if (++reads === 1) return stale.promise;
+			return Promise.resolve({ [BANNER_KEY]: 'mxc://demo/new' });
+		};
+		api.put = async () => {};
+		try {
+			people.extended(id);
+			await people.setExtended(id, BANNER_KEY, 'mxc://demo/new');
+			stale.resolve({ [BANNER_KEY]: 'mxc://demo/old' });
+			await stale.promise;
+			const banner = people.extended(id)?.banner;
+			api.put = () => write.promise;
+			const saving = people.setExtended(id, BANNER_KEY, 'mxc://demo/next');
+			await forget();
+			write.resolve();
+			await saving;
+			return { banner, reads };
+		} finally {
+			api.get = get;
+			api.put = put;
+		}
+	});
+	expect(result).toEqual({ banner: 'mxc://demo/new', reads: 2 });
+}, 16_384);
