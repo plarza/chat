@@ -14,6 +14,23 @@ use std::time::Instant;
 const ROOM: &str = "!0:example.org";
 const TOPIC: &str = "timeline:!0:example.org";
 
+// These fixtures share the native engine thread and its single pending
+// sign-in. Reserve it through open(), then let the benchmarks run concurrently.
+async fn open_fixture(prefix: &str, emit: rt::Emitter) -> Client {
+    static SIGN_IN: async_lock::Mutex<()> = async_lock::Mutex::new(());
+    let _guard = SIGN_IN.lock().await;
+    signin::fixture(Session {
+        homeserver: "https://example.org".into(),
+        user_id: "@me:example.org".into(),
+        device_id: "TEST".into(),
+        access_token: String::new(),
+        refresh_token: None,
+        expires_at: None,
+        oauth: None,
+    });
+    open(prefix, &[42; 32], emit, false).await.unwrap()
+}
+
 fn event(n: i64) -> Ev {
     let raw = json!({
         "event_id": format!("$message-{n}"),
@@ -42,27 +59,11 @@ fn incoming() {
             let dir = std::env::temp_dir().join(format!("chat-perf-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
             let prefix = dir.to_str().unwrap();
-            signin::fixture(Session {
-                homeserver: "https://example.org".into(),
-                user_id: "@me:example.org".into(),
-                device_id: "TEST".into(),
-                access_token: String::new(),
-                refresh_token: None,
-                expires_at: None,
-                oauth: None,
-            });
             let bytes = Rc::new(Cell::new(0));
             let emitted = bytes.clone();
-            let c = open(
-                prefix,
-                &[42; 32],
-                Box::new(move |_, _, data| {
-                    emitted.set(emitted.get() + data.len());
-                }),
-                false,
-            )
-            .await
-            .unwrap();
+            let c = open_fixture(prefix, Box::new(move |_, _, data| {
+                emitted.set(emitted.get() + data.len());
+            })).await;
 
             let ids: Vec<_> = (0..200).map(|i| format!("!{i}:example.org")).collect();
             for id in &ids {
@@ -193,18 +194,7 @@ fn indexed_updates_match_rebuild() {
         Box::pin(async {
             let dir = std::env::temp_dir().join(format!("chat-projection-{}", std::process::id()));
             let prefix = dir.to_str().unwrap();
-            signin::fixture(Session {
-                homeserver: "https://example.org".into(),
-                user_id: "@me:example.org".into(),
-                device_id: "TEST".into(),
-                access_token: String::new(),
-                refresh_token: None,
-                expires_at: None,
-                oauth: None,
-            });
-            let c = open(prefix, &[42; 32], Box::new(|_, _, _| {}), false)
-                .await
-                .unwrap();
+            let c = open_fixture(prefix, Box::new(|_, _, _| {})).await;
             let ids: Vec<_> = (0..35).map(|i| format!("!{i}:example.org")).collect();
             for id in &ids {
                 let rec = RoomRecord {
@@ -345,18 +335,7 @@ fn working_set() {
         Box::pin(async {
             let dir = std::env::temp_dir().join(format!("chat-working-set-{}", std::process::id()));
             let prefix = dir.to_str().unwrap();
-            signin::fixture(Session {
-                homeserver: "https://example.org".into(),
-                user_id: "@me:example.org".into(),
-                device_id: "TEST".into(),
-                access_token: String::new(),
-                refresh_token: None,
-                expires_at: None,
-                oauth: None,
-            });
-            let c = open(prefix, &[42; 32], Box::new(|_, _, _| {}), false)
-                .await
-                .unwrap();
+            let c = open_fixture(prefix, Box::new(|_, _, _| {})).await;
             c.crypto_busy.set(true);
             let start = Instant::now();
             let mut n = 0;
