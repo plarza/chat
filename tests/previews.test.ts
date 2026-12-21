@@ -37,3 +37,39 @@ test('old preview and image responses cannot cross a reset or unmount', async ()
 	await Bun.sleep(0);
 	expect(delivered).toBe(0);
 });
+
+test('a new account can load previews while a previous provider is stuck', async () => {
+	const old = Promise.withResolvers<string>();
+	const live = Promise.withResolvers<string>();
+	const pending: string[] = [];
+	const delivered: string[] = [];
+	const queue = new PreviewQueue<string>((url) => {
+		pending.push(url);
+		return pending.length === 1 ? old.promise : live.promise;
+	}, 1);
+	queue.watch('same', () => delivered.push('old'));
+	queue.clear();
+	queue.watch('same', (v) => delivered.push(v!));
+	queue.watch('next', () => delivered.push('next'));
+	expect(pending).toEqual(['same', 'same']);
+	old.resolve('stale');
+	await old.promise;
+	expect(pending).toEqual(['same', 'same']);
+	live.resolve('current');
+	await live.promise;
+	await Promise.resolve();
+	expect(delivered).toEqual(['current', 'next']);
+});
+
+test('two views using one preview handler have independent lifetimes', async () => {
+	const loaded = Promise.withResolvers<string>();
+	const queue = new PreviewQueue<string>(() => loaded.promise);
+	let hits = 0;
+	const receive = () => hits++;
+	const first = queue.watch('shared', receive);
+	queue.watch('shared', receive);
+	first();
+	loaded.resolve('current');
+	await loaded.promise;
+	expect(hits).toBe(1);
+});

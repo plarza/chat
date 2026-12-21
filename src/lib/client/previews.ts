@@ -8,9 +8,10 @@ export class PreviewQueue<T> {
 	private pending = new Map<string, Job<T>>();
 	private results = new Map<string, Result<T>>();
 	private active = 0;
+	private account = new AbortController();
 
 	constructor(
-		private load: (url: string) => Promise<T | undefined>,
+		private load: (url: string, signal: AbortSignal) => Promise<T | undefined>,
 		private concurrency = 4,
 		private capacity = 128
 	) {}
@@ -30,10 +31,11 @@ export class PreviewQueue<T> {
 			task = { listeners: new Set(), started: false };
 			this.pending.set(url, task);
 		}
-		task.listeners.add(receive);
+		const listener: Subscriber<T> = (value) => receive(value);
+		task.listeners.add(listener);
 		this.pump();
 		return () => {
-			task.listeners.delete(receive);
+			task.listeners.delete(listener);
 			if (!task.started && !task.listeners.size && this.pending.get(url) === task) this.pending.delete(url);
 		};
 	}
@@ -42,6 +44,9 @@ export class PreviewQueue<T> {
 		for (const task of this.pending.values()) task.listeners.clear();
 		this.pending.clear();
 		this.results.clear();
+		this.active = 0;
+		this.account.abort();
+		this.account = new AbortController();
 	}
 
 	private pump() {
@@ -57,16 +62,16 @@ export class PreviewQueue<T> {
 	private async run(url: string, task: Job<T>) {
 		let value: T | undefined;
 		try {
-			value = await this.load(url);
+			value = await this.load(url, this.account.signal);
 		} catch {
 			// A transient failure may be retried on a later visit.
 		}
+		// A reset has already released the old account's slots.
+		if (this.pending.get(url) !== task) return;
 		this.active--;
-		if (this.pending.get(url) === task) {
-			this.pending.delete(url);
-			this.results.set(url, { value, expires: Date.now() + (value === undefined ? 60_000 : 3_600_000) });
-			if (this.results.size > this.capacity) this.results.delete(this.results.keys().next().value!);
-		}
+		this.pending.delete(url);
+		this.results.set(url, { value, expires: Date.now() + (value === undefined ? 60_000 : 3_600_000) });
+		if (this.results.size > this.capacity) this.results.delete(this.results.keys().next().value!);
 		this.pump();
 		for (const receive of task.listeners) receive(value);
 		task.listeners.clear();

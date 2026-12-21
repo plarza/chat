@@ -12,10 +12,13 @@
 		imageHeight?: number;
 	}
 
-	const previews = new PreviewQueue<Preview>(async (url) => {
+	const previews = new PreviewQueue<Preview>(async (url, signal) => {
 		const q = `?url=${encodeURIComponent(url)}`;
 		const og = await api.get(`/_matrix/client/v1/media/preview_url${q}`)
-			.catch(() => api.get(`/_matrix/media/v3/preview_url${q}`));
+			.catch(() => {
+				signal.throwIfAborted();
+				return api.get(`/_matrix/media/v3/preview_url${q}`);
+			});
 		const preview: Preview = {
 			title: og['og:title'],
 			description: og['og:description'],

@@ -52,6 +52,33 @@ test('a second tab shares the client', async () => {
 	await second.close();
 });
 
+test('reloading a tab restores its unsent draft without sharing it with a different tab', async () => {
+	const second = await page.context().newPage();
+	const draft = 'Still writing 🌱';
+	const open = async () => {
+		await hello(second);
+		await second.click('aside ul li:has-text("Hello")');
+		await second.locator('section textarea').waitFor();
+	};
+	try {
+		await second.goto(APP);
+		await open();
+		const field = second.locator('section textarea');
+		await field.fill(draft);
+		await second.waitForFunction(() => Object.keys(sessionStorage).some((key) => key.startsWith('chat.draft.')), null, { timeout: 8192 });
+		expect(await second.evaluate(() => JSON.stringify(sessionStorage))).not.toContain(draft);
+		expect(await page.evaluate(() => Object.keys(sessionStorage).some((key) => key.startsWith('chat.draft.')))).toBe(false);
+		await second.reload();
+		await open();
+		await second.waitForFunction((text) => document.querySelector<HTMLTextAreaElement>('section textarea')?.value === text, draft, { timeout: 8192 });
+		await field.fill('');
+		await second.reload();
+		await open();
+		expect(await field.inputValue()).toBe('');
+		expect(await second.evaluate(() => Object.keys(sessionStorage).some((key) => key.startsWith('chat.draft.')))).toBe(false);
+	} finally { await second.close(); }
+}, 65_536);
+
 test('a session whose store is gone opens on sign-in, holding none of the store\'s files, and signing in works', async () => {
 	// A browser of its own, signed out, its engine started.
 	const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } });

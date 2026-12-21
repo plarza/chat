@@ -1,5 +1,5 @@
 import type { TContent, TEvent, TItem } from '#lib/protocol.ts';
-import { onForget } from './cache.ts';
+import { onForget, tabDraft } from './cache.ts';
 import type { Pending } from './attachments.ts';
 
 /** What a message says in words, if anything: its text, or the caption on its photo or file. */
@@ -41,7 +41,25 @@ class ComposerState {
 	private target = $state.raw<Target>();
 	private editBody = $state('');
 	private draftAnnotations = new Annotations();
-	draft = $state('');
+	private body = $state('');
+	private readonly save: ReturnType<typeof tabDraft>;
+
+	constructor(key: string) {
+		this.save = tabDraft(key, ({ body, mentions, emotes }) => {
+			this.draftAnnotations.mentions = new Map(mentions);
+			this.draftAnnotations.emotes = new Map(emotes);
+			this.body = body;
+		});
+	}
+
+	get draft() { return this.body; }
+	set draft(body: string) {
+		this.body = body;
+		this.save(body && this.active ? () => ({
+			body, mentions: [...this.draftAnnotations.mentions], emotes: [...this.draftAnnotations.emotes]
+		}) : undefined);
+	}
+
 	files = $state.raw<Pending[]>([]);
 	requestFocus = $state(false);
 	pendingMention = $state<{ userId: string; name: string }>();
@@ -152,6 +170,6 @@ onForget.add(() => {
 export function composerFor(roomId: string, threadRoot?: string): ComposerState {
 	const key = JSON.stringify([roomId, threadRoot]);
 	let s = states.get(key);
-	if (!s) states.set(key, (s = new ComposerState()));
+	if (!s) states.set(key, (s = new ComposerState(key)));
 	return s;
 }

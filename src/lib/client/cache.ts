@@ -248,6 +248,63 @@ export function rememberTimeline(id: string, items: TItem[], previous: TItem[]) 
 	schedule('tl:' + id, () => tail);
 }
 
+// One draft per tab and conversation. Reuse the account cache key so a
+// reload can recover the text without exposing it in Web Storage. Keep the
+// key and ciphertext separate, and clear a submitted draft synchronously.
+const draftPrefix = 'chat.draft.';
+export interface Draft {
+	body: string;
+	mentions: [string, string][];
+	emotes: [string, string][];
+}
+
+function encode(bytes: Uint8Array) {
+	let binary = '';
+	for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+	return btoa(binary);
+}
+
+export function tabDraft(id: string, restore: (draft: Draft) => void) {
+	const name = draftPrefix + id;
+	const current = generation;
+	let revision = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const live = (token: number) => current === generation && revision === token && !suspended;
+
+	async function read() {
+		const saved = sessionStorage.getItem(name);
+		if (!saved || !live(0)) return;
+		await clearing;
+		const entry = await bind(current);
+		if (!entry || !live(0)) return;
+		const [iv, data] = saved.split('.').map((s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
+		const bytes = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, entry.key, data);
+		const value = JSON.parse(decoder.decode(bytes));
+		if (live(0) && value.id === id) restore(value.draft);
+	}
+
+	async function write(token: number, draft: Draft) {
+		await clearing;
+		if (!live(token)) return;
+		const entry = await bind(current);
+		if (!entry || !live(token)) return;
+		const { iv, data } = await seal(entry.key, { id, draft });
+		if (live(token)) sessionStorage.setItem(name, encode(iv) + '.' + encode(new Uint8Array(data)));
+	}
+
+	// Storage can be disabled or full. The in-memory composer still works.
+	void read().catch(() => {});
+	return (get: (() => Draft) | undefined) => {
+		const token = ++revision;
+		clearTimeout(timer);
+		if (!get) {
+			try { sessionStorage.removeItem(name); } catch {}
+		} else {
+			timer = setTimeout(() => { void write(token, get()).catch(() => {}); }, 128);
+		}
+	};
+}
+
 export const onForget = new Set<() => void>();
 
 export async function forget() {
@@ -259,6 +316,9 @@ export async function forget() {
 	staged.clear();
 	writer = undefined;
 	for (const clear of onForget) clear();
+	try {
+		for (const name of Object.keys(sessionStorage)) if (name.startsWith(draftPrefix)) sessionStorage.removeItem(name);
+	} catch {}
 	clearing = clearing.then(() => transaction<void>('readwrite', (s) => { s.clear(); })).catch(() => {});
 	await clearing;
 	try {
