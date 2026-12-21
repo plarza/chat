@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { trackDialog } from '#lib/client/dialogs.svelte.ts';
 	import { dialogOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
@@ -71,6 +72,7 @@
 </script>
 
 <dialog
+	{@attach trackDialog}
 	bind:this={dialog}
 	out:dialogOut|global={{ sheet: false }}
 	class="floating animate-pop overflow-hidden p-0 text-fg {anchor ? 'm-0 w-[440px] origin-top rounded-[26px] backdrop:bg-transparent' : 'mx-auto mt-[14vh] w-[calc(100vw-32px)] max-w-[560px] backdrop:bg-black/40'}"

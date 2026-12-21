@@ -10,7 +10,9 @@
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { day, time } from '#lib/client/format.ts';
-	import { rooms, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
+	import { lightbox } from './Lightbox.svelte';
+	import { dialogs } from '#lib/client/dialogs.svelte.ts';
+	import { rooms, ui, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
 	import { tick, untrack } from 'svelte';
@@ -131,9 +133,12 @@
 	}
 	// Leaving a room you've read to the end moves your fully-read marker there: only if it was on
 	// screen, loaded, for long enough to have been read (not a view rebuilt while opening).
-	const shownAt = Date.now();
+	const covered = $derived(!!lightbox.open || dialogs.size > 0 ||
+		(layout.narrow && (ui.mobileView !== 'room' || (!threadRoot && !!ui.pane))));
+	const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
+	let shownAt = Date.now();
 	$effect(() => () => {
-		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && document.visibilityState === 'visible') void view.markAllRead();
+		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && !covered && foreground()) void view.markAllRead();
 	});
 	function toMarker() {
 		marker?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -264,9 +269,9 @@
 
 	// Read receipts: mark read while the newest message is on screen and the window is in front.
 	// Coming back to the window counts as reading what arrived while it was away.
-	let active = $state(typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus());
+	let active = $state(typeof document !== 'undefined' && foreground());
 	$effect(() => {
-		const update = () => (active = document.visibilityState === 'visible' && document.hasFocus());
+		const update = () => (active = foreground());
 		addEventListener('focus', update);
 		addEventListener('blur', update);
 		document.addEventListener('visibilitychange', update);
@@ -276,15 +281,16 @@
 			document.removeEventListener('visibilitychange', update);
 		};
 	});
-	let markTimer: ReturnType<typeof setTimeout>;
+	$effect(() => {
+		if (active && !covered && atBottom && view.ready) shownAt = Date.now();
+	});
 	$effect(() => {
 		void view.items.length;
-		if (!atBottom || !active || !view.ready || around) return;
+		if (!atBottom || !active || covered || !view.ready || around) return;
 		const r = rooms.get(roomId);
 		if (!threadRoot && r && r.unread.messages === 0 && r.unread.notifications === 0 && !r.unread.marked) return;
-		clearTimeout(markTimer);
-		markTimer = setTimeout(() => {
-			if (document.visibilityState === 'visible' && document.hasFocus()) sdk.markRead({ roomId, threadRoot }).catch(() => {});
+		const markTimer = setTimeout(() => {
+			if (foreground() && !covered) sdk.markRead({ roomId, threadRoot }).catch(() => {});
 		}, 400);
 		return () => clearTimeout(markTimer);
 	});

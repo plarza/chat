@@ -143,3 +143,32 @@ test('concurrent viewers share one AVIF conversion when native decoding is unava
 	}, bytes);
 	expect(result).toEqual({ conversions: 1, type: 'image/png' });
 }, 32_768);
+
+test('a photo covering the conversation defers read receipts until dismissal', async () => {
+	await page.goto(app);
+	await page.getByRole('button', { name: /^general/ }).first().click();
+	await page.locator('section textarea').waitFor();
+	await page.clock.install();
+	await page.evaluate(async () => {
+		const { Connection } = await import('/src/lib/client/connection.ts' as string);
+		const { rooms, ui } = await import('/src/lib/client/state.svelte.ts' as string);
+		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
+		const call = Connection.prototype.call;
+		document.body.dataset.receipts = '0';
+		Connection.prototype.call = function (method: string, arg: unknown) {
+			if (method === 'markRead') {
+				document.body.dataset.receipts = String(Number(document.body.dataset.receipts) + 1);
+				return Promise.resolve();
+			}
+			return call.call(this, method, arg);
+		};
+		lightbox.open = { source: 'demo:mandelbrot.png', filename: 'photo.png' };
+		const room = rooms.get(ui.roomId);
+		rooms.apply({ kind: 'diff', loaded: true, ops: [], rooms: [{ ...room, unread: { ...room.unread, messages: 1 } }] });
+	});
+	await page.clock.runFor(1024);
+	expect(await page.locator('body').getAttribute('data-receipts')).toBe('0');
+	await page.keyboard.press('Escape');
+	await page.clock.runFor(1024);
+	expect(await page.locator('body').getAttribute('data-receipts')).toBe('1');
+}, 16_384);
