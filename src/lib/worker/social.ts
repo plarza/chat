@@ -18,10 +18,10 @@ function asBuffer(bytes: Uint8Array): ArrayBuffer {
 	return bytes.slice().buffer;
 }
 
-handle('media', async (a: { source: string; width?: number; height?: number; animated?: boolean }) => {
+handle('media', async (a: { source: string; width?: number; height?: number; animated?: boolean; reload?: boolean }) => {
 	const w = a.width && a.height ? Math.round(a.width) : undefined;
 	const h = a.width && a.height ? Math.round(a.height) : undefined;
-	const [bytes, mimetype] = await requireClient().media(a.source, w, h, a.animated);
+	const [bytes, mimetype] = await requireClient().media(a.source, w, h, a.animated, a.reload);
 	return { data: asBuffer(bytes as Uint8Array), mimetype: mimetype as string | undefined };
 });
 

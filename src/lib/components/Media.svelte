@@ -58,14 +58,14 @@
 
 	$effect(() => {
 		if (!visible) return;
-		void attempt;
+		const reload = attempt > 0;
 		const candidates = choices;
 		failed = false;
 		let live = true;
 		void (async () => {
 			for (const pic of candidates) {
 				try {
-					const next = await loadPicture(pic);
+					const next = await loadPicture(pic, reload);
 					if (!live) next.release();
 					else replacePicture(next);
 					return;
@@ -79,11 +79,11 @@
 		return () => (live = false);
 	});
 
-	let requested = $state(false);
+	let requested = $state<'open' | 'retry'>();
 	let playbackError = $state(false);
 	function play() {
+		requested = playbackError ? 'retry' : 'open';
 		playbackError = false;
-		requested = true;
 	}
 	// Only mounted after the user pressed Play. Leave native controls available
 	// if the browser requires another gesture after the download.
@@ -92,7 +92,7 @@
 	}
 	function playbackFailed() {
 		playbackError = true;
-		requested = false;
+		requested = undefined;
 	}
 
 	$effect(() => {
@@ -100,7 +100,7 @@
 		let live = true;
 		let url: string | undefined;
 		loadingFull = true;
-		mediaBlob(source, { mimetype: mime }).then(
+		mediaBlob(source, { mimetype: mime, reload: requested === 'retry' }).then(
 			(blob) => {
 				if (!live) return;
 				playing = url = URL.createObjectURL(blob);
@@ -128,7 +128,7 @@
 	<div class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm">
 		<span>Can’t play this file</span>
 		<button class="underline" onclick={play}>Retry</button>
-		<button class="underline" onclick={() => download(m.source, content.filename, m.mimetype).catch(playbackFailed)}>Download</button>
+		<button class="underline" onclick={() => download(m.source, content.filename, m.mimetype)}>Download</button>
 	</div>
 {/snippet}
 

@@ -1,6 +1,7 @@
 import ImageIO
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Images from the homeserver: the engine fetches, decrypts and caches them; decoded images stay
 /// in memory, keyed by source and size, so scrolling back never decodes twice.
@@ -9,7 +10,11 @@ nonisolated final class Media: @unchecked Sendable {
 
     private let lock = NSLock()
     private var _client: EngineClient?
-    private var _awake: @Sendable () async -> Void = {}
+    private let originals: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
     private let cache: NSCache<NSString, UIImage> = {
         let images = NSCache<NSString, UIImage>()
         images.totalCostLimit = 40 * 1024 * 1024
@@ -29,18 +34,13 @@ nonisolated final class Media: @unchecked Sendable {
                 guard _client !== newValue else { return [Request]() }
                 _client = newValue
                 cache.removeAllObjects()
+                originals.removeAllObjects()
                 defer { inflight.removeAll() }
                 return Array(inflight.values)
             }
             for request in old { request.task.cancel() }
             LinkPreviews.shared.reset()
         }
-    }
-
-    /// Waits for the store to be open, as the app comes back.
-    var awake: @Sendable () async -> Void {
-        get { lock.withLock { _awake } }
-        set { lock.withLock { _awake = newValue } }
     }
 
     func cached(_ key: String) -> UIImage? { cache.object(forKey: key as NSString) }
@@ -51,10 +51,10 @@ nonisolated final class Media: @unchecked Sendable {
 
     /// An mxc:// URL (avatars) or a media source's JSON (messages), as a thumbnail of `size`
     /// points, or the original when `size` is nil.
-    func image(mxc: String? = nil, json: String? = nil, size: CGFloat?) async -> UIImage? {
+    func image(mxc: String? = nil, json: String? = nil, size: CGFloat?, reload: Bool = false) async -> UIImage? {
         guard let source = mxc ?? json else { return nil }
         let key = Self.key(mxc: mxc, json: json, size: size)
-        if let image = cached(key) { return image }
+        if !reload, let image = cached(key) { return image }
         let px = size.map { max(1, Int(($0 * 3).rounded())) }
         let request: Request? = lock.withLock {
             if let pending = inflight[key] { return pending }
@@ -65,10 +65,8 @@ nonisolated final class Media: @unchecked Sendable {
                 defer {
                     lock.withLock { if inflight[key]?.id == id { inflight[key] = nil } }
                 }
-                await awake()
-                guard !Task.isCancelled, let data = await Self.patiently({
-                    try await engine.media(source, size: px).data
-                }), !Task.isCancelled, let image = Self.decode(data, limit: px) else { return nil }
+                guard !Task.isCancelled, let image = await Self.load(engine, source: source, limit: px, reload: reload),
+                      !Task.isCancelled else { return nil }
                 let ready = await image.byPreparingForDisplay() ?? image
                 let cost = ready.cgImage.map { $0.bytesPerRow * $0.height } ?? Int(ready.size.width * ready.size.height * 4)
                 return lock.withLock {
@@ -81,7 +79,29 @@ nonisolated final class Media: @unchecked Sendable {
             inflight[key] = pending
             return pending
         }
-        return await request?.task.value
+        let image = await request?.task.value
+        return Task.isCancelled ? nil : image
+    }
+
+    /// EngineClient waits for an open store. Its HTTP layer handles rate
+    /// limits and busy servers once for all consumers of the same request.
+    private static func load(_ engine: EngineClient, source: String, limit: Int?, reload: Bool) async -> UIImage? {
+        do {
+            let bytes = try await engine.media(source, size: limit, reload: reload).data
+            guard !Task.isCancelled else { return nil }
+            if let image = decode(bytes, limit: limit) { return image }
+        } catch {
+            guard let status = (error as? ChatError)?.status,
+                  [400, 404, 415, 501].contains(status) else { return nil }
+        }
+        // Some servers cannot thumbnail a format the device can display.
+        // Encrypted and local media were already returned at original size.
+        guard let limit, !Task.isCancelled else { return nil }
+        if let data = source.data(using: .utf8),
+           let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           record["file"] != nil || record["local"] != nil { return nil }
+        guard let bytes = try? await engine.media(source).data, !Task.isCancelled else { return nil }
+        return decode(bytes, limit: limit)
     }
 
     /// Encrypted media may only be available at original resolution. Decode
@@ -101,43 +121,58 @@ nonisolated final class Media: @unchecked Sendable {
 }
 
 extension Media {
-    /// A server sheds load rather than queue it: vmhs makes at most sixteen thumbnails at once and
-    /// answers the rest 503 (busy), as a screen of avatars asks for more. Those are asked again, a
-    /// little later each time, rather than left as initials.
-    static func patiently(_ get: @Sendable () async throws -> Data) async -> Data? {
-        for attempt in 0... {
-            if Task.isCancelled { return nil }
-            do { return try await get() } catch {
-                let status = (error as? ChatError)?.status ?? 0
-                let message = "\(status) \(error.localizedDescription)"
-                guard attempt < 5, message.range(of: #"busy|retry later|M_LIMIT_EXCEEDED|\b(429|503)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
-                try? await Task.sleep(for: .milliseconds(300 * (1 << attempt) + Int.random(in: 0..<300)))
-            }
+    func cachedOriginal(json: String) -> Data? { originals.object(forKey: json as NSString) as Data? }
+
+    /// A moving picture needs its original bytes. Never let a late result
+    /// from a signed-out account repopulate the new account's cache.
+    func original(json: String) async -> Data? {
+        if let hit = cachedOriginal(json: json) { return hit }
+        guard let owner = client, let data = try? await owner.media(json).data, !Task.isCancelled else { return nil }
+        return lock.withLock {
+            guard _client === owner else { return nil }
+            originals.setObject(data as NSData, forKey: json as NSString, cost: data.count)
+            return data
         }
-        return nil
     }
 }
 
 /// A downloaded file, on disk while this is kept: deleted when it's let go.
 nonisolated final class MediaFile: @unchecked Sendable {
-    let path: String
-    init(path: String) { self.path = path }
-    deinit { try? FileManager.default.removeItem(atPath: (path as NSString).deletingLastPathComponent) }
+    let url: URL
+    private let directory: URL
+
+    init(data: Data, filename: String, mimetype: String) throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appending(component: UUID().uuidString, directoryHint: .isDirectory)
+        var name = (filename as NSString).lastPathComponent
+        let ext = UTType(mimeType: mimetype)?.preferredFilenameExtension
+        if name.isEmpty || name == "." || name == ".." || name == "/" || name.utf8.count > 255 || name.utf8.contains(0) {
+            name = "file"
+        }
+        if (name as NSString).pathExtension.isEmpty, let ext {
+            if name.utf8.count + 1 + ext.utf8.count > 255 { name = "file" }
+            name += "." + ext
+        }
+        directory = dir
+        url = dir.appending(component: name, directoryHint: .notDirectory)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        do { try data.write(to: url) }
+        catch {
+            try? fm.removeItem(at: dir)
+            throw error
+        }
+    }
+    deinit { try? FileManager.default.removeItem(at: directory) }
 }
 
 extension Media {
     /// The whole file (a video to play or save), decrypted to a temporary file.
-    func file(json: String, filename: String, mimetype: String) async -> MediaFile? {
-        await awake()
-        guard let client, let data = await Self.patiently({ try await client.media(json).data }) else { return nil }
-        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        let name = filename.isEmpty ? "file" : (filename as NSString).lastPathComponent
-        do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let url = dir.appending(path: name)
-            try data.write(to: url)
-            return MediaFile(path: url.path(percentEncoded: false))
-        } catch { return nil }
+    @concurrent func file(json: String, filename: String, mimetype: String, reload: Bool = false) async -> MediaFile? {
+        guard let owner = client, let result = try? await owner.media(json, reload: reload),
+              !Task.isCancelled, owner === client else { return nil }
+        let type = result.mimetype.flatMap { $0 == "application/octet-stream" ? nil : $0 } ?? mimetype
+        let file = try? MediaFile(data: result.data, filename: filename, mimetype: type)
+        return !Task.isCancelled && owner === client ? file : nil
     }
 }
 

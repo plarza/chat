@@ -87,7 +87,7 @@ pub fn server_error(status: u16, body: &[u8], retry_after: Option<&str>) -> Erro
     let retry_after_ms = v
         .get("retry_after_ms")
         .and_then(Value::as_u64)
-        .or_else(|| retry_after.and_then(|s| s.trim().parse::<u64>().ok()).map(|s| s * 1000));
+        .or_else(|| retry_after.and_then(|s| s.trim().parse::<u64>().ok()).and_then(|s| s.checked_mul(1000)));
     let errcode = if errcode.is_empty() { v.get("error").and_then(Value::as_str).filter(|_| message.is_empty()).unwrap_or_default().to_owned() } else { errcode };
     Error::Server { status, errcode, message, retry_after_ms, body: v }
 }

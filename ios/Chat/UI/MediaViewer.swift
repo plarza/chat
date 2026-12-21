@@ -26,6 +26,14 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Only the selected page owns a full-size download. The actions menu and
+/// player receive the same value, so switching pages cannot share stale media.
+private enum ViewerContent {
+    case photo(UIImage)
+    case movie(MediaFile, AVPlayer)
+    case failed
+}
+
 /// Photos and videos full screen, swiping between every one in the chat: pinch or double-tap to
 /// zoom, tap for the controls, drag down to close.
 struct MediaViewer: View {
@@ -34,14 +42,23 @@ struct MediaViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var chrome = true
     @State private var zoomed = false
+    @State private var selected: (id: String, content: ViewerContent)?
+    @State private var retry: Load?
+
+    private var content: ViewerContent? {
+        selected?.id == current ? selected?.content : nil
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let item = items.first { $0.id == current }
         TabView(selection: $current) {
             ForEach(items) { i in
-                MediaPage(item: i, chrome: $chrome, zoomed: $zoomed)
-                    .tag(i.id)
+                MediaPage(item: i, content: i.id == current ? content : nil,
+                          chrome: $chrome, zoomed: i.id == current ? $zoomed : .constant(false)) {
+                    retry = Load(id: i.id, request: UUID())
+                }
+                .tag(i.id)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
@@ -61,7 +78,35 @@ struct MediaViewer: View {
         .animation(.easeOut(duration: 0.22), value: chrome)
         .preferredColorScheme(.dark)
         .toasts()
-        .onChange(of: current) { _, _ in zoomed = false; Haptics.selection() }
+        .onChange(of: current) { _, _ in
+            retry = nil
+            zoomed = false
+            Haptics.selection()
+        }
+        .task(id: Load(id: current, request: retry?.id == current ? retry?.request : nil)) {
+            let reload = retry?.id == current
+            if case .movie(_, let player) = selected?.content { player.pause() }
+            selected = nil
+            guard let item else { return }
+            let result: ViewerContent
+            if item.video {
+                if let file = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4", reload: reload) {
+                    let asset = AVURLAsset(url: file.url)
+                    if (try? await asset.load(.isPlayable)) == true {
+                        result = .movie(file, AVPlayer(playerItem: AVPlayerItem(asset: asset)))
+                    } else { result = .failed }
+                } else { result = .failed }
+            } else if let image = await Media.shared.image(json: item.media.json, size: nil, reload: reload) {
+                result = .photo(image)
+            } else { result = .failed }
+            guard !Task.isCancelled, current == item.id else { return }
+            selected = (item.id, result)
+        }
+    }
+
+    private struct Load: Hashable {
+        let id: String
+        let request: UUID?
     }
 
     /// The controls drift a little toward their edge as they fade, rather than only blinking out.
@@ -88,7 +133,7 @@ struct MediaViewer: View {
                 Text(when + place).font(.ui(size: 12).monospacedDigit()).opacity(0.7).lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            MediaActions(item: item)
+            MediaActions(item: item, content: content).id(item.id)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, Spacing.margin)
@@ -100,32 +145,34 @@ struct MediaViewer: View {
 /// Share, save and copy, once the full file is here.
 private struct MediaActions: View {
     let item: MediaItem
-    @State private var image: UIImage?
+    let content: ViewerContent?
 
     var body: some View {
         Menu {
-            Group {
-            if let image {
+            switch content {
+            case .photo(let image):
                 ShareLink(item: Image(uiImage: image), preview: SharePreview(item.filename, image: Image(uiImage: image))) { Label("Share", icon: "share") }
                 Button("Save to Photos", icon: "download") { PhotoLibrary.save(image) }
                 Button("Copy", icon: "copy") { UIPasteboard.general.image = image; Haptics.tap(); toast("Copied") }
-            } else if item.video {
-                Button("Save to Photos", icon: "download") { Task { await PhotoLibrary.saveVideo(json: item.media.json, filename: item.filename) } }
+            case .movie(let file, _):
+                Button("Save to Photos", icon: "download") { PhotoLibrary.saveVideo(file) }
+            default: EmptyView()
             }
-            }
-            .tint(.white)
         } label: {
             Image(icon: "ellipsis").font(.system(size: 17, weight: .semibold))
                 .frame(width: 44, height: 44).contentShape(.circle)
         }
         .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("More")
-        .task(id: item.id) {
-            guard !item.video else { return }
-            image = await Media.shared.image(json: item.media.json, size: nil)
-        }
+        .disabled(!ready)
     }
 
+    private var ready: Bool {
+        switch content {
+        case .movie, .photo: true
+        default: false
+        }
+    }
 }
 
 /// Photos and videos into the photo library: from the viewer, or straight from a message's menu.
@@ -161,7 +208,15 @@ enum PhotoLibrary {
             toast("Couldn’t download the video", danger: true)
             return
         }
-        let url = URL(fileURLWithPath: file.path)
+        saveVideo(file)
+    }
+
+    static func saveVideo(_ file: MediaFile) {
+        let url = file.url
+        guard UIVideoAtPathIsCompatibleWithSavedPhotosAlbum(file.url.path(percentEncoded: false)) else {
+            toast("Couldn’t save this video", danger: true)
+            return
+        }
         PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
             guard status == .authorized || status == .limited else {
                 Task { @MainActor in toast("Allow Chat to add to Photos in Settings", danger: true) }
@@ -178,38 +233,27 @@ enum PhotoLibrary {
 /// One photo (zoomable) or video in the viewer.
 private struct MediaPage: View {
     let item: MediaItem
+    let content: ViewerContent?
     @Binding var chrome: Bool
     @Binding var zoomed: Bool
-    @State private var image: UIImage?
-    @State private var player: AVPlayer?
-    @State private var file: MediaFile?
+    let retry: () -> Void
 
     var body: some View {
-        Group {
-            if item.video {
-                ZStack {
-                    if let player {
-                        VideoPlayer(player: player).onAppear { player.play() }.onDisappear { player.pause() }
-                    } else {
-                        ZoomableImage(image: image, zoomed: $zoomed) { chrome.toggle() }
-                        ProgressView().tint(.white).controlSize(.large)
-                    }
+        switch content {
+        case .movie(_, let player):
+            VideoPlayer(player: player)
+                .onAppear { player.play() }
+                .onDisappear { player.pause() }
+        case .photo(let image):
+            ZoomableImage(image: image, zoomed: $zoomed) { chrome.toggle() }
+        default:
+            ZStack {
+                ZoomableImage(image: Media.shared.cached(item.preview), zoomed: $zoomed) { chrome.toggle() }
+                if case .failed = content {
+                    Button("Retry", action: retry).buttonStyle(.glass)
+                } else {
+                    ProgressView().tint(.white).controlSize(.large)
                 }
-            } else {
-                ZoomableImage(image: image, zoomed: $zoomed) { chrome.toggle() }
-            }
-        }
-        .task(id: item.id) {
-            // The bubble's picture first, then the original over it.
-            if image == nil { image = Media.shared.cached(item.preview) }
-            if item.video {
-                if image == nil, let t = item.thumb { image = await Media.shared.image(json: t.json, size: 600) }
-                if let f = await Media.shared.file(json: item.media.json, filename: item.filename, mimetype: "video/mp4") {
-                    file = f
-                    player = AVPlayer(url: URL(fileURLWithPath: f.path))
-                }
-            } else if let full = await Media.shared.image(json: item.media.json, size: nil) {
-                image = full
             }
         }
     }

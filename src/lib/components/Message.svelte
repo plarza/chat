@@ -180,7 +180,9 @@
 			{/if}
 		{:else if c.type === 'media'}
 			{#if c.caption}<MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} />{/if}
-			<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
+			{#key c.media.source}
+				<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
+			{/key}
 		{:else if c.type === 'redacted'}
 			<p class="flex items-center gap-1.5 text-[14px] text-subtle italic"><span class="icon-[lucide--ban] size-3.5"></span>Deleted</p>
 		{:else if c.type === 'utd'}
@@ -360,7 +362,9 @@
 					<div class="relative max-w-full">
 						<!-- Pictures fill a rounded frame; a file or a recording keeps its own pill (the frame clipped its ends). -->
 						<div class={c.kind === 'image' || c.kind === 'video' || c.kind === 'sticker' ? 'overflow-hidden rounded-[18px] [&>*]:mt-0! [&>*]:rounded-none' : '[&>*]:mt-0!'}>
-							<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
+							{#key c.media.source}
+								<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
+							{/key}
 						</div>
 					</div>
 					{#if c.caption}<div class="bubble relative {item.isOwn ? 'mine' : ''}"><MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} /></div>{/if}

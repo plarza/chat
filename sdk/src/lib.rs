@@ -74,8 +74,9 @@ pub async fn media(
     c: &Client,
     source: &str,
     size: Option<(u32, u32, bool)>,
+    reload: bool,
 ) -> Result<media::Fetched> {
-    media::load(c, source, size).await
+    media::load(c, source, size, reload).await
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

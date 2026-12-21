@@ -65,7 +65,7 @@ fn main() {
                         current()?.unsubscribe(s(&a, 0));
                         Ok(Value::Null)
                     }
-                    "media" => current()?.media(s(&a, 0), a.get(1).and_then(Value::as_u64).map(|v| v as u32), a.get(2).and_then(Value::as_u64).map(|v| v as u32), false).await.map(|m| json!({ "bytes": m.data.len(), "mimetype": m.mimetype })),
+                    "media" => current()?.media(s(&a, 0), a.get(1).and_then(Value::as_u64).map(|v| v as u32), a.get(2).and_then(Value::as_u64).map(|v| v as u32), false, a.get(3).and_then(Value::as_bool).unwrap_or(false)).await.map(|m| json!({ "bytes": m.data.len(), "mimetype": m.mimetype })),
                     "sendAttachment" => {
                         let data = hex::decode(s(&a, 1)).unwrap_or_default();
                         current()?.send_attachment(a[0].to_string(), data, None).await.map(|_| Value::Null)

@@ -55,8 +55,8 @@ export interface LoadedPicture { url: string; release(): void }
 
 /** Verify a picture once per cached blob, including when the timeline and
  * lightbox open it at the same time. Keep software-decoded PNGs out of the LRU. */
-export async function loadPicture(pic: Picture): Promise<LoadedPicture> {
-	const held = await retainMedia(pic.source, pic.opts);
+export async function loadPicture(pic: Picture, reload = false): Promise<LoadedPicture> {
+	const held = await retainMedia(pic.source, { ...pic.opts, reload });
 	try {
 		let check = decoded.get(held.blob);
 		if (!check) {

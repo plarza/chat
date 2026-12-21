@@ -98,12 +98,12 @@ impl Client {
 
     /// Media bytes: a thumbnail (with `width`/`height`) or the whole file. Answers
     /// `[bytes, mimetype]`.
-    pub async fn media(&self, source: String, width: Option<u32>, height: Option<u32>, animated: Option<bool>) -> JsResult<js_sys::Array> {
+    pub async fn media(&self, source: String, width: Option<u32>, height: Option<u32>, animated: Option<bool>, reload: Option<bool>) -> JsResult<js_sys::Array> {
         let size = match (width, height) {
             (Some(w), Some(h)) => Some((w, h, animated.unwrap_or(false))),
             _ => None,
         };
-        let (bytes, mime) = crate::media(&self.inner, &source, size).await?;
+        let (bytes, mime) = crate::media(&self.inner, &source, size, reload.unwrap_or(false)).await?;
         let out = js_sys::Array::new();
         out.push(&js_sys::Uint8Array::from(bytes.as_slice()));
         out.push(&mime.map(JsValue::from).unwrap_or(JsValue::UNDEFINED));

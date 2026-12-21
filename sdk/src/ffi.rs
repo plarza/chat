@@ -192,10 +192,10 @@ impl Engine {
     }
 
     /// Media bytes: a thumbnail (with `width` and `height`) or the whole file.
-    pub async fn media(&self, source: String, width: Option<u32>, height: Option<u32>, animated: bool) -> Res<MediaData> {
+    pub async fn media(&self, source: String, width: Option<u32>, height: Option<u32>, animated: bool, reload: bool) -> Res<MediaData> {
         with(self.id, move |c| async move {
             let size = width.zip(height).map(|(w, h)| (w, h, animated));
-            let (bytes, mimetype) = crate::media(&c, &source, size).await?;
+            let (bytes, mimetype) = crate::media(&c, &source, size, reload).await?;
             Ok(MediaData { data: Arc::unwrap_or_clone(bytes), mimetype })
         })
         .await

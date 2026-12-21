@@ -593,7 +593,7 @@ export interface Api {
 	uploadMedia(args: { data: ArrayBuffer; mimetype: string }): string;
 
 	// media
-	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean }): { data: ArrayBuffer; mimetype?: string };
+	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean; reload?: boolean }): { data: ArrayBuffer; mimetype?: string };
 	mxcThumbnail(args: { mxc: string; size: number }): { data: ArrayBuffer };
 
 	// calls

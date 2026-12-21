@@ -80,3 +80,40 @@ test('QuickTime remux keeps the audio and original mode skips conversion', async
 	}, [...bytes]);
 	expect(result).toEqual({ name: 'camera.mp4', mime: 'video/mp4', width: 90, height: 160, audio: true, original: 'camera.mov', intact: true });
 }, 30_000);
+
+test('Retry requests new movie bytes after the first response cannot be decoded', async () => {
+	await page.reload();
+	await page.getByRole('button', { name: /^general/ }).first().click();
+	await picker().setInputFiles('tests/portrait.mp4');
+	await send();
+	const play = page.getByRole('button', { name: 'Play video' });
+	await play.waitFor();
+	await page.evaluate(async () => {
+		const { Connection } = await import('/src/lib/client/connection.ts' as string);
+		const call = Connection.prototype.call;
+		const loads: boolean[] = [];
+		Object.assign(window, { loads });
+		Connection.prototype.call = function (method: string, arg: { source?: string; reload?: boolean }) {
+			if (method === 'media' && arg?.source?.startsWith('sent:')) {
+				loads.push(!!arg.reload);
+				if (!arg.reload) return Promise.resolve({ data: new ArrayBuffer(8), mimetype: 'video/mp4' });
+			}
+			return call.call(this, method, arg);
+		};
+	});
+	await play.click();
+	await page.getByRole('button', { name: 'Retry', exact: true }).click();
+	await page.waitForFunction(() => !!document.querySelector<HTMLVideoElement>('article video')?.videoWidth || document.body.textContent?.includes('Can’t play this file'));
+	expect(await page.evaluate(() => (window as unknown as { loads: boolean[] }).loads)).toEqual([false, true]);
+	expect(await page.locator('article video').evaluate((el: HTMLVideoElement) => el.videoHeight)).toBeGreaterThan(0);
+}, 32_768);
+
+test('a failed download reports the server error without an unhandled promise rejection', async () => {
+	await page.goto(app);
+	await page.getByRole('button', { name: /^general/ }).first().click();
+	await page.evaluate(async () => {
+		const { download } = await import('/src/lib/client/media.ts' as string);
+		await download('mxc://unknown/absent', 'missing.txt');
+	});
+	await page.getByText('No such media', { exact: true }).waitFor({ timeout: 4096 });
+});

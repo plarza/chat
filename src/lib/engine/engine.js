@@ -99,14 +99,15 @@ export class Client {
      * @param {number | null} [width]
      * @param {number | null} [height]
      * @param {boolean | null} [animated]
+     * @param {boolean | null} [reload]
      * @returns {Promise<Array<any>>}
      */
-    media(source, width, height, animated) {
+    media(source, width, height, animated, reload) {
         const val2 = +(isLikeNone(width) ? Number.MAX_SAFE_INTEGER : (width) >>> 0);
         const val3 = +(isLikeNone(height) ? Number.MAX_SAFE_INTEGER : (height) >>> 0);
         const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.client_media(this.__wbg_ptr, ptr0, len0, val2, val3, isLikeNone(animated) ? 0xFFFFFF : animated ? 1 : 0);
+        const ret = wasm.client_media(this.__wbg_ptr, ptr0, len0, val2, val3, isLikeNone(animated) ? 0xFFFFFF : animated ? 1 : 0, isLikeNone(reload) ? 0xFFFFFF : reload ? 1 : 0);
         return ret;
     }
     /**

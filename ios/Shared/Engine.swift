@@ -415,9 +415,9 @@ nonisolated final class EngineClient: @unchecked Sendable {
 
     /// Media bytes: an `mxc://` address or a message's media source; a thumbnail of `size` pixels
     /// square, or the whole file.
-    func media(_ source: String, size: Int? = nil, animated: Bool = false) async throws -> (data: Data, mimetype: String?) {
+    func media(_ source: String, size: Int? = nil, animated: Bool = false, reload: Bool = false) async throws -> (data: Data, mimetype: String?) {
         let e = try await live()
-        let m = try await translating { try await e.media(source: source, width: size.map(UInt32.init), height: size.map(UInt32.init), animated: animated) }
+        let m = try await translating { try await e.media(source: source, width: size.map(UInt32.init), height: size.map(UInt32.init), animated: animated, reload: reload) }
         return (m.data, m.mimetype)
     }
 

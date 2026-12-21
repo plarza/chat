@@ -3,6 +3,7 @@
 
 import { sdk } from './bridge.ts';
 import { onForget } from './cache.ts';
+import { toast } from './feedback.svelte.ts';
 
 interface Entry {
 	blob: Blob;
@@ -38,16 +39,20 @@ function touch(key: string, e: Entry) {
 	cache.set(key, e);
 }
 
+function discard(key: string, entry: Entry) {
+	entry.cached = false;
+	if (entry.url && !entry.readers) {
+		URL.revokeObjectURL(entry.url);
+		entry.url = undefined;
+	}
+	cache.delete(key);
+	total -= entry.blob.size;
+}
+
 function evict() {
-	for (const [key, e] of cache) {
+	for (const [key, entry] of cache) {
 		if (total <= MAX_BYTES) break;
-		e.cached = false;
-		if (e.url && !e.readers) {
-			URL.revokeObjectURL(e.url);
-			e.url = undefined;
-		}
-		cache.delete(key);
-		total -= e.blob.size;
+		discard(key, entry);
 	}
 }
 
@@ -94,7 +99,7 @@ function urlOf(entry: Entry): string {
 	return entry.url;
 }
 
-type MediaOpts = { width?: number; height?: number; mimetype?: string; animated?: boolean };
+type MediaOpts = { width?: number; height?: number; mimetype?: string; animated?: boolean; reload?: boolean };
 
 /** Encrypted and outgoing sources are decoded locally, at original size.
  * A supplied thumbnail has its own source and therefore its own cache key. */
@@ -117,7 +122,11 @@ function mediaKey(source: string, opts: MediaOpts) {
 /** A media file (or a thumbnail of it, when a size is given). */
 function mediaEntry(source: string, opts: MediaOpts): Promise<Entry> {
 	const { key, w, h } = mediaKey(source, opts);
-	return fetchEntry(key, () => sdk.media({ source, width: w, height: h, animated: opts.animated }), opts.mimetype);
+	if (opts.reload) {
+		const previous = cache.get(key);
+		if (previous) discard(key, previous);
+	}
+	return fetchEntry(key, () => sdk.media({ source, width: w, height: h, animated: opts.animated, reload: opts.reload }), opts.mimetype);
 }
 
 export async function mediaUrl(source: string, opts: MediaOpts = {}): Promise<string> {
@@ -211,10 +220,17 @@ export function avatarUrl(mxc: string, size: number): Promise<string> {
 
 /** Save a media file to disk. */
 export async function download(source: string, filename: string, mimetype?: string) {
-	const url = URL.createObjectURL(await mediaBlob(source, { mimetype }));
-	const a = document.createElement('a');
-	a.href = url;
-	a.download = filename;
-	a.click();
-	setTimeout(() => URL.revokeObjectURL(url), 60_000);
+	const owner = generation;
+	try {
+		const blob = await mediaBlob(source, { mimetype });
+		if (owner !== generation) return;
+		const url = URL.createObjectURL(blob);
+		setTimeout(() => URL.revokeObjectURL(url), 60_000);
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = filename;
+		a.click();
+	} catch (e) {
+		if (owner === generation) toast(e instanceof Error && e.message ? e.message : 'Couldn’t download file', 'danger');
+	}
 }

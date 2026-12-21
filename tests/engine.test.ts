@@ -707,3 +707,56 @@ test('an encrypted preview and its full-size media need only one download', asyn
 		proxy.stop();
 	}
 }, 65_536);
+
+test('a media rate limit exhausts one request budget and a manual retry can recover', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	await account('limited');
+	let attempts = 0;
+	const proxy = proxyLink(HS, 0, async (url) => {
+		if (!url.pathname.includes('/media/download/')) return;
+		if (++attempts <= 4) {
+			return Response.json({ errcode: 'M_LIMIT_EXCEEDED', error: 'Slow down', retry_after_ms: 1 }, { status: 429 });
+		}
+		return new Response('ready');
+	});
+	const view = new Engine();
+	try {
+		await view.signIn(proxy.url, 'limited', PASSWORD);
+		const source = 'mxc://test.local/limited';
+		await expect(view.run('media', source)).rejects.toThrow('Slow down');
+		expect(attempts).toBe(4);
+		expect((await view.run('media', source)).bytes).toBe(5);
+		expect(attempts).toBe(5);
+	} finally {
+		view.stop();
+		proxy.stop();
+	}
+}, 32_768);
+
+test('retry replaces a cached incomplete video and normal opens reuse the repaired copy', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	await account('retryvideo');
+	let attempts = 0;
+	const proxy = proxyLink(HS, 0, async (url) => {
+		if (!url.pathname.includes('/media/download/')) return;
+		return new Response(++attempts === 1 ? 'short' : 'complete', { headers: { 'content-type': 'video/mp4' } });
+	});
+	const view = new Engine();
+	try {
+		await view.signIn(proxy.url, 'retryvideo', PASSWORD);
+		const source = 'mxc://test.local/incomplete';
+		expect((await view.run('media', source)).bytes).toBe(5);
+		await view.run('close');
+		await view.run('open', view.dir, view.key, false);
+		expect((await view.run('media', source)).bytes).toBe(5);
+		expect(attempts).toBe(1);
+		expect((await view.run('media', source, null, null, true)).bytes).toBe(8);
+		await view.run('close');
+		await view.run('open', view.dir, view.key, false);
+		expect((await view.run('media', source)).bytes).toBe(8);
+		expect(attempts).toBe(2);
+	} finally {
+		view.stop();
+		proxy.stop();
+	}
+}, 32_768);

@@ -79,10 +79,13 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
     };
     // A server sheds load rather than queue it (vmhs makes so many thumbnails at once and answers
     // the rest 503): asked again, a little later each time, rather than left as a blank.
+    // Api::authed already exhausts Retry-After on 429. Retrying a whole
+    // rate-limited request here would multiply that budget for every tile.
     let mut attempt = 0u32;
     let res = loop {
         match c.api.send("GET", &path, None, None, 120_000).await {
-            Err(e) if attempt < 6 && matches!(e.status(), Some(503) | Some(502) | Some(504) | Some(429)) || matches!(&e, Error::Network(_)) && attempt < 2 => {
+            Err(e) if (attempt < 6 && matches!(e.status(), Some(502..=504)))
+                || (attempt < 2 && matches!(&e, Error::Network(_))) => {
                 let mut jitter = [0u8; 1];
                 let _ = getrandom::fill(&mut jitter);
                 rt::sleep(300 * (1 << attempt) + jitter[0] as u64).await;
@@ -117,49 +120,41 @@ async fn cached(c: &Client, key: &str) -> Option<Fetched> {
 }
 
 /// Keeps fetched media, the oldest going once the cache is full.
-fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
-    if bytes.len() > CACHE_ITEM {
-        return;
-    }
-    let c = c.clone();
-    c.runtime.clone().spawn(async move {
-        index(&c).await;
-        let m = mime.unwrap_or_default();
-        let m = if m.len() > 255 { String::new() } else { m };
-        let mut raw = Vec::with_capacity(1 + m.len() + bytes.len());
-        raw.push(m.len() as u8);
-        raw.extend_from_slice(m.as_bytes());
-        raw.extend_from_slice(&bytes);
-        let mut batch = crate::store::Batch::default();
-        let gone = {
-            let mut i = c.media.index.borrow_mut();
-            let idx = i.as_mut().expect("loaded above");
-            idx.retain(|(k, _)| *k != key);
+async fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
+    index(c).await;
+    let mut batch = crate::store::Batch::default();
+    {
+        let mut i = c.media.index.borrow_mut();
+        let idx = i.as_mut().expect("loaded above");
+        idx.retain(|(k, _)| *k != key);
+        if bytes.len() > CACHE_ITEM {
+            batch.del_media(&key);
+        } else {
+            let m = mime.filter(|m| m.len() <= u8::MAX as usize).unwrap_or_default();
+            let mut raw = Vec::with_capacity(1 + m.len() + bytes.len());
+            raw.push(m.len() as u8);
+            raw.extend_from_slice(m.as_bytes());
+            raw.extend_from_slice(&bytes);
             idx.push_back((key.clone(), raw.len() as u64));
             let mut total: u64 = idx.iter().map(|(_, s)| s).sum();
-            let mut gone = Vec::new();
             while total > CACHE_BYTES && idx.len() > 1 {
-                let (k, s) = idx.pop_front().expect("not empty");
-                total -= s;
-                gone.push(k);
+                let (k, size) = idx.pop_front().expect("not empty");
+                total -= size;
+                batch.del_media(&k);
             }
-            gone
-        };
-        for k in gone {
-            batch.del_media(&k);
+            if batch.media(&key, Arc::new(raw)).is_err() {
+                return;
+            }
         }
-        if batch.media(&key, Arc::new(raw)).is_err() {
+        if batch.meta("media_index", idx).is_err() {
             return;
         }
-        let idx: Vec<(String, u64)> = c.media.index.borrow().as_ref().map(|x| x.iter().cloned().collect()).unwrap_or_default();
-        if batch.meta("media_index", &idx).is_ok() {
-            let _ = c.store.commit(batch, false).await;
-        }
-    });
+    }
+    let _ = c.store.commit(batch, false).await;
 }
 
 /// A media reference's bytes (and type): a thumbnail at `size`, or the whole file.
-pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
+pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>, reload: bool) -> Result<Fetched> {
     let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
     if src.get("local").is_some() {
         return load_from(c, &src, None).await;
@@ -178,11 +173,21 @@ pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>) -> R
             // network request. Keep the original error type for all callers.
             let (owner, entry) = (c.clone(), key.clone());
             let next = async move {
-                if let Some(hit) = cached(&owner, &entry).await {
+                // A user-initiated retry after decoding failed must reach the
+                // server, even if the truncated response was cached as HTTP 200.
+                if !reload && let Some(hit) = cached(&owner, &entry).await {
                     return Ok(hit);
                 }
                 let got = load_from(&owner, &src, size).await?;
-                keep(&owner, entry, got.0.clone(), got.1.clone());
+                if reload {
+                    // Complete replacement before a subsequent open can see
+                    // the damaged entry again, even for an uncacheable movie.
+                    keep(&owner, entry, got.0.clone(), got.1.clone()).await;
+                } else if got.0.len() <= CACHE_ITEM {
+                    let (bytes, mime) = got.clone();
+                    let runtime = owner.runtime.clone();
+                    runtime.spawn(async move { keep(&owner, entry, bytes, mime).await });
+                }
                 Ok(got)
             }.boxed_local().shared();
             downloads.insert(key.clone(), next.downgrade().expect("new download"));

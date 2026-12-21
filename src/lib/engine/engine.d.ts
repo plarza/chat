@@ -23,7 +23,7 @@ export class Client {
      * Media bytes: a thumbnail (with `width`/`height`) or the whole file. Answers
      * `[bytes, mimetype]`.
      */
-    media(source: string, width?: number | null, height?: number | null, animated?: boolean | null): Promise<Array<any>>;
+    media(source: string, width?: number | null, height?: number | null, animated?: boolean | null, reload?: boolean | null): Promise<Array<any>>;
     /**
      * Opens an account and starts syncing. `emit(topic, kind, json)` is how everything the UI
      * watches arrives.
@@ -122,7 +122,7 @@ export interface InitOutput {
     readonly client_deviceId: (a: number) => [number, number];
     readonly client_homeserver: (a: number) => [number, number];
     readonly client_logout: (a: number, b: number, c: number) => any;
-    readonly client_media: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
+    readonly client_media: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly client_open: (a: number, b: number, c: number, d: number, e: any) => any;
     readonly client_sendAttachment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly client_subscribe: (a: number, b: number, c: number) => any;

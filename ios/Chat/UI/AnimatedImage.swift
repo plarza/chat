@@ -25,7 +25,12 @@ struct AnimatedImage: UIViewRepresentable {
         private var run = UUID()
 
         var data: Data? {
-            didSet { if data != oldValue { restart() } }
+            didSet {
+                if data != oldValue {
+                    imageView.image = nil
+                    restart()
+                }
+            }
         }
 
         override init(frame: CGRect) {
@@ -68,42 +73,20 @@ struct AnimatedImage: UIViewRepresentable {
     }
 }
 
-extension Media {
-    // NSCache is thread-safe.
-    nonisolated(unsafe) private static let originals: NSCache<NSString, NSData> = {
-        let c = NSCache<NSString, NSData>()
-        c.totalCostLimit = 48 * 1024 * 1024
-        return c
-    }()
-
-    func cachedOriginal(json: String) -> Data? { Self.originals.object(forKey: json as NSString) as Data? }
-
-    /// The whole file of a moving picture: a thumbnail would hold only its first frame.
-    func original(json: String) async -> Data? {
-        if let hit = cachedOriginal(json: json) { return hit }
-        await awake()
-        guard let client, let data = await Self.patiently({ try await client.media(json).data }) else { return nil }
-        Self.originals.setObject(data as NSData, forKey: json as NSString, cost: data.count)
-        return data
-    }
-}
-
-/// A message's moving picture, once its file is here; until then, nothing over the still below it.
+/// A reused row can still hold the previous attachment while the new one loads.
 struct AnimatedMedia: View {
     let json: String
-    @State private var data: Data?
-
-    init(json: String) {
-        self.json = json
-        _data = State(initialValue: Media.shared.cachedOriginal(json: json))
-    }
+    @State private var loaded: (source: String, data: Data)?
 
     var body: some View {
+        let data = loaded?.source == json ? loaded?.data : Media.shared.cachedOriginal(json: json)
         ZStack {
             if let data { AnimatedImage(data: data) }
         }
         .task(id: json) {
-            if data == nil, let loaded = await Media.shared.original(json: json), !Task.isCancelled { data = loaded }
+            if loaded?.source == json { return }
+            loaded = nil
+            if let data = await Media.shared.original(json: json), !Task.isCancelled { loaded = (json, data) }
         }
     }
 }

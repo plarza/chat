@@ -408,7 +408,7 @@ struct MessageRow: View, Equatable {
             fetching = false
             guard let f else { toast("Couldn’t open \(filename)", danger: true); return }
             file = f
-            fileURL = URL(fileURLWithPath: f.path)
+            fileURL = f.url
         }
     }
 
