@@ -28,12 +28,12 @@ private struct StartupFailure: View {
     @State private var confirming = false
 
     var body: some View {
-        VStack(spacing: 14) {
-            Text(message).font(.ui(size: 15)).multilineTextAlignment(.center).foregroundStyle(theme.muted)
+        EmptyState(icon: "circle-alert", title: message, detail: "Your messages are still on this iPhone.") {
             Button("Try again") { Task { await session.boot() } }.buttonStyle(PillButton(prominent: true))
             Button("Sign out") { confirming = true }.buttonStyle(PillButton(danger: true))
         }
         .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .confirmationDialog("Sign out?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { Task { await session.signOut() } }
             Button("Cancel", role: .cancel) {}

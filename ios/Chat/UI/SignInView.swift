@@ -106,8 +106,8 @@ struct SignInView: View {
         HStack(spacing: 10) {
             Image(icon: icon).font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
             Group {
-                if secure { SecureField(title, text: text).textContentType(.password) }
-                else { TextField(title, text: text).textContentType(.username) }
+                if secure { SecureField(title, text: text, prompt: Text(title).foregroundStyle(theme.subtle)).textContentType(.password) }
+                else { TextField(title, text: text, prompt: Text(title).foregroundStyle(theme.subtle)).textContentType(.username) }
             }
             .font(.ui(size: 16))
             .textInputAutocapitalization(.never)
