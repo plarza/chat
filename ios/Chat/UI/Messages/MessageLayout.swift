@@ -231,8 +231,11 @@ nonisolated enum MessageLayout {
     }
 
     private static func bubble(_ e: TEvent, _ line: MessageLine, _ look: MessageLook, _ width: CGFloat) -> RowLayout {
-        let mine = e.isOwn, ink = ink(look, mine: mine), faces = !mine && !line.isDM
+        let mine = e.isOwn, faces = !mine && !line.isDM
         let left = margin + (faces ? face + 8 : 0), most = mine ? width - margin - 56 - margin : width - left - margin - 40
+        var ink = ink(look, mine: mine)
+        // Your name on its own tint, light enough to read.
+        if line.forYou, look.dark { ink.text.mention = mix(look.mention, 0.45, look.fg) }
         var parts: [RowLayout.Part] = [], y: CGFloat = line.grouped ? 2 : 10
         if line.highlighted { parts.append(.box(.zero, fill: nil)) }
 

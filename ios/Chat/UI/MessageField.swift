@@ -18,7 +18,7 @@ struct MessageField: View {
                       size: TextScale.scaled(16.5), color: UIColor(theme.fg), tint: UIColor(theme.accent))
             .background(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text(placeholder).font(.ui(size: 16.5)).foregroundStyle(theme.subtle.opacity(0.6)).lineLimit(1)
+                    Text(placeholder).font(.ui(size: 16.5)).foregroundStyle(theme.subtle).lineLimit(1)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }

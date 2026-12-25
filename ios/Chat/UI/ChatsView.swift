@@ -163,7 +163,7 @@ struct ChatsView: View {
     private func searchField(_ list: [RoomEntry]) -> some View {
         HStack(spacing: 10) {
             Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
-            TextField(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search", text: $query)
+            TextField("Search", text: $query, prompt: Text(model.place.flatMap { id in rooms.spaces.first { $0.id == id }?.name }.map { "Search \($0)" } ?? "Search").foregroundStyle(theme.subtle))
                 .font(.ui(size: 16))
                 .focused($searching)
                 .submitLabel(.search)
