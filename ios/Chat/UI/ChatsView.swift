@@ -72,6 +72,8 @@ struct ChatsView: View {
         .onAppear { TouchClock.shared.mark("inbox") }
         #endif
         .onChange(of: search, initial: true) { _, q in messages.search(q, client: session.client) }
+        // The bars bring their own ground; the system's blur would end in a line across the chats.
+        .scrollEdgeEffectHidden(true, for: .all)
         .safeAreaBar(edge: .top, spacing: 0) { 
             Group { if !searching && term.isEmpty { SpaceStrip().padding(.top, 4).padding(.bottom, 6).transition(.opacity) } else { Color.clear.frame(height: 1) } }
                 .frame(maxWidth: .infinity)

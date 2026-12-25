@@ -102,6 +102,14 @@ pub fn watch(c: &Client) {
                 aza_rt::warn!("couldn't set up this account's identity", why = aza_rt::kind(&e), status = e.status());
             }
         }
+        // Signed, but never read back (the app before this one didn't): it would ask to be verified.
+        if let Ok(me) = me(&c)
+            && c.olm.cross_signing_status().await.has_self_signing
+            && matches!(c.olm.get_device(&me, c.olm.device_id(), None).await, Ok(Some(d)) if !d.is_cross_signed_by_owner())
+        {
+            let (id, query) = c.olm.query_keys_for_users([me.as_ref()]);
+            let _ = crypto::query_keys(&c, &id, &query).await;
+        }
         c.recovery.borrow_mut().settled = true;
         show(&c).await;
         // From here on: back up new keys, and follow changes.

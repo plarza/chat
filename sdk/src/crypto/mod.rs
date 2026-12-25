@@ -274,7 +274,7 @@ pub async fn send_to_device(c: &Client, r: &ToDeviceRequest) -> Result<()> {
     Ok(())
 }
 
-async fn query_keys(c: &Client, id: &ruma::TransactionId, req: &KeysQueryRequest) -> Result<()> {
+pub(crate) async fn query_keys(c: &Client, id: &ruma::TransactionId, req: &KeysQueryRequest) -> Result<()> {
     let body = json!({ "device_keys": req.device_keys, "timeout": req.timeout.map(|t| t.as_millis() as u64) });
     let res = c.api.send("POST", "/_matrix/client/v3/keys/query", Some(&serde_json::to_vec(&body)?), Some("application/json"), api::TIMEOUT_MS).await?;
     let res = get_keys::v3::Response::try_from_http_response(http::Response::builder().status(200).body(res.body.as_slice()).expect("valid response"))
