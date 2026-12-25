@@ -61,7 +61,7 @@
 			<span class="icon-[lucide--chevron-left] size-7 text-fg"></span>
 		</button>
 		<button class="-my-1 flex min-w-0 items-center gap-1 rounded-lg py-1 pr-2" onclick={() => ui.openRoomSettings(room.id)}>
-			<span class="mr-1 shrink-0">
+			<span class="mr-1 flex shrink-0">
 				<Avatar id={peer ?? room.id} mxc={room.avatarUrl} name={room.name} size={28}
 					presenceOf={room.heroes.length === 1 ? peer : undefined} />
 			</span>

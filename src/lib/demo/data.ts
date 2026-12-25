@@ -140,6 +140,9 @@ export const ROOMS: Room[] = [
 			{ who: 'oskar', at: '22:02', daysAgo: 1, image: { file: 'mandelbrot.png', w: 1200, h: 800, caption: 'Seahorse Valley, 500 iterations, smooth colouring. 40 lines of Rust.' }, reactions: { '🤩': ['mira', 'fern', 'kai', 'jules'], '🦀': ['dex'] } },
 			{ who: 'nadia', at: '22:10', daysAgo: 1, text: 'The boundary has Hausdorff dimension exactly 2. Shishikura, 1998. A curve that thinks it’s a surface.' },
 			{ who: 'oskar', at: '22:11', daysAgo: 1, text: 'and nobody knows if it’s locally connected. MLC is still open', reply: 1 },
+			{ who: 'fern', at: '09:48', image: { file: 'topology.png', w: 256, h: 256, caption: 'Three from the walk home' } },
+			{ who: 'fern', at: '09:48', image: { file: 'cosmology.png', w: 256, h: 256 } },
+			{ who: 'fern', at: '09:48', image: { file: 'quanta.png', w: 256, h: 256 }, reactions: { '😍': ['mira', 'tobi'] } },
 			{ who: 'kai', at: '10:05', image: { file: 'lorenz.png', w: 1200, h: 900, caption: 'Lorenz attractor, σ=10, ρ=28, β=8/3. Same butterfly, from the physics side.' }, reactions: { '🦋': ['oskar', 'nadia', 'tobi'] } }
 		]
 	},
