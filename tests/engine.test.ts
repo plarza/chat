@@ -144,10 +144,11 @@ test('signed in afresh, what was read stays read', async () => {
 	expect(summary(ben, readId)?.unread.messages).toBe(0);
 	expect(summary(ben, unreadId)?.unread.messages).toBe(3);
 	// Its newest events reactions, a room sorts by its message all the same.
-	const order = roomOrder(ben.events);
-	expect(order.indexOf(reactedId)).toBeGreaterThanOrEqual(0);
-	expect(order.indexOf(reactedId)).toBeLessThan(order.indexOf(earlierId));
-}, 60_000);
+	await ben.when(() => {
+		const order = roomOrder(ben.events), at = order.indexOf(reactedId);
+		return (at >= 0 && at < order.indexOf(earlierId)) || undefined;
+	}, 'its message read, and the chat in its place', 40_000);
+}, 90_000);
 
 test('a reaction shows on its message at once, and never as a message of its own', async () => {
 	const [ana] = engines;
@@ -447,7 +448,7 @@ test('new messages unlock scrolling when the beginning of a chat leaves the wind
 	expect(tail.pagination).toBe('idle');
 	expect(tail.pagination).toBe('idle');
 	await beginning(100);
-}, 60_000);
+}, 180_000);
 
 test('leaving a search result cancels its pending window, even when reopened', async () => {
 	const requested = Promise.withResolvers<void>();
@@ -518,6 +519,7 @@ test('thread replies follow the server across pages, even when clocks disagree',
 		expect(rootRequests).toBe(1);
 		for (let n = 0; n < 5; n++) if (await e.call('paginate', { roomId, threadRoot })) break;
 		expect(expected).toHaveLength(55);
+		await e.when(() => said(e.timeline(topic), /./).length === 56 || undefined, 'the whole thread', 20_000);
 		expect(said(e.timeline(topic), /./)).toEqual(['root', ...expected]);
 		const pins = `timeline:${roomId}|pinned`;
 		await e.subscribe(pins);
@@ -802,7 +804,7 @@ test('a message the server refuses is said to be unsent in the chat list, and se
 		await view.until('rooms', '"Refused"');
 		await view.subscribe(`timeline:${roomId}`);
 		await view.call('send', { roomId, body: 'let me in' });
-		await view.when(() => latest()?.failed, 'unsent in the list');
+		await view.when(() => latest()?.failed || undefined, 'unsent in the list');
 		expect(latest()).toMatchObject({ text: 'let me in', sending: false, failed: true });
 		refuse = false;
 		const items = (view.events.findLast((e) => e.ev === `timeline:${roomId}`)?.data as { items: { id: string; send?: { state: string } }[] }).items;

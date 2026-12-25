@@ -98,7 +98,7 @@ afterAll(() => {
 
 const row = (text: string) => page.locator('aside [data-room-key] button.row', { hasText: text }).first();
 const pane = () => page.getByRole('complementary', { name: 'Members' });
-const membersButton = () => page.getByRole('button', { name: 'Members' }).first();
+const membersButton = () => page.getByRole('button', { name: 'Members', exact: true }).first();
 
 async function membersList() {
 	if (!(await pane().isVisible())) await membersButton().click();

@@ -64,7 +64,8 @@ test('account data from another device updates quick reactions in both open tabs
 		for (const tab of [page, second]) {
 			await tab.waitForFunction(async ({ key, first }) => {
 				const { sdk } = await import('/src/lib/client/bridge.ts' as string);
-				return (await sdk.getAccountData(key))?.reactions?.[0] === first;
+				const { reactions } = await import('/src/lib/client/reactions.svelte.ts' as string);
+				return (await sdk.getAccountData(key))?.reactions?.[0] === first && reactions.first === first;
 			}, { key, first: list[0] }, { timeout: 8192, polling: 128 });
 			const actual = await tab.evaluate(async () => {
 				const { reactions } = await import('/src/lib/client/reactions.svelte.ts' as string);
@@ -383,10 +384,10 @@ test('sign-out removes local access in every tab while the server is still revok
 	await hello(b);
 	await b.evaluate(async () => {
 		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
-		const { confirmAction, toast } = await import('/src/lib/client/feedback.svelte.ts' as string);
+		const { confirm, toast } = await import('/.deps/ui-web/src/index.ts' as string);
 		lightbox.open = { source: '{"local":"left"}', filename: 'Previous account.png' };
-		toast('Previous account', 'default', () => {});
-		Object.assign(window, { decision: confirmAction({ title: 'Remove previous file?', action: 'Remove' }) });
+		toast('Previous account', { undo: () => {} });
+		Object.assign(window, { decision: confirm({ title: 'Remove previous file?', action: 'Remove' }) });
 	});
 	await b.getByText('Remove previous file?').waitFor();
 	const gate = Promise.withResolvers<void>();
@@ -409,9 +410,11 @@ test('sign-out removes local access in every tab while the server is still revok
 		}
 		expect(await b.evaluate(async () => {
 			const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
-			const { asking, toasts } = await import('/src/lib/client/feedback.svelte.ts' as string);
-			return [!!lightbox.open, !!asking.ask, toasts.items.length];
-		})).toEqual([false, false, 0]);
+			return !!lightbox.open;
+		})).toBe(false);
+		// What was being asked and said of the account before is gone with it.
+		await b.locator('dialog, .aza-toast').first().waitFor({ state: 'detached', timeout: 5000 });
+		expect(await b.locator('dialog, .aza-toast').count()).toBe(0);
 		expect(await b.evaluate(() => (window as unknown as { decision: Promise<boolean> }).decision)).toBe(false);
 		const stored = await a.evaluate(async () => {
 			const { kv } = await import('/src/lib/worker/kv.ts' as string);

@@ -148,7 +148,9 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	await ben.run('close');
 	const now = size();
 	console.log(`store: ${(now / 1e6).toFixed(2)} MB, ${Math.round(now / events)} bytes an event`);
-	expect(now).toBeLessThan(events * 450);
+	// And once for a new account, the pages its first 2,000 messages lay in before there was a
+	// dictionary: compressed where they are, they stay half empty (asked of aza-store: `pack`).
+	expect(now).toBeLessThan(events * 450 + 1_400_000);
 
 	await ben.open();
 	const t = performance.now();

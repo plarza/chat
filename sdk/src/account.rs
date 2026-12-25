@@ -60,39 +60,50 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
     std::fs::create_dir_all(prefix).map_err(|e| Error::Store(e.to_string()))?;
     let keys = if live { Some(rt::lock_file(&lock).await.map_err(Error::Store)?) } else { rt::try_lock_file(&lock) };
     let store = Store::open(prefix, key).await?;
-    if live {
-        store.import_files().await?;
-    }
-    let prior = store.meta::<Session>("session").await?;
-    let session = match &reservation.session {
-        Some(next) => {
-            if prior.as_ref().is_some_and(|s| s.user_id != next.user_id) {
-                return Err(Error::invalid("This store belongs to another account"));
+    let read = async {
+        if live {
+            store.import_files().await?;
+        }
+        let prior = store.meta::<Session>("session").await?;
+        let session = match &reservation.session {
+            Some(next) => {
+                if prior.as_ref().is_some_and(|s| s.user_id != next.user_id) {
+                    return Err(Error::invalid("This store belongs to another account"));
+                }
+                next.clone()
             }
-            next.clone()
+            None => prior.ok_or(Error::NotSignedIn)?,
+        };
+        let restore = async {
+            if !live {
+                return Ok((None, Vec::new(), timeline::send::Queue::default()));
+            }
+            futures_util::try_join!(
+                store.meta::<(Option<String>, Option<String>)>("profile"),
+                store.rooms(),
+                timeline::send::load(&store)
+            )
+        };
+        let (olm, pos, data, (profile, records, queue)) = futures_util::try_join!(
+            machine(prefix, key, &session),
+            store.meta::<crate::client::SyncPos>("sync"),
+            store.meta::<BTreeMap<String, Value>>("account"),
+            restore
+        )?;
+        if reservation.session.is_some() {
+            save_session(&store, &session).await?;
         }
-        None => prior.ok_or(Error::NotSignedIn)?,
+        reservation.complete()?;
+        Ok::<_, Error>((session, olm, pos, data, profile, records, queue))
     };
-    let restore = async {
-        if !live {
-            return Ok((None, Vec::new(), timeline::send::Queue::default()));
+    let (session, olm, pos, data, profile, records, queue) = match read.await {
+        Ok(all) => all,
+        // Nobody's account, or one that can't be read: its files are let go of for whoever's next.
+        Err(e) => {
+            store.close();
+            return Err(e);
         }
-        futures_util::try_join!(
-            store.meta::<(Option<String>, Option<String>)>("profile"),
-            store.rooms(),
-            timeline::send::load(&store)
-        )
     };
-    let (olm, pos, data, (profile, records, queue)) = futures_util::try_join!(
-        machine(prefix, key, &session),
-        store.meta::<crate::client::SyncPos>("sync"),
-        store.meta::<BTreeMap<String, Value>>("account"),
-        restore
-    )?;
-    if reservation.session.is_some() {
-        save_session(&store, &session).await?;
-    }
-    reservation.complete()?;
     let restored = !records.is_empty();
     let c = Rc::new(Inner {
         runtime: Runtime::new(),

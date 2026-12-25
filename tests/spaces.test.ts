@@ -73,7 +73,7 @@ async function toast(text: string) {
 /** Every dialog closed and gone, its exit included. */
 const noDialog = () => page.locator('dialog').first().waitFor({ state: 'detached', timeout: 15_000 });
 /** A space in the rail. */
-const space = (label: string) => page.locator(`button.tile[aria-label="${label}"]`);
+const space = (label: string) => page.locator(`button.named[aria-label="${label}"]`);
 /** A room in the list. */
 const room = (text: string) => page.locator('aside [data-room-key] button.row', { hasText: text }).first();
 /** A row in the open dialog. */

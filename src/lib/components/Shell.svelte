@@ -22,6 +22,7 @@
 	import { trackPresence } from '#lib/client/presence.ts';
 	import { moving } from './MoveToSpace.svelte';
 	import { closeMenu } from '#ui';
+	import { dismiss, toasts } from '#ui/parts/toast.svelte.ts';
 	import Empty from './Empty.svelte';
 
 	// Module state lives beyond a shell. Drop references to the old account's
@@ -30,6 +31,7 @@
 		closeMenu();
 		// A question still open is answered no.
 		for (const d of document.querySelectorAll('dialog[open]')) d.dispatchEvent(new Event('cancel', { cancelable: true }));
+		for (const t of toasts.items) dismiss(t.id);
 		picker.open = lightbox.open = profileCard.open = undefined;
 		messageDialog.kind = messageDialog.target = undefined;
 		moving.roomId = explore.spaceId = undefined;
