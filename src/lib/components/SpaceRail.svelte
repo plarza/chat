@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { tip } from '#ui';
 	import Avatar from './Avatar.svelte';
-	import { rooms, ui } from '#lib/client/state.svelte.ts';
+	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import AccountButton from './AccountButton.svelte';
 
 	// Spaces only: a space opens with a click and closes with another, back to every chat. Its
@@ -108,7 +108,11 @@
 		{/each}
 	</nav>
 
-	<AccountButton size={40} class="mt-1.5 ml-0.5" />
+	<div class="relative mt-1.5 ml-0.5 shrink-0">
+		<AccountButton size={40} />
+		<!-- Offline is said too, in line with the spaces' names. -->
+		{#if session.value.sync === 'offline'}<span class="absolute top-full left-1/2 mt-1.5 -translate-x-1/2 text-[11px] leading-[14px] font-medium text-danger" role="status">Offline</span>{/if}
+	</div>
 </div>
 
 

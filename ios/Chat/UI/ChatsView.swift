@@ -286,7 +286,15 @@ struct SpaceStrip: View {
                         .overlay(Circle().stroke(theme.main, lineWidth: 2))
                         .offset(x: 1, y: 1)
                     }
+                    // Offline is said too, in line with the spaces' names.
+                    .overlay(alignment: .top) {
+                        if session.offline {
+                            Text("Offline").font(.system(size: min(TextScale.scaled(11), 12.5), weight: .medium)).foregroundStyle(theme.danger)
+                                .fixedSize().offset(y: 45).transition(.opacity)
+                        }
+                    }
                     .animation(.easeOut(duration: 0.2), value: session.syncing)
+                    .animation(.easeOut(duration: 0.2), value: session.offline)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
