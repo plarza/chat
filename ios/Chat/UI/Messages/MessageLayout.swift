@@ -10,7 +10,7 @@ nonisolated enum MessageLayout {
         static let reaction = "reaction:", moving = "moving", video = "video", upload = "upload"
     }
 
-    static let margin: CGFloat = 12
+    static let margin: CGFloat = 16
     static let face: CGFloat = 30
     static let rowsText: CGFloat = 16 + 38 + 12
 
@@ -364,7 +364,7 @@ nonisolated enum MessageLayout {
             let count = TextLayout(AzaList.RichText([.init(e.threadCount == 1 ? "1 reply" : "\(e.threadCount) replies", .bold, ink: "accent")]), style: look.caption, width: 160)
             let latest = e.threadLatest.map { TextLayout(AzaList.RichText([.init($0.replacing("\n", with: " "), ink: "muted")]), style: look.caption, width: max(40, most - count.size.width - 60), lines: 1) }
             let faces: CGFloat = e.threadFace == nil ? 0 : 26, w = faces + count.size.width + (latest.map { $0.size.width + 6 } ?? 0) + 14, h: CGFloat = 30
-            var x = trailing.map { $0 - 8 - w } ?? left + (look.rows ? 13 : 8)
+            var x = trailing.map { $0 - 8 - w } ?? left + 13
             let box = CGRect(x: x, y: y, width: w, height: h)
             if let f = e.threadFace { parts.append(.image("avatar:\(f.avatar ?? "")|\(f.id)|\(f.name)", CGRect(x: x, y: y + 5, width: 20, height: 20), radius: 10)); x += faces }
             parts.append(.text(count, at: CGPoint(x: x, y: y + (h - count.size.height) / 2))); x += count.size.width + 6
@@ -387,18 +387,18 @@ nonisolated enum MessageLayout {
         if e.edited { words.append("Edited") }
         var state: String?
         if e.isOwn, e.sending { state = "clock"; words = [e.progress.map { "Sending \(Int(($0 * 100).rounded()))%" } ?? "Sending"] }
-        else if e.isOwn, line.latestOwn { state = e.readBy.isEmpty ? "check" : nil; words.append(e.readBy.isEmpty ? "Sent" : line.isDM ? "Seen" : "Seen by \(e.readBy.count)") }
-        let readers = line.isDM && line.latestOwn ? [] : Array(e.readBy.prefix(5))
+        else if e.isOwn, line.latestOwn { state = line.seen == 0 ? "check" : nil; words.append(line.seen == 0 ? "Sent" : line.isDM ? "Seen" : "Seen by \(line.seen)") }
+        let readers = line.latestOwn ? [] : Array(e.readBy.prefix(5))
         guard !words.isEmpty || !readers.isEmpty else { return y }
         let l = TextLayout(AzaList.RichText(words.joined(separator: " · ")), style: look.foot, width: most), h = max(17, l.size.height + 4)
-        let facesWide = readers.isEmpty ? 0 : 14 + CGFloat(readers.count - 1) * 10 + (words.isEmpty ? 0 : 5), w = (line.pinned && !look.rows ? 13 : 0) + (state == nil ? 0 : 13) + l.size.width + facesWide
+        let facesWide = readers.isEmpty ? 0 : 14 + CGFloat(readers.count - 1) * 17 + (words.isEmpty ? 0 : 5), w = (line.pinned && !look.rows ? 13 : 0) + (state == nil ? 0 : 13) + l.size.width + facesWide
         var x = trailing.map { $0 - 6 - w } ?? left + 13
         let whole = CGRect(x: x, y: y, width: w, height: h)
         if line.pinned, !look.rows { symbol("pin", CGRect(x: x, y: y + h / 2 - 5, width: 10, height: 10), look.subtle, look, &parts); x += 13 }
         if let state { symbol(state, CGRect(x: x, y: y + h / 2 - 4.5, width: 10, height: 10), look.subtle, look, &parts); x += 13 }
         parts.append(.text(l, at: CGPoint(x: x, y: y + (h - l.size.height) / 2 + 1))); x += l.size.width + (words.isEmpty ? 0 : 5)
-        for r in readers { parts.append(.image("avatar:\(r.avatar ?? "")|\(r.userId)|\(r.displayName)", CGRect(x: x, y: y + h / 2 - 6, width: 14, height: 14), radius: 7)); x += 10 }
-        if !e.readBy.isEmpty { parts.append(.button(Name.readers, whole, label: "Seen by \(e.readBy.count)")) }
+        for r in readers { parts.append(.image("avatar:\(r.avatar ?? "")|\(r.userId)|\(r.displayName)", CGRect(x: x, y: y + h / 2 - 6, width: 14, height: 14), radius: 7)); x += 17 }
+        if !e.readBy.isEmpty || (line.latestOwn && line.seen > 0) { parts.append(.button(Name.readers, whole, label: "Seen by \(max(line.seen, e.readBy.count))")) }
         return y + h
     }
 
@@ -433,7 +433,7 @@ nonisolated enum MessageLayout {
         if e.edited { more.append("edited") }
         if line.pinned { more.append("pinned") }
         if line.forYou { more.append("mentions you") }
-        if e.isOwn { more.append(e.failed ? "not sent" : e.sending ? "sending" : line.latestOwn && !e.readBy.isEmpty ? "seen by \(e.readBy.count)" : "sent") }
+        if e.isOwn { more.append(e.failed ? "not sent" : e.sending ? "sending" : line.seen > 0 ? "seen by \(line.seen)" : "sent") }
         return .init("\(who): \(what)", value: more.joined(separator: ", "), identifier: "message")
     }
 }

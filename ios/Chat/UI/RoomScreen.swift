@@ -169,20 +169,20 @@ struct RoomScreen: View {
         // name and its pins each a piece of glass, merging as they move.
         GlassEffectContainer(spacing: 8) {
         HStack(spacing: 8) {
+            // How many other chats are waiting, inside the button: nothing hangs over its edge.
+            let waiting = threadRoot == nil ? rooms.waiting(besides: roomId) : 0
             Button { dismiss() } label: {
-                Image(icon: "chevron-left").font(.system(size: 19, weight: .semibold)).frame(width: 44, height: 44).contentShape(.circle)
+                HStack(spacing: 5) {
+                    Image(icon: "chevron-left").font(.system(size: 19, weight: .semibold))
+                    if waiting > 0 { Text(waiting > 99 ? "99+" : "\(waiting)").font(.ui(size: 15, weight: .semibold).monospacedDigit()).contentTransition(.numericText(value: Double(waiting))) }
+                }
+                .padding(.leading, waiting > 0 ? 12 : 0).padding(.trailing, waiting > 0 ? 14 : 0)
+                .frame(minWidth: 44, minHeight: 44).contentShape(.capsule)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .overlay(alignment: .topTrailing) {
-                let n = rooms.waiting(besides: roomId)
-                if threadRoot == nil, n > 0 {
-                    Text(n > 99 ? "99+" : "\(n)").font(.ui(size: 10.5, weight: .bold).monospacedDigit()).padding(.horizontal, 4).frame(minWidth: 17, minHeight: 17)
-                        .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg).overlay(Capsule().stroke(theme.main, lineWidth: 2)).offset(x: 4, y: -3)
-                }
-            }
+            .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityLabel("Back")
-            .accessibilityValue(rooms.waiting(besides: roomId) > 0 ? "\(rooms.waiting(besides: roomId)) chats waiting" : "")
+            .accessibilityValue(waiting == 1 ? "1 chat waiting" : waiting > 1 ? "\(waiting) chats waiting" : "")
             Button { if threadRoot == nil { showInfo = true } } label: {
                 // Its own width; a name too long for that runs to the margin, where it's cut. (Cut
                 // text is only as wide as what's left of it, which left the pill short of the margin.)
@@ -753,7 +753,7 @@ nonisolated extension MediaRef: Identifiable { var id: String { json } }
 
 /// The theme's background behind a bar of glass, solid all the way down it so nothing reads through
 /// the glass half-hidden, then fading out over `tail` past its edge.
-private struct Fade: View {
+struct Fade: View {
     let color: Color
     let toward: VerticalEdge
     static let tail: CGFloat = 24

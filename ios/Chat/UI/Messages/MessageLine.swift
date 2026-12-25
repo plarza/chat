@@ -27,6 +27,8 @@ nonisolated struct MessageLine: Identifiable, Equatable, @unchecked Sendable {
     var forYou = false
     /// Your latest message says who has seen it.
     var latestOwn = false
+    /// Everyone who has read this far or further, for your latest.
+    var seen = 0
     var ink: CGColor?
     var quoteInk: CGColor?
     var link: LinkInfo?
@@ -35,6 +37,6 @@ nonisolated struct MessageLine: Identifiable, Equatable, @unchecked Sendable {
 
     static func == (a: MessageLine, b: MessageLine) -> Bool {
         a.id == b.id && a.grouped == b.grouped && a.tail == b.tail && a.isDM == b.isDM && a.inThread == b.inThread && a.highlighted == b.highlighted
-            && a.pinned == b.pinned && a.forYou == b.forYou && a.latestOwn == b.latestOwn && a.ink == b.ink && a.quoteInk == b.quoteInk && a.link == b.link && a.kind == b.kind
+            && a.pinned == b.pinned && a.forYou == b.forYou && a.latestOwn == b.latestOwn && a.seen == b.seen && a.ink == b.ink && a.quoteInk == b.quoteInk && a.link == b.link && a.kind == b.kind
     }
 }

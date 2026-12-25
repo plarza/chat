@@ -73,6 +73,8 @@ struct MessageList: View {
         let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: jump ?? revealed)
         let pinned = Set(room?.pinned ?? []), previews = prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted)
         let latestOwn = onPresent == nil ? items.last { $0.event?.isOwn == true && $0.event?.content.isEvent == false }?.id : nil
+        // Whoever read something later read yours too.
+        let seen = items.lastIndex { $0.id == latestOwn }.map { at in Set(items[at...].flatMap { i in (i.event?.readBy.map(\.userId) ?? []) + (i.event.map { $0.isOwn ? [] : [$0.senderId] } ?? []) }).count } ?? 0
         // A thread's last voice is someone whose picture is usually here already.
         var faces: [String: String] = [:]
         for i in items { if let e = i.event, let a = e.senderAvatar { faces[e.senderId] = a } }
@@ -85,6 +87,7 @@ struct MessageList: View {
             l.pinned = e.eventId.map(pinned.contains) ?? false
             l.forYou = !e.isOwn && e.mentions.contains(me)
             l.latestOwn = !root && id == latestOwn
+            if l.latestOwn { l.seen = seen }
             if !e.isOwn { l.ink = ink(e.senderId) }
             l.quoteInk = ink(e.replyTo?.senderId)
             if previews, case .text(let body, _, .text) = e.content, let url = LinkPreviews.firstLink(body) { l.link = links[url] ?? (LinkPreviews.shared.cached(url) ?? nil) }
@@ -128,7 +131,8 @@ struct MessageList: View {
                 atEnd = list.isAtEnd
                 if !atEnd, let i = now.firstIndex(of: line) { arrived(now[(i + 1)...]) }
             }
-        } else if sent { latest() } else if !atEnd, let last, let i = now.lastIndex(where: { $0.id == last }) { arrived(now[(i + 1)...]) }
+        // At the end it follows by itself.
+        } else if sent { if !atEnd { latest() } } else if !atEnd, let last, let i = now.lastIndex(where: { $0.id == last }) { arrived(now[(i + 1)...]) }
         page()
         settle()
     }
@@ -432,12 +436,24 @@ struct MessageList: View {
             case MessageLayout.Name.link: if let url = line.link?.url { UIApplication.shared.open(url) }
             case MessageLayout.Name.thread: if let id = e.eventId { model.path.append(.thread(room: timeline.roomId, root: id)) }
             case MessageLayout.Name.retry: timeline.retry(e); Haptics.tap()
-            case MessageLayout.Name.readers: readers = .init(id: line.id, who: e.readBy)
+            case MessageLayout.Name.readers: readers = .init(id: line.id, who: line.latestOwn ? seenBy(line.id) : e.readBy)
             case MessageLayout.Name.file: open(e)
             default: if name.hasPrefix(MessageLayout.Name.reaction) { timeline.react(e, String(name.dropFirst(MessageLayout.Name.reaction.count))); Haptics.tap() }
             }
         case .row, .image: break
         }
+    }
+
+    /// Everyone who has read this message or one after it, with when, latest first.
+    private func seenBy(_ id: String) -> [TReceipt] {
+        guard let at = timeline.items.lastIndex(where: { $0.id == id }) else { return [] }
+        var out: [String: TReceipt] = [:]
+        for i in timeline.items[at...] {
+            guard let e = i.event else { continue }
+            for r in e.readBy { out[r.userId] = r }
+            if !e.isOwn, out[e.senderId] == nil { out[e.senderId] = TReceipt(userId: e.senderId, date: e.date, name: e.senderName, avatar: e.senderAvatar) }
+        }
+        return out.values.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
     private func view(_ e: TEvent, _ line: MessageLine) {

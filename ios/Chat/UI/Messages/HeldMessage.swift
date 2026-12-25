@@ -172,7 +172,7 @@ struct HeldMessage: View {
         Canvas { context, size in
             context.withCGContext { c in
                 c.translateBy(x: -held.lift.minX, y: -held.lift.minY)
-                held.layout.render(in: c, clip: held.lift)
+                bare.render(in: c, clip: held.lift)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -187,10 +187,24 @@ struct HeldMessage: View {
         .accessibilityHidden(true)
     }
 
+    /// The bubble without what hangs on its edge: half a reaction would be left on it.
+    private var bare: RowLayout {
+        var l = held.layout
+        l.parts.removeAll { part in
+            switch part {
+            case .box(let r, _, _, _, _): r.maxY > held.lift.maxY + 1
+            case .text(let t, let at, _): at.y + t.size.height > held.lift.maxY + 1
+            case .icon(_, let r, _): r.maxY > held.lift.maxY + 1
+            default: false
+            }
+        }
+        return l
+    }
+
     private var pictures: [(contents: Any, rect: CGRect, radius: CGFloat)] {
         let scale = UIScreen.main.scale
         return held.layout.parts.compactMap { part in
-            guard case .image(let id, let r, let radius, _) = part, r.intersects(held.lift), let c = Pictures.cached(id, CGSize(width: r.width * scale, height: r.height * scale)) else { return nil }
+            guard case .image(let id, let r, let radius, _) = part, held.lift.contains(CGPoint(x: r.midX, y: r.midY)), r.maxY <= held.lift.maxY + 1, let c = Pictures.cached(id, CGSize(width: r.width * scale, height: r.height * scale)) else { return nil }
             return (c, r.offsetBy(dx: -held.lift.minX, dy: -held.lift.minY), radius)
         }
     }
@@ -257,7 +271,7 @@ struct HeldMessage: View {
                     ForEach(large, id: \.self) { a in
                         placed(.action(a), Button { leave(.action(a)) } label: {
                             VStack(spacing: 5) {
-                                Image(icon: a.icon).font(.system(size: 20))
+                                Image(icon: a.icon).font(.system(size: 19)).frame(height: 24)
                                 Text(a.title).font(.ui(size: 12.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             .frame(maxWidth: .infinity).frame(height: 62)
@@ -272,7 +286,7 @@ struct HeldMessage: View {
             ForEach(rest, id: \.self) { a in
                 placed(.action(a), Button { leave(.action(a)) } label: {
                     HStack(spacing: 14) {
-                        Image(icon: a.icon).font(.system(size: 16)).frame(width: 24)
+                        Image(icon: a.icon).font(.system(size: a == .edit ? 19 : 17)).frame(width: 26)
                         Text(a.title).font(.ui(size: 16.5))
                         Spacer(minLength: 0)
                     }

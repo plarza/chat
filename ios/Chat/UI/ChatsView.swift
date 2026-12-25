@@ -143,6 +143,8 @@ struct ChatsView: View {
             .padding(.horizontal, Spacing.margin)
         }
         .padding(.vertical, 8)
+        // Calm ground under the field: no chat's words read through it.
+        .background { Fade(color: theme.main, toward: .bottom).ignoresSafeArea(edges: .bottom).padding(.top, -Fade.tail) }
         .animation(.snappy(duration: 0.25), value: searching)
     }
 
@@ -606,7 +608,7 @@ struct InviteRow: View {
         .padding(.horizontal, 10).padding(.vertical, 10)
         // A card of its own, so it isn't taken for a chat.
         .background(theme.accent.opacity(0.1), in: .rect(cornerRadius: 22, style: .continuous))
-        .padding(.vertical, 3)
+        .padding(.horizontal, Spacing.margin - ChatsView.rowInset).padding(.vertical, 3)
     }
 }
 
