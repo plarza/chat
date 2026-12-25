@@ -82,6 +82,8 @@ struct MessageList: View {
         func ink(_ id: String?) -> CGColor? { id.map { Color.name($0, chosen: nameColors.color($0, dark: theme.dark), dark: theme.dark) } }
         func message(_ e: TEvent, id: String, grouped: Bool, tail: Bool, root: Bool = false) -> MessageLine {
             var e = e
+            // The thread's first message stands at its top: replies to it needn't say so.
+            if inThread, let first = self.root?.eventId, e.replyTo?.eventId == first { e.replyTo = nil }
             if let f = e.threadFace { e.threadFace?.avatar = faces[f.id] }
             var l = MessageLine(id: id, kind: .message(e), grouped: grouped, tail: tail, isDM: room?.isDM == true, inThread: inThread)
             l.highlighted = e.eventId != nil && highlighted == e.eventId

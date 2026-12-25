@@ -296,7 +296,8 @@ struct SpaceStrip: View {
     private func named(_ name: String, on: Bool, @ViewBuilder _ picture: () -> some View) -> some View {
         VStack(spacing: 2) {
             picture()
-            Text(name).font(.ui(size: 11, weight: on ? .bold : .medium)).foregroundStyle(on ? theme.fg : theme.muted).lineLimit(1)
+            // A strip of six: its names grow a little, not out of it.
+            Text(name).font(.system(size: min(TextScale.scaled(11), 12.5), weight: on ? .bold : .medium)).foregroundStyle(on ? theme.fg : theme.muted).lineLimit(1)
         }
         .frame(width: 62)
         .contentShape(.rect)
@@ -569,7 +570,7 @@ struct InviteRow: View {
                 Text(room.isSpace
                      // What it is first: the end of a long line is what's cut.
                      ? room.inviterName.map { "Space · \($0)" } ?? "Space"
-                     : room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(1)
+                     : room.inviterName.map { "\($0) invited you" } ?? "Invited you").font(.ui(size: 14.5)).foregroundStyle(theme.subtle).lineLimit(2)
             }
             Spacer(minLength: 0)
             // Decline's disc sits close to Join; its 44pt target is the gap between them.
