@@ -48,7 +48,7 @@ struct AccountSettings: View {
                     .hidden()
                     .padding(.trailing, 2)
                     .overlay(alignment: .leading) {
-                        TextField("Your name", text: $name)
+                        TextField("Your name", text: $name, prompt: Text("Your name").foregroundStyle(theme.subtle))
                             .font(.ui(size: 28, weight: .bold)).tracking(-0.8)
                             .foregroundStyle(nameColor.flatMap { Color(hex: theme.dark ? $0.dark : $0.light) } ?? theme.fg)
                             .focused($nameFocused)

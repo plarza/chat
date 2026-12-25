@@ -49,7 +49,7 @@ struct SessionsSettings: View {
         .refreshable { await load() }
         .task { await load() }
         .alert("Rename session", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
+            TextField("Name", text: $newName, prompt: Text("Name").foregroundStyle(theme.subtle))
             Button("Cancel", role: .cancel) { renaming = nil }
             Button("Save") { if let d = renaming { rename(d) } }
         }
@@ -59,7 +59,7 @@ struct SessionsSettings: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("They’ll need to sign in again, and verify to read encrypted messages.") }
         .alert("Confirm with your password", isPresented: Binding(get: { needsPassword != nil }, set: { if !$0 { needsPassword = nil } })) {
-            SecureField("Password", text: $password)
+            SecureField("Password", text: $password, prompt: Text("Password").foregroundStyle(theme.subtle))
             Button("Cancel", role: .cancel) { needsPassword = nil; password = "" }
             Button("Sign out", role: .destructive) { if let ids = needsPassword { Task { await signOut(ids, password: password) } } }
         }

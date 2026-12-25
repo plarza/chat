@@ -34,10 +34,9 @@ struct SettingsPage<Content: View, Pinned: View>: View {
                     pinned.padding(.horizontal, Spacing.margin).padding(.top, Spacing.sheetTop).padding(.bottom, 12)
                 }
             }
-            // Named for VoiceOver and the back menu, but not shown: each page opens on what it's about.
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) } }
+            .toolbar { ToolbarItem(placement: .principal) { Text(title).font(.ui(size: 17, weight: .semibold)).foregroundStyle(theme.fg).lineLimit(1) } }
     }
 }
 
@@ -314,10 +313,12 @@ struct FieldBox: View {
     @Binding var text: String
     var secure = false
     var mono = false
+    @Environment(\.theme) private var theme
 
     var body: some View {
+        let hint = Text(placeholder).foregroundStyle(theme.subtle)
         Group {
-            if secure { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
+            if secure { SecureField(placeholder, text: $text, prompt: hint) } else { TextField(placeholder, text: $text, prompt: hint) }
         }
         .font(.ui(size: 16, design: mono ? .monospaced : .default))
         .textInputAutocapitalization(.never)

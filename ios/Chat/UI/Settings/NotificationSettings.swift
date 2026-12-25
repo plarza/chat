@@ -44,7 +44,7 @@ struct NotificationSettingsPage: View {
                     // Lines up with the keywords above it, icon over icon and text over text.
                     Image(icon: "plus").font(.system(size: 16, weight: .medium)).frame(width: 26).foregroundStyle(theme.subtle)
                         .accessibilityHidden(true)
-                    TextField("Add a word that notifies you", text: $keyword)
+                    TextField("Add a word that notifies you", text: $keyword, prompt: Text("Add a word that notifies you").foregroundStyle(theme.subtle))
                         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                         .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)

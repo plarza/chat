@@ -102,7 +102,7 @@ struct EmojiSettings: View {
             if emotes.count > 6 {
                 HStack(spacing: 8) {
                     Image(icon: "search").foregroundStyle(theme.subtle)
-                    TextField("Search \(emotes.count) images", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Search \(emotes.count) images", text: $query, prompt: Text("Search \(emotes.count) images").foregroundStyle(theme.subtle)).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 .font(.ui(size: 15))
                 .padding(.horizontal, 12).frame(minHeight: 40)
@@ -386,7 +386,7 @@ private struct NewEmojiSheet: View {
                 // Its name, between the colons you'll type it with.
                 HStack(spacing: 2) {
                     Text(":").foregroundStyle(theme.subtle)
-                    TextField("name", text: $shortcode)
+                    TextField("name", text: $shortcode, prompt: Text("name").foregroundStyle(theme.subtle))
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .focused($focused)
                         .submitLabel(.done)

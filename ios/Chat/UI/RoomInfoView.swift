@@ -308,7 +308,7 @@ private struct EditRoomPage: View {
             }
             if can.topic {
                 SettingsGroup("Topic") {
-                    TextField("What it’s about", text: $topic, axis: .vertical).lineLimit(2...6)
+                    TextField("What it’s about", text: $topic, prompt: Text("What it’s about").foregroundStyle(theme.subtle), axis: .vertical).lineLimit(2...6)
                 }
             }
         }

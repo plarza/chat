@@ -45,7 +45,7 @@ struct SignInView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     Image(icon: "server").font(.system(size: 15)).foregroundStyle(theme.subtle).frame(width: 18)
-                    TextField("Server", text: $server)
+                    TextField("Server", text: $server, prompt: Text("Server").foregroundStyle(theme.subtle))
                         .font(.ui(size: 16))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

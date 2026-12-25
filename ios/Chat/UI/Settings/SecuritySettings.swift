@@ -105,7 +105,7 @@ struct SecuritySettings: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text("Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore.") }
         .alert("Confirm with your password", isPresented: Binding(get: { reset != nil && isPasswordReset }, set: { if !$0 { cancelReset() } })) {
-            SecureField("Password", text: $resetPassword)
+            SecureField("Password", text: $resetPassword, prompt: Text("Password").foregroundStyle(theme.subtle))
             Button("Cancel", role: .cancel) { cancelReset() }
             Button("Reset", role: .destructive) { finishReset() }
         }
@@ -239,7 +239,7 @@ struct RecoveryView: View {
             VStack(spacing: 0) {
                 SheetHeader(icon: "key", title: "Verify this device", detail: "Enter your recovery key to read your encrypted messages here.")
                 // Dots as it's typed or pasted, never the key.
-                SecureField("Recovery key", text: $key)
+                SecureField("Recovery key", text: $key, prompt: Text("Recovery key").foregroundStyle(theme.subtle))
                     .font(.ui(size: 16, design: .monospaced))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
