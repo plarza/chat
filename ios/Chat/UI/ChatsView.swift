@@ -704,7 +704,9 @@ private struct ChatEntryView: View {
         Button { if !SwipeActions.justSwiped { model.open(r.id) } } label: { RoomRow(room: r, draft: model.drafts[r.id], match: query) }
             .buttonStyle(RowStyle())
             .contentShape(.contextMenuPreview, .capsule)
-            .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) }
+            .contextMenu { RoomMenu(room: r) { leaving = r }.tint(theme.fg) } preview: {
+                if let client = model.session.client, !r.isInvite { Peek(room: r, client: client).modifier(Dressed(model: model)) }
+            }
             .modifier(SwipeActions(
                 leading: r.isUnread
                     ? .init(icon: "mail-open", label: "Mark as read", tint: theme.accent) { rooms.markRead(r.id) }

@@ -10,7 +10,7 @@ struct ChatApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if UserDefaults.standard.bool(forKey: "fieldPlayground") { dressed(FieldPlayground()) } else { app }
+            if UserDefaults.standard.bool(forKey: "fieldPlayground") { FieldPlayground().modifier(Dressed(model: model)) } else { app }
             #else
             app
             #endif
@@ -23,9 +23,21 @@ struct ChatApp: App {
         }
     }
 
-    /// What every screen is shown with: the text size, the theme and the app's models.
-    private func dressed(_ view: some View) -> some View {
-        view
+    private var app: some View {
+        RootView().modifier(Dressed(model: model))
+                .task { await model.boot() }
+                .onOpenURL { if $0.scheme == SharedItems.url.scheme, $0.host() == SharedItems.url.host() { model.takeShared() } }
+                .onContinueUserActivity("INSendMessageIntent") { activity in
+                    if let room = (activity.interaction?.intent as? INSendMessageIntent)?.conversationIdentifier { model.open(room) }
+                }
+    }
+}
+
+/// What every screen is shown with: the text size, the theme and the app's models.
+struct Dressed: ViewModifier {
+    let model: AppModel
+    func body(content: Content) -> some View {
+        content
             .modifier(FollowsTextSize())
             .themed()
             .environment(model)
@@ -37,15 +49,6 @@ struct ChatApp: App {
             .environment(model.presences)
             .environment(model.nameColors)
             .environment(model.reactions)
-    }
-
-    private var app: some View {
-        dressed(RootView())
-                .task { await model.boot() }
-                .onOpenURL { if $0.scheme == SharedItems.url.scheme, $0.host() == SharedItems.url.host() { model.takeShared() } }
-                .onContinueUserActivity("INSendMessageIntent") { activity in
-                    if let room = (activity.interaction?.intent as? INSendMessageIntent)?.conversationIdentifier { model.open(room) }
-                }
     }
 }
 
