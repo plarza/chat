@@ -76,6 +76,20 @@
 		{/if}
 	</header>
 {:else if room.membership === 'joined'}
+	<!-- Over the column the messages are in, in the band they fade out under. -->
+	{#if !calling}
+		<div class="pointer-events-none absolute inset-x-0 top-2.5 z-20" style="padding-right: var(--pane-w)">
+			<div class="read-col">
+				<button class="title pointer-events-auto ml-2.5 flex h-10 max-w-[min(50%,24rem)] items-center gap-2.5 rounded-full pr-4 pl-1.5 text-left transition-colors hover:bg-hover" onclick={() => ui.openSettings('chat', true)}>
+					<Avatar id={peer ?? room.id} mxc={room.avatarUrl} name={room.name} size={30} presenceOf={room.heroes.length === 1 ? peer : undefined} />
+					<span class="min-w-0">
+						<h1 class="flex items-center gap-1 text-[14.5px] leading-[18px] font-semibold tracking-[-0.01em]"><span class="truncate">{room.name}</span>{#if room.isEncrypted}<span class="icon-[lucide--lock] size-3 shrink-0 text-subtle" aria-label="Encrypted"></span>{/if}</h1>
+						{#if !room.isDm && room.memberCount > 1}<span class="block truncate text-[12px] leading-[15px] text-subtle">{room.memberCount.toLocaleString()} members</span>{/if}
+					</span>
+				</button>
+			</div>
+		</div>
+	{/if}
 	<header class="room-pill absolute top-2.5 right-0 z-30 flex h-14 shrink-0 items-center gap-1">
 		<div class="tools" style="--cells: 2">{@render button(voice)}{@render button(video)}</div>
 		<div class="tools" style="--cells: {actions.length}">
