@@ -68,6 +68,9 @@ export interface Ev {
 
 const bytes = (hex: string) => Uint8Array.fromHex(hex);
 
+/** How an app from before chats came in pages says where a timeline is: all it shows is live. */
+const before = (r: Parameters<typeof timelineState>[0]) => timelineState({ number: (i: number) => (i < 2 ? r.number(i) : 0), text: (i: number) => r.text(i), isNull: (i: number) => r.isNull(i) } as typeof r);
+
 /** Reads a topic's updates: what it shows after each. */
 function reader(topic: string): (update: Uint8Array) => Ev[] {
 	const name = topic.split(':')[0];
@@ -75,7 +78,7 @@ function reader(topic: string): (update: Uint8Array) => Ev[] {
 		const items: TItem[] = [];
 		let about: { pagination: PaginationState; fullyRead: string | null } = { pagination: 'idle', fullyRead: null };
 		return (update) => {
-			for (const c of decode(update).changes) c.view ? (about = timelineState(c.rows.row(0))) : apply(items, c, item);
+			for (const c of decode(update).changes) c.view ? (about = c.rows.columns < 4 ? before(c.rows.row(0)) : timelineState(c.rows.row(0))) : apply(items, c, item);
 			return [{ ev: topic, data: { items: items.slice(), ...about } satisfies TimelineState }];
 		};
 	}
