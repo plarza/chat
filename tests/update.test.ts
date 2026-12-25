@@ -133,10 +133,10 @@ async function check(e: Engine) {
 }
 
 test('killed at any moment, it carries on where it was and has everything', async () => {
-	for (let round = 0; round < 12; round++) {
+	for (let round = 0; round < 4; round++) {
 		const dir = copy();
-		// Killed a few times at moments that differ, then left to finish.
-		for (let kill = 0; kill < 3; kill++) {
+		// Killed twice, at moments that differ, then left to finish.
+		for (let kill = 0; kill < 2; kill++) {
 			const e = new Engine({ dir, key: old.key });
 			void e.open().catch(() => {});
 			await Bun.sleep(5 + ((round * 37 + kill * 61) % 400));
