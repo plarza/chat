@@ -97,6 +97,7 @@ fn preview(rec: &RoomRecord, e: &Ev, agg: Option<&Agg>, me: &str) -> Preview {
         text: c.preview(),
         ts: e.ts,
         sending: false,
+        failed: false,
         is_event: matches!(c, Content::Notice { .. } | Content::Call { .. }),
         update: matches!(c, Content::Notice { update: true, .. }),
         thumb: c.thumbnail().map(str::to_owned),
