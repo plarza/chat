@@ -71,7 +71,6 @@ uniffi = { version = "0.33", features = ["tokio"] }
 
 [profile.release]
 opt-level = 3
-lto = "fat"
 codegen-units = 1
 strip = "debuginfo"
 
