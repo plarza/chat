@@ -3,7 +3,7 @@
 	import { held } from '#lib/client/keys.svelte.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { untrack, type Component } from 'svelte';
-	import { haptic } from '#lib/client/device.ts';
+	import { haptic, touch } from '#lib/client/device.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { canEdit, composerFor, wordsOf } from '#lib/client/compose.svelte.ts';
 	import { fullTime, stamp, time } from '#lib/client/format.ts';
@@ -255,7 +255,7 @@
 			{#each item.reactions as r (r.key)}
 				<button
 					class="hit press flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
-					{@attach tip(r.senders.map(nameOf).join(', '))}
+					{@attach touch ? undefined : tip(r.senders.map(nameOf).join(', '))}
 					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
 					aria-pressed={r.mine}
 					oncontextmenu={(e) => (e.preventDefault(), e.stopPropagation(), showTip(e.currentTarget, r.senders.map(nameOf).join(', ')))}

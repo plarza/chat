@@ -52,8 +52,19 @@
 	}
 
 	const model = new ListModel<Row>({ key: keyOf });
-	$effect.pre(() => model.set(rows));
 	const visible = () => pane?.querySelector<HTMLElement>('.aza-scroller') ?? undefined;
+	/** The message a window opened at, held in the middle until the reader moves. */
+	let centred: string | undefined;
+	$effect.pre(() => {
+		const next = rows;
+		untrack(() => {
+			// At its very top a list stays at the top, whatever comes in above: around a message, it stays on what's read.
+			const at = around && !centred && !visible()?.scrollTop ? list?.place() : undefined;
+			model.set(next);
+			if (centred && list) list.scrollTo(centred, { at: 'center' });
+			else if (at) list?.restore(at);
+		});
+	});
 	let selectedId = $state<string>();
 	/** What the header and the composer cover. */
 	let inset = $state({ start: 0, end: 0 });
@@ -119,6 +130,7 @@
 		requested = focus.n;
 		const key = keyOf(hit);
 		list.scrollTo(key, { at: 'center' });
+		centred = around ? key : undefined;
 		clearTimeout(flashTimer);
 		flashing = key;
 		flashTimer = setTimeout(() => (flashing = undefined), 1600);
@@ -218,7 +230,9 @@
 		const field = document.activeElement?.matches('textarea, input');
 		dragStart = touch && field ? e.touches[0]?.clientY : undefined;
 	}
+	const moved = () => (centred = undefined);
 	function ontouchmove(e: TouchEvent) {
+		moved();
 		if (dragStart === undefined) return;
 		if ((e.touches[0]?.clientY ?? 0) - dragStart > 24) {
 			dragStart = undefined;
@@ -316,7 +330,9 @@
 		data-messages={rows.length}
 		{ontouchstart}
 		{ontouchmove}
-		onkeydown={onselectkeydown}
+		onwheel={moved}
+		onpointerdown={moved}
+		onkeydown={(e) => (moved(), onselectkeydown(e))}
 		onfocusout={(e) => !pane?.contains(e.relatedTarget as Node) && !document.querySelector('dialog[open]') && (selectedId = undefined)}
 		{@attach fromAction(messageGestures, () => ({ reply, like }))}
 	>

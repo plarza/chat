@@ -40,12 +40,17 @@ test('a decade-old hit stays centered as history and row heights change, until t
 	await openHistory();
 	const result = await page.evaluate(async () => {
 		const box = document.querySelector<HTMLElement>('[data-timeline] .aza-scroller')!;
+		// Of what the header and the composer leave to see.
+		const middle = (box: HTMLElement) => {
+			const cover = document.querySelector<HTMLElement>('[data-timeline] [data-inset]')!, r = box.getBoundingClientRect();
+			return r.top + cover.offsetTop + (r.height - cover.offsetTop - cover.offsetHeight) / 2;
+		};
 		const settle = async () => {
 			for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
 		};
 		const drift = () => {
 			const hit = box.querySelector('[data-event-id="$0"]')?.getBoundingClientRect();
-			return hit ? Math.abs(hit.top + hit.height / 2 - box.getBoundingClientRect().top - box.clientHeight / 2) : Infinity;
+			return hit ? Math.abs(hit.top + hit.height / 2 - middle(box)) : Infinity;
 		};
 		await settle();
 		(window as any).grow();
@@ -100,13 +105,18 @@ test('the newest jump wins across a resize, a manual scroll and a return to live
 	const ids = await page.evaluate(async () => {
 		const { ui } = await import('/src/lib/client/state.svelte.ts' as string);
 		const box = document.querySelector<HTMLElement>('[data-timeline] .aza-scroller')!;
+		// Of what the header and the composer leave to see.
+		const middle = (box: HTMLElement) => {
+			const cover = document.querySelector<HTMLElement>('[data-timeline] [data-inset]')!, r = box.getBoundingClientRect();
+			return r.top + cover.offsetTop + (r.height - cover.offsetTop - cover.offsetHeight) / 2;
+		};
 		const settle = async () => {
 			for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
 		};
 		const center = () => {
 			const rect = box.getBoundingClientRect();
 			const column = box.querySelector('[data-row]')!.getBoundingClientRect();
-			const el = document.elementFromPoint(column.x + column.width / 2, rect.y + rect.height / 2);
+			const el = document.elementFromPoint(column.x + column.width / 2, middle(box));
 			return el?.closest('[data-row]')?.getAttribute('data-row');
 		};
 		(window as any).grow();

@@ -85,7 +85,7 @@ test('holding a message opens its menu, and a reaction in it is added', async ()
 	const at = await centre(quick);
 	await touch(at.x, at.y);
 	expect(await settled(() => mine(text).count(), before + 1)).toBe(before + 1);
-	expect(await phone.getByRole('menu').count()).toBe(0);
+	await phone.getByRole('menu').waitFor({ state: 'detached', timeout: 2000 });
 }, 30_000);
 
 // Each test works in isolation, including when the previous one removed

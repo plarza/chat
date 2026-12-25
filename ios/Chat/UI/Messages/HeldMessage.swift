@@ -118,6 +118,8 @@ struct HeldMessage: View {
     private struct Sizes: Equatable { var faces: CGSize = .zero, menu: CGSize = .zero }
 
     private var large: [HeldAction] { Array(actions.prefix { [.reply, .thread, .copy].contains($0) }) }
+    /// The reactions' and the menu's, one over the other.
+    private var width: CGFloat { canReact ? max(256, CGFloat(quick.count + 1) * 50 + 12) : 256 }
     private var rest: [HeldAction] { Array(actions.dropFirst(large.count)) }
     private var canReact: Bool { held.line.event?.eventId != nil && held.line.event?.content != .redacted }
     private var mine: Bool { held.line.event?.isOwn == true && !look.rows }
@@ -132,7 +134,7 @@ struct HeldMessage: View {
                     .accessibilityLabel("Close").accessibilityAddTraits(.isButton)
                 bubble(height: place.bubble.height)
                     .scaleEffect(over == nil && shown && !reduceMotion ? 1.02 : 1, anchor: mine ? .trailing : .leading)
-                    .offset(x: held.frame.minX, y: shown ? place.bubble.minY : held.frame.minY)
+                    .offset(x: shown ? place.bubble.minX : held.frame.minX, y: shown ? place.bubble.minY : held.frame.minY)
                 if canReact {
                     faces.onGeometryChange(for: CGSize.self) { $0.size } action: { sizes.faces = $0 }
                         .modifier(Unfold(shown: shown, still: reduceMotion, from: mine ? .bottomTrailing : .bottomLeading))
@@ -164,8 +166,11 @@ struct HeldMessage: View {
         let above = canReact ? sizes.faces.height + gap : 0, below = sizes.menu.height + gap
         let height = min(held.frame.height, max(60, bottom - top - above - below))
         let y = min(max(held.frame.minY, top + above), bottom - below - height)
-        func x(_ width: CGFloat) -> CGFloat { min(max(12, mine ? held.frame.maxX - width : held.frame.minX), max(12, screen.width - width - 12)) }
-        return (CGRect(x: held.frame.minX, y: y, width: held.frame.width, height: height), CGPoint(x: x(sizes.faces.width), y: y - above), CGPoint(x: x(sizes.menu.width), y: y + height + gap))
+        // The three share an edge: yours the right one, theirs the left. A photo too near the other side
+        // for the menu to fit moves over with it.
+        let edge = mine ? max(held.frame.maxX, 12 + width) : min(held.frame.minX, screen.width - 12 - width)
+        let x = mine ? edge - width : edge
+        return (CGRect(x: mine ? edge - held.frame.width : edge, y: y, width: held.frame.width, height: height), CGPoint(x: x, y: y - above), CGPoint(x: x, y: y + height + gap))
     }
 
     private func bubble(height: CGFloat) -> some View {
@@ -267,6 +272,7 @@ struct HeldMessage: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
+        .frame(width: width)
         // Solid: what's behind must not read through what's on it.
         .modifier(Raised(shape: Capsule()))
         .fixedSize()
@@ -309,7 +315,7 @@ struct HeldMessage: View {
         .buttonStyle(.plain)
         .foregroundStyle(theme.fg)
         .padding(.vertical, 6)
-        .frame(width: 256)
+        .frame(width: width)
         .modifier(Raised(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
     }
 }

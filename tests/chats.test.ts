@@ -23,7 +23,8 @@ const load = async (showUpdates: boolean) => {
 	await page.reload();
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
 };
-const row = (name: string) => page.locator('aside [data-room-key] button.row', { hasText: name }).first();
+/** By its name: a preview can begin with one too. */
+const row = (name: string) => page.locator('aside [data-room-key] button.row').filter({ has: page.getByText(new RegExp(`^${name}$`, 'i')) }).first();
 
 test('a malformed room link still opens Chat and the next room has a working link', async () => {
 	await page.goto(APP + '#!%xy');
@@ -82,7 +83,7 @@ test('reopening a room normally does not repeat the last search jump', async () 
 	const pane = page.locator('aside[aria-label="Search"]');
 	await pane.getByPlaceholder('Search messages').fill('box');
 	await pane.locator('mark').first().click();
-	await page.locator('article.flash').first().waitFor({ timeout: 3000 });
+	await page.locator('.flash article').first().waitFor({ timeout: 3000 });
 	await row('quantum').click();
 	await page.locator('section[aria-label="quantum"]').waitFor({ timeout: 3000 });
 	await row('paradoxes').click();

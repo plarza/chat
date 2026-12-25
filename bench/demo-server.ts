@@ -5,6 +5,9 @@
 //
 //   bun bench/demo-server.ts [port]     then sign in as `jules`, any password
 //   POST /demo/say {room, who, text}    someone writes; {typing: true} types; {read: true} reads
+//   POST /demo/refuse {on}              messages sent are refused, or taken again
+//   POST /demo/offline {seconds}        nobody answers for so long
+//   DEMO_EMPTY=1                        an account with no chats
 import { readFileSync } from 'node:fs';
 import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SERVER, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
 
@@ -105,6 +108,8 @@ const cafe = room('cafe'); cafe.invite = true;
 put(cafe, 'm.room.create', id(INVITE.from), { room_version: '11' }, old, ''); put(cafe, 'm.room.name', id(INVITE.from), { name: INVITE.name }, old, '');
 put(cafe, 'm.room.avatar', id(INVITE.from), { url: picture(`${INVITE.avatar}.png`) }, old, ''); join(cafe, INVITE.from, old); put(cafe, 'm.room.member', id(INVITE.from), { membership: 'invite', ...names.get(me) }, Date.now(), me);
 
+if (process.env.DEMO_EMPTY) { rooms.clear(); account['m.direct'] = {}; }
+
 const strip = ({ at, ...e }: Ev) => e;
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const J = (b: unknown, status = 200) => Response.json(b, { status, headers: cors });
@@ -132,9 +137,10 @@ function sync(pos: number, body: any) {
 }
 let accountChanged = clock;
 
-const server = Bun.serve({
+let refuse = false;
+const options = {
 	port: Number(process.argv[2] ?? 8118), idleTimeout: 0,
-	async fetch(req) {
+	async fetch(req: Request): Promise<Response> {
 		if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
 		const u = new URL(req.url), p = decodeURIComponent(u.pathname), json = () => req.json().catch(() => ({})) as Promise<any>;
 		if (p === '/demo/say') {
@@ -145,6 +151,8 @@ const server = Bun.serve({
 			r.typing = [];
 			return J({ event_id: put(r, 'm.room.message', id(b.who), said({ who: b.who, at: '', text: b.text, mentions: b.mentions })).event_id });
 		}
+		if (p === '/demo/refuse') { refuse = (await json()).on; return J({ refuse }); }
+		if (p === '/demo/offline') { const { seconds } = await json(); setTimeout(() => { void server.stop(true); setTimeout(() => { server = Bun.serve(options); }, seconds * 1000); }, 50); return J({}); }
 		if (p.startsWith('/.well-known')) return J({}, 404);
 		const c = p.replace(/^\/_matrix\/(client|media)\/(v1|v3|r0|unstable)/, '');
 		if (p.endsWith('/client/versions')) return J({ versions: ['v1.1', 'v1.11', 'v1.12'], unstable_features: { 'org.matrix.simplified_msc3575': true } });
@@ -181,6 +189,7 @@ const server = Bun.serve({
 			if (!r) return J({ errcode: 'M_NOT_FOUND', error: 'No such room' }, 404);
 			let k: RegExpMatchArray | null;
 			if ((k = rest.match(/^send\/([^/]+)\/(.+)$/))) {
+				if (refuse && k[1] === 'm.room.message') return J({ errcode: 'M_FORBIDDEN', error: 'You can’t send messages to this room' }, 403);
 				const same = r.events.find((e) => e.unsigned?.transaction_id === k![2]);
 				const e = same ?? put(r, k[1], me, await json(), Date.now(), undefined, k[2]);
 				r.typing = r.typing.filter((w) => w !== me);
@@ -213,5 +222,6 @@ const server = Bun.serve({
 		if (process.env.DEMO_LOG) console.log('404', req.method, c);
 		return J({ errcode: 'M_UNRECOGNIZED', error: 'Not in the demo' }, 404);
 	}
-});
+};
+let server = Bun.serve(options);
 console.log(`the demo's homeserver: http://localhost:${server.port}, sign in as ${ME}`);
