@@ -45,6 +45,7 @@ struct ForwardPicker: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(sent.isEmpty ? "Cancel" : "Done") { dismiss() } } }
         }
         .toasts()
+        .tint(theme.fg)
         .presentationDragIndicator(.visible)
     }
 
