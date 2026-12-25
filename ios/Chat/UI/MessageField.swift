@@ -224,8 +224,10 @@ private struct EmoteTextView: UIViewRepresentable {
             context.coordinator.asked = focused
             let on = focused, c = context.coordinator
             Task { @MainActor in
-                _ = on ? v.becomeFirstResponder() : v.resignFirstResponder()
                 c.asked = nil
+                // Changed since: a tap was taking the keyboard as this was drawn, and what's bound said so only after.
+                guard c.parent.focused == on else { return }
+                _ = on ? v.becomeFirstResponder() : v.resignFirstResponder()
                 // Refused (something else has the screen): what's bound says so.
                 if v.isFirstResponder != on { c.parent.focused = v.isFirstResponder }
             }
