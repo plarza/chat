@@ -220,7 +220,7 @@ pub fn echo_item(cx: &Ctx, e: &Echo) -> Row {
             State::Failed { error, recoverable } => Sending::Failed { error: error.clone(), recoverable: *recoverable },
             State::Sent { .. } => Sending::Sent,
         }),
-        reply: e.content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str().map(|r| timeline::embedded(cx, r)),
+        reply: crate::model::replied(&e.content).map(|r| timeline::embedded(cx, r)),
         thread_root: e.thread.clone(),
         thread: None,
         shield: None,

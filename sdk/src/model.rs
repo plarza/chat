@@ -139,7 +139,7 @@ impl Event {
     }
 
     pub fn reply_to(&self) -> Option<&str> {
-        self.content.get("m.relates_to")?.get("m.in_reply_to")?.get("event_id")?.as_str()
+        replied(&self.content)
     }
 
     pub fn txn_id(&self) -> Option<&str> {
@@ -371,4 +371,21 @@ impl RoomRecord {
     pub fn membership_of(&self, user: &str) -> Option<String> {
         self.member_content(user)?.get("membership")?.as_str().map(str::to_owned)
     }
+}
+
+/// What a message replies to. In a thread each names the one before it for apps without threads
+/// (`is_falling_back`): that isn't a reply.
+pub fn replied(content: &Value) -> Option<&str> {
+    let r = content.get("m.relates_to")?;
+    if r.get("rel_type").and_then(Value::as_str) == Some("m.thread") && r.get("is_falling_back").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    r.get("m.in_reply_to")?.get("event_id")?.as_str()
+}
+
+#[test]
+fn a_threads_fallback_is_no_reply() {
+    let c = |falling| serde_json::json!({ "m.relates_to": { "rel_type": "m.thread", "event_id": "$root", "is_falling_back": falling, "m.in_reply_to": { "event_id": "$a" } } });
+    assert_eq!(replied(&c(true)), None);
+    assert_eq!(replied(&c(false)), Some("$a"));
 }
