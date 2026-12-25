@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from '#ui';
 	import { lastEditable } from '#lib/client/compose.svelte.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
@@ -10,7 +11,6 @@
 	import SearchPane from './SearchPane.svelte';
 	import SettingsPane from './SettingsPane.svelte';
 	import Timeline from './Timeline.svelte';
-	import { toast } from './Toast.svelte';
 	import CallView from './CallView.svelte';
 	import ConversationBar from './ConversationBar.svelte';
 	import { untrack } from 'svelte';
@@ -36,7 +36,7 @@
 
 	$effect(() => {
 		if (invited) return;
-		const current = new Conversation(roomId, () => toast('Couldn’t load that message', 'danger'));
+		const current = new Conversation(roomId, () => toast('Couldn’t load that message', { tone: 'danger' }));
 		visit = current;
 		return () => {
 			current.destroy();
@@ -61,7 +61,7 @@
 			// A space has no chat of its own: show its chats.
 			if (ui.roomId === roomId && room?.isSpace) ui.go(roomId);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		} finally {
 			joining = false;
 		}

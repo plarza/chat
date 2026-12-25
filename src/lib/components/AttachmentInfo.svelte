@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { Dialog } from '#ui';
 	// A photo or file in the message being written, opened: what it is, what it says about
 	// itself (its EXIF: camera, when, where), and how it goes: made small, or as the original,
 	// with or without its metadata.
-	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
 	import { bridged, canStrip, compresses, smaller, type Pending } from '#lib/client/attachments.ts';
 	import { metadata, type Metadata } from '#lib/client/image.ts';

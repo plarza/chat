@@ -1,15 +1,11 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { confirm, openMenu, tip, toast } from '#ui';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { shortcodeFrom, type PackContent, type PackImage, type Usage } from '#lib/client/emotes.svelte.ts';
-	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { held } from '#lib/client/keys.svelte.ts';
-	import { tip } from '#lib/client/tooltip.ts';
 	import { tick } from 'svelte';
 	import Empty from './Empty.svelte';
-	import { openMenu } from './Menu.svelte';
 	import MxcImage from './MxcImage.svelte';
-	import { toast } from './Toast.svelte';
 
 	// A pack as a list: every image on its own row, renamed in place, its use and delete beside it.
 	// Nothing to select first and no panel to find: what you click is what you edit. A search on
@@ -35,7 +31,7 @@
 		try {
 			await onsave(next);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -61,7 +57,7 @@
 			}
 			uploads = uploads.filter((u) => u.id !== pending[i].id);
 		}
-		if (failure) toast(failure.message, 'danger');
+		if (failure) toast(failure.message, { tone: 'danger' });
 		if (!done.length) return;
 		// The pack as it is now, not as it was before the uploads: it may have changed meanwhile.
 		const next = clone();
@@ -97,7 +93,7 @@
 		if (content.images?.[clean]) {
 			clash = { code, tried: clean };
 			input.value = code;
-			toast(`:${clean}: is taken`, 'danger');
+			toast(`:${clean}: is taken`, { tone: 'danger' });
 			return;
 		}
 		clash = undefined;
@@ -126,12 +122,12 @@
 	}
 	function kindMenu(e: MouseEvent, code: string, img: PackImage) {
 		const now = kindOf(img);
-		openMenu(e, KINDS.map(([k, label, icon]) => ({ label, icon, checked: now === k, action: () => k !== now && setKind(code, k) })), { alignEnd: true });
+		openMenu(e, KINDS.map(([k, label, icon]) => ({ label, icon, checked: now === k, run: () => k !== now && setKind(code, k) })), { end: true });
 	}
 
 	async function remove(code: string) {
 		// Shift held: gone at once, as with messages.
-		if (!held.shift && !(await confirmAction({ title: `Delete :${code}:?`, body: 'Messages that used it keep showing it.', action: 'Delete' }))) return;
+		if (!held.shift && !(await confirm({ danger: true, title: `Delete :${code}:?`, body: 'Messages that used it keep showing it.', action: 'Delete' }))) return;
 		const next = clone();
 		delete next.images![code];
 		void save(next);
@@ -212,13 +208,13 @@
 								/>
 								<span class="colon">:</span>
 							</label>
-							<button class="kind" aria-label="Use :{code}: as" {@attach fromAction(tip, () => ('Offered as'))} onclick={(e) => kindMenu(e, code, img)}>
+							<button class="kind" aria-label="Use :{code}: as" {@attach tip('Offered as')} onclick={(e) => kindMenu(e, code, img)}>
 								{KINDS.find(([k]) => k === kindOf(img))?.[1]}<span class="icon-[lucide--chevron-down] size-3.5 opacity-60"></span>
 							</button>
 							<button
 								class="delete {held.shift ? 'now' : ''}"
 								aria-label={held.shift ? `Delete :${code}: now` : `Delete :${code}:`}
-								{@attach fromAction(tip, () => (held.shift ? 'Delete now' : 'Delete'))}
+								{@attach tip(held.shift ? 'Delete now' : 'Delete')}
 								onclick={() => remove(code)}
 							>
 								<span class="icon-[lucide--trash-2] size-4"></span>

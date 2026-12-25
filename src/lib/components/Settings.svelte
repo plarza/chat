@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confirm, tip, toast } from '#ui';
 	import { fromAction } from 'svelte/attachments';
 	import { segmented } from '#lib/client/motion.ts';
 	import type { IdentityReset } from '#lib/protocol.ts';
@@ -16,9 +17,6 @@
 	import PackEditor from './PackEditor.svelte';
 	import { emotes } from '#lib/client/emotes.svelte.ts';
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
-	import { tip } from '#lib/client/tooltip.ts';
-	import { toast } from './Toast.svelte';
-	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { verifyDevice } from './Verification.svelte';
 	import { DARK_THEMES, LIGHT_THEMES, theme, type Mode } from '#lib/client/theme.svelte.ts';
 	import ColorPicker from './ColorPicker.svelte';
@@ -53,7 +51,7 @@
 			await fn();
 			if (done) toast(done);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		} finally {
 			busy = undefined;
 		}
@@ -124,7 +122,7 @@
 		const next = { ...privacy, ...change };
 		saving = next;
 		void sdk.setAccountData({ type: PRIVACY, content: next }).catch((e) => {
-			if (saving === next) toast(e.message, 'danger');
+			if (saving === next) toast(e.message, { tone: 'danger' });
 		}).finally(() => {
 			if (saving === next) saving = undefined;
 		});
@@ -388,7 +386,7 @@
 								class="setting w-full text-left text-danger"
 								disabled={!!busy}
 								onclick={async () =>
-									(await confirmAction({
+									(await confirm({ danger: true,
 										title: 'Reset your identity?',
 										body: 'Your account gets new encryption keys. Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore. Do this only if you’ve lost every device and your recovery key.',
 										action: 'Reset identity'
@@ -489,7 +487,7 @@
 							style="background:{main}"
 							aria-label={t.name}
 							aria-pressed={selected}
-							{@attach fromAction(tip, () => (t.name))}
+							{@attach tip(t.name)}
 							onclick={pick}
 						>
 							<span class="h-[18%] w-[64%] rounded-full" style="background:{raised}"></span>

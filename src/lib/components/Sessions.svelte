@@ -1,12 +1,10 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { tip, toast } from '#ui';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { api } from '#lib/client/api.ts';
 	import { crypto, session } from '#lib/client/state.svelte.ts';
 	import { short } from '#lib/client/format.ts';
-	import { toast } from './Toast.svelte';
 	import { signOutSessions } from '#lib/client/actions.ts';
-	import { tip } from '#lib/client/tooltip.ts';
 
 	interface Device {
 		device_id: string;
@@ -27,7 +25,7 @@
 	const current = $derived(devices?.find((d) => d.device_id === me));
 	const others = $derived((devices ?? []).filter((d) => d.device_id !== me).sort((a, b) => (b.last_seen_ts ?? 0) - (a.last_seen_ts ?? 0)));
 
-	const load = () => api.get<{ devices: Device[] }>('/_matrix/client/v3/devices').then((r) => (devices = r.devices), (e) => toast(e.message, 'danger'));
+	const load = () => api.get<{ devices: Device[] }>('/_matrix/client/v3/devices').then((r) => (devices = r.devices), (e) => toast(e.message, { tone: 'danger' }));
 	$effect(() => void load());
 
 	async function rename(d: Device) {
@@ -38,7 +36,7 @@
 			await api.put(`/_matrix/client/v3/devices/${encodeURIComponent(d.device_id)}`, { display_name: name });
 			await load();
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -51,7 +49,7 @@
 			else if (r === 'unsupported') {
 				const url = await sdk.accountUrl().catch(() => undefined);
 				if (url) window.open(url, '_blank', 'noopener');
-				else toast('Your server doesn’t allow this here', 'danger');
+				else toast('Your server doesn’t allow this here', { tone: 'danger' });
 			} else {
 				pending = undefined;
 				password = '';
@@ -59,7 +57,7 @@
 				await load();
 			}
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		} finally {
 			busy = false;
 		}
@@ -92,8 +90,8 @@
 			</span>
 		</span>
 		<span class="flex shrink-0 gap-1">
-			<button class="icon-btn size-8 rounded-full" aria-label="Rename" {@attach fromAction(tip, () => ({ text: 'Rename' }))} onclick={() => ((renaming = d.device_id), (newName = d.display_name ?? ''))}><span class="icon-[lucide--pencil] size-4"></span></button>
-			{#if !isMe}<button class="icon-btn size-8 rounded-full hover:bg-danger/10 hover:text-danger" aria-label="Sign out" {@attach fromAction(tip, () => ({ text: 'Sign out' }))} disabled={busy} onclick={() => signOut([d.device_id])}><span class="icon-[lucide--log-out] size-4"></span></button>{/if}
+			<button class="icon-btn size-8 rounded-full" aria-label="Rename" {@attach tip('Rename')} onclick={() => ((renaming = d.device_id), (newName = d.display_name ?? ''))}><span class="icon-[lucide--pencil] size-4"></span></button>
+			{#if !isMe}<button class="icon-btn size-8 rounded-full hover:bg-danger/10 hover:text-danger" aria-label="Sign out" {@attach tip('Sign out')} disabled={busy} onclick={() => signOut([d.device_id])}><span class="icon-[lucide--log-out] size-4"></span></button>{/if}
 		</span>
 	</div>
 {/snippet}

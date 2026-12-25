@@ -11,13 +11,12 @@
 </script>
 
 <script lang="ts">
+	import { Dialog, toast } from '#ui';
 	import { fromAction } from 'svelte/attachments';
 	import { segmented } from '#lib/client/motion.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms } from '#lib/client/state.svelte.ts';
-	import Dialog from './Dialog.svelte';
 	import Switcher from './Switcher.svelte';
-	import { toast } from './Toast.svelte';
 
 	const close = () => {
 		messageDialog.kind = undefined;
@@ -32,7 +31,7 @@
 		showLatest = false;
 		const t = $state.snapshot(messageDialog.target);
 		if (messageDialog.kind === 'source' && t) {
-			sdk.eventSource(t).then((s) => (source = s), (e) => ((source = {}), toast(String(e.message ?? e), 'danger')));
+			sdk.eventSource(t).then((s) => (source = s), (e) => ((source = {}), toast(String(e.message ?? e), { tone: 'danger' })));
 		}
 	});
 	const pretty = (json?: string) => (json ? JSON.stringify(JSON.parse(json), null, 2) : '');
@@ -51,7 +50,7 @@
 			toast('Reported');
 			close();
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		} finally {
 			reporting = false;
 			reason = '';
@@ -66,7 +65,7 @@
 			await sdk.forward({ ...t, to });
 			toast(`Forwarded to ${rooms.get(to)?.name ?? 'room'}`);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 </script>

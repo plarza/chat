@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
 	import Empty from './Empty.svelte';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -11,14 +10,11 @@
 	import MxcImage from './MxcImage.svelte';
 	import { pieces } from '#lib/client/snippet.ts';
 	import Avatar from './Avatar.svelte';
-	import { openMenu, type MenuItem } from './Menu.svelte';
 	import NewRoom from './NewRoom.svelte';
 	import Switcher from './Switcher.svelte';
 	import MoveToSpace, { moving } from './MoveToSpace.svelte';
-	import { toast } from './Toast.svelte';
 	import { openExplore } from './Explore.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
-	import { tip } from '#lib/client/tooltip.ts';
 	import { short } from '#lib/client/format.ts';
 	import SpaceRail from './SpaceRail.svelte';
 	import { leftRooms } from './LeftRooms.svelte';
@@ -26,7 +22,7 @@
 	import { touch } from '#lib/client/device.ts';
 	import { tick } from 'svelte';
 	import { adjacent, inboxGroups, lines, unreadState, type Line } from '#lib/client/inbox.ts';
-	import { List, ListModel } from '#ui';
+	import { List, ListModel, type MenuItem, openMenu, tip, toast } from '#ui';
 	import InboxRow from './InboxRow.svelte';
 
 	let list = $state<ReturnType<typeof List<Line>>>();
@@ -94,7 +90,7 @@
 			await sdk.addToSpace({ roomId, spaceId, move: true });
 			toast(`Added ${rooms.get(roomId)?.name ?? 'room'} to ${name}`);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -103,7 +99,7 @@
 			await sdk.removeFromSpace({ roomId, spaceId });
 			toast(`Removed from ${rooms.space(spaceId)?.name ?? 'the space'}`);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -151,36 +147,36 @@
 	function addMenu(e: MouseEvent) {
 		const space = ui.place === 'chats' ? undefined : ui.place;
 		openMenu(e, [
-			{ label: 'New message', icon: 'icon-[lucide--message-circle]', action: () => (creating = 'dm') },
-			{ label: space ? `New room in ${title}` : 'New room', icon: 'icon-[lucide--hash]', action: () => (creating = 'room') },
-			...(space && editable.has(space) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => (adding = space) }] : []),
-			{ label: 'New space', icon: 'icon-[lucide--layers]', separator: true, action: () => (creating = 'space') },
-			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(space) },
-			{ label: 'Left rooms', icon: 'icon-[lucide--archive]', action: () => (leftRooms.open = true) }
-		], { alignEnd: true });
+			{ label: 'New message', icon: 'icon-[lucide--message-circle]', run: () => (creating = 'dm') },
+			{ label: space ? `New room in ${title}` : 'New room', icon: 'icon-[lucide--hash]', run: () => (creating = 'room') },
+			...(space && editable.has(space) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', run: () => (adding = space) }] : []),
+			{ label: 'New space', icon: 'icon-[lucide--layers]', divided: true, run: () => (creating = 'space') },
+			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', run: () => openExplore(space) },
+			{ label: 'Left rooms', icon: 'icon-[lucide--archive]', run: () => (leftRooms.open = true) }
+		], { end: true });
 	}
 
 	function roomMenu(e: MouseEvent, r: RoomSummary) {
 		const items: MenuItem[] = [
 			unreadState(r)
-				? { label: 'Mark as read', icon: 'icon-[lucide--check-check]', action: () => sdk.markRead({ roomId: r.id, fully: true }) }
-				: { label: 'Mark as unread', icon: 'icon-[lucide--circle-dot]', action: () => sdk.setMarkedUnread({ roomId: r.id, unread: true }) },
-			{ label: r.isFavourite ? 'Unpin' : 'Pin', icon: r.isFavourite ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]', separator: true, action: () => sdk.setFavourite({ roomId: r.id, favourite: !r.isFavourite }) },
-			{ label: 'Low priority', icon: 'icon-[lucide--arrow-down-to-line]', checked: r.isLowPriority, action: () => sdk.setLowPriority({ roomId: r.id, lowPriority: !r.isLowPriority }) },
-			{ label: 'All messages', icon: 'icon-[lucide--bell-ring]', checked: r.notificationMode === 'all', separator: true, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'all' }) },
-			{ label: 'Mentions only', icon: 'icon-[lucide--at-sign]', checked: r.notificationMode === 'mentions', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mentions' }) },
-			{ label: 'Mute', icon: 'icon-[lucide--bell-off]', checked: r.notificationMode === 'mute', action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mute' }) },
-			{ label: 'Default notifications', icon: 'icon-[lucide--bell]', checked: !r.notificationMode, action: () => sdk.setNotificationMode({ roomId: r.id, mode: 'default' }) },
-			{ label: 'Settings', icon: 'icon-[lucide--settings]', separator: true, action: () => ui.openRoomSettings(r.id) }
+				? { label: 'Mark as read', icon: 'icon-[lucide--check-check]', run: () => sdk.markRead({ roomId: r.id, fully: true }) }
+				: { label: 'Mark as unread', icon: 'icon-[lucide--circle-dot]', run: () => sdk.setMarkedUnread({ roomId: r.id, unread: true }) },
+			{ label: r.isFavourite ? 'Unpin' : 'Pin', icon: r.isFavourite ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]', divided: true, run: () => sdk.setFavourite({ roomId: r.id, favourite: !r.isFavourite }) },
+			{ label: 'Low priority', icon: 'icon-[lucide--arrow-down-to-line]', checked: r.isLowPriority, run: () => sdk.setLowPriority({ roomId: r.id, lowPriority: !r.isLowPriority }) },
+			{ label: 'All messages', icon: 'icon-[lucide--bell-ring]', checked: r.notificationMode === 'all', divided: true, run: () => sdk.setNotificationMode({ roomId: r.id, mode: 'all' }) },
+			{ label: 'Mentions only', icon: 'icon-[lucide--at-sign]', checked: r.notificationMode === 'mentions', run: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mentions' }) },
+			{ label: 'Mute', icon: 'icon-[lucide--bell-off]', checked: r.notificationMode === 'mute', run: () => sdk.setNotificationMode({ roomId: r.id, mode: 'mute' }) },
+			{ label: 'Default notifications', icon: 'icon-[lucide--bell]', checked: !r.notificationMode, run: () => sdk.setNotificationMode({ roomId: r.id, mode: 'default' }) },
+			{ label: 'Settings', icon: 'icon-[lucide--settings]', divided: true, run: () => ui.openRoomSettings(r.id) }
 		];
 		if (r.membership !== 'invited' && editable.size) {
-			items.push({ label: 'Move to space', icon: 'icon-[lucide--folder-input]', action: () => (moving.roomId = r.id) });
+			items.push({ label: 'Move to space', icon: 'icon-[lucide--folder-input]', run: () => (moving.roomId = r.id) });
 			const parent = parentOf(r.id);
-			if (parent && editable.has(parent)) items.push({ label: `Remove from ${rooms.space(parent)?.name ?? 'space'}`, icon: 'icon-[lucide--folder-minus]', action: () => removeFrom(parent, r.id) });
+			if (parent && editable.has(parent)) items.push({ label: `Remove from ${rooms.space(parent)?.name ?? 'space'}`, icon: 'icon-[lucide--folder-minus]', run: () => removeFrom(parent, r.id) });
 		}
 		items.push(
-			{ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: r.id })) },
-			{ label: r.isDm ? 'Close conversation' : 'Leave room', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(r.id) }
+			{ label: 'Copy link', icon: 'icon-[lucide--link]', run: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: r.id })) },
+			{ label: r.isDm ? 'Close conversation' : 'Leave room', icon: 'icon-[lucide--log-out]', danger: true, run: () => leaveRoom(r.id) }
 		);
 		openMenu(e, items);
 	}
@@ -188,13 +184,13 @@
 	/** A space's menu: from its icon (right-click, or a long press) or the header's button. */
 	function spaceMenu(e: MouseEvent, id: string = ui.place) {
 		openMenu(e, [
-			{ label: 'Invite people', icon: 'icon-[lucide--user-plus]', action: () => (inviting = id) },
-			{ label: 'New room', icon: 'icon-[lucide--plus]', separator: true, action: () => (ui.go(id), (creating = 'room')) },
-			...(editable.has(id) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', action: () => (adding = id) }] : []),
-			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', action: () => openExplore(id) },
-			{ label: 'Space settings', icon: 'icon-[lucide--settings]', separator: true, action: () => ui.openRoomSettings(id) },
-			{ label: 'Copy space link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: id })) },
-			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, action: () => leaveRoom(id) }
+			{ label: 'Invite people', icon: 'icon-[lucide--user-plus]', run: () => (inviting = id) },
+			{ label: 'New room', icon: 'icon-[lucide--plus]', divided: true, run: () => (ui.go(id), (creating = 'room')) },
+			...(editable.has(id) ? [{ label: 'Add existing room', icon: 'icon-[lucide--list-plus]', run: () => (adding = id) }] : []),
+			{ label: 'Explore rooms', icon: 'icon-[lucide--compass]', run: () => openExplore(id) },
+			{ label: 'Space settings', icon: 'icon-[lucide--settings]', divided: true, run: () => ui.openRoomSettings(id) },
+			{ label: 'Copy space link', icon: 'icon-[lucide--link]', run: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId: id })) },
+			{ label: 'Leave space', icon: 'icon-[lucide--log-out]', danger: true, run: () => leaveRoom(id) }
 		]);
 	}
 
@@ -223,11 +219,11 @@
 		</label>
 		<!-- New things, or with your settings open, the way back to the chats. -->
 		{#if inSettings}
-			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" {@attach fromAction(tip, () => ('Close settings'))} aria-label="Close settings" onclick={() => (ui.account = undefined)}>
+			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" {@attach tip('Close settings')} aria-label="Close settings" onclick={() => (ui.account = undefined)}>
 				<span class="icon-[lucide--x] size-[18px]"></span>
 			</button>
 		{:else}
-			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" {@attach fromAction(tip, () => ('New'))} aria-label="New" onclick={addMenu}>
+			<button class="grid size-10 shrink-0 place-items-center rounded-full bg-sunken text-muted transition-colors hover:text-fg" {@attach tip('New')} aria-label="New" onclick={addMenu}>
 				<span class="icon-[lucide--plus] size-[18px]"></span>
 			</button>
 		{/if}

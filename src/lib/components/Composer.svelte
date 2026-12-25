@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { tip, toast } from '#ui';
 	import { vanish } from '#lib/client/motion.ts';
 	import { shortcuts } from '#lib/client/shortcuts.svelte.ts';
 	import { untrack } from 'svelte';
@@ -13,9 +13,7 @@
 	import AttachmentInfo from './AttachmentInfo.svelte';
 	import Avatar from './Avatar.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
-	import { tip } from '#lib/client/tooltip.ts';
 	import { sendMessage, shortName, ui } from '#lib/client/state.svelte.ts';
-	import { toast } from './Toast.svelte';
 	import { COMMANDS, type Command } from '#lib/client/commands.ts';
 	import { emotes, type Emote } from '#lib/client/emotes.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
@@ -312,7 +310,7 @@
 				if (!state.active) return;
 				console.error('[composer] send failed', e);
 				// Back in the box to try again: as the edit it was, or as the draft.
-				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
+				toast(`Couldn’t send: ${(e as Error).message ?? e}`, { tone: 'danger' });
 
 				submission.restore(unsent, queued);
 			} finally {
@@ -342,7 +340,7 @@
 			} catch (e) {
 				if (!state.active) return;
 				console.error('[composer] picker send failed', e);
-				toast(`Couldn’t send: ${(e as Error).message ?? e}`, 'danger');
+				toast(`Couldn’t send: ${(e as Error).message ?? e}`, { tone: 'danger' });
 				if (reply && !state.replyTo && !state.editing) state.reply(reply);
 			}
 		});
@@ -353,7 +351,7 @@
 		const [, name, rest = ''] = input.match(/^\/(\w+)\s*([\s\S]*)$/) ?? [];
 		const c = COMMANDS.find((x) => x.name === name);
 		if (!c) {
-			toast(`Unknown command /${name ?? ''}`, 'danger');
+			toast(`Unknown command /${name ?? ''}`, { tone: 'danger' });
 			return false;
 		}
 		const arg = rest.trim();
@@ -361,7 +359,7 @@
 		const user = () => arg.match(/^\[[^\]]*\]\(https:\/\/matrix\.to\/#\/(@[^)\s]+)\)/)?.[1] ?? arg.match(/^@[^\s:]+:\S+/)?.[0];
 		const reason = () => arg.replace(/^\[[^\]]*\]\([^)]*\)\s*|^\S+\s*/, '') || undefined;
 		const need = (v: string | undefined) => {
-			if (!v) toast(`/${c.name} ${c.args}`, 'danger');
+			if (!v) toast(`/${c.name} ${c.args}`, { tone: 'danger' });
 			return v;
 		};
 		try {
@@ -417,7 +415,7 @@
 			}
 			return true;
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 			return false;
 		}
 	}
@@ -580,7 +578,7 @@
 	{/if}
 
 	<div class="material flex items-end gap-1 rounded-[24px] p-1.5 shadow-[var(--shadow-float)]">
-		<button class="grid size-9 shrink-0 place-items-center rounded-full bg-hover text-muted transition-colors hover:bg-active hover:text-fg disabled:opacity-50" {@attach fromAction(tip, () => ('Attach'))} aria-label="Attach" onclick={() => picker?.click()} {disabled}>
+		<button class="grid size-9 shrink-0 place-items-center rounded-full bg-hover text-muted transition-colors hover:bg-active hover:text-fg disabled:opacity-50" {@attach tip('Attach')} aria-label="Attach" onclick={() => picker?.click()} {disabled}>
 			<span class="icon-[lucide--plus] size-5"></span>
 		</button>
 		<input bind:this={picker} type="file" multiple hidden onchange={(e) => (addFiles(e.currentTarget.files!), (e.currentTarget.value = ''))} />
@@ -612,7 +610,7 @@
 		</div>
 		<button
 			class="icon-btn rounded-full"
-			{@attach fromAction(tip, () => ('Emoji'))}
+			{@attach tip('Emoji')}
 			aria-label="Emoji"
 			onclick={(e) =>
 				pickEmoji(e.currentTarget, (u, c) => insertAtCursor(c ? pickedCode(c) : u), {
@@ -630,7 +628,7 @@
 			<button
 				out:vanish={{ scale: 0.6, duration: 150 }}
 				class="animate-pop grid size-9 shrink-0 place-items-center rounded-full bg-fg text-main transition-[filter] hover:brightness-110 active:brightness-90"
-				{@attach fromAction(tip, () => (cs.editing ? 'Save' : 'Send'))}
+				{@attach tip(cs.editing ? 'Save' : 'Send')}
 				aria-label={cs.editing ? 'Save' : 'Send'}
 				onpointerdown={(e) => e.preventDefault()}
 				onclick={() => (haptic(), void send())}

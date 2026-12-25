@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { toast } from '#ui';
 	import { fromAction } from 'svelte/attachments';
 	import { paneOut } from '#lib/client/motion.ts';
 	// The open chat's settings, in the right sidebar (from its gear): a menu whose rows open a
@@ -7,7 +8,6 @@
 	import { narrow } from '#lib/client/device.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms, ui, type ChatSettingsTab } from '#lib/client/state.svelte.ts';
-	import { toast } from './Toast.svelte';
 	import RoomSettings from './RoomSettings.svelte';
 	import Avatar from './Avatar.svelte';
 	import SettingsHeader from './SettingsHeader.svelte';
@@ -38,7 +38,7 @@
 	] as const;
 	const mode = $derived(room?.notificationMode ?? 'default');
 	function setMode(m: (typeof MODES)[number]['id']) {
-		sdk.setNotificationMode({ roomId, mode: m }).catch((e) => toast(e.message, 'danger'));
+		sdk.setNotificationMode({ roomId, mode: m }).catch((e) => toast(e.message, { tone: 'danger' }));
 	}
 
 </script>

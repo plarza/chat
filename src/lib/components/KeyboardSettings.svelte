@@ -1,6 +1,6 @@
 <script lang="ts">
+	import { toast } from '#ui';
 	import { FIXED, SHORTCUTS, chordOf, isChord, keycaps, shortcuts, type ShortcutId } from '#lib/client/shortcuts.svelte.ts';
-	import { toast } from './Toast.svelte';
 
 	const groups = ['Moving around', 'In a chat', 'A selected message', 'Photos'] as const;
 	const ids = Object.keys(SHORTCUTS) as ShortcutId[];
@@ -22,7 +22,7 @@
 		}
 		const chord = chordOf(e);
 		const clash = shortcuts.clash(id, chord);
-		if (clash) return toast(`${keycaps(chord).join(' ')} is already “${SHORTCUTS[clash].label}”`, 'danger');
+		if (clash) return void toast(`${keycaps(chord).join(' ')} is already “${SHORTCUTS[clash].label}”`, { tone: 'danger' });
 		shortcuts.set(id, chord);
 		recording = undefined;
 	}

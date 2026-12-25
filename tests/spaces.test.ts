@@ -63,7 +63,7 @@ async function serverSays(room: string, want: Awaited<ReturnType<typeof where>>)
 async function toast(text: string) {
 	const error = page.getByRole('alert');
 	await Promise.race([
-		page.getByRole('status').filter({ hasText: text }).waitFor({ timeout: 15_000 }),
+		page.locator('.aza-toast', { hasText: text }).waitFor({ timeout: 15_000 }),
 		error.waitFor({ timeout: 15_000 }).then(async () => {
 			throw new Error(`error toast: ${await error.innerText()}`);
 		})
@@ -77,7 +77,7 @@ const space = (label: string) => page.locator(`button.tile[aria-label="${label}"
 /** A room in the list. */
 const room = (text: string) => page.locator('aside [data-room-key] button.row', { hasText: text }).first();
 /** A row in the open dialog. */
-const choice = (text: string) => page.locator('dialog[open] button', { hasText: text }).first();
+const choice = (text: string) => page.locator('dialog[open]').locator('button, [role=option]').filter({ hasText: text }).first();
 
 test('signs in', async () => {
 	await page.goto(APP);

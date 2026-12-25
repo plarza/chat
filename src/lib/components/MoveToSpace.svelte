@@ -4,11 +4,10 @@
 </script>
 
 <script lang="ts">
+	import { Dialog, toast } from '#ui';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import Dialog from './Dialog.svelte';
-	import { toast } from './Toast.svelte';
 
 	let { editable }: { editable: Set<string> } = $props();
 
@@ -26,7 +25,7 @@
 			await sdk.addToSpace({ roomId, spaceId, move: true });
 			toast(`Moved to ${name}`);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 </script>

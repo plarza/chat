@@ -5,9 +5,6 @@
 	import { startNotifications } from '#lib/client/notifications.ts';
 	import Login from './Login.svelte';
 	import Shell from './Shell.svelte';
-	import Menu from './Menu.svelte';
-	import Confirm from './Confirm.svelte';
-	import Toast from './Toast.svelte';
 	import { installLongPress } from '#lib/client/gestures.ts';
 	import { touch, trackKeyboard } from '#lib/client/device.ts';
 
@@ -41,6 +38,3 @@
 {:else}
 	<Login />
 {/if}
-<Menu />
-<Confirm />
-<Toast />

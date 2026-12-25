@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { tip } from '#ui';
 	// One colour picker for every colour choice (accent, name colour, bubbles), in two rows of
 	// seven: Default (what you get without choosing, drawn in that colour), the theme's hues and a
 	// grey, then a custom colour. A palette pick is its place ('p:red'), so it follows the theme.
 	import { theme } from '#lib/client/theme.svelte.ts';
-	import { tip } from '#lib/client/tooltip.ts';
 
 	let {
 		value,
@@ -23,12 +22,12 @@
 </script>
 
 <span class="picker" role="radiogroup" aria-label={label}>
-	<button class="swatch {value ? '' : 'on'}" style:background={fallback} role="radio" aria-checked={!value} aria-label="Default" {@attach fromAction(tip, () => ('Default'))} onclick={() => onpick(undefined)}></button>
+	<button class="swatch {value ? '' : 'on'}" style:background={fallback} role="radio" aria-checked={!value} aria-label="Default" {@attach tip('Default')} onclick={() => onpick(undefined)}></button>
 	{#each theme.choices as c (c.id)}
 		{const on = $derived(value === `p:${c.id}`)}
-		<button class="swatch {on ? 'on' : ''}" style:background={c.hex} role="radio" aria-checked={on} aria-label={c.name} {@attach fromAction(tip, () => (c.name))} onclick={() => onpick(`p:${c.id}`)}></button>
+		<button class="swatch {on ? 'on' : ''}" style:background={c.hex} role="radio" aria-checked={on} aria-label={c.name} {@attach tip(c.name)} onclick={() => onpick(`p:${c.id}`)}></button>
 	{/each}
-	<label class="swatch custom {custom ? 'on' : ''}" style:background={custom} {@attach fromAction(tip, () => ('Custom'))}>
+	<label class="swatch custom {custom ? 'on' : ''}" style:background={custom} {@attach tip('Custom')}>
 		{#if !custom}<span class="icon-[lucide--plus] size-3.5"></span>{/if}
 		<input type="color" role="radio" aria-checked={!!custom} aria-label="Custom" value={custom ?? '#5865f2'} onchange={(e) => onpick(e.currentTarget.value)} />
 	</label>

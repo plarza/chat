@@ -16,6 +16,7 @@
 </script>
 
 <script lang="ts">
+	import { toast } from '#ui';
 	import { vanish } from '#lib/client/motion.ts';
 	import { narrow } from '#lib/client/device.ts';
 	import type { Member } from '#lib/protocol.ts';
@@ -25,7 +26,6 @@
 	import Avatar from './Avatar.svelte';
 	import { lightbox } from './Lightbox.svelte';
 	import { verifyUser } from './Verification.svelte';
-	import { toast } from './Toast.svelte';
 	import { banMember, ignoreUser, removeMember, unignoreUser } from '#lib/client/actions.ts';
 	import { nameColor, people } from '#lib/client/people.svelte.ts';
 	import MxcImage from './MxcImage.svelte';
@@ -120,7 +120,7 @@
 
 	function run(a: Action) {
 		close();
-		Promise.resolve(a.run()).catch((e) => toast((e as Error).message, 'danger'));
+		Promise.resolve(a.run()).catch((e) => toast((e as Error).message, { tone: 'danger' }));
 	}
 
 	function onkeydown(e: KeyboardEvent) {

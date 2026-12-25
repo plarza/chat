@@ -29,8 +29,8 @@ test('the menu offers the same four, then the picker', async () => {
 	await message().click({ button: 'right' });
 	const menu = page.getByRole('menu');
 	await menu.waitFor();
-	expect(await menu.getByRole('button', { name: /^React / }).count()).toBe(4);
-	await menu.getByRole('button', { name: 'More reactions' }).click();
+	expect(await menu.getByRole('menuitemcheckbox', { name: /^React / }).count()).toBe(4);
+	await menu.getByRole('menuitemcheckbox', { name: 'More reactions' }).click();
 	await page.getByPlaceholder(/Search/).last().waitFor();
 }, 30_000);
 
@@ -42,7 +42,7 @@ test('a reaction picked from the menu is added', async () => {
 	await message().click({ button: 'right' });
 	const menu = page.getByRole('menu');
 	await menu.waitFor();
-	const quick = menu.getByRole('button', { name: /^React / });
+	const quick = menu.getByRole('menuitemcheckbox', { name: /^React / });
 	// One not already yours: picking it adds it.
 	for (let i = 0; i < (await quick.count()); i++) {
 		const key = (await quick.nth(i).getAttribute('aria-label'))!.slice('React '.length);

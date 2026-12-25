@@ -1,11 +1,9 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { openMenu, tip } from '#ui';
 	import type { RoomSummary } from '#lib/protocol.ts';
 	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { ui } from '#lib/client/state.svelte.ts';
-	import { tip } from '#lib/client/tooltip.ts';
 	import Avatar from './Avatar.svelte';
-	import { openMenu } from './Menu.svelte';
 
 	let { room, active }: { room: RoomSummary; active?: string } = $props();
 	type Tool = {
@@ -45,14 +43,14 @@
 
 	function overflow(event: MouseEvent) {
 		const items = [video, ...actions.filter(tool => tool.key !== 'search')];
-		openMenu(event, items.map(tool => ({label:tool.menuLabel ?? tool.label, icon:tool.icon, action:tool.invoke})));
+		openMenu(event, items.map(tool => ({label:tool.menuLabel ?? tool.label, icon:tool.icon, run:tool.invoke})));
 	}
 </script>
 
 {#snippet button(tool: Tool)}
 	<button class="icon-btn {tool.key === 'voice' && join ? 'text-accent hover:text-accent' : ''}"
 		aria-label={tool.label} aria-pressed={tool.pressed} onclick={tool.invoke}
-		{@attach fromAction(tip, () => ({ text: tool.hint ?? tool.label, side: 'bottom' as const }))}>
+		{@attach tip(tool.hint ?? tool.label, 'bottom')}>
 		<span class="{tool.icon} size-5"></span>
 	</button>
 {/snippet}

@@ -187,7 +187,7 @@ try {
 			'nav[aria-label="Settings sections"] button'
 		);
 		await action('closeAccount', () => page.click('button[aria-label^="Close settings"]'));
-		await action('switcher', () => page.keyboard.press('Meta+k'), 'dialog[open] button');
+		await action('switcher', () => page.keyboard.press('Meta+k'), 'dialog[open] [role=option]');
 		await action('closeSwitcher', () => page.keyboard.press('Escape'));
 		await page.waitForTimeout(14000);
 		clearInterval(timer);

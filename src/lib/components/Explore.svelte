@@ -8,13 +8,12 @@
 </script>
 
 <script lang="ts">
+	import { Dialog, toast } from '#ui';
 	import type { SpaceChild } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { api, serverOf } from '#lib/client/api.ts';
 	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import Dialog from './Dialog.svelte';
-	import { toast } from './Toast.svelte';
 
 	interface Found {
 		id: string;
@@ -106,7 +105,7 @@
 			else ui.reveal(id);
 			close();
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		} finally {
 			joining = undefined;
 		}

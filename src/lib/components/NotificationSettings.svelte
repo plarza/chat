@@ -1,20 +1,19 @@
 <script lang="ts">
+	import { Select, toast } from '#ui';
 	import { fromAction } from 'svelte/attachments';
 	import { segmented } from '#lib/client/motion.ts';
 	import type { NotificationSettingsState } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
-	import { prefs, SOUNDS, type Sound } from '#lib/client/prefs.svelte.ts';
+	import { prefs, SOUNDS } from '#lib/client/prefs.svelte.ts';
 	import { playSound } from '#lib/client/notifications.ts';
 	import Toggle from './Toggle.svelte';
-	import Select from './Select.svelte';
-	import { toast } from './Toast.svelte';
 	import { touch } from '#lib/client/device.ts';
 
 	let s = $state<NotificationSettingsState>();
 	let permission = $state(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
 	let keyword = $state('');
 
-	const load = () => sdk.notificationSettings().then((v) => (s = v), (e) => toast(e.message, 'danger'));
+	const load = () => sdk.notificationSettings().then((v) => (s = v), (e) => toast(e.message, { tone: 'danger' }));
 	$effect(() => void load());
 
 	async function set<K extends keyof NotificationSettingsState>(key: K, value: NotificationSettingsState[K]) {
@@ -23,7 +22,7 @@
 		try {
 			await sdk.setNotificationSetting({ key, value });
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 			void load();
 		}
 	}
@@ -42,7 +41,7 @@
 			await sdk.setKeyword({ keyword: k, on: true });
 			await load();
 		} catch (err) {
-			toast((err as Error).message, 'danger');
+			toast((err as Error).message, { tone: 'danger' });
 		}
 	}
 	async function removeKeyword(k: string) {
@@ -50,7 +49,7 @@
 			await sdk.setKeyword({ keyword: k, on: false });
 			await load();
 		} catch (err) {
-			toast((err as Error).message, 'danger');
+			toast((err as Error).message, { tone: 'danger' });
 		}
 	}
 </script>
@@ -124,12 +123,12 @@
 		permission === 'denied' ? 'Blocked in your browser’s site settings' : permission === 'unsupported' ? 'Not supported in this browser' : undefined
 	)}
 	<div class="setting">
-		<label for="notification-sound">Sound</label>
+		<span>Sound</span>
 		<Select
-			id="notification-sound"
+			label="Sound"
 			value={prefs.sound}
 			options={SOUNDS.map((s) => ({ value: s.id, label: s.name }))}
-			onchange={(v: Sound) => {
+			onchange={(v) => {
 				prefs.set('sound', v);
 				playSound(v);
 			}}

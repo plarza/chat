@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { Dialog } from '#ui';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { rooms, session, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import Dialog from './Dialog.svelte';
 	import Toggle from './Toggle.svelte';
 
 	// `invite`: people into a room or space that already exists (`roomId`).

@@ -81,7 +81,7 @@ test('holding a message opens its menu, and a reaction in it is added', async ()
 	await menu.waitFor({ timeout: 2000 });
 	// Once it has slid up: a finger lands where it can see it.
 	await phone.waitForTimeout(400);
-	const quick = menu.getByRole('button', { name: /^React / }).nth(1);
+	const quick = menu.getByRole('menuitemcheckbox', { name: /^React / }).nth(1);
 	const at = await centre(quick);
 	await touch(at.x, at.y);
 	expect(await settled(() => mine(text).count(), before + 1)).toBe(before + 1);
@@ -127,7 +127,7 @@ test('holding a reaction shows who reacted, and leaves it as it was', async () =
 	const { x, y } = await centre(pill);
 	await touch(x, y, 650, 1);
 	await phone.waitForTimeout(500);
-	expect(await phone.locator('[role=tooltip][data-shown]').textContent({ timeout: 2000 })).toBe(label!.split(': ').slice(1).join(': '));
+	expect(await phone.locator('[role=tooltip]:popover-open').textContent({ timeout: 2000 })).toBe(label!.split(': ').slice(1).join(': '));
 	expect(await phone.getByRole('menu').count()).toBe(0);
 	expect(await pill.getAttribute('aria-label')).toBe(label);
 }, 30_000);

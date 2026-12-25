@@ -2,15 +2,13 @@
 	import { fromAction } from 'svelte/attachments';
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { vanish } from '#lib/client/motion.ts';
-	import { toast } from './Toast.svelte';
 	import type { Snippet } from 'svelte';
-	import { List, ListModel } from '#ui';
+	import { dialogs, List, ListModel, toast } from '#ui';
 	import { keyOf, timelineRows, type Row } from '#lib/client/timeline-rows.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { day, time } from '#lib/client/format.ts';
 	import { lightbox } from './Lightbox.svelte';
-	import { dialogs } from '#lib/client/dialogs.svelte.ts';
 	import { rooms, session, ui, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
@@ -100,7 +98,7 @@
 	}
 	// Leaving a room you've read to the end moves your fully-read marker there: only if it was on
 	// screen, loaded, for long enough to have been read (not a view rebuilt while opening).
-	const covered = $derived(!!lightbox.open || dialogs.size > 0 ||
+	const covered = $derived(!!lightbox.open || dialogs.count > 0 ||
 		(layout.narrow && (ui.mobileView !== 'room' || (!threadRoot && !!ui.pane))));
 	const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
 	let shownAt = Date.now();
@@ -204,7 +202,7 @@
 		if (!reactions.first.startsWith('mxc://')) burst(x, y, reactions.first);
 		haptic();
 		const key = reactions.first;
-		if (!item.reactions.some((r) => r.key === key && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key }).catch((e) => toast(e.message, 'danger'));
+		if (!item.reactions.some((r) => r.key === key && r.mine)) sdk.react({ roomId, threadRoot, itemId: id, key }).catch((e) => toast(e.message, { tone: 'danger' }));
 	}
 
 	// Dragging the conversation down puts the keyboard away, as in Messages.
@@ -272,7 +270,7 @@
 		} else if (item && shortcuts.matches('forwardMessage', e) && item.eventId) openMessageDialog('forward', { roomId, threadRoot, eventId: item.eventId });
 		else if (item && shortcuts.matches('react', e) && el) {
 			const id = item.id;
-			pickEmoji(el, (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => toast(err.message, 'danger')), { roomId });
+			pickEmoji(el, (key) => sdk.react({ roomId, threadRoot, itemId: id, key }).catch((err) => toast(err.message, { tone: 'danger' })), { roomId });
 		} else done = false;
 		if (done) {
 			e.preventDefault();

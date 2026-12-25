@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { type MenuItem, openMenu, toast } from '#ui';
 	import { fromAction } from 'svelte/attachments';
 	import { paneOut } from '#lib/client/motion.ts';
 	import Empty from './Empty.svelte';
@@ -8,9 +9,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { personMatches, session, shortName, ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { verifyUser } from './Verification.svelte';
-	import { toast } from './Toast.svelte';
 	import { openProfile } from './ProfileCard.svelte';
 	import { banMember, ignoreUser, removeMember, unignoreUser } from '#lib/client/actions.ts';
 	import { people } from '#lib/client/people.svelte.ts';
@@ -67,15 +66,15 @@
 	function menu(e: MouseEvent, m: Member) {
 		const me = m.userId === session.value.userId;
 		const items: MenuItem[] = [
-			{ label: 'Copy user ID', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(m.userId) }
+			{ label: 'Copy user ID', icon: 'icon-[lucide--copy]', run: () => navigator.clipboard.writeText(m.userId) }
 		];
 		if (!me) {
-			items.unshift({ label: 'Message', icon: 'icon-[lucide--message-circle]', action: () => dm(m.userId) });
-			items.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', action: () => verifyUser(m.userId) });
-			if (people.ignored.includes(m.userId)) items.push({ label: 'Unignore', icon: 'icon-[lucide--eye]', action: () => unignoreUser(m.userId, roomId) });
-			else items.push({ label: 'Ignore', icon: 'icon-[lucide--eye-off]', action: () => ignoreUser(m.userId, roomId) });
-			if (perms.canKick && m.membership === 'join') items.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, separator: true, action: () => removeMember(roomId, m.userId) });
-			if (perms.canBan) items.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, action: () => banMember(roomId, m.userId) });
+			items.unshift({ label: 'Message', icon: 'icon-[lucide--message-circle]', run: () => dm(m.userId) });
+			items.push({ label: 'Verify', icon: 'icon-[lucide--shield-check]', run: () => verifyUser(m.userId) });
+			if (people.ignored.includes(m.userId)) items.push({ label: 'Unignore', icon: 'icon-[lucide--eye]', run: () => unignoreUser(m.userId, roomId) });
+			else items.push({ label: 'Ignore', icon: 'icon-[lucide--eye-off]', run: () => ignoreUser(m.userId, roomId) });
+			if (perms.canKick && m.membership === 'join') items.push({ label: 'Remove from room', icon: 'icon-[lucide--user-minus]', danger: true, divided: true, run: () => removeMember(roomId, m.userId) });
+			if (perms.canBan) items.push({ label: 'Ban', icon: 'icon-[lucide--ban]', danger: true, run: () => banMember(roomId, m.userId) });
 		}
 		openMenu(e, items);
 	}
@@ -104,7 +103,7 @@
 			showInvite = false;
 			members = await people.membersOf(roomId, true);
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 

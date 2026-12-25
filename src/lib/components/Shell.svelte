@@ -21,15 +21,16 @@
 	import { layout } from '#lib/client/prefs.svelte.ts';
 	import { trackPresence } from '#lib/client/presence.ts';
 	import { moving } from './MoveToSpace.svelte';
-	import { menu } from './Menu.svelte';
-	import { clearFeedback } from '#lib/client/feedback.svelte.ts';
+	import { closeMenu } from '#ui';
 	import Empty from './Empty.svelte';
 
 	// Module state lives beyond a shell. Drop references to the old account's
 	// media, room actions, and pending destructive confirmations together.
 	onDestroy(() => {
-		clearFeedback();
-		menu.open = picker.open = lightbox.open = profileCard.open = undefined;
+		closeMenu();
+		// A question still open is answered no.
+		for (const d of document.querySelectorAll('dialog[open]')) d.dispatchEvent(new Event('cancel', { cancelable: true }));
+		picker.open = lightbox.open = profileCard.open = undefined;
 		messageDialog.kind = messageDialog.target = undefined;
 		moving.roomId = explore.spaceId = undefined;
 		switcher.open = leftRooms.open = explore.open = false;

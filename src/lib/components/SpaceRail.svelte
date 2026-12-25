@@ -1,7 +1,6 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { tip } from '#ui';
 	import Avatar from './Avatar.svelte';
-	import { tip } from '#lib/client/tooltip.ts';
 	import { rooms, ui } from '#lib/client/state.svelte.ts';
 	import AccountButton from './AccountButton.svelte';
 
@@ -92,7 +91,7 @@
 				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[5px]"></span>{/if}
 				<button
 					class={['named', { on: active }]}
-					{@attach fromAction(tip, () => ({ text: active ? `${space.name} · again for all chats` : space.name, side: 'bottom' as const }))}
+					{@attach tip(active ? `${space.name} · again for all chats` : space.name, 'bottom')}
 					aria-label={space.name}
 					aria-current={active ? 'page' : undefined}
 					onclick={() => ui.go(active ? 'chats' : space.id)}

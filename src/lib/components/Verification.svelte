@@ -10,10 +10,10 @@
 </script>
 
 <script lang="ts">
+	import { Dialog } from '#ui';
 	import { encode } from 'uqr';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { session, shortName, verification } from '#lib/client/state.svelte.ts';
-	import Dialog from './Dialog.svelte';
 
 	const flow = $derived(verification.value);
 	const open = $derived(flow.step !== 'idle');

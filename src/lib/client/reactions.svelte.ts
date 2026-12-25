@@ -2,9 +2,9 @@
 // other. The first is what a double tap adds. Kept in account data, so the iPhone app offers the
 // same four.
 
+import { toast } from '#ui';
 import { sdk } from './bridge.ts';
 import { onForget } from './cache.ts';
-import { toast } from './feedback.svelte.ts';
 
 const REACTIONS_KEY = 'network.aza.chat.reactions';
 const DEFAULT_REACTIONS = ['❤️', '👍', '😂', '😮'];
@@ -50,7 +50,7 @@ class Reactions {
 				if (this.pending !== next) return;
 				this.pending = undefined;
 				this.list = this.snapshot;
-				toast(e.message, 'danger');
+				toast(e.message, { tone: 'danger' });
 			}
 		);
 	}

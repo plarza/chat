@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+	import { confirm, Select, toast } from '#ui';
 	import { fromAction } from 'svelte/attachments';
 	import type { Member } from '#lib/protocol.ts';
 	import { sdk } from '#lib/client/bridge.ts';
@@ -15,13 +16,10 @@
 	import { narrow } from '#lib/client/device.ts';
 	import Switcher from './Switcher.svelte';
 	import Toggle from './Toggle.svelte';
-	import { toast } from './Toast.svelte';
 	import PackEditor from './PackEditor.svelte';
-	import Select from './Select.svelte';
 	import SettingsHeader from './SettingsHeader.svelte';
 	import SettingsList from './SettingsList.svelte';
 	import { leaveRoom } from '#lib/client/actions.ts';
-	import { confirmAction } from '#lib/client/feedback.svelte.ts';
 	import { emotes, ROOM_PACK } from '#lib/client/emotes.svelte.ts';
 
 	let { embedded = false, roomId, show = [] }: { embedded?: boolean; roomId: string; show?: RoomSettingsTab[] } = $props();
@@ -52,7 +50,7 @@
 	$effect(() => {
 		void roomId;
 		loaded = false;
-		load().catch((e) => toast(e.message, 'danger'));
+		load().catch((e) => toast(e.message, { tone: 'danger' }));
 	});
 
 	const get = (type: string, key = '') => events.find((e) => e.type === type && e.state_key === key)?.content ?? {};
@@ -87,7 +85,7 @@
 			if (done) toast(done);
 		} catch (e) {
 			undo();
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -122,7 +120,7 @@
 			const url = await sdk.uploadMedia(await forProfile(file, AVATAR_SIDE));
 			await save('m.room.avatar', { url }, '', 'Avatar updated');
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -136,7 +134,7 @@
 			const current = get('m.room.canonical_alias');
 			await save('m.room.canonical_alias', { ...current, alias: full }, '', 'Address set');
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -160,7 +158,7 @@
 			await api.put(`/_matrix/client/v3/directory/list/room/${enc(roomId)}`, { visibility: on ? 'public' : 'private' });
 			published = on;
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -216,7 +214,7 @@
 			toast(add ? `Added ${name}` : 'Removed from space');
 		} catch (e) {
 			undo();
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -230,7 +228,7 @@
 				throw e;
 			});
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		}
 	}
 
@@ -238,7 +236,7 @@
 </script>
 
 {#snippet role(current: number, disabled: boolean, set: (level: number) => void)}
-	<Select class="w-[124px]" value={current} {disabled} options={roleOptions(current).map((r) => ({ value: r.level, label: r.label, disabled: r.level > myLevel }))} onchange={set} />
+	<Select label="Role" value={current} {disabled} options={roleOptions(current).map((r) => ({ value: r.level, label: r.label, disabled: r.level > myLevel }))} onchange={set} />
 {/snippet}
 
 {#snippet choice(label: string, selected: boolean, disabled: boolean, pick: () => void)}
@@ -291,7 +289,7 @@
 							</div>
 						{/if}
 						{#if get('m.room.avatar').url && canSet('m.room.avatar')}
-							<button class="btn-ghost" onclick={async () => (await confirmAction({ title: 'Remove the avatar?', action: 'Remove' })) && save('m.room.avatar', {}, '', 'Avatar removed')}>Remove</button>
+							<button class="btn-ghost" onclick={async () => (await confirm({ danger: true, title: 'Remove the avatar?', action: 'Remove' })) && save('m.room.avatar', {}, '', 'Avatar removed')}>Remove</button>
 						{/if}
 					</div>
 
@@ -306,7 +304,7 @@
 								await load();
 								toast('Saved');
 							} catch (err) {
-								toast((err as Error).message, 'danger');
+								toast((err as Error).message, { tone: 'danger' });
 							}
 						}}
 					>
@@ -412,7 +410,7 @@
 									</span>
 								</span>
 								{#if canSet('m.space.child')}
-									<button class="btn-ghost shrink-0" onclick={async () => (await confirmAction({ title: `Remove ${r?.name ?? 'this room'} from the space?`, body: 'The room stays; it just won’t be listed here.', action: 'Remove' })) && child(id, false)}>Remove</button>
+									<button class="btn-ghost shrink-0" onclick={async () => (await confirm({ danger: true, title: `Remove ${r?.name ?? 'this room'} from the space?`, body: 'The room stays; it just won’t be listed here.', action: 'Remove' })) && child(id, false)}>Remove</button>
 								{/if}
 							</div>
 						{:else}

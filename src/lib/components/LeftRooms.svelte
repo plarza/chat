@@ -3,12 +3,11 @@
 </script>
 
 <script lang="ts">
+	import { Dialog, toast } from '#ui';
 	import Empty from './Empty.svelte';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { ui } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
-	import Dialog from './Dialog.svelte';
-	import { toast } from './Toast.svelte';
 	import { forgetRoom } from '#lib/client/actions.ts';
 
 	type Left = Awaited<ReturnType<typeof sdk.leftRooms>>[number];
@@ -16,7 +15,7 @@
 	let busy = $state<string>();
 	const close = () => (leftRooms.open = false);
 
-	const load = () => sdk.leftRooms().then((l) => (list = l.sort((a, b) => a.name.localeCompare(b.name))), (e) => ((list = []), toast(e.message, 'danger')));
+	const load = () => sdk.leftRooms().then((l) => (list = l.sort((a, b) => a.name.localeCompare(b.name))), (e) => ((list = []), toast(e.message, { tone: 'danger' })));
 	$effect(() => void load());
 
 	async function act(r: Left, what: 'rejoin' | 'forget') {
@@ -33,7 +32,7 @@
 				await load();
 			}
 		} catch (e) {
-			toast((e as Error).message, 'danger');
+			toast((e as Error).message, { tone: 'danger' });
 		} finally {
 			busy = undefined;
 		}

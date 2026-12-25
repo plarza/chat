@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { type MenuItem, openMenu, showTip, tip, toast } from '#ui';
 	import { held } from '#lib/client/keys.svelte.ts';
 	import type { TEvent } from '#lib/protocol.ts';
-	import { untrack } from 'svelte';
+	import { untrack, type Component } from 'svelte';
+	import { haptic } from '#lib/client/device.ts';
 	import { sdk } from '#lib/client/bridge.ts';
 	import { canEdit, composerFor, wordsOf } from '#lib/client/compose.svelte.ts';
 	import { fullTime, stamp, time } from '#lib/client/format.ts';
@@ -10,10 +11,8 @@
 	import Avatar from './Avatar.svelte';
 	import Media from './Media.svelte';
 	import MessageBody from './MessageBody.svelte';
-	import { openMenu, type MenuItem } from './Menu.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { openMessageDialog } from './MessageDialogs.svelte';
-	import { toast } from './Toast.svelte';
 	import { download } from '#lib/client/media.ts';
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { nameColor, people } from '#lib/client/people.svelte.ts';
@@ -22,7 +21,6 @@
 	import { deleteMessage } from '#lib/client/actions.ts';
 	import Thumb from './Thumb.svelte';
 	import LinkPreview, { previewableLink } from './LinkPreview.svelte';
-	import { showHeldTip, tip } from '#lib/client/tooltip.ts';
 	import { reactions } from '#lib/client/reactions.svelte.ts';
 
 	let {
@@ -57,7 +55,7 @@
 	function react(key: string) {
 		popped = key;
 		setTimeout(() => popped === key && (popped = undefined), 400);
-		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => toast(e.message, 'danger'));
+		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => toast(e.message, { tone: 'danger' }));
 	}
 
 	/** Everything you can do to this message. `instant`: Delete doesn't ask first (Shift held). */
@@ -66,62 +64,58 @@
 		const answer: MenuItem[] = [];
 		const act: MenuItem[] = [];
 		const copy: MenuItem[] = [];
-		if (item.canReply) answer.push({ label: 'Reply', icon: 'icon-[lucide--reply]', action: () => composer.reply(item) });
-		if (!threadRoot && item.eventId && !isNotice) answer.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', action: () => ui.openThread(item.eventId) });
-		if (canEdit(item)) act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', action: () => composer.edit(item) });
+		if (item.canReply) answer.push({ label: 'Reply', icon: 'icon-[lucide--reply]', run: () => composer.reply(item) });
+		if (!threadRoot && item.eventId && !isNotice) answer.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', run: () => ui.openThread(item.eventId) });
+		if (canEdit(item)) act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', run: () => composer.edit(item) });
 		if (item.eventId && !isNotice && c.type !== 'redacted') {
 			const pinned = rooms.get(roomId)?.pinned.includes(item.eventId) ?? false;
 			const eventId = item.eventId;
 			act.push({
 				label: pinned ? 'Unpin' : 'Pin',
 				icon: pinned ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]',
-				action: () => sdk.pin({ roomId, eventId, pinned: !pinned }).catch((e) => toast(e.message, 'danger'))
+				run: () => sdk.pin({ roomId, eventId, pinned: !pinned }).catch((e) => toast(e.message, { tone: 'danger' }))
 			});
 		}
 		const target = item.eventId ? { roomId, threadRoot, eventId: item.eventId } : undefined;
-		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) act.push({ label: 'Forward', icon: 'icon-[lucide--forward]', action: () => openMessageDialog('forward', target) });
-		if (c.type === 'media') act.push({ label: 'Download', icon: 'icon-[lucide--download]', action: () => download(c.media.source, c.filename, c.media.mimetype) });
+		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) act.push({ label: 'Forward', icon: 'icon-[lucide--forward]', run: () => openMessageDialog('forward', target) });
+		if (c.type === 'media') act.push({ label: 'Download', icon: 'icon-[lucide--download]', run: () => download(c.media.source, c.filename, c.media.mimetype) });
 		const words = wordsOf(c);
-		if (words !== undefined) copy.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', action: () => navigator.clipboard.writeText(words) });
-		if (item.eventId) copy.push({ label: 'Copy link', icon: 'icon-[lucide--link]', action: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
-		if (target) copy.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', action: () => openMessageDialog('source', target) });
-		const items: MenuItem[] = [answer, act, copy].filter((g) => g.length).flatMap((g, i) => g.map((it, j) => (i > 0 && j === 0 ? { ...it, separator: true } : it)));
-		if (target && !item.isOwn && c.type !== 'redacted') items.push({ label: 'Report', icon: 'icon-[lucide--flag]', danger: true, separator: true, action: () => openMessageDialog('report', target) });
-		if (item.send?.state === 'failed') items.push({ label: 'Retry sending', icon: 'icon-[lucide--rotate-cw]', action: () => sdk.retrySend({ roomId, threadRoot, itemId: item.id }) });
+		if (words !== undefined) copy.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', run: () => navigator.clipboard.writeText(words) });
+		if (item.eventId) copy.push({ label: 'Copy link', icon: 'icon-[lucide--link]', run: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
+		if (target) copy.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', run: () => openMessageDialog('source', target) });
+		const items: MenuItem[] = [answer, act, copy].filter((g) => g.length).flatMap((g, i) => g.map((it, j) => (i > 0 && j === 0 ? { ...it, divided: true } : it)));
+		if (target && !item.isOwn && c.type !== 'redacted') items.push({ label: 'Report', icon: 'icon-[lucide--flag]', danger: true, divided: true, run: () => openMessageDialog('report', target) });
+		if (item.send?.state === 'failed') items.push({ label: 'Retry sending', icon: 'icon-[lucide--rotate-cw]', run: () => sdk.retrySend({ roomId, threadRoot, itemId: item.id }) });
 		if (c.type !== 'redacted' && (item.isOwn || canRedactOther)) {
 			items.push({
 				label: item.isLocal && item.send?.state !== 'sent' ? 'Cancel sending' : 'Delete',
 				icon: 'icon-[lucide--trash-2]',
 				danger: true,
-				separator: !items.some((i) => i.danger),
-				action: () =>
+				divided: !items.some((i) => i.danger),
+				run: () =>
 					item.isLocal && item.send?.state !== 'sent' || instant
-						? sdk.redact({ roomId, threadRoot, itemId: item.id }).catch((e) => toast(e.message, 'danger'))
+						? sdk.redact({ roomId, threadRoot, itemId: item.id }).catch((e) => toast(e.message, { tone: 'danger' }))
 						: deleteMessage({ roomId, threadRoot, itemId: item.id })
 			});
 		}
 		return items;
 	}
 
+	/** A custom emoji where the menu draws an icon. */
+	const emote = (mxc: string) => ((at: Parameters<typeof MxcImage>[0]) => MxcImage(at, { mxc, size: 64, class: 'size-[1.15em] object-contain' })) as Component;
+
 	function more(e: MouseEvent) {
 		const items = actions();
 		// Where it was: the toolbar holding it may be gone by the time a picker opens from the menu.
 		const at = (e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement)).getBoundingClientRect();
 		const anchor = { getBoundingClientRect: () => at } as HTMLElement;
-		openMenu(
-			e,
-			items,
-			canReact
-				? {
-						reactions: {
-							quick: reactions.list,
-							mine: item.reactions.filter((r) => r.mine).map((r) => r.key),
-							react,
-							more: () => pickEmoji(anchor, react, { roomId })
-						}
-					}
-				: {}
-		);
+		const mine = new Set(item.reactions.filter((r) => r.mine).map((r) => r.key));
+		const quick = canReact && [
+			...reactions.list.map((key) => ({ label: `React ${key}`, glyph: key.startsWith('mxc://') ? emote(key) : key, checked: mine.has(key), run: () => (haptic(), react(key)) })),
+			{ label: 'More reactions', glyph: 'icon-[lucide--smile-plus]', quiet: true, run: () => pickEmoji(anchor, react, { roomId }) }
+		];
+		// From the toolbar's button too it goes by place: the button leaves with the pointer.
+		openMenu(e.type === 'contextmenu' ? e : new MouseEvent('contextmenu', { clientX: at.left, clientY: at.bottom + 4 }), items, { quick: quick || undefined, label: 'Message' });
 	}
 
 	// The hover toolbar is only built while it can be seen: a long history is hundreds of
@@ -238,10 +232,10 @@
 			{#each item.reactions as r (r.key)}
 				<button
 					class="hit press flex h-7 items-center gap-1.5 rounded-full border pr-2.5 pl-2 transition-colors {r.mine ? 'border-accent/50 bg-accent-soft' : 'border-line bg-main hover:border-line-strong'}"
-					{@attach fromAction(tip, () => (r.senders.map(nameOf).join(', ')))}
+					{@attach tip(r.senders.map(nameOf).join(', '))}
 					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
 					aria-pressed={r.mine}
-					oncontextmenu={(e) => showHeldTip(e, r.senders.map(nameOf).join(', '))}
+					oncontextmenu={(e) => (e.preventDefault(), e.stopPropagation(), showTip(e.currentTarget, r.senders.map(nameOf).join(', ')))}
 					onclick={() => react(r.key)}
 				>
 					{#if r.key.startsWith('mxc://')}
@@ -253,7 +247,7 @@
 				</button>
 			{/each}
 			{#if canReact}
-			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" {@attach fromAction(tip, () => ('Add reaction'))} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
+			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" {@attach tip('Add reaction')} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
 					<span class="icon-[lucide--smile-plus] size-4"></span>
 				</button>
 			{/if}
@@ -280,30 +274,30 @@
 			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
 			{#if canReact}
 				{#each reactions.list as q (q)}
-					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" {@attach fromAction(tip, () => (`React ${q.startsWith('mxc://') ? '' : q}`))} aria-label={`React ${q}`} onclick={() => react(q)}>
+					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" {@attach tip(`React ${q.startsWith('mxc://') ? '' : q}`)} aria-label={`React ${q}`} onclick={() => react(q)}>
 						{#if q.startsWith('mxc://')}<MxcImage mxc={q} size={48} class="size-5 object-contain" />{:else}{q}{/if}
 					</button>
 				{/each}
-				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Add reaction'))} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Add reaction')} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
 				<span class="mx-0.5 h-5 w-px bg-line"></span>
 			{/if}
 			{#if item.canReply}
-				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Reply'))} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Reply')} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
 			{/if}
 			{#if !threadRoot && item.eventId}
-				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Thread'))} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Thread')} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
 			{/if}
 			{#if canEdit(item)}
-				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('Edit'))} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Edit')} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
 			{/if}
 			{#if held.shift}
 				<!-- Shift held: everything from the menu, laid out; Delete doesn't ask. -->
 				{#each actions(true).filter((a) => !['Reply', 'Reply in thread', 'Edit'].includes(a.label)) as a (a.label)}
-					{#if a.separator}<span class="mx-0.5 h-5 w-px bg-line"></span>{/if}
-					<button class="icon-btn size-8 rounded-full {a.danger ? 'text-danger hover:bg-danger/12 hover:text-danger' : ''}" {@attach fromAction(tip, () => (a.label === 'Delete' ? 'Delete now' : a.label))} aria-label={a.label === 'Delete' ? 'Delete now' : a.label} onclick={() => a.action?.()}><span class="{a.icon} size-[18px]"></span></button>
+					{#if a.divided}<span class="mx-0.5 h-5 w-px bg-line"></span>{/if}
+					<button class="icon-btn size-8 rounded-full {a.danger ? 'text-danger hover:bg-danger/12 hover:text-danger' : ''}" {@attach tip(a.label === 'Delete' ? 'Delete now' : a.label)} aria-label={a.label === 'Delete' ? 'Delete now' : a.label} onclick={() => a.run?.()}><span class="{a.icon} size-[18px]"></span></button>
 				{/each}
 			{:else}
-				<button class="icon-btn size-8 rounded-full" {@attach fromAction(tip, () => ('More'))} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach tip('More')} aria-label="More" onclick={more}><span class="icon-[lucide--ellipsis] size-[18px]"></span></button>
 			{/if}
 		</div>
 	{/if}
@@ -381,7 +375,7 @@
 			{@render reactionRow()}
 			{@render threadChip()}
 			{#if receipts.length}
-				<span class="flex items-center gap-1.5 px-1 text-[11px] text-subtle" {@attach fromAction(tip, () => (readText))} aria-label={readText}>
+				<span class="flex items-center gap-1.5 px-1 text-[11px] text-subtle" {@attach tip(readText)} aria-label={readText}>
 					{#if item.isOwn}Seen{/if}
 					<span class="flex -space-x-1">{#each receipts as r (r.userId)}<Avatar name={nameOf(r.userId)} id={r.userId} mxc={memberAvatar(r.userId)?.avatarUrl} size={14} class="ring-[1.5px] ring-main" />{/each}</span>
 					{#if item.readBy.length > 5}<span>+{item.readBy.length - 5}</span>{/if}
@@ -431,7 +425,7 @@
 				{#if item.nameAmbiguous}<span class="truncate text-xs text-subtle">{item.senderId}</span>{/if}
 				<time class="select-none shrink-0 text-[12.5px] text-subtle tabular-nums" title={fullTime(item.ts)}>{time(item.ts)}</time>
 				{#if item.shield}
-					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" {@attach fromAction(tip, () => item.shield?.reason ?? '')}></span>
+					<span class="{item.shield.level === 'red' ? 'icon-[lucide--shield-alert] text-danger' : 'icon-[lucide--shield-question] text-subtle'} size-3.5 self-center" {@attach tip(item.shield?.reason ?? '')}></span>
 				{/if}
 			</header>
 		{/if}
@@ -443,7 +437,7 @@
 		{@render threadChip()}
 
 		{#if receipts.length}
-			<div class="absolute right-4 bottom-1 flex -space-x-1" {@attach fromAction(tip, () => (readText))} aria-label={readText}>
+			<div class="absolute right-4 bottom-1 flex -space-x-1" {@attach tip(readText)} aria-label={readText}>
 				{#each receipts as r (r.userId)}
 					<Avatar name={nameOf(r.userId)} id={r.userId} mxc={memberAvatar(r.userId)?.avatarUrl} size={18} class="ring-2 ring-main" />
 				{/each}

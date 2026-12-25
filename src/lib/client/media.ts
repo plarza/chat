@@ -1,9 +1,9 @@
 // Authenticated media: bytes come from the SDK (which also decrypts them) and become blob URLs.
 // Never a bare <img src="mxc…">. Requests are deduplicated and the URLs kept in an LRU.
 
+import { toast } from '#ui';
 import { sdk } from './bridge.ts';
 import { onForget } from './cache.ts';
-import { toast } from './feedback.svelte.ts';
 
 interface Entry {
 	blob: Blob;
@@ -231,6 +231,6 @@ export async function download(source: string, filename: string, mimetype?: stri
 		a.download = filename;
 		a.click();
 	} catch (e) {
-		if (owner === generation) toast(e instanceof Error && e.message ? e.message : 'Couldn’t download file', 'danger');
+		if (owner === generation) toast(e instanceof Error && e.message ? e.message : 'Couldn’t download file', { tone: 'danger' });
 	}
 }

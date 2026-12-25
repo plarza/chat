@@ -1,10 +1,9 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
+	import { tip } from '#ui';
 	// You, as a circle at the end of the space strip, over the +: opens your settings in the
 	// sidebar, in place of the chats. Its dot is the connection: green syncing, red trouble.
 	import Avatar from './Avatar.svelte';
 	import { session, ui } from '#lib/client/state.svelte.ts';
-	import { tip } from '#lib/client/tooltip.ts';
 
 	let { size = 44, class: cls = '' }: { size?: number; class?: string } = $props();
 
@@ -20,7 +19,7 @@
 	style="width:{size}px;height:{size}px"
 	aria-label={label}
 	aria-pressed={open}
-	{@attach fromAction(tip, () => ({ text: label, side: 'bottom' as const }))}
+	{@attach tip(label, 'bottom')}
 	onclick={() => ui.openSettings('home', true)}
 >
 	<span class="relative flex">
