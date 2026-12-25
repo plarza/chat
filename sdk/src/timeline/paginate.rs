@@ -77,6 +77,7 @@ pub async fn page(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
         Some((i, r.rec.chunks[i].back.clone()))
     }).flatten();
     let Some((i, token)) = target else { return Ok(()) };
+    let _paging = crate::history::Paging::new(c);
     let page = messages(c, room, token.as_deref(), "b", limit, low).await?;
     let ids: Vec<_> = page.events.iter().map(|e| crate::sync::event_id_of(&e.raw)).collect();
     let stored = if token.is_some() { positions(c, room, &ids).await? } else { HashMap::new() };

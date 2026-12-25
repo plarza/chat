@@ -503,6 +503,16 @@ impl Store {
         Ok(more.await?)
     }
 
+    /// How many events are here, and the bytes that they, their search index and small pictures take.
+    pub async fn held(&self) -> Result<(i64, i64)> {
+        self.call(|c| {
+            let events = c.query_row("SELECT count(*) FROM events", [], |r| r.get(0))?;
+            let bytes = c.query_row("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()", [], |r| r.get(0))?;
+            Ok((events, bytes))
+        })
+        .await
+    }
+
     /// An attachment waiting to be sent.
     pub async fn file(&self, key: &str) -> Result<Option<Vec<u8>>> {
         self.blob("SELECT v FROM files WHERE k = ?1", key.to_owned()).await

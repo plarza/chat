@@ -459,6 +459,8 @@ export interface Api {
 	loginPassword(args: { flowId: string; username: string; password: string; deviceName: string }): void;
 	logout(): void;
 	accountUrl(): string | undefined;
+	/** How much of every chat is on this device, and the bytes it takes. */
+	held(): { events: number; bytes: number; whole: boolean };
 	setDisplayName(name: string): void;
 	setAvatar(args: { data: ArrayBuffer; mimetype: string }): void;
 	/** You're using the app: online now, away after five minutes without. */

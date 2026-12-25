@@ -35,6 +35,8 @@ pub struct State {
     /// Everything is on its way in one stream: a page asked for meanwhile would only move the
     /// place the stream's next part goes on from.
     streaming: bool,
+    /// Pages being asked for, each of which moves that place too: a stream begins after them.
+    paging: usize,
     /// The chat last opened.
     open: Option<String>,
     /// Rooms whose events are still in the store of the app before this one.
@@ -218,6 +220,22 @@ fn came(c: &Client) {
     }
 }
 
+/// A page is being asked for, until this is dropped.
+pub struct Paging(Client);
+
+impl Paging {
+    pub fn new(c: &Client) -> Paging {
+        c.history.borrow_mut().paging += 1;
+        Paging(c.clone())
+    }
+}
+
+impl Drop for Paging {
+    fn drop(&mut self) {
+        self.0.history.borrow_mut().paging -= 1;
+    }
+}
+
 /// While everything is on its way in one stream: waits for the next of it. Answers whether it was.
 pub async fn streamed(c: &Client, room: &str) -> bool {
     let streaming = c.history.borrow().streaming;
@@ -304,6 +322,9 @@ async fn stream(c: &Client) -> u64 {
         }
         let mut got = 0;
         c.history.borrow_mut().streaming = true;
+        while c.history.borrow().paging > 0 && !c.stopped.get() {
+            rt::sleep(16).await;
+        }
         let read = bulk::read(c, rooms.clone(), &mut got).await;
         {
             let mut h = c.history.borrow_mut();

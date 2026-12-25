@@ -13,6 +13,11 @@ use crate::api;
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
     let me = c.me.clone();
     Ok(Some(match method {
+        // How much of every chat is on this device, and the room it takes.
+        "held" => {
+            let (events, bytes) = c.store.held().await?;
+            json!({ "events": events, "bytes": bytes, "whole": crate::history::pending(c, None).is_none() })
+        }
         "accountUrl" => json!(c.api.session().oauth.and_then(|o| o.account_management_uri)),
         "setDisplayName" => {
             let name = a.as_str().unwrap_or_default();
