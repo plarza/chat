@@ -92,7 +92,7 @@ nonisolated extension RoomSummary {
 
 nonisolated extension RoomSummary.Preview {
     init(_ r: Row) {
-        self.init(senderName: r.optionalString(1) ?? r.string(0), isOwn: r.has(4, bit: 0), text: r.string(2), date: r.date(3), sending: r.has(4, bit: 1),
+        self.init(senderName: r.optionalString(1) ?? r.string(0), isOwn: r.has(4, bit: 0), text: r.string(2), date: r.date(3), sending: r.has(4, bit: 1), failed: r.has(4, bit: 4),
                   isUpdate: r.has(4, bit: 2) || r.has(4, bit: 3), still: r.optionalString(5).map { Still(media: MediaRef(json: $0)) })
     }
 }

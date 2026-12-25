@@ -26,6 +26,8 @@ pub struct Preview {
     pub text: String,
     pub ts: u64,
     pub sending: bool,
+    /// It couldn't be sent, and waits for you.
+    pub failed: bool,
     /// Something that happened in the chat rather than a message.
     pub is_event: bool,
     /// To the chat itself (who joined or left, its name, topic or picture).
@@ -164,7 +166,7 @@ impl Shown for Preview {
         r.some(self.sender_name.as_deref());
         r.text(&self.text);
         r.int(self.ts as i64);
-        r.int([self.is_own, self.sending, self.is_event, self.update].iter().enumerate().map(|(i, on)| i64::from(*on) << i).sum());
+        r.int([self.is_own, self.sending, self.is_event, self.update, self.failed].iter().enumerate().map(|(i, on)| i64::from(*on) << i).sum());
         r.some(self.thumb.as_deref());
         r.list(&self.emotes.iter().map(|(code, mxc)| Emote(code.clone(), mxc.clone())).collect::<Vec<_>>());
     }

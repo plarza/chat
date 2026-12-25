@@ -59,7 +59,7 @@
 				<span class="flex-1 truncate"><span class="font-medium text-accent">Draft:</span> {draft}</span>
 			{:else}
 				<span class="flex min-w-0 flex-1 items-center gap-1.5 {unread ? 'font-medium text-fg/85' : ''}">
-					{#if !invited && latest?.isOwn && !latest.update}<span class="{latest.sending ? 'icon-[lucide--clock]' : 'icon-[lucide--check]'} size-3.5 shrink-0 text-accent" aria-label={latest.sending ? 'Sending' : 'Sent'}></span>{/if}
+					{#if !invited && latest?.isOwn && !latest.update}<span class="{latest.failed ? 'icon-[lucide--circle-alert] text-danger' : latest.sending ? 'icon-[lucide--clock] text-subtle' : 'icon-[lucide--check] text-accent'} size-3.5 shrink-0" aria-label={latest.failed ? 'Not sent' : latest.sending ? 'Sending' : 'Sent'}></span>{#if latest.failed}<span class="shrink-0 font-medium text-danger">Not sent</span>{/if}{/if}
 					{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
 					<span class="truncate">
 						{#if !invited && latest?.emotes && latest.text === text}

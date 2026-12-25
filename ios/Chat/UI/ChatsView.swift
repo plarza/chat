@@ -446,8 +446,10 @@ struct RoomRow: View {
                     } else {
                         // Yours says where it stands: on its way, or there.
                         if let l = latest, l.isOwn, !l.isUpdate {
-                            Image(icon: l.sending ? "clock" : "check").font(.system(size: 10, weight: .bold)).foregroundStyle(l.sending ? theme.subtle : theme.accent)
-                                .accessibilityLabel(l.sending ? "Sending" : "Sent")
+                            Image(icon: l.failed ? "circle-alert" : l.sending ? "clock" : "check").font(.system(size: l.failed ? 12 : 10, weight: .bold))
+                                .foregroundStyle(l.failed ? theme.danger : l.sending ? theme.subtle : theme.accent)
+                                .accessibilityLabel(l.failed ? "Not sent" : l.sending ? "Sending" : "Sent")
+                            if l.failed { Text("Not sent").fontWeight(.medium).foregroundStyle(theme.danger) }
                         }
                         if let still = latest?.still { StillThumb(still: still, size: 18, corner: 4) }
                         Text(previewText)

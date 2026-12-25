@@ -102,6 +102,8 @@ export interface MessagePreview {
 	text: string;
 	ts: number;
 	sending?: boolean;
+	/** It couldn't be sent, and waits for you. */
+	failed?: boolean;
 	/** A room event (membership, settings) rather than a message: no sender prefix. */
 	isEvent?: boolean;
 	/** A chat update (who joined or left, name, topic, picture): hidden with Show chat updates off. */

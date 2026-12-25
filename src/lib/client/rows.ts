@@ -168,6 +168,7 @@ const preview = (r: Row): MessagePreview => {
 		sending: !!(flags & 2),
 		isEvent: !!(flags & 4),
 		update: !!(flags & 8),
+		failed: !!(flags & 16),
 		thumb: some(r, 5),
 		emotes: emotes(r, 6)
 	};

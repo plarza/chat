@@ -139,7 +139,8 @@ pub fn summary(c: &Inner, r: &RoomState) -> Summary {
     if let Some(echo) = c.sends.borrow().messages(&rec.id, None).last()
         && latest.as_ref().is_none_or(|l| l.ts <= echo.ts)
     {
-        latest = Some(Preview { sender_id: me.to_owned(), is_own: true, text: echo.preview.clone(), ts: echo.ts, sending: true, ..Default::default() });
+        let failed = matches!(echo.state, crate::timeline::send::State::Failed { .. });
+        latest = Some(Preview { sender_id: me.to_owned(), is_own: true, text: echo.preview.clone(), ts: echo.ts, sending: !failed, failed, ..Default::default() });
     }
     let cached = rec.summary.as_ref();
     if latest.is_none() && events.is_empty() {

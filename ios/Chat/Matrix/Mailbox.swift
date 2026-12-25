@@ -10,6 +10,8 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
         var text: String
         var date: Date
         var sending: Bool
+        /// It couldn't be sent, and waits for you.
+        var failed = false
         /// A line about the chat itself ("aiden accepted an invite"): it names who already.
         var isUpdate = false
         /// A photo, video or sticker: shown small before the words.
