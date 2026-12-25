@@ -7,14 +7,9 @@ use ruma::serde::Raw;
 use ruma::{OwnedRoomId, OwnedUserId, UInt};
 use serde_json::{Value, json};
 
+use super::Unread;
 use crate::client::{Inner, RoomState};
 use crate::timeline;
-
-pub struct Unread {
-    pub messages: u64,
-    pub notifications: u64,
-    pub mentions: u64,
-}
 
 /// The room's own notification setting, if it has one: "all", "mentions" or "mute".
 pub fn room_mode(c: &Inner, room: &str) -> Option<&'static str> {
@@ -95,7 +90,7 @@ pub fn unread(c: &Inner, r: &RoomState, events: &[crate::model::Ev]) -> Unread {
         // server's counts do, not every message this device happens to hold.
         (None, None) => {
             let n = r.rec.notification_count;
-            return Unread { messages: n, notifications: n, mentions: r.rec.highlight_count };
+            return Unread { messages: n, notifications: n, mentions: r.rec.highlight_count, marked: false };
         }
     };
     let derived = c.derived();
@@ -121,5 +116,5 @@ pub fn unread(c: &Inner, r: &RoomState, events: &[crate::model::Ev]) -> Unread {
         }
     }
     // The server counts all of them, where this device may hold only the last few.
-    Unread { messages, notifications: notifications.max(r.rec.notification_count), mentions: mentions.max(r.rec.highlight_count) }
+    Unread { messages, notifications: notifications.max(r.rec.notification_count), mentions: mentions.max(r.rec.highlight_count), marked: false }
 }

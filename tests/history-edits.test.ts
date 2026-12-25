@@ -69,22 +69,21 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		}
 	});
 	const e = new Engine();
-	const search = async (term: string) => (await e.call('searchMessages', { term, roomIds: [room] }) as MessageHit[]).map(h => h.text);
+	const search = async (term: string) => (await e.search({ term, roomIds: [room] }) as MessageHit[]).map(h => h.text);
 	try {
 		await e.signIn('http://127.0.0.1:' + server.port, 'tester', 'test');
 		await e.until('rooms', 'Fixture');
 		expect(await search('withdrawn')).toEqual(['withdrawn']);
-		const first = () => e.call('searchMessages', { term: 'previous', limit: 1 });
+		const first = () => e.search({ term: 'previous', limit: 1 });
 		expect(await first()).toMatchObject([{ text: 'previously' }]);
 		release.resolve();
 		await e.until('rooms', 'synced');
 		// A match from a chat we left must not hide the only result we can still open.
 		expect(await first()).toMatchObject([{ text: 'previous' }]);
-		await e.run('subscribe', topic);
+		await e.subscribe(topic);
 		for (let i = 0; i < 6; i++) {
 			if (await e.call('paginate', { roomId: room, count: 100 })) break;
 		}
-		await e.call('timelineSnapshot', { topic });
 		const state = e.events.findLast(ev => ev.ev === topic && ev.kind === 'snapshot')!.data as TimelineState;
 		const item = (id: string) => state.items.find(i => i.kind === 'event' && i.eventId === '$' + id);
 		const result = {
@@ -104,17 +103,16 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		});
 		expect(item('tied')).toMatchObject({ content: { body: 'winner' } });
 		const jump = topic + '|at:$original';
-		await e.run('subscribe', jump);
+		await e.subscribe(jump);
 		const context = e.events.findLast(ev => ev.ev === jump && ev.kind === 'snapshot')!.data as TimelineState;
 		expect(context.items.find(i => i.kind === 'event' && i.eventId === '$original')).toMatchObject({ eventId: '$original', content: { body: 'previous' } });
 		const far = topic + '|at:$filler100';
 		const args = { roomId: room, threadRoot: 'at:$filler100', count: 17 };
-		await e.run('subscribe', far);
+		await e.subscribe(far);
 		for (let i = 0; i < 10; i++) {
 			const edges = await Promise.all([e.call('paginate', args), e.call('paginateForward', args)]);
 			if (edges.every(Boolean)) break;
 		}
-		await e.call('timelineSnapshot', { topic: far });
 		const all = e.events.findLast(ev => ev.ev === far && ev.kind === 'snapshot')!.data as TimelineState;
 		const ids = all.items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
 		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 210 }, (_, i) => '$filler' + i));
@@ -122,14 +120,13 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		expect(contextCalls).toBe(0);
 		// A neighbour with the right ID cannot substitute for an invalid center.
 		const invalid = topic + '|at:$missing';
-		await expect(e.run('subscribe', invalid)).rejects.toThrow();
+		await expect(e.subscribe(invalid)).rejects.toThrow();
 		expect(contextCalls).toBe(1);
 		const remote = topic + '|at:$remote';
-		await e.run('subscribe', remote);
+		await e.subscribe(remote);
 		const remoteArgs = { roomId: room, threadRoot: 'at:$remote' };
 		expect(await e.call('paginateForward', remoteArgs)).toBe(false);
 		expect(await e.call('paginateForward', remoteArgs)).toBe(true);
-		await e.call('timelineSnapshot', { topic: remote });
 		const frame = e.events.findLast(ev => ev.ev === remote && ev.kind === 'snapshot')!.data as TimelineState;
 		expect(frame.items.flatMap(i => i.kind === 'event' && i.content.type === 'text' ? [i.content.body] : []))
 			.toEqual(['previous', 'first', 'second', 'remote', 'third', 'fourth', 'fifth', 'sixth']);

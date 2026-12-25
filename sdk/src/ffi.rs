@@ -1,17 +1,18 @@
 //! The engine for Swift (the iPhone app and its notification extension), through uniffi.
 //!
 //! Swift calls from any thread; each call runs on the engine's own thread (`rt::on_engine`), where
-//! the clients live. What the UI watches arrives at the `Listener`, on the engine's thread, in
-//! order.
+//! the clients live. A panic there is an error of the call it was in.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::client::Client;
 use crate::error::Error;
-use crate::rt::{on_engine, on_engine_detached};
+use crate::live::Feed;
+use crate::rt::{look_on_engine, on_engine, on_engine_detached};
 
 /// What went wrong, as the web app's errors carry it.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -42,14 +43,29 @@ impl From<Error> for EngineError {
 
 type Res<T> = Result<T, EngineError>;
 
-/// Where everything the UI watches arrives: `kind` is `snapshot`, `delta` or `event`, as on the web.
-#[uniffi::export(with_foreign)]
-pub trait Listener: Send + Sync {
-    fn emit(&self, topic: String, kind: String, payload: String);
+/// Bytes Swift reads where they are, for as long as it holds this.
+#[derive(uniffi::Object)]
+pub struct Bytes(Arc<Vec<u8>>);
+
+#[uniffi::export]
+impl Bytes {
+    pub fn address(&self) -> u64 {
+        self.0.as_ptr() as u64
+    }
+    pub fn count(&self) -> u64 {
+        self.0.len() as u64
+    }
+}
+
+impl Bytes {
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
 }
 
 thread_local! {
     static CLIENTS: RefCell<HashMap<u64, Client>> = RefCell::new(HashMap::new());
+    static FEEDS: RefCell<HashMap<u64, Rc<Feed>>> = RefCell::new(HashMap::new());
 }
 
 fn client(id: u64) -> Result<Client, Error> {
@@ -63,7 +79,13 @@ where
     F: FnOnce(Client) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<T, Error>> + 'static,
 {
-    on_engine(move || Box::pin(async move { f(client(id)?).await })).await.map_err(Into::into)
+    on_engine(move || Box::pin(async move { f(client(id)?).await })).await?.map_err(Into::into)
+}
+
+/// The first thing an app does with the engine.
+#[uniffi::export]
+pub fn start() {
+    aza_rt::start("network.aza.chat");
 }
 
 #[uniffi::export]
@@ -74,18 +96,18 @@ pub fn engine_version() -> String {
 /// Finds a server and how to sign in there: `LoginDetails` as JSON.
 #[uniffi::export]
 pub async fn discover(server: String) -> Res<String> {
-    on_engine(move || Box::pin(async move { crate::discover(&server).await.map(|v| v.to_string()) })).await.map_err(Into::into)
+    on_engine(move || Box::pin(async move { crate::discover(&server).await.map(|v| v.to_string()) })).await?.map_err(Into::into)
 }
 
 /// The URL to sign in at.
 #[uniffi::export]
 pub async fn start_oauth(redirect_uri: String, client_uri: String, client_name: String, logo_uri: Option<String>) -> Res<String> {
-    on_engine(move || Box::pin(async move { crate::start_oauth(&redirect_uri, &client_uri, &client_name, logo_uri.as_deref()).await })).await.map_err(Into::into)
+    on_engine(move || Box::pin(async move { crate::start_oauth(&redirect_uri, &client_uri, &client_name, logo_uri.as_deref()).await })).await?.map_err(Into::into)
 }
 
 #[uniffi::export]
 pub async fn finish_oauth(callback_url: String) -> Res<()> {
-    on_engine(move || Box::pin(async move { crate::finish_oauth(&callback_url).await })).await.map_err(Into::into)
+    on_engine(move || Box::pin(async move { crate::finish_oauth(&callback_url).await })).await?.map_err(Into::into)
 }
 
 #[uniffi::export]
@@ -95,26 +117,80 @@ pub fn abort_oauth() {
 
 #[uniffi::export]
 pub async fn login_password(username: String, password: String, device_name: String) -> Res<()> {
-    on_engine(move || Box::pin(async move { crate::login_password(&username, &password, &device_name).await })).await.map_err(Into::into)
+    on_engine(move || Box::pin(async move { crate::login_password(&username, &password, &device_name).await })).await?.map_err(Into::into)
 }
 
 /// The user id of a sign-in that finished and waits for its store.
 #[uniffi::export]
 pub async fn new_session_user() -> Option<String> {
-    on_engine(|| Box::pin(async { crate::new_session_user() })).await
+    on_engine(|| Box::pin(async { crate::new_session_user() })).await.ok().flatten()
 }
 
 /// Deletes an account's stores: its folder.
 #[uniffi::export]
 pub async fn delete_stores(dir: String) -> Res<()> {
-    on_engine(move || Box::pin(async move { crate::delete_stores(&dir).await })).await.map_err(Into::into)
+    on_engine(move || Box::pin(async move { crate::delete_stores(&dir).await })).await?.map_err(Into::into)
 }
 
 /// Media bytes and their type.
 #[derive(uniffi::Record)]
 pub struct MediaData {
-    pub data: Vec<u8>,
+    pub data: Arc<Bytes>,
     pub mimetype: Option<String>,
+}
+
+/// The same as JavaScript gets it, for the tests: their reader is the web app's.
+impl Engine {
+    pub async fn list_js(&self, method: String, arg: String) -> Res<Bytes> {
+        let id = self.id;
+        let out = look_on_engine(move || Box::pin(async move { crate::list(&client(id)?, &method, &arg, true).await })).await??;
+        Ok(Bytes(Arc::new(out)))
+    }
+}
+
+impl Watch {
+    pub async fn next_js(&self) -> Res<Option<Bytes>> {
+        self.look(true).await
+    }
+
+    async fn look(&self, js: bool) -> Res<Option<Bytes>> {
+        let id = self.0;
+        let next = look_on_engine(move || {
+            Box::pin(async move {
+                let Some(feed) = FEEDS.with(|f| f.borrow().get(&id).cloned()) else { return Ok(None) };
+                feed.next(js).await
+            })
+        });
+        Ok(next.await?.map_err(EngineError::from)?.map(|b| Bytes(Arc::new(b))))
+    }
+}
+
+/// Something watched. Letting go of it ends it.
+#[derive(uniffi::Object)]
+pub struct Watch(u64);
+
+#[uniffi::export]
+impl Watch {
+    /// The next update, once there is one. Nil once the account is closed.
+    pub async fn next(&self) -> Res<Option<Arc<Bytes>>> {
+        Ok(self.look(false).await?.map(Arc::new))
+    }
+
+    /// Ends it now: whoever waits for the next update hears that there is none.
+    pub fn end(&self) {
+        let id = self.0;
+        on_engine_detached(move || {
+            if let Some(feed) = FEEDS.with(|f| f.borrow_mut().remove(&id)) {
+                feed.end();
+            }
+        });
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.end();
+    }
 }
 
 /// A signed-in account: its store open, syncing.
@@ -143,19 +219,18 @@ impl Engine {
     /// Opens an account's store in `dir` (with its 32-byte `key`): the session in it, or the
     /// sign-in that just finished. `sync`: start syncing (false: a notification's quick look).
     #[uniffi::constructor]
-    pub async fn open(dir: String, key: Vec<u8>, sync: bool, listener: Arc<dyn Listener>) -> Res<Arc<Engine>> {
+    pub async fn open(dir: String, key: Vec<u8>, sync: bool) -> Res<Arc<Engine>> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (user_id, device_id, homeserver) = on_engine(move || {
             Box::pin(async move {
-                let emitter: crate::rt::Emitter = Box::new(move |topic: &str, kind: &str, payload: &str| listener.emit(topic.to_owned(), kind.to_owned(), payload.to_owned()));
-                let c = crate::open(&dir, &key, emitter, sync).await?;
+                let c = crate::open(&dir, &key, sync).await?;
                 let out = (c.me.clone(), c.device.clone(), c.api.hs.clone());
                 CLIENTS.with(|m| m.borrow_mut().insert(id, c));
                 Ok::<_, Error>(out)
             })
         })
-        .await?;
+        .await??;
         Ok(Arc::new(Engine { id, user_id, device_id, homeserver }))
     }
 
@@ -171,24 +246,28 @@ impl Engine {
         self.homeserver.clone()
     }
 
-    /// Any request of the UI's (protocol.ts `Api`), its argument and answer as JSON.
+    /// Any request of the screens', its argument and answer as JSON.
     pub async fn call(&self, method: String, arg: String) -> Res<String> {
         with(self.id, move |c| async move { crate::call(&c, &method, &arg).await }).await
     }
 
-    /// A topic's first subscriber arrived (`timeline:…`, `typing:…`): start it.
-    pub async fn subscribe(&self, topic: String) -> Res<()> {
-        with(self.id, move |c| async move { crate::ops::subscribe(&c, &topic).await }).await
+    /// A request whose answer is a list: rows, as an update has them.
+    pub async fn list(&self, method: String, arg: String) -> Res<Arc<Bytes>> {
+        let id = self.id;
+        let out = look_on_engine(move || Box::pin(async move { crate::list(&client(id)?, &method, &arg, false).await })).await??;
+        Ok(Arc::new(Bytes(Arc::new(out))))
     }
 
-    /// A topic's last subscriber left.
-    pub fn unsubscribe(&self, topic: String) {
-        let id = self.id;
-        on_engine_detached(move || {
-            if let Ok(c) = client(id) {
-                crate::ops::unsubscribe(&c, &topic);
-            }
-        });
+    /// Watches a topic (`live`).
+    pub async fn watch(&self, topic: String) -> Res<Arc<Watch>> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        with(self.id, move |c| async move {
+            let feed = Rc::new(Feed::open(&c, &topic)?);
+            FEEDS.with(|f| f.borrow_mut().insert(id, feed));
+            Ok(Arc::new(Watch(id)))
+        })
+        .await
     }
 
     /// Media bytes: a thumbnail (with `width` and `height`) or the whole file.
@@ -196,7 +275,7 @@ impl Engine {
         with(self.id, move |c| async move {
             let size = width.zip(height).map(|(w, h)| (w, h, animated));
             let (bytes, mimetype) = crate::media(&c, &source, size, reload).await?;
-            Ok(MediaData { data: Arc::unwrap_or_clone(bytes), mimetype })
+            Ok(MediaData { data: Arc::new(Bytes(bytes)), mimetype })
         })
         .await
     }
@@ -230,7 +309,7 @@ impl Engine {
     /// they have.
     pub async fn close(&self) {
         let id = self.id;
-        on_engine(move || {
+        let _ = on_engine(move || {
             Box::pin(async move {
                 if let Some(c) = CLIENTS.with(|c| c.borrow_mut().remove(&id)) {
                     crate::close(&c);
@@ -253,7 +332,7 @@ impl Engine {
                 crate::logout(&c, &dir).await
             })
         })
-        .await
+        .await?
         .map_err(Into::into)
     }
 }

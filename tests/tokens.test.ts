@@ -42,7 +42,7 @@ test('the app and its notification extension refresh in turns on one store, and 
 	engines.push(app);
 	await app.signIn(HS, 'ana', PASSWORD);
 	await app.until('rooms', `"id":"${roomId}"`);
-	await app.run('subscribe', `timeline:${roomId}`);
+	await app.subscribe(`timeline:${roomId}`);
 
 	// Notifications while the app is open: each opens the store to look, and refreshes the token
 	// it finds there, which the app's own (in memory) then isn't.
@@ -51,7 +51,7 @@ test('the app and its notification extension refresh in turns on one store, and 
 		const look = new Engine({ dir: app.dir, key: app.key });
 		engines.push(look);
 		try {
-			await look.run('open', app.dir, app.key, false);
+			await look.open(false);
 			const n = await look.call('notification', { roomId, eventId, catchUp: true });
 			expect(n.text).toBe(`ping ${i}`);
 			// And a request of its own (an encrypted chat's keys, in the app): one with the token it found.
@@ -119,17 +119,17 @@ test('a photo on its way when the app goes to the background goes when it comes 
 	engines.push(phone);
 	await phone.signIn(slowLink(1_500), 'ben', PASSWORD);
 	await phone.until('rooms', `"id":"${roomId}"`);
-	await phone.run('subscribe', `timeline:${roomId}`);
+	await phone.subscribe(`timeline:${roomId}`);
 
 	const bytes = crypto.getRandomValues(new Uint8Array(256 * 1024));
 	await phone.run('sendAttachment', { roomId, localId: 'away1', filename: 'away.jpg', mimetype: 'image/jpeg', kind: 'image', width: 4, height: 4 }, Buffer.from(bytes).toString('hex'));
 	// Closed while it's still going up, as the app closes the engine in the background.
 	await phone.until(`timeline:${roomId}`, '"filename":"away.jpg"');
 	await phone.run('close');
-	await phone.run('open', phone.dir, phone.key, true);
+	await phone.open();
 	// Shown again from the store, and sent.
 	await phone.until('rooms', `"id":"${roomId}"`);
-	await phone.run('subscribe', `timeline:${roomId}`);
+	await phone.subscribe(`timeline:${roomId}`);
 	const got = await app.until(`timeline:${roomId}`, '"filename":"away.jpg"', 90_000);
 	const source = find(got.data, (o) => o.filename === 'away.jpg')?.media?.source;
 	expect(source).toBeTruthy();

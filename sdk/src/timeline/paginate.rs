@@ -68,6 +68,7 @@ pub async fn positions(c: &Client, room: &str, ids: &[Option<String>]) -> Result
 
 /// Scroll and background search both fill the newest gap, or start at the end of a new room.
 pub async fn page(c: &Client, room: &str, limit: u32, low: bool) -> Result<()> {
+    crate::history::imported(c, room).await?;
     let target = c.with_room(room, |r| {
         if r.rec.chunks.is_empty() {
             return Some((0, None));

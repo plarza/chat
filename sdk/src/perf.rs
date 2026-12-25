@@ -5,6 +5,7 @@ use serde_json::json;
 use super::*;
 use crate::api::Session;
 use crate::client::RoomState;
+use crate::live::Feed;
 use crate::model::{Ev, EvRecord, Event, RoomRecord};
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -16,7 +17,7 @@ const TOPIC: &str = "timeline:!0:example.org";
 
 // These fixtures share the native engine thread and its single pending
 // sign-in. Reserve it through open(), then let the benchmarks run concurrently.
-async fn open_fixture(prefix: &str, emit: rt::Emitter) -> Client {
+async fn open_fixture(prefix: &str) -> Client {
     static SIGN_IN: async_lock::Mutex<()> = async_lock::Mutex::new(());
     let _guard = SIGN_IN.lock().await;
     signin::fixture(Session {
@@ -28,7 +29,7 @@ async fn open_fixture(prefix: &str, emit: rt::Emitter) -> Client {
         expires_at: None,
         oauth: None,
     });
-    open(prefix, &[42; 32], emit, false).await.unwrap()
+    open(prefix, &[42; 32], false).await.unwrap()
 }
 
 fn event(n: i64) -> Ev {
@@ -59,11 +60,8 @@ fn incoming() {
             let dir = std::env::temp_dir().join(format!("chat-perf-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();
             let prefix = dir.to_str().unwrap();
-            let bytes = Rc::new(Cell::new(0));
-            let emitted = bytes.clone();
-            let c = open_fixture(prefix, Box::new(move |_, _, data| {
-                emitted.set(emitted.get() + data.len());
-            })).await;
+            let bytes = Cell::new(0);
+            let c = open_fixture(prefix).await;
 
             let ids: Vec<_> = (0..200).map(|i| format!("!{i}:example.org")).collect();
             for id in &ids {
@@ -84,13 +82,24 @@ fn incoming() {
                 c.rooms.borrow_mut().insert(id.clone(), r);
             }
             c.refresh(&ids.iter().cloned().collect());
-            ops::subscribe(&c, TOPIC).await.unwrap();
+            let (list, room) = (Feed::open(&c, "rooms").unwrap(), Feed::open(&c, TOPIC).unwrap());
+            for f in [&list, &room] {
+                f.next(false).await.unwrap();
+            }
+            let take = async || {
+                for f in [&list, &room] {
+                    if let Some(Some(b)) = futures::FutureExt::now_or_never(f.next(false)).map(|r| r.unwrap()) {
+                        bytes.set(bytes.get() + b.len());
+                    }
+                }
+            };
 
             let mut seq = 3000;
             for (label, window) in [("open", 40), ("scrolled", 1000), ("other rooms", 0)] {
                 if window > 0 {
                     c.views.borrow_mut().get_mut(ROOM).unwrap().window = window;
-                    timeline::refresh(&c, ROOM);
+                    c.refresh(&BTreeSet::from([ROOM.to_owned()]));
+                    take().await;
                 }
                 let count = 400;
                 let batch: Vec<_> = (seq..seq + count).map(event).collect();
@@ -108,6 +117,7 @@ fn incoming() {
                         r.events.as_mut().unwrap().push(e);
                     });
                     c.refresh(&BTreeSet::from([id.to_owned()]));
+                    take().await;
                 }
                 println!(
                     "{label}: {:.2} µs/arrival, {} bytes emitted/arrival",
@@ -115,7 +125,7 @@ fn incoming() {
                     bytes.get() / count as usize
                 );
             }
-            ops::unsubscribe(&c, TOPIC);
+            drop((list, room));
             println!(
                 "Retained events after close: {}",
                 c.with_room(ROOM, |r| r.events().len()).unwrap()
@@ -124,7 +134,8 @@ fn incoming() {
             drop(c);
             delete_stores(prefix).await.unwrap();
         })
-    }));
+    }))
+    .unwrap();
 }
 
 /// Train on the first 2,000 events. Evaluate on unseen messages with varied
@@ -194,7 +205,7 @@ fn indexed_updates_match_rebuild() {
         Box::pin(async {
             let dir = std::env::temp_dir().join(format!("chat-projection-{}", std::process::id()));
             let prefix = dir.to_str().unwrap();
-            let c = open_fixture(prefix, Box::new(|_, _, _| {})).await;
+            let c = open_fixture(prefix).await;
             let ids: Vec<_> = (0..35).map(|i| format!("!{i}:example.org")).collect();
             for id in &ids {
                 let rec = RoomRecord {
@@ -208,7 +219,8 @@ fn indexed_updates_match_rebuild() {
                 c.rooms.borrow_mut().insert(id.clone(), r);
             }
             c.refresh(&ids.iter().cloned().collect());
-            ops::subscribe(&c, TOPIC).await.unwrap();
+            let feed = Feed::open(&c, TOPIC).unwrap();
+            feed.next(false).await.unwrap();
             for n in 0..160_i64 {
                 let peer = &ids[(n as usize * 13 % 34) + 1];
                 c.with_room_mut(peer, |r| {
@@ -259,13 +271,16 @@ fn indexed_updates_match_rebuild() {
                 let window = if n % 31 < 17 { 40 } else { 200 };
                 c.views.borrow_mut().get_mut(ROOM).unwrap().window = window;
                 c.refresh(&BTreeSet::from([ROOM.to_owned(), peer.clone()]));
+                timeline::current(&c, ROOM);
                 let mut fresh = client::View {
                     subscription: 0,
                     room: ROOM.to_owned(),
                     kind: client::ViewKind::Room,
                     items: vec![],
-                    version: 0,
-                    pagination: "idle",
+                    dirty: true,
+                    watchers: 0,
+                    failed: None,
+                    pagination: Default::default(),
                     window,
                     projection: Default::default(),
                 };
@@ -274,7 +289,7 @@ fn indexed_updates_match_rebuild() {
                 let got = &views[ROOM].items;
                 assert_eq!(got.len(), expected.len(), "length at {n}");
                 for (x, y) in got.iter().zip(expected) {
-                    assert_eq!(x.json, y.json, "row at {n}");
+                    assert_eq!(*x, y, "row at {n}");
                 }
                 let rooms = c.rooms.borrow();
                 let mut expected: Vec<_> = rooms
@@ -298,7 +313,7 @@ fn indexed_updates_match_rebuild() {
                     "order at {n}"
                 );
             }
-            ops::unsubscribe(&c, TOPIC);
+            drop(feed);
             // Two cancelled readers of a closed room must never leave a
             // decoded window outside the warm set. Test the same path for
             // cancellation before a commit and for a clean window.
@@ -322,7 +337,8 @@ fn indexed_updates_match_rebuild() {
             drop(c);
             delete_stores(prefix).await.unwrap();
         })
-    }));
+    }))
+    .unwrap();
 }
 
 /// Replay a fleet of busy chats through the production sync decoder, crypto,
@@ -335,7 +351,7 @@ fn working_set() {
         Box::pin(async {
             let dir = std::env::temp_dir().join(format!("chat-working-set-{}", std::process::id()));
             let prefix = dir.to_str().unwrap();
-            let c = open_fixture(prefix, Box::new(|_, _, _| {})).await;
+            let c = open_fixture(prefix).await;
             c.crypto_busy.set(true);
             let start = Instant::now();
             let mut n = 0;
@@ -373,7 +389,8 @@ fn working_set() {
                     let id = format!("!{i}:example.org");
                     let topic = format!("timeline:{id}");
                     let t = Instant::now();
-                    ops::subscribe(&c, &topic).await.unwrap();
+                    let feed = Feed::open(&c, &topic).unwrap();
+                    feed.next(false).await.unwrap();
                     us.push(t.elapsed().as_micros());
                     assert_eq!(
                         c.with_room(&id, |r| r.events().last().unwrap().event_id.clone())
@@ -381,7 +398,7 @@ fn working_set() {
                         format!("$message-{}", (i + 1) * 100)
                     );
                     assert!(c.views.borrow()[&id].items.len() >= 40);
-                    ops::unsubscribe(&c, &topic);
+                    drop(feed);
                 }
                 us.sort_unstable();
                 println!(
@@ -396,7 +413,7 @@ fn working_set() {
             assert!(resident() <= 8 * 100);
             close(&c);
             drop(c);
-            let c = open(prefix, &[42; 32], Box::new(|_, _, _| {}), false).await.unwrap();
+            let c = open(prefix, &[42; 32], false).await.unwrap();
             // The offline client intentionally does not start sync or hydrate
             // the directory. Read the records back from SQLCipher and rebuild
             // the list through the same path as a live account.
@@ -407,13 +424,15 @@ fn working_set() {
             c.refresh(&ids);
             assert_eq!(c.list.borrow().order.len(), 256);
             let cached = c.with_room(ROOM, |r| r.rec.summary.clone()).flatten().unwrap();
-            assert_eq!(cached["latest"]["text"], "Message number 100");
-            ops::subscribe(&c, TOPIC).await.unwrap();
+            assert_eq!(cached.latest.as_ref().unwrap().text, "Message number 100");
+            let feed = Feed::open(&c, TOPIC).unwrap();
+            feed.next(false).await.unwrap();
             assert_eq!(c.with_room(ROOM, |r| r.events().len()), Some(100));
-            ops::unsubscribe(&c, TOPIC);
+            drop(feed);
             close(&c);
             drop(c);
             delete_stores(prefix).await.unwrap();
         })
-    }));
+    }))
+    .unwrap();
 }

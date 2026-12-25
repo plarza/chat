@@ -12,11 +12,12 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
-use crate::model::{EvRecord, Event};
+use crate::model::{EvRecord, Event, RoomRecord};
+use crate::timeline::item::{Content, Kind, Message, Row, Sending};
 use crate::timeline::{self, Ctx};
 use crate::{api, crypto, rt, media};
 
@@ -183,62 +184,55 @@ pub fn new_txn() -> String {
     format!("c{}{}", rt::now_ms(), b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
-/// A local echo as a `TEvent`.
-pub fn echo_item(cx: &Ctx, e: &Echo) -> Value {
+/// A local echo's row.
+pub fn echo_item(cx: &Ctx, e: &Echo) -> Row {
     let me = &cx.c.me;
-    let raw = json!({ "type": e.kind, "content": e.content, "sender": me, "origin_server_ts": e.ts, "event_id": "" }).to_string();
-    let ev = Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: Some(e.txn.clone()), redacted_by: None });
-    let mut t = ev.as_ref().map(|ev| timeline::content(&cx.room.rec, ev, None, me)).unwrap_or(Value::Null);
+    let mut content = echo_content(&cx.room.rec, &e.kind, &e.content, me, e.ts);
     if let Some(u) = &e.upload
-        && t["type"] == "media"
+        && let Content::Media { media, .. } = &mut content
     {
         // Until it's uploaded, the file shows from here.
-        t["media"]["source"] = json!({ "local": u.local_id }).to_string().into();
+        media.source = json!({ "local": u.local_id }).to_string();
         if u.thumbnail.is_some() {
-            t["media"]["thumbnail"] = json!({ "local": format!("{}#thumb", u.local_id) }).to_string().into();
+            media.thumbnail = Some(json!({ "local": format!("{}#thumb", u.local_id) }).to_string());
         }
     }
     let (name, avatar, _) = timeline::profile(&cx.room.rec, me);
-    let mut v = Map::new();
-    v.insert("kind".into(), "event".into());
-    v.insert("id".into(), e.id.clone().into());
-    if let State::Sent { event_id } = &e.state {
-        v.insert("eventId".into(), event_id.clone().into());
-    }
-    v.insert("txnId".into(), e.txn.clone().into());
-    v.insert("senderId".into(), me.clone().into());
-    if let Some(n) = name.or_else(|| cx.c.profile.borrow().0.clone()) {
-        v.insert("senderName".into(), n.into());
-    }
-    if let Some(a) = avatar {
-        v.insert("senderAvatar".into(), a.into());
-    }
-    v.insert("isOwn".into(), true.into());
-    v.insert("ts".into(), e.ts.into());
-    let editable = t["type"] == "text";
-    v.insert("content".into(), t);
-    v.insert("edited".into(), false.into());
-    v.insert("editable".into(), editable.into());
-    v.insert("canReply".into(), matches!(e.state, State::Sent { .. }).into());
-    v.insert("reactions".into(), json!([]));
-    v.insert("readBy".into(), json!([]));
-    let send = match &e.state {
-        State::Sending => match e.progress {
-            Some((cur, total)) => json!({ "state": "sending", "progress": { "current": cur, "total": total } }),
-            None => json!({ "state": "sending" }),
-        },
-        State::Failed { error, recoverable } => json!({ "state": "failed", "error": error, "recoverable": recoverable }),
-        State::Sent { .. } => json!({ "state": "sent" }),
+    let event_id = if let State::Sent { event_id } = &e.state { Some(event_id.clone()) } else { None };
+    let message = Message {
+        txn: Some(e.txn.clone()),
+        sender: me.clone(),
+        name: name.or_else(|| cx.c.profile.borrow().0.clone()),
+        avatar,
+        ambiguous: false,
+        own: true,
+        ts: e.ts,
+        edited: false,
+        editable: matches!(content, Content::Text { .. }),
+        can_reply: event_id.is_some(),
+        event_id,
+        reactions: vec![],
+        read_by: vec![],
+        sending: Some(match &e.state {
+            State::Sending => Sending::Going(e.progress),
+            State::Failed { error, recoverable } => Sending::Failed { error: error.clone(), recoverable: *recoverable },
+            State::Sent { .. } => Sending::Sent,
+        }),
+        reply: e.content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str().map(|r| timeline::embedded(cx, r)),
+        thread_root: e.thread.clone(),
+        thread: None,
+        shield: None,
+        jumbo: false,
+        content,
     };
-    v.insert("send".into(), send);
-    if let Some(r) = e.content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str() {
-        v.insert("replyTo".into(), timeline::embedded(cx, r));
-    }
-    if let Some(t) = &e.thread {
-        v.insert("threadRoot".into(), t.clone().into());
-    }
-    v.insert("isLocal".into(), true.into());
-    Value::Object(v)
+    Row { id: e.id.clone(), kind: Kind::Message(message) }
+}
+
+/// What an event will say once it's sent.
+fn echo_content(rec: &RoomRecord, kind: &str, content: &Value, me: &str, ts: u64) -> Content {
+    let raw = json!({ "type": kind, "content": content, "sender": me, "origin_server_ts": ts, "event_id": "" }).to_string();
+    let ev = Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None });
+    ev.map_or(Content::Unsupported { kind: kind.to_owned() }, |ev| timeline::content(rec, &ev, None, me))
 }
 
 fn changed(c: &Client, room: &str) {
@@ -255,8 +249,8 @@ pub fn write_queue(c: &Client, b: &mut crate::store::Batch) -> Result<()> {
     b.meta("sends", &stored)?;
     b.meta("send_files", &files)?;
     for id in q.stored_files.difference(&files) {
-        b.del_media(&file_key(id));
-        b.del_media(&format!("{}#thumb", file_key(id)));
+        b.del_file(&file_key(id));
+        b.del_file(&format!("{}#thumb", file_key(id)));
     }
     q.stored_files = files;
     Ok(())
@@ -269,7 +263,7 @@ async fn save_with(c: &Client, mut b: crate::store::Batch) -> Result<()> {
 
 async fn save(c: &Client) {
     if let Err(e) = save_with(c, crate::store::Batch::default()).await {
-        rt::warn(&format!("[send] couldn't store the queue: {e}"));
+        aza_rt::warn!("couldn't store the queue of sends", why = aza_rt::kind(&e));
     }
 }
 
@@ -290,12 +284,7 @@ pub async fn enqueue_id(c:&Client,room:&str,kind:&str,content:Value,thread:Optio
     if c.sends.borrow().echoes.iter().any(|e|e.txn==txn) || c.with_room(room,|r|r.events().iter().rev().any(|e|e.sender==c.me && e.txn_id()==Some(&txn))).unwrap_or(false) {
         return Ok(txn);
     }
-    let preview = {
-        let raw = json!({ "type": kind, "content": content, "sender": c.me, "origin_server_ts": rt::now_ms(), "event_id": "" }).to_string();
-        Event::parse(EvRecord { seq: 0, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None })
-            .and_then(|ev| c.with_room(room, |r| timeline::preview_of(&timeline::content(&r.rec, &ev, None, &c.me))))
-            .unwrap_or_default()
-    };
+    let preview = c.with_room(room, |r| echo_content(&r.rec, kind, &content, &c.me, rt::now_ms()).preview()).unwrap_or_default();
     let echo = Echo {
         id: format!("txn:{txn}"),
         txn: txn.clone(),
@@ -316,16 +305,16 @@ pub async fn enqueue_id(c:&Client,room:&str,kind:&str,content:Value,thread:Optio
     if let Some(u) = &echo.upload
         && u.size() <= STORED_FILE
     {
-        b.media(&file_key(&u.local_id), u.data.clone())?;
+        b.file(&file_key(&u.local_id), u.data.clone());
         if let Some((t, _)) = &u.thumbnail {
-            b.media(&format!("{}#thumb", file_key(&u.local_id)), t.clone())?;
+            b.file(&format!("{}#thumb", file_key(&u.local_id)), t.clone());
         }
         echo.file = Some(StoredFile { local_id: u.local_id.clone(), mimetype: u.mimetype.clone(), filename: u.filename.clone(), thumb_mime: u.thumbnail.as_ref().map(|t| t.1.clone()) });
     }
     c.sends.borrow_mut().echoes.push(echo);
     changed(c, room);
     if let Err(error) = save_with(c, b).await {
-        rt::warn(&format!("[send] couldn't store the queue: {error}"));
+        aza_rt::warn!("couldn't store the queue of sends", why = aza_rt::kind(&error));
     }
     drive(c, room);
     Ok(txn)
@@ -375,7 +364,7 @@ pub fn drive(c: &Client, room: &str) {
                     }).await;
                 }
                 Err(e) => {
-                    rt::warn(&format!("[send] failed in {room}: {e}"));
+                    aza_rt::warn!("a send failed", why = aza_rt::kind(&e), status = e.status());
                     if let Some(x) = c.sends.borrow_mut().echoes.iter_mut().find(|x| x.txn == echo.txn) {
                         x.state = State::Failed { error: e.to_string(), recoverable: e.is_transient() };
                         x.progress = None;
@@ -390,18 +379,21 @@ pub fn drive(c: &Client, room: &str) {
 }
 
 async fn send_one(c: &Client, echo: &Echo) -> Result<String> {
+    // A chat whose settings haven't come yet (just joined, or being read in again) may be encrypted.
+    let encrypted = || c.with_room(&echo.room, |r| r.rec.encryption()).flatten();
+    c.runtime.until(&echo.room, 30_000, || encrypted().is_some()).await;
+    let encrypted = encrypted().ok_or_else(|| Error::Network("Waiting for the chat".into()))?;
     let mut content = echo.content.clone();
     // Uploaded already (before a failed send, or a reload): it isn't again.
     let uploaded = content.get("url").is_some() || content.get("file").is_some();
     if let Some(up) = echo.upload.as_ref().filter(|_| !uploaded) {
-        content = media::upload_for_send(c, echo, up).await?;
+        content = media::upload_for_send(c, echo, up, encrypted).await?;
         if let Some(e) = c.sends.borrow_mut().echoes.iter_mut().find(|e| e.txn == echo.txn) {
             e.content = content.clone();
             e.progress = None;
         }
         save(c).await;
     }
-    let encrypted = c.with_room(&echo.room, |r| r.rec.is_encrypted()).unwrap_or(false);
     let (kind, body) = if encrypted { ("m.room.encrypted".to_owned(), crypto::encrypt(c, &echo.room, &echo.kind, &content).await?) } else { (echo.kind.clone(), content) };
     let path = format!("/_matrix/client/v3/rooms/{}/send/{}/{}", api::encode(&echo.room), api::encode(&kind), api::encode(&echo.txn));
     {
@@ -529,6 +521,9 @@ pub async fn restore(c: &Client) -> Result<()> {
     }
     for (room, entries) in sent {
         let gone = !c.room_exists(&room);
+        if !gone {
+            crate::history::imported(c, &room).await?;
+        }
         let positions = if gone {
             Default::default()
         } else {
@@ -542,7 +537,7 @@ pub async fn restore(c: &Client) -> Result<()> {
     }
     for e in &mut queue.echoes {
         let Some(f) = e.file.clone() else { continue };
-        let data = c.store.media(&file_key(&f.local_id)).await?;
+        let data = c.store.file(&file_key(&f.local_id)).await?;
         let uploaded = e.content.get("url").is_some() || e.content.get("file").is_some();
         let Some(data) = data else {
             if uploaded {
@@ -553,7 +548,7 @@ pub async fn restore(c: &Client) -> Result<()> {
             continue;
         };
         let thumbnail = match &f.thumb_mime {
-            Some(m) => c.store.media(&format!("{}#thumb", file_key(&f.local_id))).await?.map(|t| (std::sync::Arc::new(t), m.clone())),
+            Some(m) => c.store.file(&format!("{}#thumb", file_key(&f.local_id))).await?.map(|t| (std::sync::Arc::new(t), m.clone())),
             None => None,
         };
         let data = std::sync::Arc::new(data);

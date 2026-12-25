@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
+use crate::store::MEDIA_ITEM;
 use crate::timeline::send::Echo;
 use crate::{api, rt};
 
@@ -58,12 +59,10 @@ fn mxc_parts(mxc: &str) -> Result<(&str, &str)> {
 pub type Fetched = (Arc<Vec<u8>>, Option<String>);
 type Pending = WeakShared<LocalBoxFuture<'static, Result<Fetched>>>;
 
-/// A worker can serve successive accounts. Each store owns its own eviction
-/// order and shares downloads only between callers on that account.
+/// Downloads under way, shared by everyone on the account who asks for the same thing.
 #[derive(Default)]
 pub struct Cache {
     inflight: RefCell<HashMap<String, Pending>>,
-    index: RefCell<Option<std::collections::VecDeque<(String, u64)>>>,
 }
 
 async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
@@ -98,61 +97,6 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
     Ok((Arc::new(res.body), mime))
 }
 
-/// What the media cache keeps: its entries, oldest first, with their sizes.
-const CACHE_BYTES: u64 = 256 * 1024 * 1024;
-const CACHE_ITEM: usize = 16 * 1024 * 1024;
-
-async fn index(c: &Client) {
-    if c.media.index.borrow().is_some() {
-        return;
-    }
-    let loaded: Vec<(String, u64)> = c.store.meta("media_index").await.ok().flatten().unwrap_or_default();
-    c.media.index.borrow_mut().get_or_insert_with(|| loaded.into());
-}
-
-/// Media seen before, from this device's store: a reload shows it without the network.
-async fn cached(c: &Client, key: &str) -> Option<Fetched> {
-    let mut raw = c.store.media(key).await.ok().flatten()?;
-    let n = *raw.first()? as usize;
-    let mime = std::str::from_utf8(raw.get(1..1 + n)?).ok().filter(|m| !m.is_empty()).map(str::to_owned);
-    raw.drain(..1 + n);
-    Some((Arc::new(raw), mime))
-}
-
-/// Keeps fetched media, the oldest going once the cache is full.
-async fn keep(c: &Client, key: String, bytes: Arc<Vec<u8>>, mime: Option<String>) {
-    index(c).await;
-    let mut batch = crate::store::Batch::default();
-    {
-        let mut i = c.media.index.borrow_mut();
-        let idx = i.as_mut().expect("loaded above");
-        idx.retain(|(k, _)| *k != key);
-        if bytes.len() > CACHE_ITEM {
-            batch.del_media(&key);
-        } else {
-            let m = mime.filter(|m| m.len() <= u8::MAX as usize).unwrap_or_default();
-            let mut raw = Vec::with_capacity(1 + m.len() + bytes.len());
-            raw.push(m.len() as u8);
-            raw.extend_from_slice(m.as_bytes());
-            raw.extend_from_slice(&bytes);
-            idx.push_back((key.clone(), raw.len() as u64));
-            let mut total: u64 = idx.iter().map(|(_, s)| s).sum();
-            while total > CACHE_BYTES && idx.len() > 1 {
-                let (k, size) = idx.pop_front().expect("not empty");
-                total -= size;
-                batch.del_media(&k);
-            }
-            if batch.media(&key, Arc::new(raw)).is_err() {
-                return;
-            }
-        }
-        if batch.meta("media_index", idx).is_err() {
-            return;
-        }
-    }
-    let _ = c.store.commit(batch, false).await;
-}
-
 /// A media reference's bytes (and type): a thumbnail at `size`, or the whole file.
 pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>, reload: bool) -> Result<Fetched> {
     let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
@@ -175,16 +119,16 @@ pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>, relo
             let next = async move {
                 // A user-initiated retry after decoding failed must reach the
                 // server, even if the truncated response was cached as HTTP 200.
-                if !reload && let Some(hit) = cached(&owner, &entry).await {
-                    return Ok(hit);
+                if !reload && let Ok(Some((bytes, mime))) = owner.store.media(&entry).await {
+                    return Ok((Arc::new(bytes), mime));
                 }
                 let got = load_from(&owner, &src, size).await?;
-                if reload || got.0.len() <= CACHE_ITEM {
+                if reload || got.0.len() <= MEDIA_ITEM {
                     // Finish the cache transaction before dropping the shared
                     // request. Closing the engine can cancel a detached write,
                     // and a racing retry could otherwise restore stale bytes.
                     // An oversized replacement still evicts the damaged copy.
-                    keep(&owner, entry, got.0.clone(), got.1.clone()).await;
+                    let _ = owner.store.keep_media(&entry, got.0.clone(), got.1.clone()).await;
                 }
                 Ok(got)
             }.boxed_local().shared();
@@ -253,11 +197,10 @@ fn encrypt(data: &[u8]) -> Result<(Vec<u8>, Value)> {
 
 /// Uploads a send's file (and thumbnail), encrypted in an encrypted room; answers the content
 /// with them in.
-pub async fn upload_for_send(c: &Client, echo: &Echo, up: &Rc<Upload>) -> Result<Value> {
-    let encrypted = c.with_room(&echo.room, |r| r.rec.is_encrypted()).unwrap_or(false);
+pub async fn upload_for_send(c: &Client, echo: &Echo, up: &Rc<Upload>, encrypted: bool) -> Result<Value> {
     let total = up.size();
     let thumb_len = up.thumbnail.as_ref().map(|t| t.0.len() as u64).unwrap_or(0);
-    let (cc, id, local) = (c.clone(), echo.id.clone(), up.local_id.clone());
+    let (cc, id) = (c.clone(), echo.id.clone());
     let report = move |sent: u64| {
         let done = sent.min(total);
         let room = {
@@ -269,9 +212,7 @@ pub async fn upload_for_send(c: &Client, echo: &Echo, up: &Rc<Upload>) -> Result
             e.progress = Some((done, total));
             e.room.clone()
         };
-        let progress = json!({ "current": done, "total": total });
-        cc.emit(&format!("upload:{local}"), "event", &progress.to_string());
-        crate::timeline::upload_progress(&cc, &room, &id, &progress);
+        crate::timeline::upload_progress(&cc, &room, &id, (done, total));
     };
     let report = Rc::new(report);
     let key = up.abort_key();

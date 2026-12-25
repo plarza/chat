@@ -1,27 +1,35 @@
-//! The account's own store: one SQLite database (SQLCipher: the whole file is encrypted, its
-//! search index too), on OPFS in the browser and in the account's folder on iPhone.
+//! The account's own store: one SQLite file (aza-store over SQLCipher: the whole file is
+//! encrypted, its search index too), in the account's folder on iPhone and in OPFS in a browser.
+//! One thread writes and others read, so opening a chat never waits for history being stored.
 //!
 //! - `rooms`: each room's record, and a number its events go by (a room id is long; an event
 //!   row says which room it's in with the number).
 //! - `events`: every event of every room, by room and position; its id's 64-bit hash, to find
 //!   it by; while it can't be read, the Megolm session it waits for; and for a message, what it
-//!   says (`body`: an edit's text, if it was edited), who said it and when, for search.
+//!   says (`body`: an edit's text, if it was edited), who said it and when, for search. Its row
+//!   number is when it was sent, so searches answer newest first and stop early.
 //! - `message_links`: where the edits and redactions of a message are in its room.
-//! - `texts_fts`: the search index over those bodies (FTS5, trigram: any part of a word matches,
-//!   in any script, accents and case aside). An edit's text replaces what it edits, even when it
-//!   arrives first (history is read newest first); a redaction takes it out.
-//! - `meta` and `media`: small values, and media kept on the device.
+//! - `words`: the search index over those bodies: any part of a word matches, in any script,
+//!   accents and case aside. An edit's text replaces what it edits, even when it arrives first
+//!   (history is read newest first); a redaction takes it out.
+//! - `meta`: small values. `files`: attachments waiting to be sent.
+//! - `import`: what's still to come from the store of the app before this one (`old`).
 //! - Events are compressed (zstd) with a dictionary trained on the account's own, once there are
 //!   enough of them: a few hundred bytes of JSON each, too small to compress on their own. Each
 //!   row's first byte says how it's stored; those stored before the dictionary are compressed
-//!   again in the background (`compact`). Native packs the file once, OPFS reuses free pages.
+//!   again in the background (`compact`).
+//!
+//! Pictures seen before are in a file of their own (`media`): they can be fetched again, and
+//! storing them never holds up a message.
 //!
 //! A write is one transaction: a sync response's rooms, events, their text and the position it
 //! moved to commit together or not at all.
 
 use std::rc::Rc;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use aza_store::rusqlite::{self, Connection, OptionalExtension, params};
+use aza_store::text::Index;
+use aza_store::{Options, Schema};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -46,13 +54,14 @@ enum Write {
     Event { room: String, seq: i64, id: String, ts: u64, utd: Option<String>, v: Vec<u8>, text: Option<Text> },
     DelEvent(String, i64),
     ClearEvents(String),
-    Media(String, std::sync::Arc<Vec<u8>>),
-    DelMedia(String),
+    File(String, std::sync::Arc<Vec<u8>>),
+    DelFile(String),
 }
 
 pub struct Store {
-    db: rt::Db,
-    pub name: String,
+    db: aza_store::Store,
+    media: aza_store::Store,
+    old: old::Old,
     codec: std::sync::Arc<std::sync::RwLock<Option<std::sync::Arc<Codec>>>>,
 }
 
@@ -122,64 +131,37 @@ fn store_err(e: impl std::fmt::Display) -> Error {
     Error::Store(e.to_string())
 }
 
-const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, n INTEGER NOT NULL UNIQUE, v BLOB) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS events (
-    n INTEGER PRIMARY KEY, room INTEGER NOT NULL, seq INTEGER NOT NULL, h INTEGER NOT NULL, utd TEXT,
-    body TEXT, sender TEXT, ts INTEGER, emotes TEXT, v BLOB NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS events_at ON events (room, seq);
-CREATE INDEX IF NOT EXISTS events_h ON events (h);
-CREATE INDEX IF NOT EXISTS events_utd ON events (utd) WHERE utd IS NOT NULL;
-DROP INDEX IF EXISTS events_said;
-CREATE INDEX IF NOT EXISTS events_by_room ON events (room, n) WHERE body IS NOT NULL;
-CREATE TABLE IF NOT EXISTS media (k TEXT PRIMARY KEY, v BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS message_links (
-    room INTEGER NOT NULL, target TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (room, target, seq)
-) WITHOUT ROWID;
-CREATE VIRTUAL TABLE IF NOT EXISTS texts_fts USING fts5(
-    body, content = 'events', content_rowid = 'n', tokenize = 'trigram remove_diacritics 1'
-);
-CREATE TRIGGER IF NOT EXISTS events_ai AFTER INSERT ON events WHEN new.body IS NOT NULL BEGIN
-    INSERT INTO texts_fts (rowid, body) VALUES (new.n, new.body);
-END;
-CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events WHEN old.body IS NOT NULL BEGIN
-    INSERT INTO texts_fts (texts_fts, rowid, body) VALUES ('delete', old.n, old.body);
-END;
-CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE OF body ON events BEGIN
-    INSERT INTO texts_fts (texts_fts, rowid, body) SELECT 'delete', old.n, old.body WHERE old.body IS NOT NULL;
-    INSERT INTO texts_fts (rowid, body) SELECT new.n, new.body WHERE new.body IS NOT NULL;
-END;
-";
-
-/// How rooms' histories are laid out (`timeline::chunks`). A store laid out otherwise has its
-/// rooms and events read in again from the server: sessions, keys and media stay. 3: stores
-/// from before sent messages were placed where the server has them (they could sit after
-/// newer ones).
-const LAYOUT: i64 = 3;
-
-/// Lays a store out as `LAYOUT` says, if it isn't: what's in it of rooms and their events goes,
-/// and sync starts over (keeping its place in to-device messages, which the server sends once).
-fn lay_out(c: &mut Connection) -> rusqlite::Result<()> {
-    let layout: Option<i64> = c.query_row("SELECT v FROM meta WHERE k = 'layout'", [], |r| r.get::<_, Vec<u8>>(0)).optional()?.and_then(|v| unpack(&v).ok());
-    if layout == Some(LAYOUT) {
-        return Ok(());
-    }
-    let tx = c.transaction()?;
-    tx.execute("DELETE FROM events", [])?;
-    tx.execute("DELETE FROM message_links", [])?;
-    tx.execute("DROP TABLE IF EXISTS edits", [])?;
-    tx.execute("DELETE FROM rooms", [])?;
-    tx.execute("INSERT INTO texts_fts (texts_fts) VALUES ('rebuild')", [])?;
-    let sync: Option<Vec<u8>> = tx.query_row("SELECT v FROM meta WHERE k = 'sync'", [], |r| r.get(0)).optional()?;
-    if let Some(pos) = sync.and_then(|v| unpack::<crate::client::SyncPos>(&v).ok()) {
-        let fresh = crate::client::SyncPos { to_device_since: pos.to_device_since, ..Default::default() };
-        tx.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('sync', ?1)", [rmp_serde::to_vec_named(&fresh).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?])?;
-    }
-    tx.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('layout', ?1)", [rmp_serde::to_vec_named(&LAYOUT).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?])?;
-    tx.commit()
+fn schema() -> Schema {
+    let words = Index { name: "words", table: "events", id: "n", columns: &["body"], scopes: &["room"], inside: true }.sql();
+    Schema::Keep(vec![
+        "CREATE TABLE meta (k TEXT PRIMARY KEY, v BLOB NOT NULL) STRICT, WITHOUT ROWID;
+         CREATE TABLE rooms (id TEXT PRIMARY KEY, n INTEGER NOT NULL UNIQUE, v BLOB) STRICT, WITHOUT ROWID;
+         CREATE TABLE events (
+             n INTEGER PRIMARY KEY, room INTEGER NOT NULL, seq INTEGER NOT NULL, h INTEGER NOT NULL, utd TEXT,
+             body TEXT, sender TEXT, ts INTEGER, emotes TEXT, v BLOB NOT NULL
+         ) STRICT;
+         CREATE UNIQUE INDEX events_at ON events (room, seq);
+         CREATE INDEX events_h ON events (h);
+         CREATE INDEX events_utd ON events (utd) WHERE utd IS NOT NULL;
+         CREATE TABLE message_links (
+             room INTEGER NOT NULL, target TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (room, target, seq)
+         ) STRICT, WITHOUT ROWID;
+         CREATE TABLE files (k TEXT PRIMARY KEY, v BLOB NOT NULL) STRICT;
+         CREATE TABLE import (k TEXT PRIMARY KEY, below INTEGER NOT NULL) STRICT, WITHOUT ROWID;"
+            .into(),
+        words.into(),
+    ])
 }
+
+/// Pictures: any change to this starts them over. Which there are is apart from their bytes, so
+/// noting that one was seen writes a line, not the picture.
+const MEDIA: &str = "CREATE TABLE media (n INTEGER PRIMARY KEY, k TEXT NOT NULL UNIQUE, seen INTEGER NOT NULL, size INTEGER NOT NULL, mime TEXT) STRICT;
+    CREATE INDEX media_seen ON media (seen, size);
+    CREATE TABLE bytes (n INTEGER PRIMARY KEY, v BLOB NOT NULL) STRICT;
+    CREATE TRIGGER media_gone AFTER DELETE ON media BEGIN DELETE FROM bytes WHERE n = old.n; END;";
+/// All of them together, and the largest one kept.
+const MEDIA_BYTES: i64 = 256 * 1024 * 1024;
+pub const MEDIA_ITEM: usize = 16 * 1024 * 1024;
 
 /// An event id, as the store finds it: the first 64 bits of its SHA-256.
 pub fn hash(id: &str) -> i64 {
@@ -188,10 +170,10 @@ pub fn hash(id: &str) -> i64 {
     i64::from_le_bytes(d[..8].try_into().expect("8 bytes"))
 }
 
-/// An event's row number: when it was sent (ms), and some of its id's hash to tell apart those
-/// sent the same millisecond.
-fn order_key(ts: u64, h: i64) -> i64 {
-    ((ts.min(1 << 52) as i64) << 10) | (h & 0x3ff)
+/// An event's row number: when it was sent, in eighths of a second. The next free one, when
+/// something else was sent then (`writer`).
+fn order_key(ts: u64) -> i64 {
+    (ts.min(1 << 52) / 125) as i64
 }
 
 /// A room's number, made the first time it's needed.
@@ -218,6 +200,7 @@ pub fn unpack<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 }
 
 /// One search hit, as stored.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Hit {
     pub cursor: i64,
     pub id: String,
@@ -229,40 +212,43 @@ pub struct Hit {
 }
 
 impl Store {
+    /// `live`: for the app, which goes on to bring over what an older app left; not for a quick
+    /// look at one message.
     pub async fn open(prefix: &str, key: &[u8; 32]) -> Result<Store> {
-        let name = rt::db_name(prefix);
-        let db = rt::db_open(&name, key).await.map_err(store_err)?;
-        rt::db_call(&db, |c| {
-            // What search compares: lower case, accents aside (as the index tokenizes).
-            c.create_scalar_function("fold", 1, rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
-                Ok(crate::search::fold(&ctx.get::<String>(0)?))
-            })?;
-            c.set_prepared_statement_cache_capacity(48);
-            c.execute_batch(SCHEMA)?;
-            lay_out(c)
-        })
-        .await
-        .map_err(|e| {
-            if e.contains("not a database") { Error::Store("The store's key doesn't open it".into()) } else { store_err(e) }
-        })?;
-        let dict: Option<Vec<u8>> = rt::db_call(&db, |c| c.query_row("SELECT v FROM meta WHERE k = 'zdict'", [], |r| r.get(0)).optional()).await.map_err(store_err)?;
+        let (path, media) = rt::store_paths(prefix)?;
+        let db = aza_store::Store::open(Options::new(path, schema()).key(*key).cache(8192, 4096));
+        db.ready().await?;
+        let media = aza_store::Store::open(Options::new(media, Schema::Cache(MEDIA.into())).key(*key).readers(1).cache(1024, 1024));
+        let old = old::Old::open(prefix, key, &db).await?;
+        let dict: Option<Vec<u8>> = db.read(|db| db.one("SELECT v FROM meta WHERE k = 'zdict'", (), |r| r.get(0))).await?;
         let codec = std::sync::Arc::new(std::sync::RwLock::new(dict.map(|d| Codec::new(&d).map(std::sync::Arc::new)).transpose()?));
-        let store = Store { db, name, codec };
-        let codec = store.codec();
-        store.call(move |c| upgrade_edits(c, codec.as_deref())).await?;
-        Ok(store)
+        Ok(Store { db, media, old, codec })
     }
 
+    /// Commits what waits and lets go of every file and lock.
     pub fn close(&self) {
-        rt::db_close(&self.db);
+        self.old.close();
+        let (a, b) = (self.db.close(), self.media.close());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (a.wait(), b.wait());
+        }
+        #[cfg(target_arch = "wasm32")]
+        drop((a, b));
     }
 
     fn codec(&self) -> Option<std::sync::Arc<Codec>> {
         self.codec.read().ok().and_then(|c| c.clone())
     }
 
-    async fn call<T: Send + 'static>(&self, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T> {
-        rt::db_call(&self.db, f).await.map_err(store_err)
+    /// Reads one moment of the store, beside whatever is being written.
+    async fn call<T: rt::Job>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T> + rt::Job) -> Result<T> {
+        Ok(self.db.read(move |db| Ok(f(db.raw())?)).await?)
+    }
+
+    /// Reads after every write asked for so far.
+    async fn call_after_writes<T: rt::Job>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T> + rt::Job) -> Result<T> {
+        Ok(self.db.write(move |tx| Ok(f(tx.raw())?)).await?)
     }
 
     async fn blob(&self, sql: &'static str, key: String) -> Result<Option<Vec<u8>>> {
@@ -284,7 +270,7 @@ impl Store {
         for v in all {
             match unpack::<RoomRecord>(&v) {
                 Ok(r) => out.push(r),
-                Err(e) => rt::warn(&format!("[store] a room record doesn't read: {e}")),
+                Err(e) => aza_rt::warn!("a room record doesn't read", why = aza_rt::kind(&e)),
             }
         }
         Ok(out)
@@ -381,7 +367,8 @@ impl Store {
     /// Every stored event that waits for one of these Megolm sessions: (room, event).
     pub async fn waiting_for(&self, sessions: Vec<String>) -> Result<Vec<(String, EvRecord)>> {
         let codec = self.codec();
-        self.call(move |c| {
+        // A page of history may be on its way in: its messages wait for these keys as well.
+        self.call_after_writes(move |c| {
             let mut st = c.prepare_cached("SELECT r.id, e.v FROM events e JOIN rooms r ON r.n = e.room WHERE e.utd = ?1")?;
             let mut out = Vec::new();
             for s in sessions {
@@ -404,10 +391,10 @@ impl Store {
 
     /// All searches page by the same unique, time-ordered row number. Room and sender
     /// restrictions apply before LIMIT, even if a whole page would have been filtered out.
-    pub async fn search(&self, words: Vec<String>, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32) -> Result<Vec<Hit>> {
-        let request = lookup::Request { words, rooms, ignored, before, limit };
+    pub async fn search(&self, term: String, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32) -> Result<Vec<Hit>> {
+        let request = lookup::Request { term, rooms, ignored, before, limit };
         let codec = self.codec();
-        self.call(move |c| request.run(c, codec.as_deref(), lookup::Access::Auto)).await
+        self.call(move |c| request.run(c, codec.as_deref())).await
     }
 
     /// Compression's background work, a step at a time: trains the dictionary once enough events
@@ -440,47 +427,66 @@ impl Store {
             }).await?;
             let Some(dict) = dict else { return Ok(false) };
             let stored = dict.clone();
-            self.call(move |c| c.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('zdict', ?1)", [stored])).await?;
+            self.db.write(move |tx| tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('zdict', ?1)", [stored])).await?;
             if let Ok(mut c) = self.codec.write() {
                 *c = Some(std::sync::Arc::new(Codec::new(&dict)?));
             }
             return Ok(true);
         }
         let codec = self.codec();
-        self.call(move |c| {
-            let done: bool = c.query_row("SELECT 1 FROM meta WHERE k = 'zdone'", [], |_| Ok(true)).optional()?.unwrap_or(false);
-            if done {
+        let more = self.db.write(move |tx| {
+            let c = tx.raw();
+            if c.prepare_cached("SELECT 1 FROM meta WHERE k = 'zdone'")?.exists([])? {
                 return Ok(false);
             }
-            let after: i64 = c.query_row("SELECT v FROM meta WHERE k = 'zat'", [], |r| r.get::<_, Vec<u8>>(0)).optional()?.and_then(|v| unpack(&v).ok()).unwrap_or(0);
+            let after: i64 = tx.one("SELECT v FROM meta WHERE k = 'zat'", (), |r| r.get::<_, Vec<u8>>(0))?.and_then(|v| unpack(&v).ok()).unwrap_or(0);
             let count = if cfg!(target_arch = "wasm32") { 32 } else { 256 };
-            let rows: Vec<(i64, Vec<u8>)> = c.prepare_cached("SELECT n, v FROM events WHERE n > ?1 ORDER BY n LIMIT ?2")?.query_map([after, count], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-            let tx = c.transaction()?;
+            let rows: Vec<(i64, Vec<u8>)> = tx.query("SELECT n, v FROM events WHERE n > ?1 ORDER BY n LIMIT ?2", [after, count], |r| Ok((r.get(0)?, r.get(1)?)))?;
             for (n, v) in &rows {
                 if v.first() == Some(&RAW) {
-                    tx.prepare_cached("UPDATE events SET v = ?2 WHERE n = ?1")?.execute(params![n, encode(codec.as_deref(), v[1..].to_vec())])?;
+                    c.prepare_cached("UPDATE events SET v = ?2 WHERE n = ?1")?.execute(params![n, encode(codec.as_deref(), v[1..].to_vec())])?;
                 }
             }
             match rows.last() {
-                Some((n, _)) => tx.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('zat', ?1)", [pack(n).unwrap_or_default()])?,
-                None => tx.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('zdone', x'')", [])?,
+                Some((n, _)) => tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('zat', ?1)", [pack(n).unwrap_or_default()])?,
+                None => tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('zdone', x'')", ())?,
             };
-            tx.commit()?;
-            // On OPFS the engine and SQLite share a worker. Reuse freed
-            // pages as history arrives instead of blocking on a whole-file copy.
-            #[cfg(not(target_arch = "wasm32"))]
-            if rows.is_empty() {
-                // Rows shrunk in place leave their pages half empty: packed again, once. The
-                // dictionary is trained early (TRAIN_AT), so the store is small and this is quick.
-                c.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
-            }
             Ok(!rows.is_empty())
-        })
-        .await
+        });
+        Ok(more.await?)
     }
 
-    pub async fn media(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        self.blob("SELECT v FROM media WHERE k = ?1", key.to_owned()).await
+    /// An attachment waiting to be sent.
+    pub async fn file(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        self.blob("SELECT v FROM files WHERE k = ?1", key.to_owned()).await
+    }
+
+    /// A picture seen before, and its type.
+    pub async fn media(&self, key: &str) -> Result<Option<(Vec<u8>, Option<String>)>> {
+        let key = key.to_owned();
+        let read = self.media.read(move |db| db.one("SELECT b.v, m.mime, m.n, m.seen < (SELECT max(seen) FROM media) - 64 FROM media m JOIN bytes b USING (n) WHERE m.k = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?, r.get::<_, bool>(3)?))));
+        let Some((bytes, mime, n, stale)) = read.await? else { return Ok(None) };
+        if stale {
+            // Seen again: among the last to go.
+            self.media.write_lazy(move |tx| tx.run("UPDATE media SET seen = (SELECT max(seen) FROM media) + 1 WHERE n = ?1", [n]).map(drop));
+        }
+        Ok(Some((bytes, mime)))
+    }
+
+    /// Keeps a picture; those longest unseen go once there's no room.
+    pub async fn keep_media(&self, key: &str, bytes: std::sync::Arc<Vec<u8>>, mime: Option<String>) -> Result<()> {
+        let key = key.to_owned();
+        let kept = self.media.write(move |tx| {
+            tx.run("DELETE FROM media WHERE k = ?1", [&key])?;
+            if bytes.len() > MEDIA_ITEM {
+                return Ok(());
+            }
+            let n = tx.insert("INSERT INTO media (k, seen, size, mime) VALUES (?1, (SELECT coalesce(max(seen), 0) + 1 FROM media), ?2, ?3)", params![key, bytes.len() as i64, mime])?;
+            tx.run("INSERT INTO bytes (n, v) VALUES (?1, ?2)", params![n, bytes.as_slice()])?;
+            tx.run("DELETE FROM media WHERE seen <= (SELECT seen FROM (SELECT seen, sum(size) OVER (ORDER BY seen DESC) AS held FROM media) WHERE held > ?1 ORDER BY seen DESC LIMIT 1)", [MEDIA_BYTES])?;
+            Ok(())
+        });
+        Ok(kept.await?)
     }
 
     pub async fn commit(&self, batch: Batch, durable: bool) -> Result<()> {
@@ -488,40 +494,40 @@ impl Store {
             return Ok(());
         }
         let codec = self.codec();
-        // OPFS executes a transaction synchronously in this worker. Publish a
-        // new dictionary only after its first compressed rows commit with it.
-        // A failed write therefore never changes how future rows are encoded.
+        // A browser writes at once, in this worker. The new dictionary counts only after its first
+        // compressed rows commit with it, so a failed write never changes how later rows are
+        // encoded.
         #[cfg(target_arch = "wasm32")]
         if codec.is_none() && let Some((bytes, first)) = batch.initial_dictionary() {
             let next = first.clone();
-            self.call(move |c| {
+            let write = move |tx: &aza_store::Tx<'_>| {
                 let mut batch = batch;
-                if !c.prepare_cached("SELECT 1 FROM events LIMIT 1")?.exists([])? {
+                if !tx.raw().prepare_cached("SELECT 1 FROM events LIMIT 1")?.exists([])? {
                     // No older, uncompressed rows to revisit on this account.
                     batch.writes.push(Write::Meta("zdone".into(), vec![]));
                 }
                 batch.writes.push(Write::Meta("zdict".into(), bytes));
-                writer::write(c, batch, Some(&first), durable)
-            }).await?;
+                Ok(writer::write(tx.raw(), batch, Some(&first))?)
+            };
+            if durable { self.db.write_durable(write).await? } else { self.db.write(write).await? };
             *self.codec.write().map_err(store_err)? = Some(next);
             return Ok(());
         }
-        self.call(move |c| writer::write(c, batch, codec.as_deref(), durable)).await
+        let write = move |tx: &aza_store::Tx<'_>| Ok(writer::write(tx.raw(), batch, codec.as_deref())?);
+        Ok(if durable { self.db.write_durable(write).await? } else { self.db.write(write).await? })
     }
 }
 
-#[path = "lookup.rs"]
 mod lookup;
-
-#[path = "writer.rs"]
+mod old;
 mod writer;
 
-fn clear_events(tx: &Transaction, room: &str) -> rusqlite::Result<usize> {
+fn clear_events(tx: &Connection, room: &str) -> rusqlite::Result<usize> {
     tx.prepare_cached("DELETE FROM message_links WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])?;
     tx.prepare_cached("DELETE FROM events WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])
 }
 
-fn link(tx: &Transaction, codec: Option<&Codec>, room: i64, target: &str, seq: i64) -> rusqlite::Result<()> {
+fn link(tx: &Connection, codec: Option<&Codec>, room: i64, target: &str, seq: i64) -> rusqlite::Result<()> {
     tx.prepare_cached("INSERT OR IGNORE INTO message_links (room, target, seq) VALUES (?1, ?2, ?3)")?.execute(params![room, target, seq])?;
     refresh_message(tx, codec, room, target)
 }
@@ -540,7 +546,7 @@ fn linked(c: &Connection, codec: Option<&Codec>, room: i64, id: &str) -> rusqlit
 
 /// The same replacement events as the timeline, including its sender and ordering rules.
 /// A redaction changes the stored event itself, even outside the loaded room tail.
-fn refresh_message(tx: &Transaction, codec: Option<&Codec>, room: i64, id: &str) -> rusqlite::Result<()> {
+fn refresh_message(tx: &Connection, codec: Option<&Codec>, room: i64, id: &str) -> rusqlite::Result<()> {
     let related: Vec<_> = linked(tx, codec, room, id)?.into_iter().map(Rc::new).collect();
     if related.is_empty() {
         return Ok(());
@@ -569,33 +575,6 @@ fn refresh_message(tx: &Transaction, codec: Option<&Codec>, room: i64, id: &str)
             .execute(params![key, body, emotes, ev.sender, ev.ts as i64])?;
     }
     Ok(())
-}
-
-/// Old stores kept only the last replacement's timestamp and body. The event row number
-/// includes that timestamp, so inspect just that millisecond for each legacy edit.
-fn upgrade_edits(c: &mut Connection, codec: Option<&Codec>) -> rusqlite::Result<()> {
-    if !c.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'edits'")?.exists([])? {
-        return Ok(());
-    }
-    let tx = c.transaction()?;
-    {
-        let mut stmt = tx.prepare("SELECT old.target, e.room, e.seq, e.v FROM edits old CROSS JOIN events e WHERE e.n BETWEEN (old.ts << 10) AND (old.ts << 10) + 1023")?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let Some(mut rec) = event_of(codec, &row.get::<_, Vec<u8>>(3)?) else { continue };
-            // Find what a later-redacted edit used to point to. The normal lookup
-            // reads its redacted copy, so the old text cannot become searchable.
-            rec.redacted_by = None;
-            if let Some(ev) = Event::parse(rec)
-                && let Some(("m.replace", target)) = ev.relates_to()
-                && hash(target) == row.get::<_, i64>(0)?
-            {
-                link(&tx, codec, row.get(1)?, target, row.get(2)?)?;
-            }
-        }
-    }
-    tx.execute("DROP TABLE edits", [])?;
-    tx.commit()
 }
 
 /// Writes collected to commit as one.
@@ -660,12 +639,11 @@ impl Batch {
     pub fn clear_events(&mut self, room: &str) {
         self.writes.push(Write::ClearEvents(room.to_owned()));
     }
-    pub fn del_media(&mut self, key: &str) {
-        self.writes.push(Write::DelMedia(key.to_owned()));
+    pub fn del_file(&mut self, key: &str) {
+        self.writes.push(Write::DelFile(key.to_owned()));
     }
-    pub fn media(&mut self, key: &str, bytes: std::sync::Arc<Vec<u8>>) -> Result<()> {
-        self.writes.push(Write::Media(key.to_owned(), bytes));
-        Ok(())
+    pub fn file(&mut self, key: &str, bytes: std::sync::Arc<Vec<u8>>) {
+        self.writes.push(Write::File(key.to_owned(), bytes));
     }
 }
 
@@ -694,17 +672,17 @@ fn search_pages_do_not_skip_messages_sent_in_the_same_millisecond() {
         }
         store.commit(batch, false).await.unwrap();
         for scope in [None, Some(vec!["!a:x".to_owned()]), Some(vec!["!a:x".to_owned(), "!b:x".to_owned()])] {
-            for term in ["ok", "okay"] {
-                let mut rows = store.search(vec![term.into()], scope.clone(), Default::default(), None, 100).await.unwrap();
+            for term in ["o", "ok", "OKAY", "kay"] {
+                let mut rows = store.search(term.into(), scope.clone(), Default::default(), None, 100).await.unwrap();
                 assert_eq!(rows.len(), 100);
                 let cursor = rows.last().unwrap().cursor;
-                rows.extend(store.search(vec![term.into()], scope.clone(), Default::default(), Some(cursor), 100).await.unwrap());
+                rows.extend(store.search(term.into(), scope.clone(), Default::default(), Some(cursor), 100).await.unwrap());
                 assert_eq!(rows.len(), 101);
                 assert_eq!(rows.iter().map(|h| &h.id).collect::<std::collections::HashSet<_>>().len(), 101);
             }
         }
-        assert!(store.search(vec!["okay".into()], None, ["@a:x".into()].into(), None, 100).await.unwrap().is_empty());
-        assert!(store.search(vec!["okay".into()], Some(vec![]), Default::default(), None, 100).await.unwrap().is_empty());
+        assert!(store.search("okay".into(), None, ["@a:x".into()].into(), None, 100).await.unwrap().is_empty());
+        assert!(store.search("okay".into(), Some(vec![]), Default::default(), None, 100).await.unwrap().is_empty());
         store.close();
         std::fs::remove_dir_all(dir).unwrap();
     });

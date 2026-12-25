@@ -1,30 +1,18 @@
 //! Message search on this device, across every chat's whole history (`history` reads it all
 //! in), encrypted chats too: the store's full-text index, kept as events are stored.
 
-use serde_json::{Value, json};
-use unicode_normalization::UnicodeNormalization;
+use std::collections::BTreeMap;
+
+use aza_store::Change;
+use serde_json::Value;
 
 use crate::client::Client;
 use crate::error::Result;
 use crate::model::{EvRecord, Event};
+use crate::room::Emote;
+use crate::rows::{self, Cells, Shown};
 use crate::store::Text;
 use crate::timeline;
-
-/// Lower case, accents aside: what search compares.
-pub fn fold(s: &str) -> String {
-    if s.is_ascii() {
-        return s.to_ascii_lowercase();
-    }
-    s.nfd()
-        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
-        .collect::<String>()
-        .to_lowercase()
-}
-
-/// The words someone searched for, as the index compares them.
-pub fn words(term: &str) -> Vec<String> {
-    fold(term).split_whitespace().map(str::to_owned).collect()
-}
 
 /// What a message says, to search: its body, a caption, a poll's question.
 fn text(kind: &str, c: &Value) -> Option<String> {
@@ -99,13 +87,13 @@ pub fn indexed(kind: &str, c: &Value) -> Option<(String, Option<String>)> {
                 .and_then(emotes_in)
         })
         .flatten()
-        .map(|e| e.to_string());
+        .and_then(|e| serde_json::to_string(&e).ok());
     Some((body, emotes))
 }
 
 /// Custom emoji in a message's HTML, by shortcode (":box:") to mxc.
-pub fn emotes_in(html: &str) -> Option<Value> {
-    let mut out = serde_json::Map::new();
+pub fn emotes_in(html: &str) -> Option<BTreeMap<String, String>> {
+    let mut out = BTreeMap::new();
     let mut rest = html;
     while let Some(at) = rest.find("<img") {
         let tag_end = rest[at..].find('>').map(|e| at + e).unwrap_or(rest.len());
@@ -123,7 +111,7 @@ pub fn emotes_in(html: &str) -> Option<Value> {
                 )
             };
             if let (Some(src), Some(alt)) = (attr("src"), attr("alt").or_else(|| attr("title"))) {
-                out.insert(alt, src.into());
+                out.insert(alt, src);
             }
         }
         rest = &rest[tag_end.min(rest.len())..];
@@ -131,118 +119,98 @@ pub fn emotes_in(html: &str) -> Option<Value> {
             break;
         }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(Value::Object(out))
-    }
+    (!out.is_empty()).then_some(out)
 }
 
-/// The cursor is opaque to both clients. A string preserves all 64 bits in JavaScript.
+/// The cursor is the clients' to hand back, not to read. A string keeps all 64 bits in JavaScript.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Query {
     term: String,
     room_ids: Option<Vec<String>>,
     before: Option<String>,
-    /// Visible results to recheck while history is still arriving.
+    /// Results already shown, to look at again while history is still arriving.
     #[serde(default)]
     showing: u32,
     limit: Option<u32>,
+    /// Reads a missing page of history first.
     #[serde(default)]
     advance: bool,
 }
 
-/// `searchPage` never waits for the archive on its first request. The client
-/// can request another step while the search is visible. A step reads at
-/// most one missing page, so there is no long-running search to orphan on
-/// cancellation. Older consumers of `searchMessages` keep their array API.
-pub async fn search_messages(c: &Client, query: Query, paged: bool) -> Result<Value> {
-    let words = words(&query.term);
-    let before = query
-        .before
-        .as_deref()
-        .map(str::parse::<i64>)
-        .transpose()
-        .map_err(|_| crate::error::Error::invalid("Invalid search cursor"))?;
-    let limit = query.limit.unwrap_or(100);
-    if words.is_empty() || limit == 0 {
-        return Ok(if paged {
-            json!({"hits":[],"more":false,"pending":false})
-        } else {
-            json!([])
-        });
-    }
+/// A message found.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    hit: crate::store::Hit,
+    /// Nothing can come in before it any more: where the next page starts.
+    settled: bool,
+    name: Option<String>,
+    avatar: Option<String>,
+}
 
+impl Shown for Found {
+    const COLUMNS: usize = 9;
+    fn put(&self, r: &mut Cells) {
+        r.text(&self.hit.id);
+        r.text(&self.hit.room);
+        r.text(&self.hit.sender);
+        r.some(self.name.as_deref());
+        r.some(self.avatar.as_deref());
+        r.int(self.hit.ts as i64);
+        r.text(&self.hit.body);
+        let emotes: BTreeMap<String, String> = self.hit.emotes.as_deref().and_then(|e| serde_json::from_str(e).ok()).unwrap_or_default();
+        r.list(&emotes.into_iter().map(|(code, mxc)| Emote(code, mxc)).collect::<Vec<_>>());
+        r.some(self.settled.then(|| self.hit.cursor.to_string()).as_deref());
+    }
+}
+
+/// A page of results, newest first. The first page never waits for history: a search on screen
+/// asks for another step, which reads at most one missing page, so none is left running when it's
+/// closed. View 1 says whether there are more, and whether history is still arriving.
+pub async fn search(c: &Client, query: Query, js: bool) -> Result<Vec<Change>> {
+    let before = query.before.as_deref().map(str::parse::<i64>).transpose().map_err(|_| crate::error::Error::invalid("Invalid search cursor"))?;
+    let limit = query.limit.unwrap_or(100);
+    let answer = |found: &[Found], more: bool, pending: bool| {
+        vec![rows::whole(found, js), rows::about(js, 2, |r| {
+            r.int(more.into());
+            r.int(pending.into());
+        })]
+    };
+    if query.term.trim().is_empty() || limit == 0 {
+        return Ok(answer(&[], false, false));
+    }
     let ignored = c.derived().ignored.clone();
     let rooms = query.room_ids.or_else(|| {
         let list = &c.list.borrow().order;
         (list.len() != c.rooms.borrow().len()).then(|| list.iter().map(|r| r.id.clone()).collect())
     });
-    // When history is still changing, hits can appear in the middle of
-    // earlier results. Re-evaluate the visible prefix until the scope settles.
+    // While history still arrives, results can come in between those shown: they're looked at
+    // again until it's all here.
     let showing = if before.is_some() { 0 } else { query.showing };
     let count = limit.saturating_add(showing);
-    let scope = rooms.as_deref();
-    let pending = || {
-        before
-            .is_none()
-            .then(|| crate::history::pending(c, scope))
-            .flatten()
-    };
-    if paged
-        && query.advance
+    let pending = || if before.is_none() { crate::history::pending(c, rooms.as_deref()) } else { None };
+    if query.advance
         && let Some(id) = pending()
     {
         crate::history::more(c, id).await?;
     }
-    let (mut found, stable) = loop {
-        let reading = pending().is_some();
-        let hits = c
-            .store
-            .search(
-                words.clone(),
-                rooms.clone(),
-                ignored.clone(),
-                before,
-                count.saturating_add(u32::from(paged)),
-            )
-            .await?;
-        if paged || !reading || hits.len() > showing as usize {
-            break (hits, !reading);
-        }
-        if let Some(id) = pending() {
-            crate::history::more(c, id).await?;
-        }
-    };
-    let more = !stable || found.len() > count as usize;
-    found.truncate(count as usize);
-    let hits: Vec<Value> = found
+    let reading = pending().is_some();
+    let mut hits = c.store.search(query.term, rooms.clone(), ignored, before, count.saturating_add(1)).await?;
+    let more = reading || hits.len() > count as usize;
+    hits.truncate(count as usize);
+    // Row numbers go by eighths of a second, and a burst runs past its own: within the page what
+    // was sent decides, and the next page starts below all of it.
+    let next = hits.last().map(|h| h.cursor);
+    hits.sort_by_key(|h| std::cmp::Reverse(h.ts));
+    if let (Some(last), Some(next)) = (hits.last_mut(), next) {
+        last.cursor = next;
+    }
+    let found: Vec<Found> = hits
         .into_iter()
-        .map(|h| {
-            let (name, avatar) = c.with_room(&h.room, |r| {
-                let (n, a, _) = timeline::profile(&r.rec, &h.sender);
-                (n, a)
-            }).unwrap_or((None, None));
-            let mut v = json!({ "roomId": h.room, "eventId": h.id, "senderId": h.sender, "ts": h.ts, "text": h.body });
-            if stable {
-                v["cursor"] = h.cursor.to_string().into();
-            }
-            if let Some(n) = name {
-                v["senderName"] = n.into();
-            }
-            if let Some(a) = avatar {
-                v["senderAvatar"] = a.into();
-            }
-            if let Some(e) = h.emotes.and_then(|e| serde_json::from_str::<Value>(&e).ok()) {
-                v["emotes"] = e;
-            }
-            v
+        .map(|hit| {
+            let (name, avatar) = c.with_room(&hit.room, |r| timeline::profile(&r.rec, &hit.sender)).map(|p| (p.0, p.1)).unwrap_or_default();
+            Found { hit, settled: !reading, name, avatar }
         })
         .collect();
-    if paged {
-        Ok(json!({ "hits": hits, "pending": !stable, "more": more }))
-    } else {
-        Ok(Value::Array(hits))
-    }
+    Ok(answer(&found, more, reading))
 }

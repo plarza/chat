@@ -186,6 +186,7 @@ impl Inner {
             }
             (lease, room.rec.chunks.is_empty())
         };
+        crate::history::imported(self, id).await?;
         let rows = if empty {
             Vec::new()
         } else {

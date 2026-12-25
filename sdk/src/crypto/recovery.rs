@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
-use crate::{api, crypto, rt};
+use crate::{api, crypto};
 use matrix_sdk_crypto::types::requests::AnyOutgoingRequest;
 
 #[derive(Default, Clone)]
@@ -82,11 +82,7 @@ pub async fn show(c: &Client) {
     if let Some(e) = &st.enabling {
         v["enabling"] = e.clone();
     }
-    let s = v.to_string();
-    if *c.crypto_state.borrow() != s {
-        *c.crypto_state.borrow_mut() = s.clone();
-        c.emit("crypto", "snapshot", &s);
-    }
+    c.feeds.set("crypto", v.to_string());
 }
 
 /// Starts the account's crypto housekeeping: settle (first sync, own keys), make an identity
@@ -103,7 +99,7 @@ pub fn watch(c: &Client) {
             let _ = c.olm.update_tracked_users([me.as_ref()]).await;
             let _ = crypto::send_outgoing(&c).await;
             if let Err(e) = ensure_identity(&c).await {
-                rt::warn(&format!("[recovery] couldn't set up this account's identity: {e}"));
+                aza_rt::warn!("couldn't set up this account's identity", why = aza_rt::kind(&e), status = e.status());
             }
         }
         c.recovery.borrow_mut().settled = true;
@@ -119,7 +115,7 @@ pub fn watch(c: &Client) {
                 && !matches!(e, Error::SignedOut { .. })
             {
                 retry=true;
-                rt::warn(&format!("[recovery] backup: {e}"));
+                aza_rt::warn!("backing up keys failed", why = aza_rt::kind(&e), status = e.status());
             }
             show(&c).await;
             c.runtime.until("keys",if retry {10_000} else {300_000},||generation!=c.runtime.keys.get()).await;

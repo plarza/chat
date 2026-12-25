@@ -10,3 +10,8 @@ node_modules
 /bench/.data
 /bench/node_modules
 /.wasm
+
+/.deps
+/sdk/.old
+/ios/Core
+/push/target

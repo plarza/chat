@@ -5,7 +5,10 @@
   "type": "module",
   "imports": {
     "#lib": "./src/lib",
-    "#lib/*": "./src/lib/*"
+    "#lib/*": "./src/lib/*",
+    "#store": "./.deps/store/web/src/index.ts",
+    "#store/rows": "./.deps/store/web/src/rows.ts",
+    "#store/serve": "./.deps/store/web/src/serve.ts"
   },
   "packageManager": "bun@1.5.0",
   "repository": {

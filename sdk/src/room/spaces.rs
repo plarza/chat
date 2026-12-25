@@ -2,6 +2,7 @@
 //! the server, and putting rooms in and out of them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 
@@ -9,6 +10,7 @@ use crate::client::{Client, Inner};
 use crate::error::Result;
 use crate::room::members::Power;
 use crate::model::Membership;
+use crate::rows::{Cells, Listed, Shown};
 use crate::{api, room};
 
 /// A space's children, in their order: (room id, order string).
@@ -36,7 +38,7 @@ fn children(c: &Inner, space: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-pub fn list(c: &Inner) -> Value {
+pub fn list(c: &Inner) -> Vec<Rc<Space>> {
     let rooms = c.rooms.borrow();
     let joined: BTreeSet<String> = rooms.values().filter(|r| r.rec.membership == Membership::Joined && r.rec.is_space()).map(|r| r.rec.id.clone()).collect();
     drop(rooms);
@@ -67,7 +69,7 @@ pub fn list(c: &Inner) -> Value {
             }
         }
     }
-    fn walk(c: &Inner, id: &str, level: u32, kids: &BTreeMap<String, Vec<String>>, joined: &BTreeSet<String>, path: &mut Vec<String>, out: &mut Vec<Value>) {
+    fn walk(c: &Inner, id: &str, level: u32, kids: &BTreeMap<String, Vec<String>>, joined: &BTreeSet<String>, path: &mut Vec<String>, out: &mut Vec<Rc<Space>>) {
         if path.iter().any(|p| p == id) {
             return; // a cycle
         }
@@ -76,18 +78,21 @@ pub fn list(c: &Inner) -> Value {
         let mut all = Vec::new();
         descend(id, kids, &mut seen, &mut all);
         let v = c.with_room(id, |r| {
-            json!({
-                "id": id,
-                "name": room::name(&r.rec, &c.me),
-                "avatarUrl": r.rec.any_state("m.room.avatar", "").and_then(|a| a["url"].as_str().map(str::to_owned)),
-                "topic": r.rec.any_state("m.room.topic", "").and_then(|a| a["topic"].as_str().map(str::to_owned)),
-                "level": level,
-                "descendants": all,
-                "memberCount": r.rec.joined_count,
-            })
+            let text = |kind: &str, field: &str| r.rec.any_state(kind, "").and_then(|a| a[field].as_str().map(str::to_owned));
+            Space {
+                // One space can be in several.
+                key: path.iter().map(String::as_str).chain([id]).collect::<Vec<_>>().join(" "),
+                id: id.to_owned(),
+                name: room::name(&r.rec, &c.me),
+                avatar: text("m.room.avatar", "url"),
+                topic: text("m.room.topic", "topic"),
+                level,
+                members: r.rec.joined_count,
+                descendants: all,
+            }
         });
         if let Some(v) = v {
-            out.push(v);
+            out.push(Rc::new(v));
         }
         path.push(id.to_owned());
         for k in kids.get(id).into_iter().flatten() {
@@ -100,21 +105,71 @@ pub fn list(c: &Inner) -> Value {
     for t in &top {
         walk(c, t, 0, &kids, &joined, &mut Vec::new(), &mut out);
     }
-    Value::Array(out)
+    out
 }
 
-/// Shows the spaces again if they changed.
-pub fn refresh(c: &Client) {
-    let next = list(c).to_string();
-    if c.spaces_json.borrow().as_deref() == Some(next.as_str()) {
-        return;
+/// A space you're in, with everything below it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Space {
+    key: String,
+    id: String,
+    name: String,
+    avatar: Option<String>,
+    topic: Option<String>,
+    /// How deep it is: 0 at the top.
+    level: u32,
+    members: u64,
+    /// Every room and space below it, at any depth.
+    descendants: Vec<String>,
+}
+
+impl Listed for Space {
+    fn id(&self) -> &str {
+        &self.key
     }
-    *c.spaces_json.borrow_mut() = Some(next.clone());
-    c.emit("spaces", "snapshot", &next);
+}
+
+impl Shown for Space {
+    const COLUMNS: usize = 7;
+    fn put(&self, r: &mut Cells) {
+        r.text(&self.id);
+        r.text(&self.name);
+        r.some(self.avatar.as_deref());
+        r.some(self.topic.as_deref());
+        r.int(self.level.into());
+        r.int(self.members as i64);
+        r.names(&self.descendants);
+    }
+}
+
+/// A room in a space, as the server tells it: joined or not.
+pub struct Child {
+    id: String,
+    name: String,
+    avatar: Option<String>,
+    topic: Option<String>,
+    is_space: bool,
+    members: u64,
+    joined: bool,
+    via: Vec<String>,
+}
+
+impl Shown for Child {
+    const COLUMNS: usize = 8;
+    fn put(&self, r: &mut Cells) {
+        r.text(&self.id);
+        r.text(&self.name);
+        r.some(self.avatar.as_deref());
+        r.some(self.topic.as_deref());
+        r.int(self.is_space.into());
+        r.int(self.members as i64);
+        r.int(self.joined.into());
+        r.names(&self.via);
+    }
 }
 
 /// A space's children, from the server's view of its hierarchy.
-pub async fn hierarchy(c: &Client, space: &str) -> Result<Value> {
+pub async fn hierarchy(c: &Client, space: &str) -> Result<Vec<Child>> {
     let mut out = Vec::new();
     let mut from: Option<String> = None;
     for _ in 0..5 {
@@ -136,23 +191,24 @@ pub async fn hierarchy(c: &Client, space: &str) -> Result<Value> {
                 continue;
             }
             let joined = c.with_room(id, |x| x.rec.membership == Membership::Joined).unwrap_or(false);
-            out.push(json!({
-                "id": id,
-                "name": r["name"].as_str().or(r["canonical_alias"].as_str()).unwrap_or(id),
-                "avatarUrl": r["avatar_url"],
-                "topic": r["topic"],
-                "isSpace": r["room_type"] == "m.space",
-                "memberCount": r["num_joined_members"].as_u64().unwrap_or(0),
-                "joined": joined,
-                "via": vias.get(id).cloned().unwrap_or(json!([])),
-            }));
+            let text = |k: &str| r[k].as_str().map(str::to_owned);
+            out.push(Child {
+                id: id.to_owned(),
+                name: text("name").or_else(|| text("canonical_alias")).unwrap_or_else(|| id.to_owned()),
+                avatar: text("avatar_url"),
+                topic: text("topic"),
+                is_space: r["room_type"] == "m.space",
+                members: r["num_joined_members"].as_u64().unwrap_or(0),
+                joined,
+                via: vias.get(id).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+            });
         }
         from = v["next_batch"].as_str().map(str::to_owned);
         if from.is_none() {
             break;
         }
     }
-    Ok(Value::Array(out))
+    Ok(out)
 }
 
 fn server_of(id: &str) -> String {

@@ -1,16 +1,14 @@
 [package]
-name = "chat-sdk"
-version = "0.1.0"
+name = "chat-engine"
+version = "3.0.0"
 edition = "2024"
+rust-version = "1.100"
 publish = false
-description = "Chat's Matrix client engine, for the browser and the iPhone: sliding sync, E2EE, a durable store, and the UI's view of it all."
+description = "Chat's Matrix client engine, for the browser and the iPhone: sliding sync, end-to-end encryption, a durable store, and what the screens show of it."
 
 [workspace]
-members = ["xtask"]
-
-[lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
-path = "src/lib.rs"
+members = ["core", "xtask"]
+exclude = [".old"]
 
 [dependencies]
 # Matrix E2EE: the OlmMachine (its store is IndexedDB in the browser, SQLite on iPhone).
@@ -31,8 +29,10 @@ sha2 = "0.11"
 url = "2"
 thiserror = "2"
 rmp-serde = "1"
-# The store: SQLite, the whole file encrypted (SQLCipher), with FTS5 for search.
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher", "functions"] }
+# The store: SQLite, the whole file encrypted (SQLCipher), one writer and readers beside it.
+aza-store = { path = "../.deps/store/crates/store", default-features = false, features = ["cipher"] }
+# A log that can't hold anyone's messages.
+aza-rt = { path = "../.deps/core/crates/rt" }
 # Events compressed in the store, with a dictionary trained on the account's own.
 zstd = { version = "0.14", default-features = false, features = ["zdict_builder"] }
 unicode-normalization = "0.1"
@@ -56,6 +56,7 @@ web-sys = { version = "0.3.107", features = [
 ] }
 # SQLite in the browser: SQLCipher built for wasm, on OPFS (sync access handles, in a dedicated worker).
 sqlite-wasm-rs = { version = "0.6", default-features = false, features = ["wasm-bindgen", "sqlcipher"] }
+# Today's store, to bring it over (src/import.rs).
 sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
 rsqlite-vfs = "0.2"
 
@@ -66,24 +67,15 @@ tokio = { version = "1", features = ["rt", "time", "sync"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "zstd", "stream"] }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-uniffi = "0.33"
-log = "0.4"
-
-# The iPhone's log (elsewhere, a native engine logs to stderr).
-[target.'cfg(target_vendor = "apple")'.dependencies]
-oslog = "0.2"
+uniffi = { version = "0.33", features = ["tokio"] }
 
 [profile.release]
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = "debuginfo"
-debug = false
-incremental = false
 
 [profile.dev]
-panic = "abort"
 opt-level = 1
 
 [profile.dev.package."*"]

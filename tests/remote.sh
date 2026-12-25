@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs the engine's tests on azalab-1, homeserver, driver and all: `tests/remote.sh engine order queue`.
+# Nothing of it touches a real account: each run has a homeserver of its own, in a folder, on loopback.
+set -e
+cd "$(dirname "$0")/.."
+files=$(for t in "$@"; do printf 'tests/%s.test.ts ' "$t"; done)
+exec "$HOME/aza/rebuild/remote.sh" "
+s() { find /nix/store -maxdepth 1 -name \"\$1\" ! -name '*.drv' | sort | tail -1; }
+ssl=\$(s '*-openssl-3.6*-dev'); lib=\$(dirname \$(find /nix/store -maxdepth 3 -name 'libcrypto.so' -path '*openssl-3.6*' | sort | tail -1))
+export OPENSSL_INCLUDE_DIR=\$ssl/include OPENSSL_LIB_DIR=\$lib LD_LIBRARY_PATH=\$lib PATH=\$(s '*-bun-1.5.0')/bin:\$PATH
+export CHAT_TEST_HOST=local CHAT_VMHS_TEST=\"bash \$PWD/tests/vmhs-test.sh\"
+which cargo rustc bun; ${CHAT_TEST_COMMAND:-bun test --timeout 240000 $files}"

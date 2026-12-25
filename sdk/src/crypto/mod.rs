@@ -127,7 +127,7 @@ pub async fn decrypt_record(c: &Client, room: &str, rec: &mut EvRecord) {
             rec.utd = Some(Utd { session_id, cause: utd_cause(&info.reason) });
         }
         Err(e) => {
-            rt::warn(&format!("[crypto] decrypting failed: {e}"));
+            aza_rt::warn!("decrypting failed", why = aza_rt::kind(&e));
             rec.utd = Some(Utd { session_id: v["content"]["session_id"].as_str().map(str::to_owned), cause: "Unable to decrypt".into() });
         }
     }
@@ -162,7 +162,7 @@ pub async fn keys_arrived(c: &Client, keys: &[(String, String)]) {
     let sessions: Vec<String> = keys.iter().map(|(_, s)| s.clone()).collect::<BTreeSet<_>>().into_iter().collect();
     let waiting = match c.store.waiting_for(sessions).await {
         Ok(w) => w,
-        Err(e) => return rt::warn(&format!("[crypto] the store: {e}")),
+        Err(e) => return aza_rt::warn!("couldn't look for messages without keys", why = aza_rt::kind(&e)),
     };
     let mut changed = BTreeSet::new();
     for (room, mut rec) in waiting {
@@ -187,6 +187,14 @@ pub async fn keys_arrived(c: &Client, keys: &[(String, String)]) {
     }
 }
 
+/// Looks again at every stored message that couldn't be read.
+pub async fn retry_all(c: &Client) {
+    match c.store.missing_sessions().await {
+        Ok(missing) => keys_arrived(c, &missing).await,
+        Err(e) => aza_rt::warn!("couldn't look for messages without keys", why = aza_rt::kind(&e)),
+    }
+}
+
 pub async fn after_sync(c: &Client, to_device: Vec<ProcessedToDeviceEvent>, keys: Vec<RoomKeyInfo>) {
     let keys: Vec<(String, String)> = keys.into_iter().map(|k| (k.room_id.to_string(), k.session_id)).collect();
     if !keys.is_empty() || !to_device.is_empty() { c.runtime.keys_changed(); }
@@ -201,7 +209,7 @@ pub async fn after_sync(c: &Client, to_device: Vec<ProcessedToDeviceEvent>, keys
             if !internal && !c.watched.borrow().is_empty() {
                 let mut out = v.clone();
                 out["encrypted"] = matches!(ev, ProcessedToDeviceEvent::Decrypted { .. }).into();
-                c.emit("toDevice", "event", &out.to_string());
+                c.feeds.event("toDevice", out.to_string());
             }
         }
     }
@@ -219,7 +227,7 @@ pub async fn track_members(c: &Client, room: &str) {
         })
         .unwrap_or_default();
     if let Err(e) = c.olm.update_tracked_users(users.iter().map(|u| u.as_ref())).await {
-        rt::warn(&format!("[crypto] tracking members failed: {e}"));
+        aza_rt::warn!("tracking members failed", why = aza_rt::kind(&e));
     }
 }
 
@@ -239,7 +247,7 @@ pub fn pump(c: &Client) {
                 if matches!(e, Error::SignedOut { .. }) {
                     break;
                 }
-                rt::warn(&format!("[crypto] {e}"));
+                aza_rt::warn!("an encryption request failed", why = aza_rt::kind(&e), status = e.status());
                 rt::sleep(2_000).await;
                 c.crypto_again.set(true);
             }

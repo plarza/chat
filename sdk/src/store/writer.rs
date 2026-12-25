@@ -4,7 +4,7 @@
 use super::{
     Batch, Codec, Text, Write, clear_events, encode, hash, link, order_key, refresh_message, room_n,
 };
-use rusqlite::{Connection, Result, Transaction, params};
+use aza_store::rusqlite::{Connection, OptionalExtension, Result, params};
 use std::collections::HashSet;
 
 const PUT: &str = "
@@ -15,46 +15,30 @@ const PUT: &str = "
         emotes=excluded.emotes, v=excluded.v
     ON CONFLICT(n) DO NOTHING";
 
-pub(super) fn write(
-    conn: &mut Connection,
-    batch: Batch,
-    codec: Option<&Codec>,
-    durable: bool,
-) -> Result<()> {
-    if durable {
-        conn.execute_batch("PRAGMA synchronous = FULL")?;
-    }
-    let result = commit(conn, batch, codec);
-    if durable {
-        let reset = conn.execute_batch("PRAGMA synchronous = NORMAL");
-        result?;
-        return reset;
-    }
-    result
-}
-
-fn commit(conn: &mut Connection, batch: Batch, codec: Option<&Codec>) -> Result<()> {
-    let tx = conn.transaction()?;
+/// Inside the transaction the store has open.
+pub(super) fn write(tx: &Connection, batch: Batch, codec: Option<&Codec>) -> Result<()> {
     let mut run = Vec::new();
     let mut input = batch.writes.into_iter().peekable();
     while let Some(op) = input.next() {
         match op {
             Write::Event { ref room, .. } => {
                 let id = room.clone();
-                let number = room_n(&tx, &id)?;
+                let number = room_n(tx, &id)?;
                 run.push(op);
                 while matches!(input.peek(),Some(Write::Event{room,..}) if room == &id) {
                     run.push(input.next().unwrap());
                 }
-                events(&tx, number, &mut run, codec)?;
+                events(tx, number, &mut run, codec)?;
             }
             Write::Room(id, blob) => {
-                room_n(&tx, &id)?;
+                room_n(tx, &id)?;
                 tx.prepare_cached("UPDATE rooms SET v=?2 WHERE id=?1")?
                     .execute(params![id, blob])?;
             }
             Write::DelRoom(id) => {
-                clear_events(&tx, &id)?;
+                clear_events(tx, &id)?;
+                tx.prepare_cached("DELETE FROM import WHERE k=?1")?
+                    .execute([&id])?;
                 tx.prepare_cached("DELETE FROM rooms WHERE id=?1")?
                     .execute([id])?;
             }
@@ -65,7 +49,7 @@ fn commit(conn: &mut Connection, batch: Batch, codec: Option<&Codec>) -> Result<
                 .execute(params![id, seq])?;
             }
             Write::ClearEvents(id) => {
-                clear_events(&tx, &id)?;
+                clear_events(tx, &id)?;
             }
             Write::Meta(key, blob) => {
                 tx.prepare_cached("INSERT OR REPLACE INTO meta(k,v) VALUES (?1,?2)")?
@@ -75,20 +59,20 @@ fn commit(conn: &mut Connection, batch: Batch, codec: Option<&Codec>) -> Result<
                 tx.prepare_cached("DELETE FROM meta WHERE k=?1")?
                     .execute([key])?;
             }
-            Write::Media(key, bytes) => {
-                tx.prepare_cached("INSERT OR REPLACE INTO media(k,v) VALUES (?1,?2)")?
+            Write::File(key, bytes) => {
+                tx.prepare_cached("INSERT OR REPLACE INTO files(k,v) VALUES (?1,?2)")?
                     .execute(params![key, bytes.as_slice()])?;
             }
-            Write::DelMedia(key) => {
-                tx.prepare_cached("DELETE FROM media WHERE k=?1")?
+            Write::DelFile(key) => {
+                tx.prepare_cached("DELETE FROM files WHERE k=?1")?
                     .execute([key])?;
             }
         }
     }
-    tx.commit()
+    Ok(())
 }
 
-fn events(tx: &Transaction, room: i64, run: &mut Vec<Write>, codec: Option<&Codec>) -> Result<()> {
+fn events(tx: &Connection, room: i64, run: &mut Vec<Write>, codec: Option<&Codec>) -> Result<()> {
     let mut relations = tx
         .prepare_cached("SELECT 1 FROM message_links WHERE room=?1 LIMIT 1")?
         .exists([room])?;
@@ -121,7 +105,7 @@ fn events(tx: &Transaction, room: i64, run: &mut Vec<Write>, codec: Option<&Code
             };
             let fingerprint = hash(&id);
             (
-                order_key(ts, fingerprint),
+                ts,
                 fingerprint,
                 seq,
                 id,
@@ -135,7 +119,10 @@ fn events(tx: &Transaction, room: i64, run: &mut Vec<Write>, codec: Option<&Code
         rows.sort_by_key(|row| row.0);
     }
     let mut put = tx.prepare_cached(PUT)?;
-    for (mut key, fingerprint, seq, id, utd, v, text) in rows {
+    // Many can be sent in one eighth of a second, a bridge's history above all.
+    let mut last = i64::MIN;
+    for (sent, fingerprint, seq, id, utd, v, text) in rows {
+        let mut key = order_key(sent);
         let (body, sender, ts, emotes) = match &text {
             Some(Text::Put {
                 sender,
@@ -146,8 +133,10 @@ fn events(tx: &Transaction, room: i64, run: &mut Vec<Write>, codec: Option<&Code
             _ => (None, None, None, None),
         };
         let blob = encode(codec, v);
-        // A row-number collision is possible for messages in the same
-        // millisecond. Replacements retain their original search cursor.
+        if reorder {
+            key = key.max(last.saturating_add(1));
+        }
+        // Taken: the end of the run it's in. Replacements keep their row number.
         while put.execute(params![
             key,
             room,
@@ -161,8 +150,13 @@ fn events(tx: &Transaction, room: i64, run: &mut Vec<Write>, codec: Option<&Code
             blob
         ])? == 0
         {
-            key += 1;
+            key = tx
+                .prepare_cached("SELECT e.n+1 FROM events e WHERE e.n>=?1 AND NOT EXISTS (SELECT 1 FROM events x WHERE x.n=e.n+1) ORDER BY e.n LIMIT 1")?
+                .query_row([key], |r| r.get(0))
+                .optional()?
+                .unwrap_or(key + 1);
         }
+        last = key;
         if relations {
             refresh_message(tx, codec, room, &id)?;
         }

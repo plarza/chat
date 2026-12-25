@@ -181,7 +181,7 @@ pub async fn run(c: Client) {
                 if e.is_transient() {
                     c.set_status("offline", false, None)
                 } else {
-                    crate::rt::error(&format!("[sync] {e}"));
+                    aza_rt::error!("sync stopped", why = aza_rt::kind(&e), status = e.status());
                     c.set_status("error", false, Some(e.to_string()))
                 }
                 let ms = poller.retry(&e);
@@ -393,11 +393,7 @@ impl Frame {
                 true
             });
             if changed == Some(true) {
-                c.emit(
-                    &format!("typing:{id}"),
-                    "snapshot",
-                    &serde_json::to_string(&users)?,
-                );
+                crate::ops::topics::typing(c, &id);
             }
         }
         Ok(())
@@ -691,7 +687,7 @@ impl Frame {
             apply_redaction(c, &id, &target, &by);
         }
         for payload in notifications {
-            c.emit(&format!("roomEvent:{id}"), "event", &payload.to_string());
+            c.feeds.event(format!("roomEvent:{id}"), payload.to_string());
         }
         self.changed.insert(id);
         Ok(())

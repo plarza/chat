@@ -47,12 +47,22 @@ async fn machine(
         .await?)
 }
 
-pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) -> Result<Client> {
+pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
     let key: &[u8; 32] = key
         .try_into()
         .map_err(|_| Error::invalid("The store key must be 32 bytes"))?;
     let reservation = signin::Reservation::take();
+    // One process at a time may change the encryption keys: two that each hold them in memory
+    // would undo each other's changes. The app waits for the notification extension to finish the
+    // message it's on; the extension only looks if the app is open.
+    let lock = format!("{prefix}/engine.lock");
+    #[cfg(not(target_arch = "wasm32"))]
+    std::fs::create_dir_all(prefix).map_err(|e| Error::Store(e.to_string()))?;
+    let keys = if live { Some(rt::lock_file(&lock).await.map_err(Error::Store)?) } else { rt::try_lock_file(&lock) };
     let store = Store::open(prefix, key).await?;
+    if live {
+        store.import_files().await?;
+    }
     let prior = store.meta::<Session>("session").await?;
     let session = match &reservation.session {
         Some(next) => {
@@ -89,7 +99,8 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         api: Api::new(session.clone()),
         store,
         olm,
-        emitter,
+        feeds: Default::default(),
+        keys: keys.into(),
         me: session.user_id,
         device: session.device_id,
         stopped: (!live).into(),
@@ -100,7 +111,6 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         .into(),
         sync: pos.unwrap_or_default().into(),
         account: data.unwrap_or_default().into(),
-        settings: Default::default(),
         account_writes: Default::default(),
         profile: profile.unwrap_or_default().into(),
         rooms: std::cell::RefCell::new(
@@ -125,17 +135,16 @@ pub async fn open(prefix: &str, key: &[u8], emitter: rt::Emitter, live: bool) ->
         verification: Default::default(),
         encrypting: async_lock::Mutex::new(()),
         derived: Default::default(),
-        spaces_json: Default::default(),
-        crypto_state: Default::default(),
         history: Default::default(),
         recovery: Default::default(),
     });
     connect_tokens(&c, prefix);
     if live {
+        history::load(&c).await?;
         timeline::send::restore(&c).await?;
         let all: BTreeSet<_> = c.rooms.borrow().keys().cloned().collect();
         c.refresh(&all);
-        rt::info(&format!("[engine] restored {} rooms", all.len()));
+        aza_rt::info!("restored", rooms = all.len());
         c.set_status("running", true, None);
         c.emit_settings();
         c.runtime.clone().spawn(sync::run(c.clone()));
@@ -173,7 +182,7 @@ async fn refresh_profile(c: Client) {
     c.profile.replace(updated);
     c.emit_session();
     if let Err(e) = c.store.commit(batch, false).await {
-        rt::warn(&format!("[profile] {e}"));
+        aza_rt::warn!("the profile wasn't stored", why = aza_rt::kind(&e));
     }
 }
 
@@ -181,6 +190,7 @@ fn halt(c: &Inner) {
     c.stopped.set(true);
     history::stop(c);
     c.runtime.shutdown();
+    crate::live::end_all(c);
 }
 
 pub fn session_ended(c: &Inner, soft: bool) {
@@ -194,12 +204,13 @@ pub fn session_ended(c: &Inner, soft: bool) {
         "Signed out"
     };
     c.set_status("terminated", false, Some(message.into()));
-    c.emit("signedOut", "event", &json!({"soft":soft}).to_string());
+    c.feeds.event("signedOut", json!({"soft":soft}).to_string());
 }
 
 pub fn close(c: &Inner) {
     halt(c);
     c.store.close();
+    c.keys.take();
 }
 
 pub fn wake(c: &Client) {
@@ -216,6 +227,7 @@ pub async fn logout(c: &Inner, prefix: &str) -> Result<()> {
     let session = c.api.session();
     c.api.revoke();
     c.store.close();
+    c.keys.take();
     auth::logout(&session).await;
     crate::delete_stores(prefix).await
 }

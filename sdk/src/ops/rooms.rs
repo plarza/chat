@@ -8,11 +8,11 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::model::Membership;
 use crate::room::{members, spaces};
+use crate::rows::{Cells, Shown};
 use crate::{api, rt, room, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
-    let me = c.me.clone();
     Ok(Some(match method {
         "joinRoom" => {
             let target = s(a, "idOrAlias")?;
@@ -39,14 +39,6 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             changed(c, room);
             Value::Null
         }
-        "leftRooms" => Value::Array(
-            c.rooms
-                .borrow()
-                .values()
-                .filter(|r| matches!(r.rec.membership, Membership::Left | Membership::Banned))
-                .map(|r| json!({ "id": r.rec.id, "name": room::name(&r.rec, &me), "avatarUrl": r.rec.any_state("m.room.avatar", "").and_then(|x| x["url"].as_str().map(str::to_owned)), "isSpace": r.rec.is_space(), "banned": r.rec.membership == Membership::Banned }))
-                .collect(),
-        ),
         "forgetRoom" => {
             let room = a.as_str().unwrap_or_default().to_owned();
             c.api.post(&format!("/_matrix/client/v3/rooms/{}/forget", api::encode(&room)), &json!({})).await?;
@@ -118,17 +110,11 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             Value::Null
         }
         "permissions" => members::permissions(c, a.as_str().unwrap_or_default()),
-        "members" => members::members(c, a.as_str().unwrap_or_default()).await?,
-        "searchUsers" => {
-            let v = c.api.post("/_matrix/client/v3/user_directory/search", &json!({ "search_term": s(a, "term")?, "limit": a["limit"].as_u64().unwrap_or(20) })).await?;
-            Value::Array(v["results"].as_array().into_iter().flatten().map(|u| json!({ "userId": u["user_id"], "displayName": u["display_name"], "avatarUrl": u["avatar_url"] })).collect())
-        }
         "profile" => {
             let user = a.as_str().unwrap_or_default();
             let v = c.api.get(&format!("/_matrix/client/v3/profile/{}", api::encode(user))).await?;
             json!({ "userId": user, "displayName": v["displayname"], "avatarUrl": v["avatar_url"] })
         }
-        "spaceChildren" => spaces::hierarchy(c, a.as_str().unwrap_or_default()).await?,
         "addToSpace" => {
             spaces::add(c, s(a, "roomId")?, s(a, "spaceId")?, a["move"].as_bool().unwrap_or(false)).await?;
             Value::Null
@@ -278,4 +264,58 @@ async fn mark_read(c:&Client,room:&str,thread:Option<&str>,fully:bool)->Result<(
 
 async fn set_marked_unread(c: &Client, room: &str, unread: bool) -> Result<()> {
     crate::optimistic::room_data(c, room, &["m.marked_unread", "com.famedly.marked_unread"], json!({ "unread": unread })).await
+}
+
+/// Someone in the server's directory.
+pub struct User(String, Option<String>, Option<String>);
+
+impl Shown for User {
+    const COLUMNS: usize = 3;
+    fn put(&self, r: &mut Cells) {
+        r.text(&self.0);
+        r.some(self.1.as_deref());
+        r.some(self.2.as_deref());
+    }
+}
+
+pub async fn users(c: &Client, a: &Value) -> Result<Vec<User>> {
+    let v = c.api.post("/_matrix/client/v3/user_directory/search", &json!({ "search_term": s(a, "term")?, "limit": a["limit"].as_u64().unwrap_or(20) })).await?;
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    Ok(v["results"].as_array().into_iter().flatten().filter_map(|u| Some(User(text(&u["user_id"])?, text(&u["display_name"]), text(&u["avatar_url"])))).collect())
+}
+
+/// A room you were in.
+pub struct Past {
+    id: String,
+    name: String,
+    avatar: Option<String>,
+    is_space: bool,
+    banned: bool,
+}
+
+impl Shown for Past {
+    const COLUMNS: usize = 5;
+    fn put(&self, r: &mut Cells) {
+        r.text(&self.id);
+        r.text(&self.name);
+        r.some(self.avatar.as_deref());
+        r.int(self.is_space.into());
+        r.int(self.banned.into());
+    }
+}
+
+pub fn left(c: &Client) -> Vec<Past> {
+    let rooms = c.rooms.borrow();
+    let gone = rooms.values().filter(|r| matches!(r.rec.membership, Membership::Left | Membership::Banned));
+    let mut all: Vec<Past> = gone
+        .map(|r| Past {
+            id: r.rec.id.clone(),
+            name: room::name(&r.rec, &c.me),
+            avatar: r.rec.any_state("m.room.avatar", "").and_then(|x| x["url"].as_str().map(str::to_owned)),
+            is_space: r.rec.is_space(),
+            banned: r.rec.membership == Membership::Banned,
+        })
+        .collect();
+    all.sort_unstable_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    all
 }

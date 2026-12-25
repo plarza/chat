@@ -1,11 +1,11 @@
-//! Every request of the UI (`Api` in protocol.ts), by name, and the topics it subscribes to.
+//! Every request of the screens, by name.
 
 mod account;
 mod crypto;
 mod messages;
 mod notifications;
 mod rooms;
-mod topics;
+pub mod topics;
 mod widget;
 
 use std::collections::BTreeSet;
@@ -14,15 +14,15 @@ use serde_json::Value;
 
 use crate::client::Client;
 use crate::error::{Error, Result};
+use crate::rows;
 
 pub use messages::send_attachment;
-pub use topics::{preview, subscribe, unsubscribe};
 pub use widget::widget_json;
 
 pub async fn call(c: &Client, method: &str, a: Value) -> Result<Value> {
     // The iPhone's notification extension: a push's message in words.
     if method == "notification" {
-        return crate::notification::describe(c, s(&a, "roomId")?, s(&a, "eventId")?, a["catchUp"].as_bool().unwrap_or(false)).await;
+        return crate::notification::describe(c, s(&a, "roomId")?, s(&a, "eventId")?).await;
     }
     if let Some(v) = account::call(c, method, &a).await? {
         return Ok(v);
@@ -43,6 +43,21 @@ pub async fn call(c: &Client, method: &str, a: Value) -> Result<Value> {
         return Ok(v);
     }
     Err(Error::invalid(format!("Unknown method {method}")))
+}
+
+/// A request whose answer is a list, as rows (`rows`).
+pub async fn list(c: &Client, method: &str, a: Value, js: bool) -> Result<Vec<u8>> {
+    let id = || a.as_str().ok_or_else(|| Error::invalid("Missing the chat"));
+    let changes = match method {
+        "searchPage" => crate::search::search(c, serde_json::from_value(a)?, js).await?,
+        "members" => vec![rows::whole(&crate::room::members::members(c, id()?).await?, js)],
+        "roomPreview" => vec![rows::whole(&topics::preview(c, id()?).await?.iter().map(|r| (**r).clone()).collect::<Vec<_>>(), js)],
+        "spaceChildren" => vec![rows::whole(&crate::room::spaces::hierarchy(c, id()?).await?, js)],
+        "leftRooms" => vec![rows::whole(&rooms::left(c), js)],
+        "searchUsers" => vec![rows::whole(&rooms::users(c, &a).await?, js)],
+        _ => return Err(Error::invalid(format!("Unknown list {method}"))),
+    };
+    Ok(rows::encode(changes, js))
 }
 
 pub(super) fn s<'a>(a: &'a Value, k: &str) -> Result<&'a str> {

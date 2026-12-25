@@ -12,7 +12,7 @@ use crate::api::Api;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event, Ev, RoomRecord};
 use crate::store::Store;
-use crate::{rt, room, timeline, timeline::diff};
+use crate::{rt, room, timeline};
 
 /// How many of a room's newest events stay in memory while it isn't open: enough for its
 /// preview and unread count. The rest stay stored, and load as an open room scrolls back.
@@ -150,11 +150,14 @@ pub struct View {
     pub subscription: u64,
     pub room: String,
     pub kind: ViewKind,
-    pub items: Vec<diff::Item>,
-    /// Which `items` these are: a diff goes from one version to the next, and the UI applies
-    /// one only to the version it was made from (`timeline::refresh`).
-    pub version: u64,
-    pub pagination: &'static str,
+    pub items: Vec<timeline::item::Item>,
+    /// Something under it changed since `items` were worked out (`timeline::current`).
+    pub dirty: bool,
+    /// How many watch it.
+    pub watchers: usize,
+    /// Why it couldn't be opened.
+    pub failed: Option<Error>,
+    pub pagination: timeline::Pagination,
     /// How many of the room's newest timeline events it shows (grows as it paginates).
     pub window: usize,
     pub projection: timeline::Projection,
@@ -162,7 +165,7 @@ pub struct View {
 
 impl View {
     pub fn at_start(&self) -> bool {
-        self.items.first().is_some_and(|item| item.id == "start")
+        self.items.first().is_some_and(|item| item.kind == timeline::item::Kind::Start)
     }
 }
 
@@ -211,15 +214,14 @@ pub struct Inner {
     pub rooms: RefCell<crate::directory::Directory>,
     /// Global account data, by type.
     pub account: RefCell<BTreeMap<String, Value>>,
-    pub settings: RefCell<String>,
     pub account_writes: RefCell<BTreeMap<String, std::rc::Weak<async_lock::Mutex<()>>>>,
     /// Worked out from `account` (see `derived`); `None` once it changes.
     pub derived: RefCell<Option<Rc<Derived>>>,
     pub sync: RefCell<SyncPos>,
     pub status: RefCell<Status>,
-    pub emitter: rt::Emitter,
+    pub feeds: Rc<crate::live::Feeds>,
     pub views: RefCell<BTreeMap<String, View>>,
-    /// The ordered room ids as last shown. Each room holds its last summary.
+    /// The chat list.
     pub list: RefCell<room::Index>,
     pub list_loaded: Cell<bool>,
     pub stopped: Cell<bool>,
@@ -239,9 +241,10 @@ pub struct Inner {
     /// One encryption at a time: room keys are shared in order.
     pub encrypting: async_lock::Mutex<()>,
     pub verification: RefCell<crate::crypto::verify::Current>,
+    /// Held while this process may change the encryption keys: the app all the while it's open,
+    /// the notification extension only when the app isn't.
+    pub keys: RefCell<Option<rt::FileLock>>,
     pub qr: RefCell<Option<Vec<u8>>>,
-    pub spaces_json: RefCell<Option<String>>,
-    pub crypto_state: RefCell<String>,
     /// Reading every chat's history in (`history`).
     pub history: RefCell<crate::history::State>,
     pub recovery: RefCell<crate::crypto::recovery::State>,
@@ -252,12 +255,6 @@ pub struct Inner {
 pub type Client = Rc<Inner>;
 
 impl Inner {
-    /// Sends `payload` (JSON text) on `topic`. `kind`: "snapshot" replaces what late subscribers
-    /// get; "delta" goes to subscribers only; "event" is neither kept nor applied.
-    pub fn emit(&self, topic: &str, kind: &str, payload: &str) {
-        (self.emitter)(topic, kind, payload);
-    }
-
     pub fn set_status(&self, sync: &'static str, syncing: bool, error: Option<String>) {
         let next = Status { sync, syncing, error };
         if *self.status.borrow() == next {
@@ -281,7 +278,7 @@ impl Inner {
             "syncing": s.syncing,
             "error": s.error,
         });
-        self.emit("session", "snapshot", &v.to_string());
+        self.feeds.set("session", v.to_string());
     }
 
     pub fn subscription(&self, key: &str) -> Option<u64> {
@@ -304,16 +301,16 @@ impl Inner {
         if self.room_exists(id) { Ok(()) } else { Err(Error::invalid(format!("Unknown room {id}"))) }
     }
 
-    /// Shows the UI what changed in these rooms: the room list and their open timelines.
+    /// These rooms changed: the room list is brought up to date, and whoever watches one is told.
     pub fn refresh(self: &Rc<Self>, changed: &BTreeSet<String>) {
         if changed.is_empty() {
             return;
         }
         for id in changed { self.runtime.signal(id); }
         room::refresh_list(self, changed);
-        let keys: Vec<String> = self.views.borrow().iter().filter(|(_, v)| !matches!(v.kind, ViewKind::Opening) && changed.contains(&v.room)).map(|(k, _)| k.clone()).collect();
-        for k in keys {
-            timeline::refresh(self, &k);
+        for (key, view) in self.views.borrow_mut().iter_mut().filter(|(_, v)| changed.contains(&v.room)) {
+            view.dirty = true;
+            self.feeds.wake(&format!("timeline:{key}"));
         }
     }
 
@@ -348,9 +345,7 @@ impl Inner {
                 }
             }).to_string()
         };
-        if *self.settings.borrow() == snapshot { return; }
-        self.settings.replace(snapshot.clone());
-        self.emit("settings", "snapshot", &snapshot);
+        self.feeds.set("settings", snapshot);
     }
 
     pub async fn put_account_data(&self, kind: &str, content: Value) -> Result<()> {

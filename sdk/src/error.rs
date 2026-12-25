@@ -13,6 +13,8 @@ pub enum Error {
     Crypto(String),
     #[error("{0}")]
     Store(String),
+    #[error("This device has no room left")]
+    Full,
     #[error("{0}")]
     Invalid(String),
     #[error("Not signed in")]
@@ -64,6 +66,16 @@ impl Error {
 impl From<serde_json::Error> for Error {
     fn from(e: serde_json::Error) -> Self {
         Error::Invalid(format!("Malformed data: {e}"))
+    }
+}
+
+impl From<aza_store::Error> for Error {
+    fn from(e: aza_store::Error) -> Self {
+        match e {
+            aza_store::Error::Cancelled => Error::Cancelled,
+            aza_store::Error::Full => Error::Full,
+            e => Error::Store(e.to_string()),
+        }
     }
 }
 

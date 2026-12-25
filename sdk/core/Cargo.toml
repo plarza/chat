@@ -1,0 +1,15 @@
+[package]
+name = "chat-core"
+version = "3.0.0"
+edition = "2024"
+publish = false
+description = "The one Rust library Chat links: its engine and aza-store's Swift half."
+
+[lib]
+crate-type = ["staticlib", "cdylib"]
+
+[dependencies]
+chat-engine = { path = ".." }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+aza-store-swift = { path = "../../.deps/store/crates/swift", default-features = false, features = ["cipher"] }

@@ -1,66 +1,64 @@
-//! A timeline has a short-lived reservation, then one published view. A late
-//! load may populate the store but cannot replace a more recent reservation.
+//! Opening and closing timelines. A timeline is opened by its first watcher and closed by its
+//! last. While it loads there's a view of kind `Opening`; a load that finishes late may leave
+//! what it read in the store, but can't take the place of a later opening.
 use crate::client::{Client, View, ViewKind};
 use crate::error::Result;
-use crate::timeline::{self, paginate, relations};
+use crate::timeline::{self, Pagination, item::Item, paginate, relations};
 use futures_util::{StreamExt, stream};
 
-struct Opening<'a> {
-    key: &'a str,
-    room: &'a str,
-    detail: Option<&'a str>,
+struct Opening {
+    key: String,
+    room: String,
+    detail: Option<String>,
     token: u64,
 }
 
-impl<'a> Opening<'a> {
-    fn reserve(c: &Client, key: &'a str) -> Result<Self> {
+impl Opening {
+    fn reserve(c: &Client, key: &str) -> Result<Self> {
         let (room, detail) = key
             .split_once('|')
             .map_or((key, None), |(r, s)| (r, Some(s)));
         c.require_room(room)?;
-        let token = timeline::next_version();
+        let token = timeline::next_opening();
         let view = View {
             subscription: token,
             room: room.to_owned(),
             kind: ViewKind::Opening,
             items: Vec::new(),
-            version: 0,
-            pagination: "idle",
+            dirty: true,
+            watchers: 1,
+            failed: None,
+            pagination: Pagination::Idle,
             window: 40,
             projection: Default::default(),
         };
         c.views.borrow_mut().insert(key.to_owned(), view);
-        Ok(Self {
-            key,
-            room,
-            detail,
-            token,
-        })
+        Ok(Self { key: key.to_owned(), room: room.to_owned(), detail: detail.map(str::to_owned), token })
     }
 
     fn current(&self, c: &Client) -> bool {
-        c.subscription(self.key) == Some(self.token)
+        c.subscription(&self.key) == Some(self.token)
     }
 
     async fn load(&self, c: &Client) -> Result<ViewKind> {
-        if let Some(id) = self.detail.and_then(|s| s.strip_prefix("at:")) {
-            return paginate::context(c, self.room, id)
+        if let Some(id) = self.detail.as_deref().and_then(|s| s.strip_prefix("at:")) {
+            return paginate::context(c, &self.room, id)
                 .await
                 .map(ViewKind::Around);
         }
-        let _lease = c.ensure_loaded(self.room).await?;
-        Ok(match self.detail {
+        let _lease = c.ensure_loaded(&self.room).await?;
+        Ok(match self.detail.as_deref() {
             None => ViewKind::Room,
             Some("pinned") => {
                 let ids = c
-                    .with_room(self.room, |r| {
+                    .with_room(&self.room, |r| {
                         r.rec.state_content("m.room.pinned_events", "")
                     })
                     .flatten()
                     .and_then(|p| serde_json::from_value::<Vec<String>>(p["pinned"].clone()).ok())
                     .unwrap_or_default();
                 let events = stream::iter(ids.iter().take(100))
-                    .map(|id| relations::fetch_event(c, self.room, id))
+                    .map(|id| relations::fetch_event(c, &self.room, id))
                     .buffered(4)
                     .take_while(|_| futures_util::future::ready(self.current(c)))
                     .filter_map(|result| futures_util::future::ready(result.ok()))
@@ -74,21 +72,18 @@ impl<'a> Opening<'a> {
 
     fn publish(self, c: &Client, kind: ViewKind) {
         let token = self.token;
-        let room = self.room.to_owned();
-        let key = self.key.to_owned();
+        let (room, key) = (self.room, self.key);
         let thread = match &kind {
             ViewKind::Thread(root) => Some(root.clone()),
             _ => None,
         };
         let main = matches!(kind, ViewKind::Room);
-        let Some(mut view) = c.views.borrow_mut().remove(self.key) else {
-            return;
-        };
-        view.kind = kind;
-        view.items = timeline::items(c, &mut view);
-        c.views.borrow_mut().insert(key.clone(), view);
-        timeline::snapshot(c, self.key);
-        if c.stopped.get() || !self.current(c) {
+        if let Some(view) = c.views.borrow_mut().get_mut(&key) {
+            view.kind = kind;
+            view.dirty = true;
+        }
+        c.feeds.wake(&format!("timeline:{key}"));
+        if c.stopped.get() {
             return;
         }
         let client = c.clone();
@@ -115,10 +110,10 @@ impl<'a> Opening<'a> {
                 if !empty {
                     return;
                 }
-                timeline::set_pagination(&client, &key, "loading");
+                timeline::set_pagination(&client, &key, Pagination::Loading);
                 let start = paginate::back(&client, &room, 30).await.unwrap_or(false);
                 if client.subscription(&key) == Some(token) {
-                    timeline::set_pagination(&client, &key, if start { "start" } else { "idle" });
+                    timeline::set_pagination(&client, &key, if start { Pagination::Start } else { Pagination::Idle });
                 }
             });
         } else if let Some(root) = thread {
@@ -130,41 +125,48 @@ impl<'a> Opening<'a> {
                 if client.subscription(&key) != Some(token) {
                     return;
                 }
-                timeline::refresh(&client, &key);
+                client.refresh(&std::collections::BTreeSet::from([room.clone()]));
                 let _ = paginate::thread_back(&client, &room, &root, 50).await;
             });
         }
     }
 }
 
-pub async fn subscribe(c: &Client, topic: &str) -> Result<()> {
-    if let Some(id) = topic.strip_prefix("typing:") {
-        let names = c.with_room(id, |r| r.typing.clone()).unwrap_or_default();
-        c.emit(topic, "snapshot", &serde_json::to_string(&names)?);
-    } else if let Some(key) = topic.strip_prefix("timeline:") {
-        #[cfg(target_arch = "wasm32")]
-        crate::history::navigating(c);
-        let opening = Opening::reserve(c, key)?;
-        let output = opening.load(c).await;
-        if !opening.current(c) {
-            c.park([opening.room]);
-            return Ok(());
+pub fn watch(c: &Client, key: &str) -> Result<()> {
+    if let Some(view) = c.views.borrow_mut().get_mut(key).filter(|v| v.failed.is_none()) {
+        view.watchers += 1;
+        return Ok(());
+    }
+    #[cfg(target_arch = "wasm32")]
+    crate::history::navigating(c);
+    let opening = Opening::reserve(c, key)?;
+    let c = c.clone();
+    c.runtime.clone().spawn(async move {
+        let output = opening.load(&c).await;
+        if !opening.current(&c) {
+            return c.park([opening.room.as_str()]);
         }
         match output {
-            Ok(kind) => opening.publish(c, kind),
+            Ok(kind) => opening.publish(&c, kind),
             Err(e) => {
-                unsubscribe(c, topic);
-                return Err(e);
+                if let Some(view) = c.views.borrow_mut().get_mut(&opening.key) {
+                    view.failed = Some(e);
+                }
+                c.feeds.wake(&format!("timeline:{}", opening.key));
             }
         }
-    }
+    });
     Ok(())
 }
 
-pub fn unsubscribe(c: &Client, topic: &str) {
-    let Some(key) = topic.strip_prefix("timeline:") else {
+pub fn unwatch(c: &Client, key: &str) {
+    let last = c.views.borrow_mut().get_mut(key).is_some_and(|v| {
+        v.watchers = v.watchers.saturating_sub(1);
+        v.watchers == 0
+    });
+    if !last {
         return;
-    };
+    }
     let Some(view) = c.views.borrow_mut().remove(key) else {
         return;
     };
@@ -177,14 +179,20 @@ pub fn unsubscribe(c: &Client, topic: &str) {
     c.park([&*view.room]);
 }
 
+/// Who's typing in a room, as its topic has it from now on.
+pub fn typing(c: &Client, room: &str) {
+    let names = c.with_room(room, |r| r.typing.clone()).unwrap_or_default();
+    c.feeds.set(&format!("typing:{room}"), serde_json::json!(names).to_string());
+}
+
 /// A disposable local projection. It never reserves a topic, joins sync,
 /// backfills history, sends a receipt or publishes a snapshot. A foreground
 /// open always owns its own version and authoritative read position.
-pub async fn preview(c: &Client, room: &str) -> Result<String> {
+pub async fn preview(c: &Client, room: &str) -> Result<Vec<Item>> {
     #[cfg(target_arch = "wasm32")]
     crate::rt::background().await;
     if c.stopped.get() || c.views.borrow().contains_key(room) {
-        return Ok("[]".into());
+        return Ok(vec![]);
     }
     let _lease = c.ensure_loaded(room).await?;
     let mut view = View {
@@ -192,11 +200,12 @@ pub async fn preview(c: &Client, room: &str) -> Result<String> {
         room: room.to_owned(),
         kind: ViewKind::Room,
         items: Vec::new(),
-        version: 0,
-        pagination: "idle",
+        dirty: true,
+        watchers: 0,
+        failed: None,
+        pagination: Pagination::Idle,
         window: 12,
         projection: Default::default(),
     };
-    let items = timeline::items(c, &mut view);
-    Ok(timeline::diff::snapshot(&items))
+    Ok(timeline::items(c, &mut view))
 }

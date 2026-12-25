@@ -233,10 +233,7 @@ pub fn items(c: &Client, view: &mut View) -> Vec<Item> {
     if main && start == 0 && chunks::complete(&room.rec) && room.floor <= from
         || matches!(&view.kind, ViewKind::Around(w) if w.at_start())
     {
-        out.push(diff::item(
-            "start".into(),
-            r#"{"kind":"start","id":"start"}"#.into(),
-        ));
+        out.push(Rc::new(Row { id: "start".into(), kind: Kind::Start }));
     }
     let marker = room
         .rec
@@ -261,21 +258,16 @@ pub fn items(c: &Client, view: &mut View) -> Vec<Item> {
         } else {
             let row = event_item(&cx, ev, p.readers.get(&i).cloned().unwrap_or_default());
             fetch_quote(c, &view.room, &row);
-            let item = diff::item(
-                row["id"].as_str().unwrap_or_default().to_owned(),
-                row.to_string(),
-            );
-            // Embedded previews also depend on asynchronously fetched content.
-            if ev.reply_to().is_none() && row.get("thread").is_none() {
+            // What a row quotes can still be on its way.
+            let alone = row.message().is_some_and(|m| m.reply.is_none() && m.thread.is_none());
+            let item = Rc::new(row);
+            if alone {
                 slot.item = Some((ev.clone(), item.clone()));
             }
             out.push(item);
         }
         if marker == Some(i + 1) {
-            out.push(diff::item(
-                "readMarker".into(),
-                r#"{"kind":"readMarker","id":"readMarker"}"#.into(),
-            ));
+            out.push(Rc::new(Row { id: "readMarker".into(), kind: Kind::ReadMarker }));
         }
     }
     if main || thread.is_some() {
@@ -290,7 +282,7 @@ pub fn items(c: &Client, view: &mut View) -> Vec<Item> {
             }
             let row = send::echo_item(&cx, &echo);
             fetch_quote(c, &view.room, &row);
-            out.push(diff::item(echo.id, row.to_string()));
+            out.push(Rc::new(row));
         }
     }
     out

@@ -2,8 +2,9 @@
 //!
 //! Signing in happens before there's a client (`discover`, `start_oauth`/`finish_oauth` or
 //! `login_password`); `open` then opens the account's store and starts syncing. From there every
-//! request of the UI is `call(method, json)`, and everything the UI watches arrives through the
-//! emitter as `(topic, kind, json)`. The two bindings are thin: everything is here and below.
+//! request is `call(method, json)`, or `list(method, json)` when the answer is a list, and
+//! whatever a screen watches is a `live::Feed`. The two bindings are thin: everything is here and
+//! below.
 
 #![allow(clippy::too_many_arguments)]
 
@@ -13,6 +14,7 @@ mod client;
 mod crypto;
 mod error;
 mod history;
+mod live;
 mod markdown;
 mod media;
 mod model;
@@ -20,6 +22,7 @@ mod notification;
 mod ops;
 mod optimistic;
 mod room;
+mod rows;
 mod rt;
 mod search;
 mod store;
@@ -32,7 +35,7 @@ pub mod ffi;
 mod web;
 
 #[cfg(not(target_arch = "wasm32"))]
-uniffi::setup_scaffolding!();
+uniffi::setup_scaffolding!("chat_engine");
 
 mod account;
 mod directory;
@@ -55,19 +58,16 @@ pub async fn delete_stores(prefix: &str) -> Result<()> {
     rt::delete_account(prefix).await.map_err(Error::Store)
 }
 
+fn argument(arg: &str) -> Result<Value> {
+    Ok(if arg.is_empty() { Value::Null } else { serde_json::from_str(arg)? })
+}
+
 pub async fn call(c: &Client, method: &str, arg: &str) -> Result<String> {
-    // A preview consists of already-serialized timeline rows. Preserve those
-    // bytes across the binding instead of parsing them back into a JSON tree.
-    if method == "roomPreview" {
-        return ops::preview(c, &serde_json::from_str::<String>(arg)?).await;
-    }
-    let input = if arg.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_str(arg)?
-    };
-    let output = ops::call(c, method, input).await?;
-    Ok(serde_json::to_string(&output)?)
+    Ok(ops::call(c, method, argument(arg)?).await?.to_string())
+}
+
+pub async fn list(c: &Client, method: &str, arg: &str, js: bool) -> Result<Vec<u8>> {
+    ops::list(c, method, argument(arg)?, js).await
 }
 
 pub async fn media(

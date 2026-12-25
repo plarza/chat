@@ -7,21 +7,14 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use std::rc::Rc;
 
-use crate::timeline::{paginate, relations, send};
-use crate::{api, markdown, media, search, timeline};
+use crate::timeline::{Pagination, paginate, relations, send};
+use crate::{api, markdown, media, timeline};
 
 
 pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<Value>> {
     let me = c.me.clone();
     Ok(Some(match method {
         "paginate" => json!(paginate_view(c, s(a, "roomId")?, opt(a, "threadRoot"), a["count"].as_u64().unwrap_or(30) as u32).await?),
-        // A timeline's whole list again, for a subscriber whose copy no longer matches.
-        "timelineSnapshot" => {
-            let topic = s(a, "topic")?;
-            let key = topic.strip_prefix("timeline:").ok_or_else(|| crate::error::Error::invalid(format!("Not a timeline: {topic}")))?;
-            timeline::snapshot(c, key);
-            Value::Null
-        }
         "paginateForward" => {
             let room = s(a, "roomId")?;
             let key = format!("{room}|{}", s(a, "threadRoot")?);
@@ -31,7 +24,6 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             pin(c, s(a, "roomId")?, s(a, "eventId")?, a["pinned"].as_bool().unwrap_or(true)).await?;
             Value::Null
         }
-        "searchMessages" | "searchPage" => search::search_messages(c, serde_json::from_value(a.clone())?, method == "searchPage").await?,
         "send" => {
             let room = s(a, "roomId")?;
             let mut content = markdown::of_message(a);
@@ -320,7 +312,7 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
         None => room.to_owned(),
     };
     let subscription = c.subscription(&key);
-    timeline::set_pagination(c, &key, "loading");
+    timeline::set_pagination(c, &key, Pagination::Loading);
     let out: Result<bool> = async {
         match thread {
             Some(t) if t.starts_with("at:") || t == "pinned" => paginate::detached(c, room, &key, false, count).await,
@@ -343,14 +335,15 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
                 } else {
                     paginate::back(c, room, count.max(20)).await?;
                 }
+                timeline::current(c, &key);
                 Ok(c.views.borrow().get(&key).is_none_or(|view| view.at_start()))
             }
         }
     }
     .await;
     let state = match &out {
-        Ok(true) => "start",
-        _ => "idle",
+        Ok(true) => Pagination::Start,
+        _ => Pagination::Idle,
     };
     if c.subscription(&key) == subscription {
         timeline::set_pagination(c, &key, state);

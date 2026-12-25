@@ -4,13 +4,15 @@
 use crate::client::{Client, Inner, RoomState};
 use crate::error::{Error, Result};
 use crate::model::Membership;
-use crate::rt;
+use crate::{crypto, rt};
 use crate::timeline::{self, chunks, paginate};
 use futures_channel::oneshot;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
-type Rank = (bool, Reverse<u64>);
+/// What an older app left first, then chats with nothing to show in the list, then the newest.
+type Rank = (u8, Reverse<u64>);
 type Reply = oneshot::Sender<Result<()>>;
 
 #[derive(Default)]
@@ -27,12 +29,64 @@ pub struct State {
     wake: Option<oneshot::Sender<()>>,
     asked: BTreeSet<String>,
     all: bool,
+    /// Rooms whose events are still in the store of the app before this one.
+    old: HashSet<String>,
+    /// One page of them at a time.
+    importing: Rc<async_lock::Mutex<()>>,
 }
 
-fn needed(room: &RoomState) -> bool {
-    room.rec.membership == Membership::Joined
+fn needed(room: &RoomState, old: &HashSet<String>) -> bool {
+    old.contains(&room.rec.id) || room.rec.membership == Membership::Joined
         && !room.rec.is_space()
         && !chunks::complete(&room.rec)
+}
+
+/// What an older app left and isn't here yet, before anything reads the store.
+pub async fn load(c: &Client) -> Result<()> {
+    let old = c.store.importing().await?;
+    if old.is_empty() {
+        c.store.import_done().await?;
+    }
+    c.history.borrow_mut().old = old.into_iter().collect();
+    Ok(())
+}
+
+/// Waits until a room's own history is all here. Its record says which events are stored, so it
+/// can't be shown or added to before.
+pub async fn imported(c: &Client, room: &str) -> Result<()> {
+    while import(c, room).await? {
+        rt::sleep(0).await;
+    }
+    Ok(())
+}
+
+/// Brings over a page of a room's events. Answers whether there may be more.
+async fn import(c: &Client, room: &str) -> Result<bool> {
+    let turn = {
+        let h = c.history.borrow();
+        if !h.old.contains(room) {
+            return Ok(false);
+        }
+        h.importing.clone()
+    };
+    let _turn = turn.lock().await;
+    if !c.history.borrow().old.contains(room) {
+        return Ok(false);
+    }
+    if c.store.import_page(room).await? {
+        return Ok(true);
+    }
+    let last = {
+        let mut h = c.history.borrow_mut();
+        h.old.remove(room);
+        h.old.is_empty()
+    };
+    if last {
+        c.store.import_done().await?;
+        // Keys that came meanwhile may be for messages that weren't here to be read with them.
+        crypto::retry_all(c).await;
+    }
+    Ok(false)
 }
 
 impl State {
@@ -41,20 +95,21 @@ impl State {
             self.ready.remove(&(rank, id.to_owned()));
         }
         let rooms = c.rooms.borrow();
-        let Some(room) = rooms.get(id).filter(|r| needed(r)) else {
+        let Some(room) = rooms.get(id).filter(|r| needed(r, &self.old)) else {
             self.retry.remove(id);
             return;
         };
         if self.retry.contains_key(id) {
             return;
         }
-        let preview = !self.repair.contains(id)
+        let old = self.old.contains(id);
+        let preview = !old && !self.repair.contains(id)
             && room.events.is_some()
             && !room
                 .events()
                 .iter()
                 .any(|e| timeline::shown(e) && !e.is_state() && e.thread_root().is_none());
-        let rank = (!preview, Reverse(room.rec.activity));
+        let rank = (if old { 0 } else if preview { 1 } else { 2 }, Reverse(room.rec.activity));
         self.ready.insert((rank, id.to_owned()));
         self.ranks.insert(id.to_owned(), rank);
     }
@@ -82,7 +137,7 @@ impl State {
         }
         self.ready
             .first()
-            .map(|((regular, _), id)| (id.clone(), !*regular))
+            .map(|((kind, _), id)| (id.clone(), *kind == 1))
     }
 }
 
@@ -134,7 +189,7 @@ pub fn pending(c: &Client, scope: Option<&[String]>) -> Option<String> {
     c.rooms
         .borrow()
         .values()
-        .find(|r| needed(r) && included(&r.rec.id))
+        .find(|r| needed(r, &h.old) && included(&r.rec.id))
         .map(|r| r.rec.id.clone())
 }
 
@@ -170,6 +225,9 @@ async fn idle(c: &Client, delay: Option<u64>) {
 }
 
 async fn read(c: &Client, id: &str, preview: bool) -> Result<()> {
+    if c.history.borrow().old.contains(id) {
+        return import(c, id).await.map(drop);
+    }
     if preview {
         c.history.borrow_mut().repair.insert(id.to_owned());
         paginate::back_low(c, id, 30).await?;
@@ -241,9 +299,9 @@ async fn run(c: Client) {
                 .values()
                 .min()
                 .map(|at| at.saturating_sub(rt::now_ms()));
-            c.emit("history", "snapshot", r#"{"reading":false}"#);
+            c.feeds.set("history", r#"{"reading":false}"#.into());
             idle(&c, delay).await;
-            c.emit("history", "snapshot", r#"{"reading":true}"#);
+            c.feeds.set("history", r#"{"reading":true}"#.into());
             continue;
         };
         #[cfg(target_arch = "wasm32")]
@@ -270,7 +328,7 @@ async fn run(c: Client) {
             let mut h = c.history.borrow_mut();
             h.active = None;
             if let Err(e) = &result {
-                rt::warn(&format!("[history] {id}: {e}"));
+                aza_rt::warn!("a page of history failed", why = aza_rt::kind(e), status = e.status());
                 h.retry.insert(id.clone(), rt::now_ms() + 300_000);
             }
             h.update(&c, &id);
@@ -285,7 +343,7 @@ async fn run(c: Client) {
         }
         if pages > 0 && pages.is_multiple_of(20) && c.history.borrow().waiting.is_empty() {
             if let Err(e) = c.store.compact().await {
-                rt::warn(&format!("[history] {e}"))
+                aza_rt::warn!("compressing the store failed", why = aza_rt::kind(&e));
             }
         }
     }
@@ -308,7 +366,7 @@ async fn compact(c: &Client) {
                 rt::sleep(0).await;
             }
             Ok(_) => return,
-            Err(e) => return rt::warn(&format!("[history] compressing the store: {e}")),
+            Err(e) => return aza_rt::warn!("compressing the store failed", why = aza_rt::kind(&e)),
         }
     }
 }
@@ -340,6 +398,6 @@ async fn keys(c: &Client) {
         crate::crypto::recovery::download_sessions(c, &wanted).await
     };
     if let Err(e) = out {
-        rt::warn(&format!("[history] the key backup: {e}"));
+        aza_rt::warn!("reading the key backup failed", why = aza_rt::kind(&e), status = e.status());
     }
 }

@@ -162,6 +162,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f093eed78becd229346bf859eec0aa4dd7ddde0757287b2b4107a1f09c80002"
 
 [[package]]
+name = "async-compat"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3293517e7da05b02ea72ba703bf2acc2906a53b2addf2c08fb65de7a90530891"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "once_cell",
+ "pin-project-lite",
+ "tokio",
+]
+
+[[package]]
 name = "async-compression"
 version = "0.4.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -227,6 +240,49 @@ dependencies = [
  "cmake",
  "dunce",
  "pkg-config",
+]
+
+[[package]]
+name = "aza-build"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "camino",
+ "cargo_metadata",
+ "uniffi_bindgen",
+ "wasm-bindgen-cli-support",
+]
+
+[[package]]
+name = "aza-rt"
+version = "1.0.0"
+dependencies = [
+ "cc",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "aza-store"
+version = "1.0.0"
+dependencies = [
+ "js-sys",
+ "rsqlite-vfs",
+ "rusqlite",
+ "sqlite-wasm-rs",
+ "sqlite-wasm-vfs",
+ "unicode-normalization",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "aza-store-swift"
+version = "1.0.0"
+dependencies = [
+ "aza-store",
+ "thiserror",
+ "uniffi",
 ]
 
 [[package]]
@@ -450,10 +506,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "chat-sdk"
-version = "0.1.0"
+name = "chat-core"
+version = "3.0.0"
+dependencies = [
+ "aza-store-swift",
+ "chat-engine",
+]
+
+[[package]]
+name = "chat-engine"
+version = "3.0.0"
 dependencies = [
  "async-lock",
+ "aza-rt",
+ "aza-store",
  "base64 0.23.1",
  "bytes",
  "chrono",
@@ -464,19 +530,16 @@ dependencies = [
  "hex",
  "http",
  "js-sys",
- "log",
  "matrix-sdk-common",
  "matrix-sdk-crypto",
  "matrix-sdk-indexeddb",
  "matrix-sdk-qrcode",
  "matrix-sdk-sqlite",
- "oslog",
  "pulldown-cmark",
  "reqwest",
  "rmp-serde",
  "rsqlite-vfs",
  "ruma",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -707,19 +770,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "dashmap"
-version = "5.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "978747c1d849a7d2ee5e8adc0159961c48fb7e5db2f06af6723b80123bb53856"
-dependencies = [
- "cfg-if",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
 ]
 
 [[package]]
@@ -1261,12 +1311,6 @@ dependencies = [
  "tokio-util",
  "tracing",
 ]
-
-[[package]]
-name = "hashbrown"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
@@ -2326,17 +2370,6 @@ name = "openssl-probe"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
-
-[[package]]
-name = "oslog"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80d2043d1f61d77cb2f4b1f7b7b2295f40507f5f8e9d1c8bf10a1ca5f97a3969"
-dependencies = [
- "cc",
- "dashmap",
- "log",
-]
 
 [[package]]
 name = "parking"
@@ -3981,6 +4014,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcc9bbafb4b538edcfd917ad8d3cc3ad2475fe05d6da7992df17558421d9a9a3"
 dependencies = [
  "anyhow",
+ "async-compat",
  "async-trait",
  "bytes",
  "once_cell",
@@ -4611,12 +4645,9 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "3.0.0"
 dependencies = [
- "anyhow",
- "camino",
- "uniffi_bindgen",
- "wasm-bindgen-cli-support",
+ "aza-build",
 ]
 
 [[package]]

@@ -61,7 +61,7 @@ afterAll(async () => {
 	else removeStores();
 });
 
-const search = (e: Engine, term: string, more: Omit<ApiArg<'searchMessages'>, 'term'> = {}) => e.call('searchMessages', { term, ...more }) as Promise<Hit[]>;
+const search = (e: Engine, term: string, more: Omit<ApiArg<'searchPage'>, 'term'> = {}) => e.search({ term, ...more }) as Promise<Hit[]>;
 
 async function pages(e: Engine, term: string, room: string, limit: number) {
 	let all: Hit[] = [];
@@ -74,7 +74,7 @@ async function pages(e: Engine, term: string, room: string, limit: number) {
 }
 
 /** Waits until a search finds something. */
-async function found(e: Engine, term: string, more: Omit<ApiArg<'searchMessages'>, 'term'> = {}, ms = 120_000): Promise<Hit[]> {
+async function found(e: Engine, term: string, more: Omit<ApiArg<'searchPage'>, 'term'> = {}, ms = 120_000): Promise<Hit[]> {
 	for (const until = Date.now() + ms; Date.now() < until; await Bun.sleep(500)) {
 		const hits = await search(e, term, more);
 		if (hits.length) return hits;
@@ -119,7 +119,7 @@ test("on a new device, an encrypted chat's history is read with keys from the ba
 	engines.push(ana);
 	await ana.signIn(HS, 'ana', PASSWORD);
 	await ana.until('rooms', '"Secret"');
-	await ana.run('subscribe', `timeline:${secretId}`);
+	await ana.subscribe(`timeline:${secretId}`);
 	for (let i = 0; i < 30; i++) await ana.call('send', { roomId: secretId, body: `secret number ${pad(i)}` });
 	// Ana's local echoes appear before upload. Start recovery only after
 	// Ben can read the last message in the queue and has backed up its keys.
@@ -150,14 +150,14 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	console.log(`store: ${(now / 1e6).toFixed(2)} MB, ${Math.round(now / events)} bytes an event`);
 	expect(now).toBeLessThan(events * 450);
 
-	await ben.run('open', ben.dir, ben.key, true);
+	await ben.open();
 	const t = performance.now();
 	const hits = await search(ben, 'creme');
 	expect(hits).toHaveLength(1);
 	expect(performance.now() - t).toBeLessThan(500);
 	// The chat's events, from compressed rows: back to the café, 1500 messages up.
 	await ben.until('rooms', '"Long"');
-	await ben.run('subscribe', `timeline:${longId}`);
+	await ben.subscribe(`timeline:${longId}`);
 	for (let i = 0; i < 20 && !ben.events.some((e) => e.ev === `timeline:${longId}` && JSON.stringify(e.data).includes('Crème brûlée')); i++) await ben.call('paginate', { roomId: longId, count: 100 });
 	await ben.until(`timeline:${longId}`, 'Crème brûlée at the café', 30_000);
 }, 180_000);

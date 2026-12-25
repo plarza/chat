@@ -1,14 +1,17 @@
-//! Drives the native engine through the same interface Swift uses (`chat_sdk::ffi`), for the
-//! tests: JSON commands on stdin, one per line; answers and everything emitted on stdout.
+//! Drives the native engine through the same interface Swift uses (`chat_engine::ffi`), for the
+//! tests: JSON commands on stdin, one per line; answers and what's watched on stdout. Lists are
+//! handed over as JavaScript gets them, in hex.
 //!
 //!   {"id": 1, "fn": "discover", "args": ["http://127.0.0.1:8008"]}
 //!   → {"res": 1, "ok": true, "value": "{…}"}
-//!   → {"ev": "rooms", "kind": "snapshot", "data": {…}}
+//!   {"id": 2, "fn": "watch", "args": ["rooms"]}
+//!   → {"ev": "rooms", "rows": "00…"}
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 
-use chat_sdk::ffi::{self, Engine, EngineError, Listener};
+use chat_engine::ffi::{self, Engine, EngineError, Watch};
 use serde_json::{Value, json};
 
 static OUT: Mutex<()> = Mutex::new(());
@@ -18,14 +21,6 @@ fn out(v: Value) {
     let mut o = std::io::stdout().lock();
     let _ = writeln!(o, "{v}");
     let _ = o.flush();
-}
-
-struct Print;
-impl Listener for Print {
-    fn emit(&self, topic: String, kind: String, payload: String) {
-        let data: Value = serde_json::from_str(&payload).unwrap_or(Value::String(payload));
-        out(json!({ "ev": topic, "kind": kind, "data": data }));
-    }
 }
 
 fn s(a: &[Value], i: usize) -> String {
@@ -38,11 +33,14 @@ fn err(e: EngineError) -> Value {
 }
 
 fn main() {
+    ffi::start();
     let engine: Arc<Mutex<Option<Arc<Engine>>>> = Arc::new(Mutex::new(None));
+    let watched: Arc<Mutex<HashMap<String, Arc<Watch>>>> = Arc::default();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Ok(cmd) = serde_json::from_str::<Value>(&line) else { continue };
         let engine = engine.clone();
+        let watched = watched.clone();
         std::thread::spawn(move || {
             let id = cmd["id"].clone();
             let a = cmd["args"].as_array().cloned().unwrap_or_default();
@@ -54,21 +52,40 @@ fn main() {
                     "open" => {
                         let key = hex::decode(s(&a, 1)).unwrap_or_default();
                         let sync = a.get(2).and_then(Value::as_bool).unwrap_or(true);
-                        let e = Engine::open(s(&a, 0), key, sync, Arc::new(Print)).await?;
+                        let e = Engine::open(s(&a, 0), key, sync).await?;
                         let who = json!({ "userId": e.user_id(), "deviceId": e.device_id() });
                         *engine.lock().unwrap() = Some(e);
                         Ok(who)
                     }
                     "call" => current()?.call(s(&a, 0), a.get(1).map(|v| v.to_string()).unwrap_or_default()).await.map(|v| serde_json::from_str(&v).unwrap_or(Value::Null)),
-                    "subscribe" => current()?.subscribe(s(&a, 0)).await.map(|_| Value::Null),
-                    "unsubscribe" => {
-                        current()?.unsubscribe(s(&a, 0));
+                    "list" => current()?.list_js(s(&a, 0), a.get(1).map(|v| v.to_string()).unwrap_or_default()).await.map(|b| Value::String(hex::encode(b.bytes()))),
+                    "watch" => {
+                        let topic = s(&a, 0);
+                        let w = current()?.watch(topic.clone()).await?;
+                        if let Some(old) = watched.lock().unwrap().insert(topic.clone(), w.clone()) {
+                            old.end();
+                        }
+                        std::thread::spawn(move || {
+                            loop {
+                                match futures::executor::block_on(w.next_js()) {
+                                    Ok(Some(b)) => out(json!({ "ev": topic, "rows": hex::encode(b.bytes()) })),
+                                    Ok(None) => return,
+                                    Err(e) => return out(json!({ "ev": topic, "error": err(e) })),
+                                }
+                            }
+                        });
                         Ok(Value::Null)
                     }
-                    "media" => current()?.media(s(&a, 0), a.get(1).and_then(Value::as_u64).map(|v| v as u32), a.get(2).and_then(Value::as_u64).map(|v| v as u32), false, a.get(3).and_then(Value::as_bool).unwrap_or(false)).await.map(|m| json!({ "bytes": m.data.len(), "mimetype": m.mimetype })),
+                    "unwatch" => {
+                        if let Some(w) = watched.lock().unwrap().remove(&s(&a, 0)) {
+                            w.end();
+                        }
+                        Ok(Value::Null)
+                    }
+                    "media" => current()?.media(s(&a, 0), a.get(1).and_then(Value::as_u64).map(|v| v as u32), a.get(2).and_then(Value::as_u64).map(|v| v as u32), false, a.get(3).and_then(Value::as_bool).unwrap_or(false)).await.map(|m| json!({ "bytes": m.data.bytes().len(), "mimetype": m.mimetype })),
                     "sendAttachment" => {
                         let data = hex::decode(s(&a, 1)).unwrap_or_default();
-                        current()?.send_attachment(a[0].to_string(), data, None).await.map(|_| Value::Null)
+                        current()?.send_attachment(a[0].to_string(), data, a.get(2).and_then(Value::as_str).map(|t| hex::decode(t).unwrap_or_default())).await.map(|_| Value::Null)
                     }
                     "close" => {
                         if let Some(e) = engine.lock().unwrap().take() {

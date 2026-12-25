@@ -3,13 +3,16 @@
 //! The push names the event; this fetches it and decrypts it. A key the device doesn't have yet
 //! (the app was in the background, not syncing) is fetched first with the keys sent since.
 
+use std::rc::Rc;
+
 use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::error::Result;
-use crate::{room, sync, timeline};
+use crate::model::Event;
+use crate::{crypto, room, rt, sync, timeline};
 
-pub async fn describe(c: &Client, room_id: &str, event_id: &str, catch_up: bool) -> Result<Value> {
+pub async fn describe(c: &Client, room_id: &str, event_id: &str) -> Result<Value> {
     // Only this room, from the store: an extension has little memory.
     if c.with_room(room_id, |_| ()).is_none()
         && let Some(rec) = c.store.room(room_id).await?
@@ -17,12 +20,26 @@ pub async fn describe(c: &Client, room_id: &str, event_id: &str, catch_up: bool)
         c.rooms.borrow_mut().insert(room_id.to_owned(), crate::client::RoomState::new(rec));
     }
     let mut ev = timeline::relations::fetch_event(c, room_id, event_id).await?;
-    if ev.encrypted && ev.rec.clear.is_none() && catch_up {
-        if let Err(e) = sync::catch_up_keys(c).await {
-            crate::rt::warn(&format!("[notification] keys: {e}"));
+    let unread = |ev: &Event| ev.encrypted && ev.rec.clear.is_none();
+    if unread(&ev) && c.keys.borrow().is_some()
+        && let Err(e) = sync::catch_up_keys(c).await
+    {
+        aza_rt::warn!("no new keys for a notification", why = aza_rt::kind(&e), status = e.status());
+    }
+    // While another process has the keys (the app, or a notification beside this one) they are
+    // its to change: the one this message needs is about to be in the store.
+    for tries in 0..16 {
+        if !unread(&ev) || (tries == 1 && c.keys.borrow().is_some()) {
+            break;
         }
-        c.fetched.borrow_mut().remove(event_id);
-        ev = timeline::relations::fetch_event(c, room_id, event_id).await?;
+        if tries > 0 {
+            rt::sleep(256).await;
+        }
+        let mut rec = ev.rec.clone();
+        crypto::decrypt_record(c, room_id, &mut rec).await;
+        if let Some(next) = Event::parse(rec) {
+            ev = Rc::new(next);
+        }
     }
     let me = c.me.clone();
     let described = c.with_room(room_id, |r| {
@@ -31,26 +48,21 @@ pub async fn describe(c: &Client, room_id: &str, event_id: &str, catch_up: bool)
         let (name, avatar, _) = timeline::profile(&r.rec, &ev.sender);
         (summary, content, name, avatar)
     });
-    let (summary, content, name, avatar) = match described {
-        Some(d) => d,
+    let mention = ev.content["m.mentions"]["user_ids"].as_array().is_some_and(|ids| ids.iter().any(|u| u == me.as_str()));
+    let decrypted = !(ev.encrypted && ev.rec.clear.is_none());
+    Ok(match described {
+        Some((summary, content, name, avatar)) => json!({
+            "roomName": summary.name,
+            "roomAvatar": summary.avatar_url,
+            "isDm": summary.is_dm,
+            "senderId": ev.sender,
+            "senderName": name,
+            "senderAvatar": avatar,
+            "text": content.preview(),
+            "decrypted": decrypted,
+            "mention": mention,
+        }),
         // A room this device hasn't synced (an invite on a new device): what the event says.
-        None => (json!({ "id": room_id }), json!({ "type": "text", "kind": "text", "body": ev.content["body"].as_str().unwrap_or_default() }), None, None),
-    };
-    let text = timeline::preview_of(&content);
-    let mentions = ev.content["m.mentions"]["user_ids"].as_array().is_some_and(|ids| ids.iter().any(|u| u == me.as_str()));
-    Ok(json!({
-        "roomId": room_id,
-        "eventId": event_id,
-        "roomName": summary["name"],
-        "roomAvatar": summary["avatarUrl"],
-        "isDm": summary["isDm"].as_bool().unwrap_or(false),
-        "senderId": ev.sender,
-        "senderName": name,
-        "senderAvatar": avatar,
-        "text": text,
-        "decrypted": !(ev.encrypted && ev.rec.clear.is_none()),
-        "mention": mentions,
-        "isOwn": ev.sender == me,
-        "type": content["type"],
-    }))
+        None => json!({ "isDm": false, "senderId": ev.sender, "text": ev.content["body"].as_str().unwrap_or_default(), "decrypted": decrypted, "mention": mention }),
+    })
 }

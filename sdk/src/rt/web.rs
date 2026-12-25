@@ -9,6 +9,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 use super::{HttpResponse, Progress};
+use crate::error::Error;
+use aza_store::rusqlite;
 
 #[wasm_bindgen(inline_js = r#"
 export function now() { return Date.now(); }
@@ -81,8 +83,43 @@ export function idbDelete(name) {
 		r.onblocked = () => resolve();
 	});
 }
+// Folders of the browser's private files.
+async function folder(path) {
+	const parts = path.split('/');
+	const name = parts.pop();
+	let at = await navigator.storage.getDirectory();
+	for (const p of parts) at = await at.getDirectoryHandle(p);
+	return [at, name];
+}
+export async function folderExists(path) {
+	try {
+		const [at, name] = await folder(path);
+		await at.getDirectoryHandle(name);
+		return true;
+	} catch (e) {
+		if (e.name === 'NotFoundError') return false;
+		throw e;
+	}
+}
+export async function folderDelete(path) {
+	for (let tries = 0; ; tries++) {
+		try {
+			const [at, name] = await folder(path);
+			return await at.removeEntry(name, { recursive: true });
+		} catch (e) {
+			if (e.name === 'NotFoundError') return;
+			// A file can stay held for a moment after it's let go.
+			if (tries === 8) throw e;
+			await sleep(128);
+		}
+	}
+}
 "#)]
 extern "C" {
+    #[wasm_bindgen(js_name = folderExists)]
+    fn folder_exists_js(path: &str) -> Promise;
+    #[wasm_bindgen(js_name = folderDelete)]
+    fn folder_delete_js(path: &str) -> Promise;
     #[wasm_bindgen(js_name = now)]
     fn now_js() -> f64;
     #[wasm_bindgen(js_name = monotonic)]
@@ -119,18 +156,6 @@ pub async fn sleep(ms: u64) {
 
 pub fn spawn<F: std::future::Future<Output = ()> + 'static>(f: F) {
     wasm_bindgen_futures::spawn_local(f);
-}
-
-pub fn info(m: &str) {
-    web_sys::console::info_1(&m.into());
-}
-
-pub fn warn(m: &str) {
-    web_sys::console::warn_1(&m.into());
-}
-
-pub fn error(m: &str) {
-    web_sys::console::error_1(&m.into());
 }
 
 /// A timestamp's day where the user is: (year, month from 1, day), and its local midnight.
@@ -214,129 +239,69 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
     res
 }
 
-/// An account's database: SQLite (SQLCipher) on OPFS, through the pool of sync access handles.
-/// The engine has the worker to itself, so a call runs at once, on its thread.
-#[derive(Clone)]
-pub struct Db(std::rc::Rc<DbConn>);
-
-/// The connection, until it's closed or the last of its `Db`s goes, whichever is first.
-pub struct DbConn(std::cell::RefCell<Option<rusqlite::Connection>>);
-
-impl DbConn {
-    fn shut(&self) {
-        if let Some(c) = self.0.borrow_mut().take() {
-            drop(c);
-            OPEN.with(|n| n.set(n.get() - 1));
-            let_go();
-        }
-    }
+/// An account's stores, by name: aza-store keeps each in a folder of its own in OPFS.
+pub fn store_paths(prefix: &str) -> Result<(String, String), Error> {
+    Ok((prefix.to_owned(), format!("{prefix}-media")))
 }
 
-impl Drop for DbConn {
-    fn drop(&mut self) {
-        self.shut();
-    }
-}
-
-/// Files in the pool: the database, its WAL, a journal and a temporary file, twice over (an
-/// account's store being deleted while a new one opens).
-const SLOTS: usize = 8;
+/// Where the app before this one kept every account's store: a pool of files in OPFS.
+const OLD_FOLDER: &str = ".chat";
+const OLD_VFS: &str = "chat-old";
+type Pool = sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil;
 
 thread_local! {
-    static POOL: std::cell::RefCell<Option<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>>> = const { std::cell::RefCell::new(None) };
-    /// Databases open: the pool's files are held while there are any, and only then.
-    static OPEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static OLD: std::cell::RefCell<Option<std::rc::Rc<Pool>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The pool of OPFS files every database lives in, made SQLite's default VFS. Its handles are
-/// exclusive, origin-wide, so the engine holds them only while it uses them (`let_go`), and only
-/// while it holds the store (session.ts).
-async fn pool() -> Result<std::rc::Rc<sqlite_wasm_vfs::sahpool::OpfsSAHPoolUtil>, String> {
-    if let Some(p) = POOL.with(|p| p.borrow().clone()) {
+async fn old_pool() -> Result<Option<std::rc::Rc<Pool>>, Error> {
+    if let Some(p) = OLD.with_borrow(Clone::clone) {
         if p.is_paused() {
-            p.resume().await.map_err(|e| format!("OPFS: {e}"))?;
+            p.resume().await.map_err(|e| Error::Store(format!("OPFS: {e}")))?;
         }
-        return Ok(p);
+        return Ok(Some(p));
     }
-    let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().directory(".chat").initial_capacity(SLOTS).build();
-    // The store's lock outlives a worker that's ended (a reload, a closed tab, a restarted
-    // engine) by nothing; its handles, which the browser closes as it tears the worker down, can
-    // outlive it by a moment.
+    if !JsFuture::from(folder_exists_js(OLD_FOLDER)).await.is_ok_and(|v| v.is_truthy()) {
+        return Ok(None);
+    }
+    let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().vfs_name(OLD_VFS).directory(OLD_FOLDER).initial_capacity(4).build();
+    // A worker of the old app that just ended can keep its files for a moment after its lock.
     let mut tries = 0;
-    let util = loop {
-        match sqlite_wasm_vfs::sahpool::install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, true).await {
-            Ok(u) => break u,
-            Err(e) if tries < 40 => {
+    let pool = loop {
+        match sqlite_wasm_vfs::sahpool::install::<sqlite_wasm_rs::WasmOsCallback>(&cfg, false).await {
+            Ok(p) => break std::rc::Rc::new(p),
+            Err(_) if tries < 40 => {
                 tries += 1;
-                warn(&format!("[store] OPFS isn't free yet ({e}), trying again"));
                 sleep(250).await;
             }
-            Err(e) => return Err(format!("OPFS: {e}")),
+            Err(e) => return Err(Error::Store(format!("OPFS: {e}"))),
         }
     };
-    let util = std::rc::Rc::new(util);
-    POOL.with(|p| *p.borrow_mut() = Some(util.clone()));
-    Ok(util)
+    OLD.with_borrow_mut(|p| *p = Some(pool.clone()));
+    Ok(Some(pool))
 }
 
-/// No database open: the pool's files go, for whichever engine opens the store next.
-fn let_go() {
-    if OPEN.with(|n| n.get()) > 0 {
-        return;
+/// The store of the app before this one, if there is one (`store::old`).
+pub async fn old_store(prefix: &str, key: &[u8; 32]) -> Result<Option<rusqlite::Connection>, Error> {
+    let Some(pool) = old_pool().await? else { return Ok(None) };
+    let name = format!("/{prefix}.sqlite3");
+    if !pool.exists(&name).map_err(|e| Error::Store(format!("OPFS: {e}")))? {
+        let _ = pool.pause();
+        return Ok(None);
     }
-    if let Some(p) = POOL.with(|p| p.borrow().clone())
-        && !p.is_paused()
-        && let Err(e) = p.pause()
-    {
-        warn(&format!("[store] couldn't let go of OPFS: {e}"));
+    let open = || {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let c = rusqlite::Connection::open_with_flags_and_vfs(&name, flags, OLD_VFS)?;
+        c.execute_batch("PRAGMA locking_mode = EXCLUSIVE")?;
+        super::old_opened(c, key)
+    };
+    open().map_err(|e| aza_store::Error::from(e).into())
+}
+
+pub async fn delete_old_store(_prefix: &str) -> Result<(), Error> {
+    if let Some(pool) = OLD.with_borrow_mut(Option::take) {
+        let _ = pool.pause();
     }
-}
-
-/// Where an account's store is, by its prefix: a file in the pool.
-pub fn db_name(prefix: &str) -> String {
-    format!("/{prefix}.sqlite3")
-}
-
-/// Opens (or makes) a database, with its key. One process has it: locked for good, its WAL in
-/// memory rather than shared memory (which OPFS has none of).
-pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
-    let c = async {
-        let p = pool().await?;
-        p.ensure_capacity(SLOTS).await.map_err(|e| e.to_string())?;
-        // More than that (a pool an earlier build grew a slot set on every open): the unused go.
-        if p.capacity() > SLOTS {
-            let _ = p.reduce_capacity(p.capacity() - SLOTS).await;
-        }
-        let c = rusqlite::Connection::open(name).map_err(|e| e.to_string())?;
-        super::db_key(&c, key).map_err(|e| e.to_string())?;
-        c.execute_batch("PRAGMA locking_mode = EXCLUSIVE; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 4194304; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -12288; PRAGMA wal_autocheckpoint = 256;")
-            .map_err(|e| e.to_string())?;
-        super::wal::install(&c).map_err(|e| e.to_string())?;
-        Ok::<_, String>(c)
-    }
-    .await;
-    match c {
-        Ok(c) => {
-            OPEN.with(|n| n.set(n.get() + 1));
-            Ok(Db(std::rc::Rc::new(DbConn(std::cell::RefCell::new(Some(c))))))
-        }
-        Err(e) => {
-            let_go();
-            Err(e)
-        }
-    }
-}
-
-/// Runs `f` with the connection.
-pub async fn db_call<T: 'static>(db: &Db, f: impl FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<T> + 'static) -> Result<T, String> {
-    let mut g = db.0.0.borrow_mut();
-    let c = g.as_mut().ok_or_else(|| "The store is closed".to_owned())?;
-    f(c).map_err(|e| e.to_string())
-}
-
-/// Lets go of the database (its file stays).
-pub fn db_close(db: &Db) {
-    db.0.shut();
+    JsFuture::from(folder_delete_js(OLD_FOLDER)).await.map(drop).map_err(|e| Error::Store(js_error(&e)))
 }
 
 /// The account's crypto store, with its key.
@@ -353,14 +318,16 @@ pub async fn lock_file(_path: &str) -> Result<FileLock, String> {
     Ok(FileLock)
 }
 
+pub fn try_lock_file(_path: &str) -> Option<FileLock> {
+    Some(FileLock)
+}
+
 /// Deletes an account's stores: its own and the crypto store.
 pub async fn delete_account(prefix: &str) -> Result<(), String> {
-    use rsqlite_vfs::VfsFilesManager as _;
-    let p = pool().await?;
-    for suffix in ["", "-wal", "-journal"] {
-        let _ = p.remove(&format!("{}{suffix}", db_name(prefix)));
+    let _ = delete_old_store(prefix).await;
+    for name in [prefix.to_owned(), format!("{prefix}-media")] {
+        let _ = JsFuture::from(folder_delete_js(&format!(".store/{name}"))).await;
     }
-    let_go();
     let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto")).await;
     let _ = db_delete(&format!("{prefix}::matrix-sdk-crypto-meta")).await;
     Ok(())

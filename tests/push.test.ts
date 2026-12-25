@@ -1,7 +1,7 @@
 // The push gateway, end to end: the real gateway as its own process, posted to as a homeserver
 // posts, sending to a stand-in for Apple's push service over HTTP/2.
 //
-//   bun test tests/push.test.ts
+//   bun test tests/push.test.ts      CHAT_PUSH=<a gateway already built>
 //
 // A message becomes a placeholder alert the phone's extension fills in, with the event and room
 // for it to fetch; a count with no event only sets the badge; a token Apple has given up on, or
@@ -16,6 +16,11 @@ import { spawn, type Subprocess } from 'bun';
 
 const PORT = 8395;
 const GONE = 'dead'.repeat(16);
+const GONE_AT = 1_790_000_000;
+const BUSY = 'b1'.repeat(32);
+const WRONG = 'c2'.repeat(32);
+/** How many more times Apple is busy. */
+let busy = 0;
 const TOKEN = 'ab12'.repeat(16);
 
 interface Received {
@@ -43,9 +48,15 @@ beforeAll(async () => {
 		stream.on('end', () => {
 			const path = String(headers[constants.HTTP2_HEADER_PATH]);
 			received.push({ path, headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, String(v)])), body: JSON.parse(data) });
-			if (path.endsWith(GONE)) {
+			if (path.endsWith(BUSY) && busy-- > 0) {
+				stream.respond({ [constants.HTTP2_HEADER_STATUS]: 503, 'retry-after': '1' });
+				stream.end(JSON.stringify({ reason: 'ServiceUnavailable' }));
+			} else if (path.endsWith(WRONG)) {
+				stream.respond({ [constants.HTTP2_HEADER_STATUS]: 400 });
+				stream.end(JSON.stringify({ reason: 'DeviceTokenNotForTopic' }));
+			} else if (path.endsWith(GONE)) {
 				stream.respond({ [constants.HTTP2_HEADER_STATUS]: 410 });
-				stream.end(JSON.stringify({ reason: 'Unregistered' }));
+				stream.end(JSON.stringify({ reason: 'Unregistered', timestamp: GONE_AT * 1000 }));
 			} else {
 				stream.respond({ [constants.HTTP2_HEADER_STATUS]: 200 });
 				stream.end();
@@ -55,10 +66,12 @@ beforeAll(async () => {
 	await new Promise<void>((r) => apple.listen(0, '127.0.0.1', r));
 	const origin = `http://127.0.0.1:${(apple.address() as { port: number }).port}`;
 
-	gateway = spawn(['bun', new URL('../push/gateway.ts', import.meta.url).pathname], {
+	const push = new URL('../push/', import.meta.url).pathname;
+	if (!process.env.CHAT_PUSH) await Bun.$`cargo build --quiet --target-dir target`.cwd(push);
+	gateway = spawn([process.env.CHAT_PUSH ?? `${push}target/debug/chat-push`], {
 		env: {
 			...process.env,
-			PORT: String(PORT),
+			PUSH_LISTEN: `127.0.0.1:${PORT}`,
 			APNS_KEY_FILE: keyFile,
 			APNS_KEY_ID: 'KEY1234567',
 			APNS_TEAM_ID: 'TEAM123456',
@@ -69,15 +82,10 @@ beforeAll(async () => {
 		stdout: 'pipe',
 		stderr: 'inherit'
 	});
-	// Ready once it says so.
-	const reader = gateway.stdout.getReader();
-	let out = '';
-	while (!out.includes('listening')) {
-		const { value, done } = await reader.read();
-		if (done) throw new Error(`gateway exited: ${out}`);
-		out += new TextDecoder().decode(value);
+	for (let tries = 0; !(await fetch(`http://127.0.0.1:${PORT}/healthz`).then((r) => r.ok, () => false)); tries++) {
+		if (tries > 200 || gateway.exitCode !== null) throw new Error('the gateway never answered');
+		await Bun.sleep(50);
 	}
-	reader.releaseLock();
 });
 
 afterAll(() => {
@@ -104,6 +112,8 @@ test('a message becomes an alert for the extension to fill in, signed with the t
 	expect(got.headers['apns-topic']).toBe('network.aza.chat');
 	expect(got.headers['apns-push-type']).toBe('alert');
 	expect(got.headers['apns-priority']).toBe('10');
+	// Sent twice, it shows once.
+	expect(got.headers['apns-collapse-id']).toBe('$event');
 	expect(got.body).toEqual({
 		aps: { alert: { title: 'Chat', body: 'New message' }, 'mutable-content': 1, sound: 'default', badge: 3, 'thread-id': '!room:example.org' },
 		room_id: '!room:example.org',
@@ -111,7 +121,7 @@ test('a message becomes an alert for the extension to fill in, signed with the t
 	});
 
 	// Apple's token: ES256 over the header and claims, from the team, with the key's id.
-	const [head, claims, sig] = got.headers.authorization.replace(/^bearer /, '').split('.');
+	const [head, claims, sig] = got.headers.authorization.replace(/^bearer /i, '').split('.');
 	expect(JSON.parse(Buffer.from(head, 'base64url').toString())).toEqual({ alg: 'ES256', kid: 'KEY1234567' });
 	expect(JSON.parse(Buffer.from(claims, 'base64url').toString()).iss).toBe('TEAM123456');
 	const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, publicKey, Buffer.from(sig, 'base64url'), new TextEncoder().encode(`${head}.${claims}`));
@@ -142,9 +152,28 @@ test("tokens Apple has given up on, and app ids it doesn't serve, are rejected",
 	expect(received.map((x) => x.path).sort()).toEqual([`/3/device/${GONE}`, `/3/device/${TOKEN}`].sort());
 });
 
+test('a phone that registered again after Apple saw the app go keeps its pusher', async () => {
+	const device = (pushkey_ts: number) => ({ app_id: 'network.aza.chat.ios', pushkey: GONE, pushkey_ts });
+	expect((await notify({ event_id: '$e', devices: [device(GONE_AT + 9)] })).body).toEqual({ rejected: [] });
+	expect((await notify({ event_id: '$e', devices: [device(GONE_AT - 9)] })).body).toEqual({ rejected: [GONE] });
+});
+
+test('a mistake of ours never costs a phone its notifications', async () => {
+	expect(await notify({ event_id: '$e', devices: [{ app_id: 'network.aza.chat.ios', pushkey: WRONG }] })).toEqual({ status: 200, body: { rejected: [] } });
+});
+
+test('while Apple is busy it is asked again', async () => {
+	received.length = 0;
+	busy = 1;
+	expect(await notify({ event_id: '$e', devices: [{ app_id: 'network.aza.chat.ios', pushkey: BUSY }] })).toEqual({ status: 200, body: { rejected: [] } });
+	expect(received).toHaveLength(2);
+});
+
 test('anything else is refused as the spec says', async () => {
 	const get = await fetch(`http://127.0.0.1:${PORT}/_matrix/push/v1/notify`);
 	expect(get.status).toBe(405);
 	const bad = await fetch(`http://127.0.0.1:${PORT}/_matrix/push/v1/notify`, { method: 'POST', body: 'nope' });
 	expect((await bad.json()).errcode).toBe('M_NOT_JSON');
+	const empty = await fetch(`http://127.0.0.1:${PORT}/_matrix/push/v1/notify`, { method: 'POST', body: '{}' });
+	expect((await empty.json()).errcode).toBe('M_BAD_JSON');
 });

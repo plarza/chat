@@ -147,6 +147,7 @@ mod tests {
                 assert!(a.jobs.borrow().is_empty());
                 assert!(b.jobs.borrow().is_empty());
             })
-        }));
+        }))
+        .unwrap();
     }
 }

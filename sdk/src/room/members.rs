@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use crate::client::Client;
 use crate::error::Result;
 use crate::model::RoomRecord;
+use crate::rows::{Cells, Shown};
 use crate::{api, timeline};
 
 /// Fetches a room's whole member list, once: encrypting for it needs everyone.
@@ -126,27 +127,45 @@ pub fn role(level: i64) -> &'static str {
     }
 }
 
-pub async fn members(c: &Client, room: &str) -> Result<Value> {
+pub struct Member {
+    id: String,
+    name: Option<String>,
+    avatar: Option<String>,
+    membership: String,
+    level: i64,
+    /// Another member goes by the same name.
+    ambiguous: bool,
+}
+
+impl Shown for Member {
+    const COLUMNS: usize = 7;
+    fn put(&self, r: &mut Cells) {
+        r.text(&self.id);
+        r.some(self.name.as_deref());
+        r.some(self.avatar.as_deref());
+        r.text(&self.membership);
+        r.int(self.level);
+        r.text(role(self.level));
+        r.int(self.ambiguous.into());
+    }
+}
+
+pub async fn members(c: &Client, room: &str) -> Result<Vec<Member>> {
     ensure_synced(c, room).await?;
-    Ok(c
-        .with_room(room, |r| {
-            let power = Power::of(&r.rec);
-            let list: Vec<Value> = r
-                .rec
-                .members()
-                .filter(|(_, e)| e["content"]["membership"].as_str().is_some_and(|m| m != "leave"))
-                .map(|(u, e)| {
-                    let (name, avatar, ambiguous) = timeline::profile(&r.rec, u);
-                    let level = power.user(u).min(100);
-                    json!({
-                        "userId": u, "displayName": name, "avatarUrl": avatar,
-                        "membership": e["content"]["membership"], "powerLevel": level, "role": role(level), "ambiguous": ambiguous,
-                    })
-                })
-                .collect();
-            Value::Array(list)
-        })
-        .unwrap_or(Value::Array(vec![])))
+    let list = c.with_room(room, |r| {
+        let power = Power::of(&r.rec);
+        let names = r.rec.names();
+        let there = names.by_user.iter().filter(|(_, (_, _, membership))| membership != "leave");
+        let mut all: Vec<Member> = there
+            .map(|(id, (_, _, membership))| {
+                let (name, avatar, ambiguous) = timeline::profile(&r.rec, id);
+                Member { id: id.clone(), name, avatar, membership: membership.clone(), level: power.user(id).min(100), ambiguous }
+            })
+            .collect();
+        all.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        all
+    });
+    Ok(list.unwrap_or_default())
 }
 
 pub fn permissions(c: &Client, room: &str) -> Value {

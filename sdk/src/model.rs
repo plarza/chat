@@ -183,6 +183,7 @@ pub enum Membership {
 }
 
 impl Membership {
+    pub const ALL: [Membership; 5] = [Membership::Joined, Membership::Invited, Membership::Left, Membership::Knocked, Membership::Banned];
     pub fn from_str(s: &str) -> Self {
         match s {
             "invite" => Membership::Invited,
@@ -225,6 +226,11 @@ pub struct Receipt {
 pub struct Names {
     pub by_user: std::collections::HashMap<String, (Option<String>, Option<String>, String)>,
     pub counts: std::collections::HashMap<String, usize>,
+}
+
+/// Worked out again when it doesn't read.
+fn readable<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Rc<crate::room::Summary>>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.and_then(|v| serde_json::from_value(v).ok()).map(Rc::new))
 }
 
 /// A room, as stored (its events live apart, in the events store).
@@ -281,8 +287,8 @@ pub struct RoomRecord {
     #[serde(skip)]
     pub space_cache: std::cell::Cell<Option<(u64, bool)>>,
     /// The room's summary as last shown, so a start-up shows the list before anything loads.
-    #[serde(default)]
-    pub summary: Option<Value>,
+    #[serde(default, deserialize_with = "readable")]
+    pub summary: Option<Rc<crate::room::Summary>>,
     /// The newest activity worth sorting by (ms), as last known.
     #[serde(default)]
     pub activity: u64,
@@ -339,6 +345,10 @@ impl RoomRecord {
         let n = Rc::new(names);
         *self.names_cache.borrow_mut() = Some((self.state_gen, n.clone()));
         n
+    }
+    /// Whether it's encrypted, or nothing while its state isn't known.
+    pub fn encryption(&self) -> Option<bool> {
+        self.state.contains_key("m.room.create").then(|| self.is_encrypted())
     }
     pub fn is_encrypted(&self) -> bool {
         self.state_content("m.room.encryption", "").is_some()

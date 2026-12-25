@@ -2,7 +2,7 @@
 //!
 //! The engine runs on one thread of its own: a single-threaded tokio runtime, so its state stays
 //! in `Rc`s as in the browser. Calls from Swift arrive from any thread and are run there
-//! (`on_engine`). HTTP is reqwest over rustls; the store is SQLite, written off the engine thread.
+//! (`on_engine`). HTTP is reqwest over rustls; the store has threads of its own.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,10 +13,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::{AbortHandle, Abortable, LocalBoxFuture};
-use rusqlite::Connection;
+use aza_store::rusqlite;
 use tokio::sync::mpsc;
 
 use super::{HttpResponse, Progress};
+use crate::error::Error;
 
 /// The headers the engine reads from an answer.
 const HEADERS: [&str; 4] = ["content-type", "retry-after", "www-authenticate", "content-disposition"];
@@ -34,7 +35,8 @@ fn engine() -> &'static mpsc::UnboundedSender<Job> {
                 let local = tokio::task::LocalSet::new();
                 local.block_on(&rt, async move {
                     while let Some(job) = rx.recv().await {
-                        job();
+                        // One call that breaks doesn't end the others.
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
                     }
                 });
             })
@@ -43,24 +45,42 @@ fn engine() -> &'static mpsc::UnboundedSender<Job> {
     })
 }
 
-/// Runs `f` on the engine's thread and answers what its future does, from any thread.
-pub fn on_engine<T, F>(f: F) -> impl Future<Output = T> + Send + 'static
+fn answer<T>(got: Result<T, futures_channel::oneshot::Canceled>) -> Result<T, Error> {
+    got.map_err(|_| Error::Store("Something went wrong in Chat's engine".into()))
+}
+
+/// Runs `f` on the engine's thread and answers what its future does, from any thread; an error if
+/// it panicked. What was begun is finished, also when nobody waits for the answer any more.
+pub fn on_engine<T, F>(f: F) -> impl Future<Output = Result<T, Error>> + Send + 'static
 where
     T: Send + 'static,
     F: FnOnce() -> LocalBoxFuture<'static, T> + Send + 'static,
 {
     let (tx, rx) = futures_channel::oneshot::channel();
-    let sent = engine().send(Box::new(move || {
+    let _ = engine().send(Box::new(move || {
         tokio::task::spawn_local(async move {
             let _ = tx.send(f().await);
         });
     }));
-    async move {
-        if sent.is_err() {
-            panic!("the engine's thread is gone");
-        }
-        rx.await.expect("the engine dropped a call")
-    }
+    async move { answer(rx.await) }
+}
+
+/// The same for what only looks: it stops when the answer is dropped.
+pub fn look_on_engine<T, F>(f: F) -> impl Future<Output = Result<T, Error>> + Send + 'static
+where
+    T: Send + 'static,
+    F: FnOnce() -> LocalBoxFuture<'static, T> + Send + 'static,
+{
+    let (mut tx, rx) = futures_channel::oneshot::channel();
+    let _ = engine().send(Box::new(move || {
+        tokio::task::spawn_local(async move {
+            let out = futures_util::future::select(f(), tx.cancellation()).await;
+            if let futures_util::future::Either::Left((out, _)) = out {
+                let _ = tx.send(out);
+            }
+        });
+    }));
+    async move { answer(rx.await) }
 }
 
 /// Runs `f` on the engine's thread, not waiting for it.
@@ -83,33 +103,6 @@ pub async fn sleep(ms: u64) {
 
 pub fn spawn<F: Future<Output = ()> + 'static>(f: F) {
     tokio::task::spawn_local(f);
-}
-
-#[cfg(target_vendor = "apple")]
-fn os_log(level: oslog::Level, m: &str) {
-    static LOG: OnceLock<oslog::OsLog> = OnceLock::new();
-    LOG.get_or_init(|| oslog::OsLog::new("network.aza.chat", "engine")).with_level(level, m);
-}
-
-pub fn info(m: &str) {
-    #[cfg(target_vendor = "apple")]
-    os_log(oslog::Level::Info, m);
-    #[cfg(not(target_vendor = "apple"))]
-    eprintln!("{m}");
-}
-
-pub fn warn(m: &str) {
-    #[cfg(target_vendor = "apple")]
-    os_log(oslog::Level::Default, m);
-    #[cfg(not(target_vendor = "apple"))]
-    eprintln!("{m}");
-}
-
-pub fn error(m: &str) {
-    #[cfg(target_vendor = "apple")]
-    os_log(oslog::Level::Error, m);
-    #[cfg(not(target_vendor = "apple"))]
-    eprintln!("{m}");
 }
 
 /// A timestamp's day where the user is: (year, month from 1, day), and its local midnight.
@@ -250,62 +243,31 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
     out
 }
 
-// The store
+// The stores
 
-/// One connection owner per account. Jobs enter in engine order, including a close
-/// barrier. Dropping an awaiting task never cancels a write already submitted.
-type DbJob = Box<dyn FnOnce(&mut Connection) + Send>;
-pub struct Db {
-    jobs: RefCell<Option<std::sync::mpsc::Sender<DbJob>>>,
-    owner: RefCell<Option<std::thread::JoinHandle<()>>>,
+/// An account's files, in its folder: its store, and the pictures it has seen.
+pub fn store_paths(prefix: &str) -> Result<(String, String), Error> {
+    std::fs::create_dir_all(prefix).map_err(|e| Error::Store(e.to_string()))?;
+    Ok((format!("{prefix}/chat.db"), format!("{prefix}/media.db")))
 }
 
-/// Where an account's own store is: a file in its folder.
-pub fn db_name(prefix: &str) -> String {
-    format!("{prefix}/store.sqlite3")
-}
-
-/// Opens (or makes) a database, with its key. The notification extension opens it too, so it's
-/// in WAL mode, and waits a moment for the other process rather than fail.
-pub async fn db_open(name: &str, key: &[u8; 32]) -> Result<Db, String> {
-    let path = name.to_owned();
-    let key = *key;
-    let (jobs, rx) = std::sync::mpsc::channel::<DbJob>();
-    let (ready, opened) = futures_channel::oneshot::channel();
-    let open = move || -> Result<Connection, String> {
-        if let Some(dir) = Path::new(&path).parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let c = Connection::open(&path).map_err(|e| e.to_string())?;
-        c.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
-        super::db_key(&c, &key).map_err(|e| e.to_string())?;
-        c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA journal_size_limit = 1048576; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16384;").map_err(|e| e.to_string())?;
-        Ok(c)
+/// The store of the app before this one, if there is one (`store::old`).
+pub async fn old_store(prefix: &str, key: &[u8; 32]) -> Result<Option<rusqlite::Connection>, Error> {
+    let path = Path::new(prefix).join("store.sqlite3");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let open = || {
+        let c = rusqlite::Connection::open_with_flags(&path, flags)?;
+        c.busy_timeout(Duration::from_secs(5))?;
+        super::old_opened(c, key)
     };
-    let owner = std::thread::Builder::new().name("chat-store".into()).spawn(move || {
-        let mut connection = match open() {
-            Ok(db) => db,
-            Err(e) => { let _ = ready.send(Err(e)); return; }
-        };
-        let _ = ready.send(Ok(()));
-        for job in rx { job(&mut connection); }
-    }).map_err(|e| e.to_string())?;
-    opened.await.map_err(|e| e.to_string())??;
-    Ok(Db { jobs: RefCell::new(Some(jobs)), owner: RefCell::new(Some(owner)) })
+    open().map_err(|e| aza_store::Error::from(e).into())
 }
 
-pub async fn db_call<T: Send + 'static>(db: &Db, f: impl FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
-    let (tx, rx) = futures_channel::oneshot::channel();
-    db.jobs.borrow().as_ref().ok_or("The store is closed")?
-        .send(Box::new(move |conn| { let _ = tx.send(f(conn).map_err(|e| e.to_string())); }))
-        .map_err(|_| "The store stopped")?;
-    rx.await.map_err(|e| e.to_string())?
-}
-
-/// Release every SQLite lock before the app may suspend.
-pub fn db_close(db: &Db) {
-    db.jobs.borrow_mut().take();
-    if let Some(owner) = db.owner.borrow_mut().take() { let _ = owner.join(); }
+pub async fn delete_old_store(prefix: &str) -> Result<(), Error> {
+    aza_store::Store::delete(Path::new(prefix).join("store.sqlite3")).map_err(|e| Error::Store(e.to_string()))
 }
 
 /// The account's crypto store, in its folder, with its key.
@@ -314,8 +276,8 @@ pub async fn crypto_store(prefix: &str, store_key: &[u8; 32]) -> Result<Arc<matr
     Ok(matrix_sdk_crypto::store::IntoCryptoStore::into_crypto_store(s))
 }
 
-/// A lock on a file, held until it's dropped: for a step another process must not take at the
-/// same time (refreshing the tokens both use).
+/// A lock on a file, held until it's dropped: for what another process must not do at the same
+/// time (refreshing the tokens both use, changing the encryption keys). It goes with the process.
 pub struct FileLock(#[allow(dead_code)] std::fs::File);
 
 pub async fn lock_file(path: &str) -> Result<FileLock, String> {
@@ -329,6 +291,13 @@ pub async fn lock_file(path: &str) -> Result<FileLock, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The same, or nothing if another process has it.
+pub fn try_lock_file(path: &str) -> Option<FileLock> {
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+    f.try_lock().ok()?;
+    Some(FileLock(f))
+}
+
 /// Deletes an account's stores: its folder.
 pub async fn delete_account(prefix: &str) -> Result<(), String> {
     match std::fs::remove_dir_all(prefix) {
@@ -337,24 +306,3 @@ pub async fn delete_account(prefix: &str) -> Result<(), String> {
     }
 }
 
-#[test]
-fn closing_drains_cancelled_writes_in_order() {
-    futures::executor::block_on(async {
-        let dir = std::env::temp_dir().join(format!("chat-fifo-{}", std::process::id()));
-        let path = db_name(dir.to_str().unwrap());
-        let db = db_open(&path, &[42; 32]).await.unwrap();
-        db_call(&db, |conn| conn.execute_batch("CREATE TABLE state(n); INSERT INTO state VALUES (0)")).await.unwrap();
-        for n in 1..=30 {
-            let mut write = Box::pin(db_call(&db, move |conn| conn.execute("UPDATE state SET n=?1 WHERE n=?2", [n, n-1])));
-            // The caller can go away immediately after enqueueing its transaction.
-            let _ = futures::poll!(&mut write);
-        }
-        db_close(&db);
-        assert!(db_call(&db, |_| Ok(())).await.is_err());
-        let db = db_open(&path, &[42; 32]).await.unwrap();
-        let n: i32 = db_call(&db, |conn| conn.query_row("SELECT n FROM state", [], |row| row.get(0))).await.unwrap();
-        assert_eq!(n, 30);
-        db_close(&db);
-        std::fs::remove_dir_all(dir).unwrap();
-    });
-}

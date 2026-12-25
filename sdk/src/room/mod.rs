@@ -1,16 +1,18 @@
-//! The room list: every room as a `RoomSummary` (protocol.ts), most recent activity first.
+//! The room list: every room's `Summary`, most recent activity first.
 
 mod index;
 pub use index::{Index, refresh_list};
 pub mod members;
 pub mod push;
 pub mod spaces;
+mod summary;
+pub use summary::{Call, Emote, Person, Preview, Summary, Unread};
 
-
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use crate::client::{Inner, RoomState};
 use crate::model::{Ev, Membership, RoomRecord};
+use crate::timeline::item::Content;
 use crate::timeline::{self, Agg};
 
 /// A room's name: its own, its address, or who's in it.
@@ -86,31 +88,20 @@ fn previewable(e: &Ev) -> bool {
     timeline::shown(e)
 }
 
-fn preview(rec: &RoomRecord, e: &Ev, agg: Option<&Agg>, me: &str) -> Value {
-    let t = timeline::content(rec, e, agg, me);
-    let (name, _, _) = timeline::profile(rec, &e.sender);
-    let kind = t["type"].as_str().unwrap_or_default();
-    let mut p = Map::new();
-    p.insert("senderId".into(), e.sender.clone().into());
-    if let Some(n) = name {
-        p.insert("senderName".into(), n.into());
+fn preview(rec: &RoomRecord, e: &Ev, agg: Option<&Agg>, me: &str) -> Preview {
+    let c = timeline::content(rec, e, agg, me);
+    Preview {
+        sender_id: e.sender.clone(),
+        sender_name: timeline::profile(rec, &e.sender).0,
+        is_own: e.sender == me,
+        text: c.preview(),
+        ts: e.ts,
+        sending: false,
+        is_event: matches!(c, Content::Notice { .. } | Content::Call { .. }),
+        update: matches!(c, Content::Notice { update: true, .. }),
+        thumb: c.thumbnail().map(str::to_owned),
+        emotes: if let Content::Text { html: Some(h), .. } = &c { crate::search::emotes_in(h).unwrap_or_default() } else { Default::default() },
     }
-    p.insert("isOwn".into(), (e.sender == me).into());
-    p.insert("text".into(), timeline::preview_of(&t).into());
-    p.insert("ts".into(), e.ts.into());
-    if kind == "notice" || kind == "call" {
-        p.insert("isEvent".into(), true.into());
-    }
-    if kind == "notice" && t["update"] == true {
-        p.insert("update".into(), true.into());
-    }
-    if let Some(th) = timeline::thumb_of(&t) {
-        p.insert("thumb".into(), th.into());
-    }
-    if let Some(e) = t["html"].as_str().and_then(crate::search::emotes_in) {
-        p.insert("emotes".into(), e);
-    }
-    Value::Object(p)
 }
 
 /// An event's latest edit by its sender, as the preview shows it.
@@ -125,112 +116,79 @@ fn latest_edit(events: &[Ev], e: &Ev) -> Option<Agg> {
 }
 
 /// What the room list shows of a room.
-pub fn summary(c: &Inner, r: &RoomState) -> Value {
+pub fn summary(c: &Inner, r: &RoomState) -> Summary {
     let rec = &r.rec;
     let me = c.me.as_str();
     let derived = c.derived();
-    let (direct, ignored) = (&derived.direct, &derived.ignored);
+    let ignored = &derived.ignored;
+    let text = |kind: &str, field: &str| rec.any_state(kind, "").and_then(|c| c.get(field).and_then(Value::as_str).map(str::to_owned));
     let heroes = heroes(rec, me);
-    let is_dm = direct.contains_key(&rec.id) || rec.is_dm;
+    let is_dm = derived.direct.contains_key(&rec.id) || rec.is_dm;
     let dm_hero = if is_dm && heroes.len() == 1 { heroes.first() } else { None };
-    let mut s = Map::new();
-    s.insert("id".into(), rec.id.clone().into());
-    s.insert("name".into(), name(rec, me).into());
-    let avatar = rec
-        .any_state("m.room.avatar", "")
-        .and_then(|c| c.get("url").and_then(Value::as_str).map(str::to_owned))
-        .or_else(|| rec.server_avatar.clone())
-        .or_else(|| dm_hero.and_then(|h| h.2.clone()));
-    if let Some(a) = avatar {
-        s.insert("avatarUrl".into(), a.into());
-    }
-    if let Some(t) = rec.any_state("m.room.topic", "").and_then(|c| c.get("topic").and_then(Value::as_str).map(str::to_owned)) {
-        s.insert("topic".into(), t.into());
-    }
-    if let Some(a) = rec.any_state("m.room.canonical_alias", "").and_then(|c| c.get("alias").and_then(Value::as_str).map(str::to_owned)) {
-        s.insert("alias".into(), a.into());
-    }
-    s.insert("isDm".into(), is_dm.into());
-    s.insert("isSpace".into(), rec.is_space().into());
-    s.insert("isEncrypted".into(), (rec.is_encrypted() || rec.stripped_content("m.room.encryption", "").is_some()).into());
-    s.insert("isPublic".into(), (rec.any_state("m.room.join_rules", "").and_then(|c| c["join_rule"].as_str().map(|j| j == "public")).unwrap_or(false)).into());
-    let tags = rec.account_data.get("m.tag").and_then(|t| t.get("tags")).cloned().unwrap_or(Value::Null);
-    s.insert("isFavourite".into(), tags.get("m.favourite").is_some().into());
-    s.insert("isLowPriority".into(), tags.get("m.lowpriority").is_some().into());
-    s.insert("membership".into(), rec.membership.as_protocol().into());
-    if rec.membership == Membership::Invited
-        && let Some((id, name)) = inviter(rec, me)
-    {
-        s.insert("inviterId".into(), id.into());
-        if let Some(n) = name {
-            s.insert("inviterName".into(), n.into());
-        }
-    }
-    s.insert(
-        "heroes".into(),
-        heroes.iter().map(|(u, n, a)| json!({ "userId": u, "displayName": n, "avatarUrl": a })).collect::<Vec<_>>().into(),
-    );
-    s.insert("memberCount".into(), rec.joined_count.into());
+    let tags = rec.account_data.get("m.tag").and_then(|t| t.get("tags"));
+    let tagged = |tag: &str| tags.is_some_and(|t| t.get(tag).is_some());
+    let inviter = if rec.membership == Membership::Invited { inviter(rec, me) } else { None };
 
     // The latest thing said, and (when that's a change to the chat) the message before it.
     // The newest events say what the list shows: no need to fold the whole history.
     let all = r.events();
     let events = &all[all.len().saturating_sub(crate::client::TAIL)..];
-    let echoes = c.sends.borrow().messages(&rec.id, None);
     let visible = |e: &&Ev| previewable(e) && !ignored.contains(&e.sender) && e.thread_root().is_none();
-    let latest_ev = events.iter().rev().find(visible);
-    let mut latest = latest_ev.map(|e| preview(rec, e, latest_edit(events, e).as_ref(), me));
-    if let Some(echo) = echoes.last()
-        && latest.as_ref().is_none_or(|l| l["ts"].as_u64().unwrap_or(0) <= echo.ts)
+    let shown = |e: &Ev| preview(rec, e, latest_edit(events, e).as_ref(), me);
+    let mut latest = events.iter().rev().find(visible).map(shown);
+    if let Some(echo) = c.sends.borrow().messages(&rec.id, None).last()
+        && latest.as_ref().is_none_or(|l| l.ts <= echo.ts)
     {
-        latest = Some(json!({ "senderId": me, "isOwn": true, "text": echo.preview.clone(), "ts": echo.ts, "sending": true }));
+        latest = Some(Preview { sender_id: me.to_owned(), is_own: true, text: echo.preview.clone(), ts: echo.ts, sending: true, ..Default::default() });
     }
     let cached = rec.summary.as_ref();
     if latest.is_none() && events.is_empty() {
-        latest = cached.and_then(|s| s.get("latest").cloned()).filter(|v| !v.is_null());
+        latest = cached.and_then(|s| s.latest.clone());
     }
-    let is_update = |p: &Value| p["update"] == true;
-    if let Some(l) = &latest {
-        if is_update(l) {
-            let last = events
-                .iter()
-                .rev()
-                .filter(visible)
-                .map(|e| preview(rec, e, latest_edit(events, e).as_ref(), me))
-                .find(|p| !is_update(p))
-                .or_else(|| cached.and_then(|s| s.get("lastMessage").cloned()).filter(|v| !v.is_null()));
-            if let Some(m) = last {
-                s.insert("lastMessage".into(), m);
-            }
-        }
-        s.insert("latest".into(), l.clone());
-    } else if crate::timeline::chunks::complete(rec) && events.is_empty() {
-        s.insert("empty".into(), true.into());
-    }
+    let last_message = if latest.as_ref().is_some_and(|l| l.update) {
+        events.iter().rev().filter(visible).map(shown).find(|p| !p.update).or_else(|| cached.and_then(|s| s.last_message.clone()))
+    } else {
+        None
+    };
 
     // Unread: what others said after your receipt.
     let mut unread = push::unread(c, r, events);
     // Not loaded since the start: what it said last time stands.
     if r.events.is_none()
-        && let Some(u) = cached.and_then(|s| s.get("unread"))
+        && let Some(u) = cached.map(|s| &s.unread)
     {
-        unread.messages = unread.messages.max(u["messages"].as_u64().unwrap_or(0));
-        unread.notifications = unread.notifications.max(u["notifications"].as_u64().unwrap_or(0));
-        unread.mentions = unread.mentions.max(u["mentions"].as_u64().unwrap_or(0));
+        unread.messages = unread.messages.max(u.messages);
+        unread.notifications = unread.notifications.max(u.notifications);
+        unread.mentions = unread.mentions.max(u.mentions);
     }
-    let marked = ["m.marked_unread", "com.famedly.marked_unread"].iter().any(|k| rec.account_data.get(*k).and_then(|v| v["unread"].as_bool()).unwrap_or(false));
-    s.insert("unread".into(), json!({ "messages": unread.messages, "notifications": unread.notifications, "mentions": unread.mentions, "marked": marked }));
-    if let Some(mode) = push::room_mode(c, &rec.id) {
-        s.insert("notificationMode".into(), mode.into());
-    }
+    unread.marked = ["m.marked_unread", "com.famedly.marked_unread"].iter().any(|k| rec.account_data.get(*k).and_then(|v| v["unread"].as_bool()).unwrap_or(false));
     let participants = timeline::call_participants(rec);
-    s.insert("call".into(), json!({ "active": !participants.is_empty(), "participants": participants }));
-    if let Some(succ) = rec.state_content("m.room.tombstone", "").and_then(|c| c["replacement_room"].as_str().map(str::to_owned)) {
-        s.insert("successor".into(), succ.into());
+    Summary {
+        id: rec.id.clone(),
+        name: name(rec, me),
+        avatar_url: text("m.room.avatar", "url").or_else(|| rec.server_avatar.clone()).or_else(|| dm_hero.and_then(|h| h.2.clone())),
+        topic: text("m.room.topic", "topic"),
+        alias: text("m.room.canonical_alias", "alias"),
+        is_dm,
+        is_space: rec.is_space(),
+        is_encrypted: rec.is_encrypted() || rec.stripped_content("m.room.encryption", "").is_some(),
+        is_public: text("m.room.join_rules", "join_rule").is_some_and(|r| r == "public"),
+        is_favourite: tagged("m.favourite"),
+        is_low_priority: tagged("m.lowpriority"),
+        membership: rec.membership,
+        inviter_name: inviter.as_ref().and_then(|i| i.1.clone()),
+        inviter_id: inviter.map(|i| i.0),
+        heroes: heroes.into_iter().map(|(user_id, display_name, avatar_url)| Person { user_id, display_name, avatar_url }).collect(),
+        member_count: rec.joined_count,
+        unread,
+        notification_mode: push::room_mode(c, &rec.id).map(str::to_owned),
+        empty: latest.is_none() && events.is_empty() && timeline::chunks::complete(rec),
+        latest,
+        last_message,
+        call: Call { active: !participants.is_empty(), participants },
+        successor: rec.state_str("m.room.tombstone", "", "replacement_room"),
+        pinned: rec.state_content("m.room.pinned_events", "").and_then(|c| serde_json::from_value(c["pinned"].clone()).ok()).unwrap_or_default(),
     }
-    let pinned: Vec<Value> = rec.state_content("m.room.pinned_events", "").and_then(|c| c["pinned"].as_array().cloned()).unwrap_or_default();
-    s.insert("pinned".into(), pinned.into());
-    Value::Object(s)
 }
 
 /// Whether the room list shows a room: not left, and not replaced by a room you're in.

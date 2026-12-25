@@ -13,16 +13,10 @@ use crate::{crypto, rt};
 pub struct Current {
     pub user: Option<String>,
     pub flow: Option<String>,
-    pub json: String,
 }
 
 fn emit(c: &Client, v: Value) {
-    let s = v.to_string();
-    if c.verification.borrow().json == s {
-        return;
-    }
-    c.verification.borrow_mut().json = s.clone();
-    c.emit("verification", "snapshot", &s);
+    c.feeds.set("verification", v.to_string());
 }
 
 fn request(c: &Client) -> Option<VerificationRequest> {
@@ -44,7 +38,7 @@ pub fn poll(c: &Client) {
         // A request from another device of ours, or another person.
         let Ok(me) = ruma::UserId::parse(c.me.as_str()) else { return };
         if let Some(r) = c.olm.get_verification_requests(&me).into_iter().find(|r| !r.we_started() && !r.is_ready() && !r.is_cancelled() && !r.is_done()) {
-            *c.verification.borrow_mut() = Current { user: Some(r.other_user().to_string()), flow: Some(r.flow_id().as_str().to_owned()), json: String::new() };
+            *c.verification.borrow_mut() = Current { user: Some(r.other_user().to_string()), flow: Some(r.flow_id().as_str().to_owned()) };
             watch(c, r);
         }
         return;
@@ -60,7 +54,7 @@ pub fn to_device(c: &Client, ev: &Value) {
         && let Ok(user) = ruma::UserId::parse(sender)
         && let Some(r) = c.olm.get_verification_request(&user, tx)
     {
-        *c.verification.borrow_mut() = Current { user: Some(sender.to_owned()), flow: Some(tx.to_owned()), json: String::new() };
+        *c.verification.borrow_mut() = Current { user: Some(sender.to_owned()), flow: Some(tx.to_owned()) };
         watch(c, r);
     }
 }
@@ -197,13 +191,13 @@ pub async fn request_verification(c: &Client, user: Option<String>) -> Result<()
         let v = c.api.put(&format!("/_matrix/client/v3/rooms/{}/send/m.room.message/{}", crate::api::encode(&dm), txn), &serde_json::to_value(&content)?).await?;
         let eid = v["event_id"].as_str().and_then(|e| ruma::EventId::parse(e).ok()).ok_or_else(|| Error::invalid("No event id"))?;
         let req = other.request_verification(&rid, &eid, None);
-        *c.verification.borrow_mut() = Current { user: Some(target.clone()), flow: Some(eid.to_string()), json: String::new() };
+        *c.verification.borrow_mut() = Current { user: Some(target.clone()), flow: Some(eid.to_string()) };
         *c.qr.borrow_mut() = None;
         watch(c, req);
         return Ok(());
     };
     crypto::send_request(c, &out.into()).await.ok();
-    *c.verification.borrow_mut() = Current { user: Some(target), flow: Some(req.flow_id().as_str().to_owned()), json: String::new() };
+    *c.verification.borrow_mut() = Current { user: Some(target), flow: Some(req.flow_id().as_str().to_owned()) };
     *c.qr.borrow_mut() = None;
     watch(c, req);
     Ok(())

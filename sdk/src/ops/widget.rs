@@ -81,7 +81,7 @@ async fn send_raw(c: &Client, a: &Value) -> Result<Value> {
     let path = match a.get("stateKey").and_then(Value::as_str) {
         Some(key) => format!("/_matrix/client/v3/rooms/{}/state/{}/{}{q}", api::encode(room), api::encode(kind), api::encode(key)),
         None => {
-            let encrypted = c.with_room(room, |r| r.rec.is_encrypted()).unwrap_or(false);
+            let encrypted = c.with_room(room, |r| r.rec.encryption()).flatten().ok_or_else(|| Error::Network("Waiting for the chat".into()))?;
             let (kind, content) = if encrypted { ("m.room.encrypted".to_owned(), crate::crypto::encrypt(c, room, kind, &content).await?) } else { (kind.to_owned(), content) };
             let path = format!("/_matrix/client/v3/rooms/{}/send/{}/{}{q}", api::encode(room), api::encode(&kind), send::new_txn());
             return c.api.put(&path, &content).await;

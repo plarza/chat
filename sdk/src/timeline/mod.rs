@@ -1,5 +1,4 @@
-//! What the UI shows of a room: its events as `TItem`s (protocol.ts), and the ops between one
-//! showing and the next.
+//! What the screens show of a room: its events as rows (`item`).
 //!
 //! A room's events are folded together first (edits onto what they edit, reactions and poll
 //! votes onto what they're on, thread replies into their root's summary), then turned into
@@ -10,7 +9,7 @@
 mod projection;
 pub use projection::{Projection, items};
 pub mod chunks;
-pub mod diff;
+pub mod item;
 pub mod paginate;
 pub mod relations;
 pub mod send;
@@ -18,11 +17,13 @@ pub mod send;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::{Map, Value, json};
+use std::rc::Rc;
+
+use serde_json::{Value, json};
 
 use crate::client::{Client, Inner, RoomState, View, ViewKind};
-use diff::Item;
 use crate::model::{Ev, Event, RoomRecord};
+use item::{Answer, Content, File, Item, Kind, Media, Message, Quote, QuoteState, Reaction, Row, Say, Sending};
 
 /// Event types that never show as a row of their own.
 pub fn folded(kind: &str) -> bool {
@@ -147,96 +148,60 @@ fn num(v: Option<&Value>) -> Option<u64> {
     v.and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64)))
 }
 
-fn media_info(c: &Value) -> Value {
-    let info = c.get("info").cloned().unwrap_or(Value::Null);
-    let mut m = Map::new();
-    m.insert("source".into(), media_ref(c).map(Value::from).unwrap_or(Value::Null));
-    if let Some(t) = thumb_ref(&info) {
-        m.insert("thumbnail".into(), t.into());
-    }
-    if let Some(v) = info.get("mimetype").and_then(Value::as_str) {
-        m.insert("mimetype".into(), v.into());
-    }
-    if let Some(v) = num(info.get("size")) {
-        m.insert("size".into(), v.into());
-    }
-    if let Some(v) = num(info.get("w")) {
-        m.insert("width".into(), v.into());
-    }
-    if let Some(v) = num(info.get("h")) {
-        m.insert("height".into(), v.into());
-    }
-    if let Some(v) = info.get("xyz.amorgan.blurhash").or_else(|| info.get("blurhash")).and_then(Value::as_str) {
-        m.insert("blurhash".into(), v.into());
-    }
-    if let Some(v) = num(info.get("duration")) {
-        m.insert("durationMs".into(), v.into());
-    }
-    if let Some(v) = info.get("is_animated").and_then(Value::as_bool) {
-        m.insert("animated".into(), v.into());
-    }
-    Value::Object(m)
+fn text_at(v: &Value, k: &str) -> Option<String> {
+    v.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
-fn mentions_of(c: &Value) -> Option<Value> {
-    let ids = c.get("m.mentions")?.get("user_ids")?.as_array()?;
-    Some(Value::Array(ids.clone()))
+fn media_info(c: &Value) -> Media {
+    let info = c.get("info").unwrap_or(&Value::Null);
+    Media {
+        source: media_ref(c).unwrap_or_default(),
+        thumbnail: thumb_ref(info),
+        mimetype: text_at(info, "mimetype"),
+        size: num(info.get("size")),
+        width: num(info.get("w")),
+        height: num(info.get("h")),
+        blurhash: text_at(info, "xyz.amorgan.blurhash").or_else(|| text_at(info, "blurhash")),
+        duration_ms: num(info.get("duration")).or_else(|| num(c.get("org.matrix.msc1767.audio")?.get("duration"))),
+        animated: info.get("is_animated").and_then(Value::as_bool).unwrap_or(false),
+    }
 }
 
-/// A message's content (`m.room.message`), as `TContent`.
-fn message_content(c: &Value, is_reply: bool) -> Value {
+/// A message's content (`m.room.message`).
+fn message_content(c: &Value, is_reply: bool) -> Content {
     let msgtype = c.get("msgtype").and_then(Value::as_str).unwrap_or("m.text");
     let body = c.get("body").and_then(Value::as_str).unwrap_or_default();
-    let filename = c.get("filename").and_then(Value::as_str);
     match msgtype {
         "m.image" | "m.video" | "m.audio" | "m.file" => {
             let voice = c.get("org.matrix.msc3245.voice").is_some() || c.get("m.voice").is_some();
             let kind = match msgtype {
-                "m.image" => "image",
-                "m.video" => "video",
-                "m.audio" if voice => "voice",
-                "m.audio" => "audio",
-                _ => "file",
+                "m.image" => File::Image,
+                "m.video" => File::Video,
+                "m.audio" if voice => File::Voice,
+                "m.audio" => File::Audio,
+                _ => File::File,
             };
             // A body that differs from the file's name is its caption.
-            let (filename, caption) = match filename {
+            let (filename, caption) = match c.get("filename").and_then(Value::as_str) {
                 Some(f) if f != body => (f.to_owned(), Some(body.to_owned())),
                 _ => (body.to_owned(), None),
             };
-            let mut out = json!({ "type": "media", "kind": kind, "filename": filename, "media": media_info(c) });
-            if let Some(cap) = caption {
-                out["caption"] = cap.into();
-                if let Some(h) = html_of(c) {
-                    out["captionHtml"] = h.into();
-                }
-            }
-            if let Some(w) = c.get("org.matrix.msc1767.audio").or_else(|| c.get("m.audio_details")).and_then(|a| a.get("waveform")) {
-                out["waveform"] = w.clone();
-            }
-            if out["media"].get("durationMs").is_none()
-                && let Some(d) = c.get("org.matrix.msc1767.audio").and_then(|a| num(a.get("duration")))
-            {
-                out["media"]["durationMs"] = d.into();
-            }
-            out
+            let html = caption.as_ref().and_then(|_| html_of(c));
+            let waveform = c.get("org.matrix.msc1767.audio").or_else(|| c.get("m.audio_details")).and_then(|a| a.get("waveform")).and_then(Value::as_array);
+            let waveform = waveform.into_iter().flatten().filter_map(Value::as_u64).collect();
+            Content::Media { kind, filename, caption, html, media: media_info(c), waveform }
         }
-        "m.location" => json!({ "type": "location", "body": body, "geoUri": c.get("geo_uri").and_then(Value::as_str).unwrap_or_default() }),
-        _ => {
-            let kind = match msgtype {
-                "m.notice" => "notice",
-                "m.emote" => "emote",
-                _ => "text",
-            };
-            let body = if is_reply { strip_reply_fallback(body) } else { body.to_owned() };
-            let mut out = json!({ "type": "text", "kind": kind, "body": body });
-            if let Some(h) = html_of(c) {
-                out["html"] = (if is_reply { strip_mx_reply(&h) } else { h }).into();
-            }
-            if let Some(m) = mentions_of(c) {
-                out["mentions"] = m;
-            }
-            out
-        }
+        "m.location" => Content::Location { body: body.to_owned(), geo: text_at(c, "geo_uri").unwrap_or_default() },
+        _ => Content::Text {
+            say: match msgtype {
+                "m.notice" => Say::Notice,
+                "m.emote" => Say::Emote,
+                _ => Say::Text,
+            },
+            body: if is_reply { strip_reply_fallback(body) } else { body.to_owned() },
+            html: html_of(c).map(|h| if is_reply { strip_mx_reply(&h) } else { h }),
+            mentions: c.get("m.mentions").and_then(|m| m.get("user_ids")).and_then(Value::as_array).into_iter().flatten().filter_map(|u| u.as_str().map(str::to_owned)).collect(),
+        },
     }
 }
 
@@ -309,7 +274,7 @@ fn state_text(ev: &Event, who: &str) -> String {
 }
 
 /// Poll results, from the votes folded onto it.
-fn poll_content(c: &Value, agg: Option<&Agg>, me: &str, ended: bool) -> Value {
+fn poll_content(c: &Value, agg: Option<&Agg>, me: &str, ended: bool) -> Content {
     let p = c.get("m.poll").or_else(|| c.get("org.matrix.msc3381.poll.start")).cloned().unwrap_or(Value::Null);
     let text_of = |v: &Value| -> String {
         v.get("m.text")
@@ -335,15 +300,15 @@ fn poll_content(c: &Value, agg: Option<&Agg>, me: &str, ended: bool) -> Value {
             }
         }
     }
-    let answers: Vec<Value> = answers
+    let answers = answers
         .iter()
         .filter_map(|a| {
             let id = a.get("id").or_else(|| a.get("m.id")).and_then(Value::as_str)?;
             let (votes, mine) = tally.get(id).cloned().unwrap_or_default();
-            Some(json!({ "id": id, "text": text_of(a), "votes": votes, "mine": mine }))
+            Some(Answer { id: id.to_owned(), text: text_of(a), votes, mine })
         })
         .collect();
-    json!({ "type": "poll", "question": question, "answers": answers, "ended": ended, "maxSelections": max })
+    Content::Poll { question, answers, ended, most: max }
 }
 
 /// What's folded onto one event.
@@ -422,46 +387,35 @@ pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
     out
 }
 
-/// One event's `TContent`.
-pub fn content(rec: &RoomRecord, ev: &Event, agg: Option<&Agg>, me: &str) -> Value {
+/// What one event says.
+pub fn content(rec: &RoomRecord, ev: &Event, agg: Option<&Agg>, me: &str) -> Content {
     let who = display_name(rec, &ev.sender);
     if ev.redacted {
-        let reason = ev.unsigned.get("redacted_because").and_then(|r| r["content"]["reason"].as_str());
-        return match reason {
-            Some(r) => json!({ "type": "redacted", "reason": r }),
-            None => json!({ "type": "redacted" }),
-        };
+        return Content::Redacted { reason: ev.unsigned.get("redacted_because").and_then(|r| text_at(&r["content"], "reason")) };
     }
     if ev.encrypted && ev.rec.clear.is_none() {
-        let cause = ev.rec.utd.as_ref().map(|u| u.cause.clone()).unwrap_or_else(|| "Unable to decrypt".into());
-        return json!({ "type": "utd", "cause": cause });
+        return Content::Unread { cause: ev.rec.utd.as_ref().map(|u| u.cause.clone()).unwrap_or_else(|| "Unable to decrypt".into()) };
     }
-    let c = match agg.and_then(|a| a.edit.as_ref()) {
-        Some(nc) => {
-            let mut nc = nc.clone();
-            if let (Some(o), Some(rel)) = (nc.as_object_mut(), ev.content.get("m.relates_to")) {
-                o.insert("m.relates_to".into(), rel.clone());
-            }
-            nc
-        }
-        None => ev.content.clone(),
-    };
+    let c = agg.and_then(|a| a.edit.as_ref()).unwrap_or(&ev.content);
     match ev.kind.as_str() {
-        "m.room.message" => message_content(&c, ev.reply_to().is_some()),
-        "m.sticker" => json!({
-            "type": "media", "kind": "sticker",
-            "filename": c.get("body").and_then(Value::as_str).unwrap_or("Sticker"),
-            "media": media_info(&c),
-        }),
-        "m.poll.start" | "org.matrix.msc3381.poll.start" => poll_content(&c, agg, me, agg.is_some_and(|a| a.ended)),
-        "m.call.invite" => json!({ "type": "call", "text": format!("{who} started a call"), "active": false }),
-        "m.rtc.notification" | "org.matrix.msc4075.rtc.notification" => json!({ "type": "call", "text": format!("{who} started a call"), "active": rec_call_active(rec) }),
+        "m.room.message" => message_content(c, ev.reply_to().is_some()),
+        "m.sticker" => Content::Media {
+            kind: File::Sticker,
+            filename: text_at(c, "body").unwrap_or_else(|| "Sticker".into()),
+            caption: None,
+            html: None,
+            media: media_info(c),
+            waveform: vec![],
+        },
+        "m.poll.start" | "org.matrix.msc3381.poll.start" => poll_content(c, agg, me, agg.is_some_and(|a| a.ended)),
+        "m.call.invite" => Content::Call { text: format!("{who} started a call"), active: false },
+        "m.rtc.notification" | "org.matrix.msc4075.rtc.notification" => Content::Call { text: format!("{who} started a call"), active: rec_call_active(rec) },
         "m.room.member" => {
             let (text, update) = membership_text(ev, rec);
-            json!({ "type": "notice", "text": text, "userId": ev.state_key, "update": update })
+            Content::Notice { text, user: ev.state_key.clone(), update }
         }
-        _ if ev.is_state() => json!({ "type": "notice", "text": state_text(ev, &who), "update": true }),
-        other => json!({ "type": "unsupported", "eventType": other }),
+        _ if ev.is_state() => Content::Notice { text: state_text(ev, &who), user: None, update: true },
+        other => Content::Unsupported { kind: other.to_owned() },
     }
 }
 
@@ -483,47 +437,6 @@ pub fn call_participants(rec: &RoomRecord) -> Vec<String> {
         }
     }
     out
-}
-
-/// The one-line text of a `TContent`, for the room list and reply quotes.
-pub fn preview_of(t: &Value) -> String {
-    let s = |k: &str| t.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-    match t["type"].as_str().unwrap_or_default() {
-        "text" => {
-            if t["kind"] == "emote" {
-                format!("* {}", s("body"))
-            } else {
-                s("body")
-            }
-        }
-        "media" => {
-            let cap = s("caption");
-            if !cap.is_empty() {
-                return cap;
-            }
-            match t["kind"].as_str().unwrap_or_default() {
-                "image" => "Photo".into(),
-                "video" => "Video".into(),
-                "audio" => "Audio".into(),
-                "voice" => "Voice message".into(),
-                "sticker" => "Sticker".into(),
-                _ => s("filename"),
-            }
-        }
-        "location" => "Location".into(),
-        "poll" => s("question"),
-        "redacted" => "Deleted".into(),
-        "utd" => "Encrypted message".into(),
-        "notice" | "call" => s("text"),
-        _ => String::new(),
-    }
-}
-
-pub fn thumb_of(t: &Value) -> Option<String> {
-    if t["type"] != "media" || !matches!(t["kind"].as_str(), Some("image") | Some("video") | Some("sticker")) {
-        return None;
-    }
-    t["media"]["thumbnail"].as_str().map(str::to_owned).or_else(|| if t["kind"] == "video" { None } else { t["media"]["source"].as_str().map(str::to_owned) })
 }
 
 /// The body is only emoji (a few of them): shown large.
@@ -562,106 +475,73 @@ pub struct Ctx<'a> {
     pub ignored: &'a std::collections::BTreeSet<String>,
 }
 
-/// A compact view of another event (a reply's quote, a thread's latest reply).
-pub fn embedded(cx: &Ctx, event_id: &str) -> Value {
+/// Another event in small (a reply's quote, a thread's latest reply).
+pub fn embedded(cx: &Ctx, event_id: &str) -> Quote {
     let ev = cx.positions.get(event_id).map(|&i| cx.base[i].clone()).or_else(|| cx.room.find(event_id).cloned()).or_else(|| cx.c.fetched.borrow().get(event_id).cloned().flatten());
     match ev {
         Some(e) => {
-            let t = content(&cx.room.rec, &e, cx.agg.get(&e.event_id), &cx.c.me);
-            let (name, _, _) = profile(&cx.room.rec, &e.sender);
-            let mut v = json!({ "eventId": event_id, "senderId": e.sender, "preview": preview_of(&t), "state": "ready" });
-            if let Some(n) = name {
-                v["senderName"] = n.into();
+            let c = content(&cx.room.rec, &e, cx.agg.get(&e.event_id), &cx.c.me);
+            Quote {
+                event_id: event_id.to_owned(),
+                sender: Some(e.sender.clone()),
+                name: profile(&cx.room.rec, &e.sender).0,
+                preview: c.preview(),
+                thumbnail: c.thumbnail().map(str::to_owned),
+                state: QuoteState::Ready,
             }
-            if let Some(th) = thumb_of(&t) {
-                v["thumb"] = th.into();
-            }
-            v
         }
         None => {
             let missing = cx.c.fetched.borrow().contains_key(event_id);
-            json!({ "eventId": event_id, "preview": "", "state": if missing { "unavailable" } else { "pending" } })
+            Quote { event_id: event_id.to_owned(), state: if missing { QuoteState::Unavailable } else { QuoteState::Pending }, ..Default::default() }
         }
     }
 }
 
-pub fn event_item(cx: &Ctx, ev: &Event, read_by: Vec<(String, u64)>) -> Value {
+pub fn event_item(cx: &Ctx, ev: &Event, read_by: Vec<(String, u64)>) -> Row {
     let me = &cx.c.me;
     let rec = &cx.room.rec;
     let agg = cx.agg.get(&ev.event_id);
-    let t = content(rec, ev, agg, me);
+    let content = content(rec, ev, agg, me);
     let (name, avatar, ambiguous) = profile(rec, &ev.sender);
+    let own = ev.sender == *me;
     let id = match ev.txn_id() {
-        Some(txn) if ev.sender == *me => format!("txn:{txn}"),
+        Some(txn) if own => format!("txn:{txn}"),
         _ => ev.event_id.clone(),
     };
-    let kind = t["type"].as_str().unwrap_or_default().to_owned();
-    let mut v = Map::new();
-    v.insert("kind".into(), "event".into());
-    v.insert("id".into(), id.into());
-    v.insert("eventId".into(), ev.event_id.clone().into());
-    if let Some(txn) = ev.txn_id() {
-        v.insert("txnId".into(), txn.into());
-    }
-    v.insert("senderId".into(), ev.sender.clone().into());
-    if let Some(n) = name {
-        v.insert("senderName".into(), n.into());
-    }
-    if let Some(a) = avatar {
-        v.insert("senderAvatar".into(), a.into());
-    }
-    if ambiguous {
-        v.insert("nameAmbiguous".into(), true.into());
-    }
-    let own = ev.sender == *me;
-    v.insert("isOwn".into(), own.into());
-    v.insert("ts".into(), ev.ts.into());
-    let jumbo = kind == "text" && t.get("html").is_none() && t["body"].as_str().is_some_and(only_emoji);
-    v.insert("edited".into(), agg.is_some_and(|a| a.edit.is_some()).into());
-    v.insert("editable".into(), (own && !ev.redacted && (kind == "text" || (kind == "media" && t["kind"] != "sticker"))).into());
-    v.insert("canReply".into(), (!ev.is_state() && !ev.redacted).into());
-    let reactions: Vec<Value> = agg
-        .map(|a| {
-            a.reactions
-                .iter()
-                .map(|(k, s)| {
-                    let senders: Vec<&String> = s.iter().filter(|u| !cx.ignored.contains(*u)).collect();
-                    json!({ "key": k, "count": senders.len(), "senders": senders, "mine": s.contains(me) })
-                })
-                .filter(|r| r["count"].as_u64().unwrap_or(0) > 0)
-                .collect()
-        })
-        .unwrap_or_default();
-    v.insert("reactions".into(), reactions.into());
-    v.insert("readBy".into(), read_by.into_iter().map(|(u, ts)| json!({ "userId": u, "ts": ts })).collect::<Vec<_>>().into());
-    if let Some(r) = ev.reply_to() {
-        v.insert("replyTo".into(), embedded(cx, r));
-    }
-    if let Some(root) = ev.thread_root() {
-        v.insert("threadRoot".into(), root.into());
-    }
-    if let Some(a) = agg
-        && !a.thread.is_empty()
-    {
-        let latest = a.thread.last().map(|l| embedded(cx, &l.event_id));
-        v.insert("thread".into(), json!({ "count": a.thread.len(), "latest": latest }));
-    }
-    if let Some((red, reason)) = &ev.rec.shield {
-        v.insert("shield".into(), json!({ "level": if *red { "red" } else { "grey" }, "reason": reason }));
-    }
-    if jumbo {
-        v.insert("jumbo".into(), true.into());
-    }
-    v.insert("isLocal".into(), false.into());
-    v.insert("content".into(), t);
-    Value::Object(v)
+    let editable = own && matches!(content, Content::Text { .. } | Content::Media { kind: File::Image | File::Video | File::Audio | File::Voice | File::File, .. });
+    let reactions = agg.map(|a| a.reactions.as_slice()).unwrap_or_default().iter().filter_map(|(key, all)| {
+        let senders: Vec<String> = all.iter().filter(|u| !cx.ignored.contains(*u)).cloned().collect();
+        (!senders.is_empty()).then(|| Reaction { key: key.clone(), mine: all.contains(me), senders })
+    });
+    let message = Message {
+        event_id: Some(ev.event_id.clone()),
+        txn: ev.txn_id().map(str::to_owned),
+        sender: ev.sender.clone(),
+        name,
+        avatar,
+        ambiguous,
+        own,
+        ts: ev.ts,
+        edited: agg.is_some_and(|a| a.edit.is_some()),
+        editable,
+        can_reply: !ev.is_state() && !ev.redacted,
+        reactions: reactions.collect(),
+        read_by,
+        sending: None,
+        reply: ev.reply_to().map(|r| embedded(cx, r)),
+        thread_root: ev.thread_root().map(str::to_owned),
+        thread: agg.filter(|a| !a.thread.is_empty()).map(|a| (a.thread.len() as u64, a.thread.last().map(|l| embedded(cx, &l.event_id)))),
+        shield: ev.rec.shield.clone(),
+        jumbo: matches!(&content, Content::Text { html: None, body, .. } if only_emoji(body)),
+        content,
+    };
+    Row { id, kind: Kind::Message(message) }
 }
 
-// Quotes are never memoized. Discover missing ones as we render, including on first open,
-// instead of scanning every serialized row after every update.
-fn fetch_quote(c: &Client, room: &str, item: &Value) {
-    if item["replyTo"]["state"] == "pending" && let Some(id) = item["replyTo"]["eventId"].as_str() {
-        relations::fetch_later(c, room, id);
+/// A quote that isn't here yet is fetched once a row that shows it is made.
+fn fetch_quote(c: &Client, room: &str, row: &Row) {
+    if let Some(q) = row.message().and_then(|m| m.reply.as_ref()) && q.state == QuoteState::Pending {
+        relations::fetch_later(c, room, &q.event_id);
     }
 }
 
@@ -669,90 +549,61 @@ fn push_day(out: &mut Vec<Item>, days: &mut HashMap<String, usize>, day: &str, m
     let n = days.entry(day.to_owned()).or_insert(0);
     *n += 1;
     let id = if *n == 1 { day.to_owned() } else { format!("{day}#{n}") };
-    let json = json!({ "kind": "day", "id": id, "ts": midnight }).to_string();
-    out.push(diff::item(id, json));
+    out.push(Rc::new(Row { id, kind: Kind::Day(midnight) }));
 }
 
-/// A new version of a view's items: versions rise across every view and every engine, in this
-/// process and the ones after it (a tab keeps the versions of an engine that a reload or another
-/// tab replaced), so one from before a view was opened again (or the engine was) never passes
-/// for one of now. They start from the clock, a thousand to the millisecond, well within what a
-/// JavaScript number holds exactly.
-pub(crate) fn next_version() -> u64 {
+/// A number for each opening of a view: a load that finishes late can't pass for a newer one.
+pub(crate) fn next_opening() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
-    static VERSION: AtomicU64 = AtomicU64::new(0);
-    let _ = VERSION.compare_exchange(0, crate::rt::now_ms() * 1000, Ordering::Relaxed, Ordering::Relaxed);
-    VERSION.fetch_add(1, Ordering::Relaxed)
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Upload ticks change only a pending row. Keep the snapshot and the versioned diff in
-/// sync without recomputing room summaries, relations, receipts or the rest of the page.
-pub fn upload_progress(c: &Client, room: &str, id: &str, progress: &Value) {
-    let mut updates = Vec::new();
+/// An upload got further: its row changes, and nothing else is worked out again.
+pub fn upload_progress(c: &Client, room: &str, id: &str, progress: (u64, u64)) {
     for (key, view) in c.views.borrow_mut().iter_mut() {
         if view.room != room {
             continue;
         }
-        let Some(index) = view.items.iter().rposition(|item| item.id == id) else { continue };
-        let item = &mut view.items[index];
-        let Ok(mut row) = serde_json::from_str::<Value>(&item.json) else { continue };
-        if row["isLocal"] != true || row["send"]["state"] != "sending" {
-            continue;
+        let Some(item) = view.items.iter_mut().rev().find(|item| item.id == id) else { continue };
+        let row = Rc::make_mut(item);
+        if let Kind::Message(m) = &mut row.kind
+            && let Some(Sending::Going(p)) = &mut m.sending
+        {
+            *p = Some(progress);
+            c.feeds.wake(&format!("timeline:{key}"));
         }
-        row["send"]["progress"] = progress.clone();
-        std::rc::Rc::make_mut(item).json = row.to_string();
-        let base = view.version;
-        view.version = next_version();
-        let delta = json!({ "kind": "diff", "base": base, "v": view.version, "ops": [{ "op": "set", "index": index, "value": row }] });
-        updates.push((format!("timeline:{key}"), delta));
-    }
-    for (topic, delta) in updates {
-        c.emit(&topic, "delta", &delta.to_string());
     }
 }
 
-/// Shows a view's changes to its subscribers: the ops from the version they have to the next.
-pub fn refresh(c: &Client, key: &str) {
-    let Some(view) = c.views.borrow_mut().remove(key) else { return };
-    let mut view = view;
-    let next = items(c, &mut view);
-    let topic = format!("timeline:{key}");
-    if let Some(ops) = diff::ops(&view.items, &next) {
-        let base = view.version;
-        view.version = next_version();
-        c.emit(&topic, "delta", &format!(r#"{{"kind":"diff","base":{base},"v":{},"ops":{ops}}}"#, view.version));
+/// Works a view out again if something changed under it: only when someone looks.
+pub fn current(c: &Client, key: &str) {
+    let Some(mut view) = c.views.borrow_mut().remove(key) else { return };
+    if view.dirty && !matches!(view.kind, ViewKind::Opening) {
+        view.dirty = false;
+        view.items = items(c, &mut view);
+        // Live arrivals can push the first message out of the window shown again.
+        if view.pagination == Pagination::Start && matches!(view.kind, ViewKind::Room) && !view.at_start() {
+            view.pagination = Pagination::Idle;
+        }
     }
-    view.items = next;
-    // Live arrivals can push the first message out of the visible window again.
-    let reopen = view.pagination == "start" && matches!(view.kind, ViewKind::Room) && !view.at_start();
     c.views.borrow_mut().insert(key.to_owned(), view);
-    if reopen {
-        set_pagination(c, key, "idle");
-    }
 }
 
-/// The whole of a view, as a new version: what a subscriber starts from, and starts again from
-/// when a diff doesn't follow on from what it has.
-pub fn snapshot(c: &Client, key: &str) {
-    let json = {
-        let mut views = c.views.borrow_mut();
-        let Some(v) = views.get_mut(key) else { return };
-        if matches!(v.kind, ViewKind::Opening) { return; }
-        v.version = next_version();
-        // Include the position even when its event is outside the loaded window.
-        let marker = c.with_room(&v.room, |room| {
-            room.rec.account_data.get("m.fully_read").and_then(|x| x["event_id"].as_str()).map(str::to_owned)
-        }).flatten();
-        format!(r#"{{"kind":"snapshot","v":{},"items":{},"pagination":"{}","fullyRead":{}}}"#,
-            v.version, diff::snapshot(&v.items), v.pagination, json!(marker))
-    };
-    c.emit(&format!("timeline:{key}"), "snapshot", &json);
+/// Where a view is with its older messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Pagination {
+    #[default]
+    Idle,
+    Loading,
+    /// The first message is shown.
+    Start,
 }
 
-pub fn set_pagination(c: &Client, key: &str, state: &'static str) {
-    let changed = c.views.borrow_mut().get_mut(key).map(|v| std::mem::replace(&mut v.pagination, state) != state).unwrap_or(false);
+pub fn set_pagination(c: &Client, key: &str, state: Pagination) {
+    let changed = c.views.borrow_mut().get_mut(key).is_some_and(|v| std::mem::replace(&mut v.pagination, state) != state);
     if changed {
-        c.emit(&format!("timeline:{key}"), "delta", &format!(r#"{{"kind":"pagination","state":"{state}"}}"#));
+        c.feeds.wake(&format!("timeline:{key}"));
     }
 }
 
@@ -770,5 +621,3 @@ pub fn newest_event(c: &Inner, room: &str, thread: Option<&str>) -> Option<Strin
     })
     .flatten()
 }
-
-

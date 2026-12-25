@@ -1,13 +1,18 @@
 // The engine as the iPhone runs it (native, through sdk/src/ffi.rs, the interface Swift calls),
 // in a process of its own: sdk/examples/driver.rs, with JSON on stdin and stdout. For tests that
-// need an account on Chat's engine outside a browser.
+// need an account on Chat's engine outside a browser. What it watches is read by the web app's
+// own reader (src/lib/client/rows.ts), so the rows are tested on the way.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Api, ApiArg, PaginationState, RoomsEvent, Space, TItem, TimelineState } from '#lib/protocol.ts';
+import { isList, item, readList, room, space, timelineState } from '#lib/client/rows.ts';
+import { apply, decode } from '#store/rows';
 
 const sdk = new URL('../sdk/', import.meta.url).pathname;
 export const target = `${(await Bun.$`rustc -vV`.text()).match(/host: (\S+)/)![1]}`;
 const dirs: string[] = [];
+const built = () => `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/${target}/debug/examples/driver`;
 
 /** Builds the driver (quick when nothing changed). */
 export async function buildDriver() {
@@ -15,6 +20,14 @@ export async function buildDriver() {
 	if (process.env.CHAT_DRIVER) return;
 	const build = Bun.spawn(['cargo', 'build', '--target', target, '--example', 'driver'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
 	if ((await build.exited) !== 0) throw new Error('the driver did not build');
+}
+
+const OLD = `${sdk}.old/sdk/`;
+/** Builds the driver of the app before this one, from sdk/.old (`tests/remote.sh` unpacks it). */
+export async function buildOldDriver() {
+	if (process.env.CHAT_OLD_DRIVER) return;
+	const build = Bun.spawn(['cargo', 'build', '--target', target, '--example', 'driver'], { cwd: OLD, stdout: 'inherit', stderr: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/old` } });
+	if ((await build.exited) !== 0) throw new Error('the old driver did not build');
 }
 
 /** Deletes the stores the engines made. */
@@ -44,10 +57,42 @@ export function proxyLink(hs: string, ms: number, intercept?: (url: URL, forward
 	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
 }
 
+/** Something watched, as it stands after an update: a list whole. */
 export interface Ev {
 	ev: string;
-	kind: string;
 	data: unknown;
+}
+
+const bytes = (hex: string) => Uint8Array.fromHex(hex);
+
+/** Reads a topic's updates: what it shows after each. */
+function reader(topic: string): (update: Uint8Array) => Ev[] {
+	const name = topic.split(':')[0];
+	if (name === 'timeline') {
+		const items: TItem[] = [];
+		let about: { pagination: PaginationState; fullyRead: string | null } = { pagination: 'idle', fullyRead: null };
+		return (update) => {
+			for (const c of decode(update).changes) c.view ? (about = timelineState(c.rows.row(0))) : apply(items, c, item);
+			return [{ ev: topic, data: { kind: 'snapshot', v: 0, items: items.slice(), ...about } satisfies TimelineState }];
+		};
+	}
+	if (name === 'rooms') {
+		const list: ReturnType<typeof room>[] = [];
+		let loaded = false;
+		return (update) => {
+			for (const c of decode(update).changes) c.view ? (loaded = c.rows.row(0).number(0) === 1) : apply(list, c, room);
+			return [{ ev: topic, data: { kind: 'snapshot', order: list.map((r) => r.id), rooms: list.slice(), loaded } satisfies RoomsEvent }];
+		};
+	}
+	if (name === 'spaces') {
+		const list: Space[] = [];
+		return (update) => {
+			for (const c of decode(update).changes) apply(list, c, space);
+			return [{ ev: topic, data: list.slice() }];
+		};
+	}
+	if (name === 'events') return (update) => Array.from(decode(update).changes[0].rows, (r) => ({ ev: r.text(0), data: JSON.parse(r.text(1)) }));
+	return (update) => [{ ev: topic, data: JSON.parse(decode(update).changes[0].rows.row(0).text(0)) }];
 }
 
 /** One engine, in a process of its own: this one, or another build of the driver (`bin`), on a store of its own or one an earlier engine left (`dir` and `key`). */
@@ -56,13 +101,16 @@ export class Engine {
 	private next = 1;
 	private waiting = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>();
 	readonly events: Ev[] = [];
+	/** Topics that couldn't be opened. */
+	readonly failures: { ev: string; error: { message: string } }[] = [];
 	private watchers = new Set<() => void>();
+	private readers = new Map<string, (update: Uint8Array) => Ev[]>();
 	private ended?: Error;
 	readonly dir: string;
 	readonly key: string;
 	readonly pid: number;
 	constructor(opts: { bin?: string; dir?: string; key?: string } = {}) {
-		this.p = Bun.spawn([opts.bin ?? process.env.CHAT_DRIVER ?? `${sdk}target/${target}/debug/examples/driver`], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+		this.p = Bun.spawn([opts.bin ?? process.env.CHAT_DRIVER ?? built()], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
 		const { pid, stdout } = this.p;
 		this.pid = pid;
 		this.dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'chat-engine-'));
@@ -82,12 +130,17 @@ export class Engine {
 						this.waiting.delete(m.res);
 						m.ok ? w?.ok(m.value) : w?.fail(new Error(m.error.message));
 					} else {
-						this.events.push(m);
+						this.heard(m);
 						for (const w of this.watchers) w();
 					}
 				}
 			}
 		})().then(() => this.end(new Error('Engine driver exited')), (error) => this.end(error));
+	}
+
+	protected heard(m: any) {
+		if (m.error) this.failures.push(m);
+		else this.events.push(...(this.readers.get(m.ev)?.(bytes(m.rows)) ?? []));
 	}
 
 	private end(error: Error) {
@@ -105,8 +158,37 @@ export class Engine {
 		return new Promise((ok, fail) => this.waiting.set(id, { ok, fail }));
 	}
 
-	call(method: string, arg?: unknown) {
+	async call(method: string, arg?: unknown): Promise<any> {
+		if (isList(method)) return readList(method, bytes(await this.run('list', method, arg ?? null)));
 		return this.run('call', method, arg ?? null);
+	}
+
+	/** Messages with these words: a page of them, once history that could come in between is here. */
+	async search(query: ApiArg<'searchPage'>) {
+		for (let advance = false; ; advance = true) {
+			const page = await this.call('searchPage', { ...query, advance }) as ReturnType<Api['searchPage']>;
+			if (!page.pending || page.hits.length > (query.showing ?? 0)) return page.hits;
+		}
+	}
+
+	/** Watches a topic from here on. A timeline is open once this answers, or can't be. */
+	async subscribe(topic: string) {
+		const [from, failed] = [this.events.length, this.failures.length];
+		const mine = reader(topic);
+		this.readers.set(topic, mine);
+		await this.run('watch', topic);
+		if (!topic.startsWith('timeline:')) return;
+		await this.when(() => {
+			const failure = this.failures.slice(failed).find((f) => f.ev === topic);
+			if (failure) throw new Error(failure.error.message);
+			return this.readers.get(topic) !== mine || this.events.slice(Math.min(from, this.events.length)).some((e) => e.ev === topic) || undefined;
+		}, `${topic} open`);
+	}
+
+	async unsubscribe(topic: string) {
+		this.readers.delete(topic);
+		await this.run('unwatch', topic);
+		for (const w of this.watchers) w();
 	}
 
 	/** Waits until `check`, run after each event, answers something; answers that. */
@@ -153,11 +235,43 @@ export class Engine {
 	async signIn(hs: string, user: string, password: string) {
 		await this.run('discover', hs);
 		await this.run('loginPassword', user, password, 'Chat engine test');
-		return this.run('open', this.dir, this.key, true);
+		return this.open();
+	}
+
+	/** Opens the account in its folder and watches what an app always does. */
+	async open(sync = true) {
+		const who = await this.run('open', this.dir, this.key, sync);
+		for (const topic of ['session', 'crypto', 'settings', 'verification', 'history', 'rooms', 'spaces', 'events']) await this.subscribe(topic);
+		return who;
 	}
 
 	stop() {
 		this.p.kill();
+	}
+
+	/** As a crash or the system would. */
+	kill() {
+		this.p.kill('SIGKILL');
+	}
+
+	get exited() {
+		return this.p.exited;
+	}
+}
+
+/** Version 2's engine: it speaks in JSON, and says everything on its own. */
+export class OldEngine extends Engine {
+	constructor() {
+		super({ bin: process.env.CHAT_OLD_DRIVER ?? `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/old/${target}/debug/examples/driver` });
+	}
+	protected override heard(m: { ev: string; data: unknown }) {
+		this.events.push(m);
+	}
+	override call(method: string, arg?: unknown) {
+		return this.run('call', method, arg ?? null);
+	}
+	override open() {
+		return this.run('open', this.dir, this.key, true);
 	}
 }
 

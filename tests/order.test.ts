@@ -87,7 +87,7 @@ test('closing after sync but before the send response retries only the waiting m
 	try {
 		await e.signIn(link.url, 'jo', PASSWORD);
 		await e.until('rooms', 'Restart');
-		await e.run('subscribe', topic);
+		await e.subscribe(topic);
 		const first: string = await e.call('send', { roomId, body: 'ok' });
 		const next: string = await e.call('send', { roomId, body: 'ok' });
 		queued.resolve();
@@ -96,8 +96,8 @@ test('closing after sync but before the send response retries only the waiting m
 		release.resolve();
 		expect(sent).toEqual([first]);
 		e.events.length = 0;
-		await e.run('open', e.dir, e.key, true);
-		await e.run('subscribe', topic);
+		await e.open();
+		await e.subscribe(topic);
 		await synced(e, topic, next);
 		expect(sent).toEqual([first, next]);
 	} finally {
@@ -126,7 +126,7 @@ test('a cancelled queued send cannot reappear after the engine closes', async ()
 	try {
 		await e.signIn(link.url, 'cancel', PASSWORD);
 		await e.until('rooms', 'Undo');
-		await e.run('subscribe', topic);
+		await e.subscribe(topic);
 		await e.call('send', { roomId, body: 'first' });
 		await blocked.promise;
 		const discarded = await e.call('send', { roomId, body: 'discarded' });
@@ -136,8 +136,8 @@ test('a cancelled queued send cannot reappear after the engine closes', async ()
 		await e.run('close');
 		release.resolve();
 		e.events.length = 0;
-		await e.run('open', e.dir, e.key, true);
-		await e.run('subscribe', topic);
+		await e.open();
+		await e.subscribe(topic);
 		await synced(e, topic, last);
 		expect((await serverOrder(me, roomId)).map((row) => row.body)).toEqual(['first', 'last']);
 	} finally {
@@ -165,7 +165,7 @@ test('discarding an in-progress file removes the upload before reopening the sto
 	try {
 		await e.signIn(link.url, 'dropfile', PASSWORD);
 		await e.until('rooms', 'Discard');
-		await e.run('subscribe', topic);
+		await e.subscribe(topic);
 		await e.run('sendAttachment', {
 			roomId, localId: 'drop', filename: 'discard.txt', mimetype: 'text/plain', kind: 'file'
 		}, Buffer.from('drop me').toString('hex'));
@@ -177,8 +177,8 @@ test('discarding an in-progress file removes the upload before reopening the sto
 		await e.run('close');
 		release.resolve();
 		e.events.length = 0;
-		await e.run('open', e.dir, e.key, true);
-		await e.run('subscribe', topic);
+		await e.open();
+		await e.subscribe(topic);
 		const txn = await e.call('send', { roomId, body: 'after' });
 		await synced(e, topic, txn);
 		expect(uploads).toBe(1);
@@ -222,12 +222,12 @@ test('a busy group chat shows in the order the server has it, sent here or anywh
 			sent += batch.length;
 		}
 	};
-	await e.run('subscribe', topic);
+	await e.subscribe(topic);
 	await talk(30);
 	// Keep talking while the timeline is closed.
-	await e.run('unsubscribe', topic);
+	await e.unsubscribe(topic);
 	await talk(20);
-	await e.run('subscribe', topic);
+	await e.subscribe(topic);
 	await talk(30);
 	// Local sends queue in order. Wait for sync to replace the final echo with its server copy.
 	const checkHistory = async (last: string, count: number) => {
@@ -254,7 +254,7 @@ test('a busy group chat shows in the order the server has it, sent here or anywh
 	const queued: string = await e.call('send', { roomId: group, body: 'ok' });
 	await e.run('close');
 	e.events.length = 0;
-	await e.run('open', e.dir, e.key, true);
-	await e.run('subscribe', topic);
+	await e.open();
+	await e.subscribe(topic);
 	await checkHistory(queued, sent + 2);
 }, 1_800_000);
