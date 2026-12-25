@@ -121,6 +121,8 @@ struct MessageList: View {
             case .start: break
             }
         }
+        // What was new has been deleted since.
+        if out.last?.kind == .unread { out.removeLast() }
         // Under the latest message, where their words will come.
         if !timeline.typing.isEmpty, onPresent == nil, !inThread, timeline.ready {
             out.append(MessageLine(id: "typing", kind: .typing(timeline.typing.map { TEvent.Face(id: $0, name: Self.name(of: $0, in: timeline), avatar: faces[$0]) })))
