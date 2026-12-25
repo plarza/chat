@@ -81,7 +81,7 @@ nonisolated extension RoomSummary {
             isDM: isDM, isSpace: r.has(5, bit: 1), isEncrypted: r.has(5, bit: 2), isFavourite: r.has(5, bit: 4), isLowPriority: r.has(5, bit: 5),
             isInvite: r.int(6) == 1, inviterName: r.optionalString(8) ?? r.optionalString(7), dmUserId: hero?.id, memberCount: r.int(10),
             unreadMessages: r.int(11), unreadNotifications: r.int(12), unreadMentions: r.int(13), markedUnread: r.has(5, bit: 7),
-            mode: switch r.string(14) { case "all": .all; case "mentions": .mentions; case "mute": .mute; default: nil },
+            mode: ["all": .all, "mentions": .mentions, "mute": .mute][r.string(14)],
             latest: r.list(18, Preview.init).first, pinned: r.names(16), hasCall: r.has(5, bit: 8), lastMessage: r.list(19, Preview.init).first)
     }
 }
@@ -115,7 +115,7 @@ nonisolated struct RoomsChange: Sendable {
     }
 }
 
-nonisolated struct Member: Sendable, Identifiable {
+nonisolated struct RoomMember: Sendable, Identifiable {
     var id: String { userId }
     let userId: String
     let displayName: String?
@@ -150,8 +150,8 @@ nonisolated struct Hit: Sendable, Identifiable {
 }
 
 nonisolated extension EngineClient {
-    func members(_ room: String) async throws -> [Member] {
-        try await list("members", room).first?.rows.map(Member.init) ?? []
+    func members(_ room: String) async throws -> [RoomMember] {
+        try await list("members", room).first?.rows.map(RoomMember.init) ?? []
     }
 
     func search(_ query: [String: Any]) async throws -> (hits: [Hit], more: Bool, pending: Bool) {

@@ -63,7 +63,7 @@ final class TimelineModel {
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var version: UInt64?
     @ObservationIgnored private var opening: CheckedContinuation<Void, Never>?
-    @ObservationIgnored private var receiptProfiles: [String: Member] = [:]
+    @ObservationIgnored private var receiptProfiles: [String: RoomMember] = [:]
     @ObservationIgnored private var loadingProfiles = false
     @ObservationIgnored private var local: [TItem] = []
 

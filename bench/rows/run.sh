@@ -11,7 +11,7 @@ if [ ! -f data/one.swift ] || [ ! -f data/one.json ]; then
 fi
 git show 3fd3927:ios/Chat/Matrix/Wire.swift > $bench/made/Wire.swift
 sed '/^\/\/\/ The list observes only/,$d' $root/ios/Chat/Matrix/Mailbox.swift > $bench/made/Rooms.swift
-sed '/^nonisolated extension EngineClient/,$d; /^\/\/\/ A change to the chat list/,/^nonisolated struct Member/d' $root/ios/Chat/Matrix/Lists.swift |
+sed '/^nonisolated extension EngineClient/,$d; /^\/\/\/ A change to the chat list/,/^nonisolated struct RoomMember/d' $root/ios/Chat/Matrix/Lists.swift |
   sed '/^    var id: String { userId }/,/^}/d' > $bench/made/Lists.swift
 swift build -c release
 .build/release/Bench data
