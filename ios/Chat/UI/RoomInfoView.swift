@@ -25,6 +25,10 @@ struct RoomInfoView: View {
     @State private var ignoring: Member?
     /// Making someone an admin as one yourself can't be undone: asks first.
     @State private var promoting: Member?
+    /// Someone about to be taken out of the chat, or kept out of it.
+    @State private var removing: (member: Member, ban: Bool)?
+    @State private var adding = false
+    @State private var allowed: Wire.Permissions?
     @State private var query = ""
     @State private var path: [Page] = []
 
@@ -114,6 +118,7 @@ struct RoomInfoView: View {
                             Label { TextField("Search members", text: $query, prompt: Text("Search members").foregroundStyle(theme.subtle)).textInputAutocapitalization(.never).autocorrectionDisabled() } icon: { Image(icon: "search") }
                                 .labelStyle(RowLabel())
                         }
+                        if allowed?.canInvite == true, query.isEmpty { ActionRow(title: "Add people", icon: "user-plus") { adding = true } }
                         ForEach(shownMembers) { m in memberRow(m) }
                         if shownMembers.isEmpty, !query.isEmpty {
                             Text("No one here matches “\(query.trimmingCharacters(in: .whitespaces))”")
@@ -140,6 +145,18 @@ struct RoomInfoView: View {
         .toasts()
         .presentationDragIndicator(.visible)
         .task { await load() }
+        .sheet(isPresented: $adding, onDismiss: { Task { members = await loadMembers() } }) { NewChat(room: roomId, here: Set(members.map(\.id))).themedSheet() }
+        .confirmationDialog(removing.map { "\($0.ban ? "Ban" : "Remove") \($0.member.name)?" } ?? "", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            Button(removing?.ban == true ? "Ban" : "Remove", role: .destructive) {
+                if let (m, ban) = removing {
+                    Task {
+                        do { try await session.client?.call(ban ? "ban" : "kick", ["roomId": roomId, "userId": m.id]); Haptics.success(); withAnimation { members.removeAll { $0.id == m.id } } } catch { Toasts.shared.error(error) }
+                    }
+                }
+                removing = nil
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(removing?.ban == true ? "They’re removed and can’t come back until unbanned." : "They can come back if the room lets them.") }
         .confirmationDialog("Make \(promoting?.name ?? "them") an admin?", isPresented: Binding(get: { promoting != nil }, set: { if !$0 { promoting = nil } }), titleVisibility: .visible) {
             Button("Make admin") { if let m = promoting { setPower(m, 100) }; promoting = nil }
             Button("Cancel", role: .cancel) {}
@@ -168,6 +185,7 @@ struct RoomInfoView: View {
     private func memberRow(_ m: Member) -> some View {
         Menu {
             Section(m.id) {
+                if m.id != session.userId { Button("Message", icon: "message-circle") { message(m) } }
                 Button("Copy user ID", icon: "copy") { UIPasteboard.general.string = m.id; Haptics.tap(); toast("Copied") }
                 if can.roles, m.id != session.userId, m.power < can.myPower {
                     if m.power < 100, can.myPower >= 100 { Button("Make admin", icon: "crown") { promoting = m } }
@@ -176,6 +194,10 @@ struct RoomInfoView: View {
                 }
                 if m.id != session.userId {
                     Button("Ignore", icon: "user-x", role: .destructive) { ignoring = m }
+                    if m.power < can.myPower {
+                        if allowed?.canKick == true { Button("Remove from chat", icon: "log-out", role: .destructive) { removing = (m, false) } }
+                        if allowed?.canBan == true { Button("Ban", icon: "ban", role: .destructive) { removing = (m, true) } }
+                    }
                 }
             }
         } label: {
@@ -198,6 +220,17 @@ struct RoomInfoView: View {
         .foregroundStyle(theme.fg)
     }
 
+    /// To the chat with them, which begins if there's none.
+    private func message(_ m: Member) {
+        Task {
+            do {
+                var room = try await session.client?.call("dmRoom", m.id) as? String
+                if room == nil { room = try await session.client?.call("createRoom", ["isPublic": false, "encrypted": true, "invite": [m.id], "isDm": true] as [String: Any]) as? String }
+                if let room { dismiss(); model.open(room) }
+            } catch { Toasts.shared.error(error) }
+        }
+    }
+
     private var levelsPath: String { "/_matrix/client/v3/rooms/\(API.path(roomId))/state/m.room.power_levels/" }
 
     private func setPower(_ m: Member, _ level: Int64) {
@@ -218,6 +251,7 @@ struct RoomInfoView: View {
 
     private func load() async {
         members = await loadMembers()
+        allowed = try? await session.client?.call("permissions", roomId, as: Wire.Permissions.self)
         guard let me = session.userId, let pl = try? await API.call(session.client, "GET", levelsPath) as? [String: Any] else { return }
         let mine = Int64((pl["users"] as? [String: Any])?[me] as? Int ?? pl["users_default"] as? Int ?? 0)
         func check(_ type: String) -> Bool { mine >= Int64((pl["events"] as? [String: Any])?[type] as? Int ?? pl["state_default"] as? Int ?? 50) }

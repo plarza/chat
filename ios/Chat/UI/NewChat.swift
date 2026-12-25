@@ -1,7 +1,10 @@
 import SwiftUI
 
-/// A new chat: with one person, or a named one with several.
+/// Picks people: for a new chat with one of them, or a named one with several, or to come into a chat there is.
 struct NewChat: View {
+    /// The chat they're asked into, and who is in it.
+    var room: String?
+    var here: Set<String> = []
     @Environment(AppModel.self) private var model
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -15,32 +18,30 @@ struct NewChat: View {
     struct Person: Identifiable, Hashable { let id: String; var name: String; var avatar: String? }
 
     private var people: [Person] {
-        var list = found.filter { p in !chosen.contains { $0.id == p.id } }
+        var list = found.filter { p in !chosen.contains { $0.id == p.id } && !here.contains(p.id) }
         // Anyone can be written to by their address, found or not.
         let q = query.trimmingCharacters(in: .whitespaces)
-        if q.wholeMatch(of: /@[^\s:]+:[^\s]+/) != nil, !found.contains(where: { $0.id == q }), !chosen.contains(where: { $0.id == q }) { list.insert(Person(id: q, name: shortName(q)), at: 0) }
+        if q.wholeMatch(of: /@[^\s:]+:[^\s]+/) != nil, !found.contains(where: { $0.id == q }), !chosen.contains(where: { $0.id == q }), !here.contains(q) { list.insert(Person(id: q, name: shortName(q)), at: 0) }
         return list
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                if chosen.count > 1 { Section("Name") { TextField("What it’s about", text: $name) } }
-                if !chosen.isEmpty { Section(chosen.count == 1 ? "With" : "With \(chosen.count) people") { ForEach(chosen) { p in row(p, on: true) } } }
-                Section {
-                    ForEach(people) { p in row(p, on: false) }
-                    if looking, people.isEmpty { ProgressView().frame(maxWidth: .infinity) }
-                    else if people.isEmpty, chosen.isEmpty { Text(query.isEmpty ? "Search for someone by name or address." : "Nobody found").foregroundStyle(theme.subtle) }
+            SettingsPage(title: room == nil ? "New chat" : "Add people") {
+                if room == nil, chosen.count > 1 { SettingsGroup("Name") { FieldBox(placeholder: "Optional", text: $name) } }
+                if !chosen.isEmpty { SettingsGroup(room != nil ? "Adding" : chosen.count == 1 ? "With" : "With \(chosen.count) people") { ForEach(chosen) { p in row(p, on: true) } } }
+                if !people.isEmpty { SettingsGroup { ForEach(people) { p in row(p, on: false) } } }
+                else if looking { SettingsCard(surface: false) { ProgressView().frame(maxWidth: .infinity) } }
+                else if chosen.isEmpty || !query.isEmpty {
+                    SettingsCard(surface: false) { EmptyState(icon: query.isEmpty ? "users" : "search", title: query.isEmpty ? "Who with?" : "Nobody found", detail: query.isEmpty ? "Search by name or @address." : nil).frame(maxWidth: .infinity) }
                 }
             }
-            .searchable(text: $query, prompt: "Name or @address")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or @address")
             .textInputAutocapitalization(.never).autocorrectionDisabled()
-            .navigationTitle("New chat")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button("Start", action: start).disabled(chosen.isEmpty) }
+                    if busy { ProgressView() } else { Button(room == nil ? "Start" : "Add", action: start).disabled(chosen.isEmpty) }
                 }
             }
         }
@@ -68,8 +69,9 @@ struct NewChat: View {
                     Text(p.id).font(.ui(size: 13)).foregroundStyle(theme.subtle).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? theme.accent : theme.subtle)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 20)).foregroundStyle(on ? theme.accent : theme.subtle)
             }
+            .frame(minHeight: 50)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -82,6 +84,13 @@ struct NewChat: View {
         Task {
             defer { busy = false }
             do {
+                if let room {
+                    for p in chosen { try await client.call("invite", ["roomId": room, "userId": p.id]) }
+                    Haptics.success()
+                    toast(chosen.count == 1 ? "Invited \(first.name)" : "Invited \(chosen.count) people")
+                    dismiss()
+                    return
+                }
                 let alone = chosen.count == 1
                 // The chat you already have with someone, rather than a second one.
                 if alone, let room = try await client.call("dmRoom", first.id) as? String { dismiss(); model.open(room); return }

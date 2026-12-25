@@ -9,7 +9,6 @@ import { isList, item, readList, room, space, timelineState } from './rows.ts';
 
 const demo = import.meta.env.VITE_DEMO === '1';
 
-let running: Worker | undefined;
 let failures: number[] = [];
 
 /** Another worker, in place of one that broke. After five in ten minutes it's no accident. */
@@ -20,7 +19,7 @@ function start() {
 		return new Worker('data:text/javascript,', { type: 'module' });
 	}
 	failures.push(Date.now());
-	return (running = new Worker(workerUrl, { type: 'module', name: 'chat-engine' }));
+	return new Worker(workerUrl, { type: 'module', name: 'chat-engine' });
 }
 
 // Each version's tabs have a worker of their own; the store itself is handed from the older to
@@ -48,7 +47,7 @@ async function request(method: ApiMethod, arg: unknown): Promise<unknown> {
 	if (demo) return (await demoPort).call(method, packed);
 	await connect();
 	const asked = account;
-	const value = await link!.call(method, { arg: packed, era: session?.era, device: session?.status === 'ready' ? `${session.userId} ${session.deviceId}` : undefined });
+	const value = await link!.call(method, { arg: packed, device: session?.status === 'ready' ? `${session.userId} ${session.deviceId}` : undefined });
 	if (asked !== account && !PUBLIC.has(method)) throw new Error('Sign in to continue');
 	return isList(method) ? readList(method, value as Uint8Array) : value;
 }
@@ -155,6 +154,9 @@ function reload() {
 	else document.addEventListener('visibilitychange', () => location.reload(), { once: true });
 }
 
+/** Followed in a hidden tab too: what it tells you of there, its title's count, a new version, a call. */
+const UNSEEN = new Set<string>(['notify', 'rooms', 'session', 'call']);
+
 export function subscribe<K extends TopicKey>(topic: K, listener: (value: TopicData<K>) => void) {
 	let feed = feeds.get(topic);
 	if (!feed) {
@@ -170,7 +172,8 @@ export function subscribe<K extends TopicKey>(topic: K, listener: (value: TopicD
 				topic,
 				(bytes) => feeds.get(topic) === made && deliver(topic, read(bytes)),
 				// A window around a message that isn't there: open, with nothing in it.
-				() => topic.includes('|at:') && deliver(topic, { items: [], pagination: 'start' })
+				() => topic.includes('|at:') && deliver(topic, { items: [], pagination: 'start' }),
+				{ hidden: UNSEEN.has(topic.split(':')[0]) }
 			);
 			return () => live.stop();
 		};
@@ -197,17 +200,11 @@ const PATIENCE = 16_384;
 
 /** A worker that hangs answers nothing, and no error says so: asked now and then while someone looks. */
 function watchOver() {
-	const restart = new BroadcastChannel('chat-restart');
-	const replace = () => running?.dispatchEvent(new ErrorEvent('error', { message: 'No response from the worker' }));
-	restart.onmessage = replace;
 	const look = async () => {
 		if (document.hidden) return;
 		const answered = await Promise.race([link!.call('ping', {}).then(() => true, () => true), new Promise((r) => setTimeout(r, PATIENCE, false))]);
 		// A page asleep all that while says nothing about the worker.
-		if (!answered && !document.hidden) {
-			replace();
-			restart.postMessage(0);
-		}
+		if (!answered && !document.hidden) link!.restart();
 	};
 	setInterval(look, PATIENCE * 2);
 	document.addEventListener('visibilitychange', () => void look());

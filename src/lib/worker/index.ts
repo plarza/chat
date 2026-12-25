@@ -6,7 +6,7 @@
 import { serve, type Source } from '#store/serve';
 import { isList } from '#lib/client/rows.ts';
 import { local, methods } from './topics';
-import { boot, call, ctx, era, list, settle, signedIn, watch, workerName } from './session';
+import { boot, call, ctx, list, settle, signedIn, watch, workerName } from './session';
 import './calls';
 import './api';
 import './media';
@@ -36,9 +36,9 @@ serve(workerName, async () => {
 	void boot();
 	return {
 		kept: true,
-		async call(method, { arg, era: meant, device }: { arg: unknown; era?: string; device?: string }, tab) {
+		async call(method, { arg, device }: { arg: unknown; device?: string }, tab, _n, again) {
 			// Asked of a worker that's gone, which may have done it.
-			if (meant && meant !== era && ONCE.has(method)) throw new Error('The connection to the client restarted');
+			if (again && ONCE.has(method)) throw new Error('The connection to the client restarted');
 			if (!PUBLIC.has(method)) {
 				await signedIn();
 				// Asked for another account, before a worker that broke and a sign-in since.

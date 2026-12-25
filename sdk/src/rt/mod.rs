@@ -32,15 +32,7 @@ impl HttpResponse {
     }
 }
 
-/// What a store's own thread can be given. In a browser there is only one thread.
-#[cfg(not(target_arch = "wasm32"))]
-pub trait Job: Send + 'static {}
-#[cfg(not(target_arch = "wasm32"))]
-impl<T: Send + 'static> Job for T {}
-#[cfg(target_arch = "wasm32")]
-pub trait Job: 'static {}
-#[cfg(target_arch = "wasm32")]
-impl<T: 'static> Job for T {}
+pub use aza_store::Job;
 
 /// The old store's key (`store::old`), before anything else touches it. Nothing there: `None`.
 fn old_opened(c: rusqlite::Connection, key: &[u8; 32]) -> rusqlite::Result<Option<rusqlite::Connection>> {

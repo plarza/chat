@@ -21,8 +21,6 @@ export interface SessionState {
 	/** The SDK's debounced "something is syncing" signal, for a subtle spinner. */
 	syncing: boolean;
 	error?: string;
-	/** Which worker says so. */
-	era?: string;
 	/** A newer version's worker waits for the store: reload onto it. */
 	reload?: boolean;
 }

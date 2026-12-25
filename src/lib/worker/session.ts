@@ -18,8 +18,6 @@ interface Stored {
 	key: string;
 }
 
-/** This worker, to tell its answers from those of one before it. */
-export const era = crypto.randomUUID();
 /** Each version's tabs share a worker of their own: its messages are its own version's. */
 export const workerName = `chat:${self.location.pathname}${self.location.search}`;
 
@@ -44,7 +42,7 @@ export const errorMessage = (e: unknown) => String((e as Error)?.message ?? e);
 
 function setState(patch: Partial<SessionState>) {
 	state = { ...state, ...patch };
-	session.say({ ...state, era });
+	session.say({ ...state });
 	const woken = waiting;
 	waiting = [];
 	for (const w of woken) w();
