@@ -16,7 +16,7 @@ export const launch = () => (process.env.CHAT_CHROME ? chromium.launch({ executa
 /** The app in `dir` on a dev server of its own. */
 export async function dev(dir: string, port: number, env: Record<string, string>) {
 	const url = `http://localhost:${port}/`;
-	const server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
+	const server = Bun.spawn(['node', 'node_modules/.bin/vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
 		cwd: dir,
 		env: { ...process.env, ...env },
 		stdout: 'pipe',

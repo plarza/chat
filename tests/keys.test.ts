@@ -155,7 +155,8 @@ test('two devices of one person send at once: every message arrives once, in one
 	for (let i = 0; i < 32 && !reads(); i++) { await ben.call('send', { roomId: room, body: `hello ${i}` }); await Bun.sleep(1024); }
 	expect(reads()).toBe(true);
 	const before = shown(twin).filter((m) => m.content.type === 'utd').length;
-	await Promise.all([ben, twin].flatMap((e, d) => Array.from({ length: 24 }, (_, i) => e.call('send', { roomId: room, body: `twin ${d} ${i}` }))));
+	// Each device in its own order (a send answers once it's queued), both at the same time.
+	await Promise.all([ben, twin].map(async (e, d) => { for (let i = 0; i < 24; i++) await e.call('send', { roomId: room, body: `twin ${d} ${i}` }); }));
 	const texts = (e: Engine) => shown(e).filter((m) => !m.isLocal).flatMap((m) => (m.content.type === 'text' && m.content.body.startsWith('twin ') ? [m.content.body] : []));
 	for (const [who, e] of Object.entries({ ana, ben, twin })) {
 		// A timeline shows the latest: the rest is there for scrolling back.
