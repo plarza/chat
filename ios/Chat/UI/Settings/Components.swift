@@ -49,7 +49,17 @@ extension View {
     /// (`deeper`), when there's a back button in it.
     func sheetRoot(deeper: Bool) -> some View {
         ignoresSafeArea(.container, edges: .top)
+            .overlay(alignment: .top) { if !deeper { SheetTop() } }
             .background(BarTouches(on: deeper))
+    }
+}
+
+/// The page goes under the sheet's grabber without its words crossing it.
+private struct SheetTop: View {
+    @Environment(\.theme) private var theme
+    var body: some View {
+        LinearGradient(stops: [.init(color: theme.main, location: 0.5), .init(color: theme.main.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 32).ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
