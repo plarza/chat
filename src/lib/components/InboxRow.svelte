@@ -11,10 +11,9 @@
 	import MxcImage from './MxcImage.svelte';
 	import Avatar from './Avatar.svelte';
 
-	let { room, menu, focus }: {
+	let { room, menu }: {
 		room: RoomSummary;
 		menu: (event: MouseEvent, room: RoomSummary) => void;
-		focus: (id?: string) => void;
 	} = $props();
 	const active = $derived(ui.roomId === room.id && (!layout.narrow || ui.mobileView === 'room'));
 	const unread = $derived(unreadState(room));
@@ -40,7 +39,6 @@
 
 <button class={['row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px]', { 'dim': muted && !active }]}
 	aria-current={active ? 'page' : undefined} data-unread={unread}
-	onfocus={() => focus(room.id)} onblur={() => focus()}
 	onpointerenter={anticipate} onpointerleave={cancel}
 	onpointerdown={() => { cancel(); prefetchRoom(room.id); }}
 	onclick={() => ui.open(room.id)} oncontextmenu={(e) => menu(e, room)}>
@@ -50,13 +48,16 @@
 	<span class="min-w-0 flex-1 text-left">
 		<span class="flex items-baseline gap-2">
 			<span class="flex-1 truncate text-[15px] leading-5 tracking-[-0.01em] text-fg {unread ? 'font-bold' : 'font-medium'}">{room.name}</span>
-			{#if latest}<span class="text-[12px] font-medium {unread ? 'text-muted' : 'text-subtle'}">{short(latest.ts)}</span>{/if}
+			{#if latest}<span class="text-[12px] font-medium {unread ? 'text-accent' : 'text-subtle'}">{short(latest.ts)}</span>{/if}
 		</span>
 		<span class="mt-[3px] flex items-center gap-2 text-[13.5px] leading-[18px] text-subtle">
-			{#if draft}
+			{#if room.typing?.length}
+				<span class="flex-1 truncate text-accent">{room.typing.length > 2 ? 'Several people are typing…' : `${room.typing.join(', ')} ${room.typing.length > 1 ? 'are' : 'is'} typing…`}</span>
+			{:else if draft}
 				<span class="flex-1 truncate"><span class="font-medium text-accent">Draft:</span> {draft}</span>
 			{:else}
 				<span class="flex min-w-0 flex-1 items-center gap-1.5 {unread ? 'font-medium text-fg/85' : ''}">
+					{#if !invited && latest?.isOwn && !latest.update}<span class="{latest.sending ? 'icon-[lucide--clock]' : 'icon-[lucide--check]'} size-3.5 shrink-0 text-accent" aria-label={latest.sending ? 'Sending' : 'Sent'}></span>{/if}
 					{#if latest?.thumb}<Thumb source={latest.thumb} size={18} />{/if}
 					<span class="truncate">
 						{#if !invited && latest?.emotes && latest.text === text}
@@ -71,7 +72,7 @@
 			{#if invited}
 				<span class="pill h-7 bg-fg px-3.5 text-[13px] font-semibold text-main">Join</span>
 			{:else if unread === 'mention'}
-				<span class="badge">{room.isDm ? room.unread.notifications || '!' : room.unread.mentions ? '@' + room.unread.mentions : '!'}</span>
+				<span class="badge">{room.isDm ? room.unread.notifications || '!' : room.unread.mentions ? '@ ' + room.unread.mentions : '!'}</span>
 			{:else if unread && room.unread.notifications}
 				<span class="badge bg-active text-fg">{room.unread.notifications}</span>
 			{:else if unread}

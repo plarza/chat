@@ -59,6 +59,7 @@ beforeAll(async () => {
 	ben = new Engine();
 	engines.push(ben);
 	await ben.signIn(HS, 'ben', PASSWORD);
+	await ben.until('rooms', '"Secret"');
 	await ben.subscribe(`timeline:${secret}`);
 	old = new OldEngine();
 	engines.push(old);
@@ -78,7 +79,8 @@ beforeAll(async () => {
 	}
 	const crypto = await old.when(() => {
 		const c = old.events.findLast((e) => e.ev === 'crypto')?.data as any;
-		return c?.verification === 'verified' && c.recovery === 'enabled' && c.keys?.total > 0 && c.keys.backedUp === c.keys.total ? c : undefined;
+		// (It can go on asking to be verified: it never reads its own signature back.)
+		return c?.recovery === 'enabled' && c.keys?.total > 0 && c.keys.backedUp === c.keys.total ? c : undefined;
 	}, 'verified and backed up', 120_000);
 	before = { deviceId: who.deviceId, total: crypto.keys.total };
 

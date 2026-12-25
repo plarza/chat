@@ -40,7 +40,7 @@ struct RoomSearch: View {
     private var field: some View {
         HStack(spacing: 8) {
             Image(icon: "search").font(.system(size: 15, weight: .medium)).foregroundStyle(theme.subtle)
-            TextField("Search messages", text: $query)
+            TextField("Search messages", text: $query, prompt: Text("Search messages").foregroundStyle(theme.subtle))
                 .focused($focused)
                 .submitLabel(.search)
                 .textInputAutocapitalization(.never)

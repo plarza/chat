@@ -2,6 +2,7 @@ import type { TEvent, TItem } from '#lib/protocol.ts';
 
 type MessageRow = { item: TItem; grouped: boolean; tail: boolean; gap?: boolean; at?: number };
 export type Row = MessageRow | { run: TEvent[]; id: string };
+export const keyOf = (row: Row) => ('run' in row ? row.id : row.item.id);
 type Options = { reveal?: string; fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
 
 const isMessage = (e: TEvent) => e.content.type !== 'notice' && e.content.type !== 'call';

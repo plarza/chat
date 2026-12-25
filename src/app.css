@@ -1,5 +1,8 @@
+@layer theme, base, aza, components, utilities;
 @import '@fontsource-variable/onest';
 @import '@fontsource-variable/geist-mono';
+@import '#ui/styles/style.css';
+@import '#ui/styles/chat.css';
 @import 'tailwindcss';
 @plugin '@iconify/tailwind4';
 

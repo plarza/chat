@@ -111,7 +111,7 @@ struct RoomInfoView: View {
                 if room?.isDM != true {
                     SettingsGroup(members.isEmpty ? "Members" : "Members · \(members.count)") {
                         if members.count > 8 {
-                            Label { TextField("Search members", text: $query).textInputAutocapitalization(.never).autocorrectionDisabled() } icon: { Image(icon: "search") }
+                            Label { TextField("Search members", text: $query, prompt: Text("Search members").foregroundStyle(theme.subtle)).textInputAutocapitalization(.never).autocorrectionDisabled() } icon: { Image(icon: "search") }
                                 .labelStyle(RowLabel())
                         }
                         ForEach(shownMembers) { m in memberRow(m) }

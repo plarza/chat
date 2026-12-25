@@ -25,13 +25,11 @@
 	import AccountSettings from './AccountSettings.svelte';
 	import { touch } from '#lib/client/device.ts';
 	import { tick } from 'svelte';
-	import { adjacent, arrange, inboxGroups, pitch, unreadState, visibleRows } from '#lib/client/inbox.ts';
+	import { adjacent, inboxGroups, lines, unreadState, type Line } from '#lib/client/inbox.ts';
+	import { List, ListModel } from '#ui';
 	import InboxRow from './InboxRow.svelte';
 
-	let scroller = $state<HTMLDivElement>();
-	let scroll = $state(0);
-	let height = $state(800);
-	let focused = $state<{ section: string; id: string }>();
+	let list = $state<ReturnType<typeof List<Line>>>();
 	let filter = $state('');
 	// With your settings open, the search finds settings instead of chats.
 	let settingsQuery = $state('');
@@ -122,36 +120,29 @@
 	const sections = $derived(ui.place === 'chats'
 		? inboxGroups(rooms.joined, rooms.invites, filter)
 		: inboxGroups([], [], filter, rooms.categories(ui.place)));
-	const inbox = $derived(arrange(sections, filter.trim() ? {} : collapsed));
-	const page = $derived(Math.floor(scroll / pitch) * pitch);
-	const windows = $derived(inbox.sections.map(section => ({
-		...section,
-		indices: visibleRows(section, page, height, focused?.section === section.group.id ? focused.id : undefined)
-	})));
+	const inbox = $derived(lines(sections, filter.trim() ? {} : collapsed, messages?.hits));
+	const model = new ListModel<Line>({ key: (l) => l.key });
+	$effect.pre(() => model.set(inbox));
 
+	/** The chats on screen: opening one of them is made ready. */
+	let shown = $state.raw({ from: 0, to: 0 });
 	$effect(() => {
 		if (!rooms.loaded || inSettings || filter.trim()) return;
-		const ids = new Set<string>();
-		for (const { group, indices } of windows) {
-			for (const i of indices) ids.add(group.rooms[i].id);
-		}
+		const ids = new Set(inbox.slice(shown.from, shown.to).flatMap((l) => ('room' in l ? [l.room.id] : [])));
 		return ids.size ? prepareNearby(ids) : undefined;
 	});
 
 	$effect(() => {
 		void ui.place;
 		void filter;
-		if (scroller) scroller.scrollTop = 0;
+		list?.scrollTo('start');
 	});
 
 	export function step(down: boolean, unread: boolean) {
-		if (!scroller || inSettings) return false;
-		const next = adjacent(inbox.order, ui.roomId, down, unread);
+		if (!list || inSettings) return false;
+		const next = adjacent(inbox, ui.roomId, down, unread);
 		if (!next) return false;
-		const bottom = next.top + pitch;
-		if (next.top < scroll) scroller.scrollTop = next.top;
-		else if (bottom > scroll + height - footerH) scroller.scrollTop = bottom - height + footerH;
-		scroll = scroller.scrollTop;
+		list.scrollTo(next.key);
 		ui.open(next.room.id);
 		return true;
 	}
@@ -244,8 +235,8 @@
 	{#if inSettings}
 		<AccountSettings bind:this={settingsEl} query={settingsQuery} onpick={() => (settingsQuery = '')} />
 	{:else}
-	<div class="scroll flex-1 px-[12px]" bind:this={scroller} bind:clientHeight={height}
-		data-room-count={inbox.order.length} onscroll={(e) => scroll = e.currentTarget.scrollTop} style="padding-bottom: calc({footerH}px + 12px)">
+	{#snippet nothing()}
+		<div class="px-[12px]">
 		{#if !rooms.loaded && sections.length === 0}
 			{#each { length: 8 } as _, i (i)}
 				<!-- The same box as a room's row: nothing moves when the rooms arrive. -->
@@ -272,37 +263,26 @@
 			</Empty>
 		{/if}
 
-		{#each windows as section (section.group.id)}
-			{const group = $derived(section.group)}
-			<div style:height={section.header + 'px'} class="flex items-end pb-0.5">
-				{#if group.name}
-					<button class="label group flex h-7 w-full items-center gap-1 px-[12px] hover:text-muted"
-						aria-expanded={!section.collapsed} disabled={!!filter.trim()}
-						onclick={() => collapsed[group.id] = !section.collapsed}>
-						{group.name}
-						<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {section.collapsed ? '-rotate-90 opacity-100' : ''}"></span>
-					</button>
-				{/if}
-			</div>
-			{#if section.count}
-				<ul class="relative" style:height={section.height + 'px'}>
-					{#each section.indices as index (group.rooms[index].id)}
-						{const room = $derived(group.rooms[index])}
-						<li class="absolute inset-x-0" style:top={index * pitch + 'px'} data-room-key={room.id}
-							aria-setsize={section.count} aria-posinset={index + 1}>
-							<InboxRow {room} menu={roomMenu} focus={(id) => focused = id ? { section: group.id, id } : undefined} />
-						</li>
-					{/each}
-				</ul>
-			{/if}
-		{/each}
-
-		{#if messages?.hits.length}
-			<div class="label mt-3.5 mb-0.5 flex h-7 items-center px-[12px]">Messages</div>
-			<ul class="space-y-0.5">
-				{#each messages.hits as h (h.eventId)}
+		</div>
+	{/snippet}
+	<div class="min-h-0 flex-1" data-room-count={inbox.filter((l) => 'room' in l).length}>
+		<List bind:this={list} {model} label={title} estimate={(l) => ('head' in l ? 40 : 'hit' in l ? 80 : 62)} inset={{ end: footerH + 12 }} onvisible={(r) => (shown = r)} empty={nothing} class="h-full">
+			{#snippet row(line: Line)}
+				<div class="px-[12px]">
+				{#if 'head' in line}
+					<div class="flex h-10 items-end pb-0.5">
+						{#if line.head.name}
+							<button class="label group flex h-7 w-full items-center gap-1 px-[12px] hover:text-muted" aria-expanded={!line.collapsed} disabled={!!filter.trim()} onclick={() => (collapsed[line.head.id] = !line.collapsed)}>
+								{line.head.name}
+								<span class="icon-[lucide--chevron-down] size-3.5 opacity-0 transition group-hover:opacity-100 {line.collapsed ? '-rotate-90 opacity-100' : ''}"></span>
+							</button>
+						{/if}
+					</div>
+				{:else if 'room' in line}
+					<div class="pb-0.5" data-room-key={line.room.id}><InboxRow room={line.room} menu={roomMenu} /></div>
+				{:else}
+					{const h = $derived(line.hit)}
 					{const room = $derived(rooms.get(h.roomId))}
-					<li>
 						<button class="row w-full gap-3 rounded-[22px] py-2 pr-4 pl-[9px]" onclick={() => { filter = ''; ui.jump(h.roomId, h.eventId); }}>
 							<Avatar mxc={h.senderAvatar ?? people.member(h.roomId, h.senderId)?.avatarUrl} name={h.senderName ?? people.member(h.roomId, h.senderId)?.displayName ?? shortName(h.senderId)} id={h.senderId} size={42} />
 							<span class="min-w-0 flex-1 text-left">
@@ -315,11 +295,13 @@
 								</span>
 							</span>
 						</button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-		{#if messages}<SearchFooter {messages} />{/if}
+				{/if}
+				</div>
+			{/snippet}
+			{#snippet after()}
+				{#if messages}<SearchFooter {messages} />{/if}
+			{/snippet}
+		</List>
 	</div>
 
 	{/if}

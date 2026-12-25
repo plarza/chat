@@ -1,4 +1,4 @@
-import type { RoomSummary } from '#lib/protocol.ts';
+import type { MessageHit, RoomSummary } from '#lib/protocol.ts';
 
 export function unreadState(r: RoomSummary): 'mention' | 'unread' | undefined {
 	if (r.membership === 'invited') return 'mention';
@@ -10,8 +10,6 @@ export function unreadState(r: RoomSummary): 'mention' | 'unread' | undefined {
 }
 
 type Group = { id: string; name: string; rooms: RoomSummary[] };
-export const pitch = 62;
-
 export function inboxGroups(
 	joined: RoomSummary[],
 	invites: RoomSummary[],
@@ -36,60 +34,32 @@ export function inboxGroups(
 	].filter((g) => g.rooms.length);
 }
 
-// One coordinate system for rendering, prefetch, keyboard navigation and focus.
-// A category can include the same chat as another category.
-export function arrange(groups: Group[], hidden: Record<string, boolean>) {
-	let y = 0;
-	const order: { room: RoomSummary; top: number }[] = [];
-	const sections = groups.map((group) => {
-		const collapsed = !!group.name && !!hidden[group.id];
-		const header = group.name ? 44 : 6;
-		const top = y + header;
-		const first = order.length;
-		const count = collapsed ? 0 : group.rooms.length;
-		for (let i = 0; i < count; ++i) order.push({ room: group.rooms[i], top: top + pitch * i });
-		const height = Math.max(0, count * pitch - 2);
-		y = top + height;
-		return { group, collapsed, header, top, first, count, height };
-	});
-	return { sections, order };
-}
+/** The list as it's drawn: headings, chats, and the messages a search found. A category can hold the same chat as another. */
+export type Line =
+	| { key: string; head: { id: string; name: string }; collapsed: boolean }
+	| { key: string; room: RoomSummary }
+	| { key: string; hit: MessageHit };
 
-export function visibleRows(
-	section: ReturnType<typeof arrange>['sections'][number],
-	scroll: number,
-	height: number,
-	focus?: string
-) {
-	const { group, count, top } = section;
-	const margin = 16;
-	const start = Math.max(0, Math.floor((scroll - top) / pitch) - margin);
-	const end = Math.min(count, Math.ceil((scroll + height - top) / pitch) + margin);
-	const rows: number[] = [];
-	for (let i = start; i < end; ++i) rows.push(i);
-	// Keep tab traversal working even after the user scrolls away from a focused row.
-	if (focus && count) {
-		const at = group.rooms.findIndex((r) => r.id === focus);
-		if (at >= 0) {
-			for (let i = Math.max(0, at - 1); i <= Math.min(count - 1, at + 1); i++)
-				if (i < start || i >= end) rows.push(i);
-			rows.sort((a, b) => a - b);
-		}
+export function lines(groups: Group[], hidden: Record<string, boolean>, hits: MessageHit[] = []): Line[] {
+	const out: Line[] = [];
+	for (const g of groups) {
+		const collapsed = !!g.name && !!hidden[g.id];
+		if (g.name) out.push({ key: `#${g.id}`, head: g, collapsed });
+		if (!collapsed) for (const room of g.rooms) out.push({ key: `${g.id}/${room.id}`, room });
 	}
-	return rows;
+	if (hits.length) out.push({ key: '#messages', head: { id: 'messages', name: 'Messages' }, collapsed: false });
+	for (const hit of hits) out.push({ key: hit.eventId, hit });
+	return out;
 }
 
-export function adjacent(
-	order: ReturnType<typeof arrange>['order'],
-	current: string | undefined,
-	down: boolean,
-	unread: boolean
-) {
+/** The chat before or after the open one, or the next with something unread. */
+export function adjacent(list: Line[], current: string | undefined, down: boolean, unread: boolean) {
+	const chats = list.filter((l) => 'room' in l);
 	const step = down ? 1 : -1;
-	let i = order.findIndex((x) => x.room.id === current);
-	if (i === -1 && !down) i = order.length;
-	for (i += step; i >= 0 && i < order.length; i += step) {
-		const entry = order[i];
+	let i = chats.findIndex((x) => x.room.id === current);
+	if (i === -1 && !down) i = chats.length;
+	for (i += step; i >= 0 && i < chats.length; i += step) {
+		const entry = chats[i];
 		if (entry.room.id !== current && (!unread || unreadState(entry.room))) return entry;
 	}
 	return undefined;

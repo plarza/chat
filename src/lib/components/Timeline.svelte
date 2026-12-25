@@ -4,15 +4,14 @@
 	import { vanish } from '#lib/client/motion.ts';
 	import { toast } from './Toast.svelte';
 	import type { Snippet } from 'svelte';
-	import { Viewport, keyOf } from '#lib/client/viewport.ts';
-	import { ReadingPosition, type Position } from '#lib/client/reading-position.ts';
-	import { timelineRows, type Row } from '#lib/client/timeline-rows.ts';
+	import { List, ListModel } from '#ui';
+	import { keyOf, timelineRows, type Row } from '#lib/client/timeline-rows.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { day, time } from '#lib/client/format.ts';
 	import { lightbox } from './Lightbox.svelte';
 	import { dialogs } from '#lib/client/dialogs.svelte.ts';
-	import { rooms, ui, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
+	import { rooms, session, ui, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
 	import { tick, untrack } from 'svelte';
@@ -36,10 +35,10 @@
 	/** A window of history around a message, not the live end of the room. */
 	const around = untrack(() => !!view.threadRoot?.startsWith('at:'));
 
-	let scroller = $state<HTMLDivElement>();
-	let content = $state<HTMLDivElement>();
-	let list = $state<HTMLDivElement>();
-	let atBottom = $state(true);
+	/** The conversation as the page has it; `list` draws what's on screen of it. */
+	let pane = $state<HTMLDivElement>();
+	let list = $state<ReturnType<typeof List<Row>>>();
+	let atBottom = $state(!untrack(() => view.threadRoot?.startsWith('at:')));
 	let typing = $state<string[]>([]);
 
 	let expanded = $state<Record<string, boolean>>({});
@@ -54,78 +53,46 @@
 		return `${shown} and ${run.length - 2} more`;
 	}
 
-	// The DOM contains the viewport, an extra screen either side and any rows
-	// with an active interaction. Replaced rows lose their measurements naturally.
-	const heights = new WeakMap<Row, number>();
-	const nodes = new Map<Element, Row>();
-	let observer: ResizeObserver | undefined;
-	let revision = $state(0);
-	let height = $state(900);
-	const reader = new ReadingPosition();
-	let position = $state.raw<Position>({ mode: 'latest' });
-	let pinned = $state.raw<string[]>([]);
+	const model = new ListModel<Row>({ key: keyOf });
+	$effect.pre(() => model.set(rows));
+	const visible = () => pane?.querySelector<HTMLElement>('.aza-scroller') ?? undefined;
 	let selectedId = $state<string>();
-	const viewport = $derived(new Viewport(rows, heights));
-	const visible = $derived.by(() => {
-		void revision;
-		const anchor = position.mode === 'jump' ? { id: position.row, offset: height / 2 }
-			: position.mode === 'reading' ? position.row : undefined;
-		return viewport.window(anchor, height, [
-			'read-marker', ...pinned, ...(selectedId ? [selectedId] : [])
-		]);
+	/** What the header and the composer cover. */
+	let inset = $state({ start: 0, end: 0 });
+	$effect(() => {
+		const el = pane;
+		if (!el) return;
+		const probe = el.querySelector<HTMLElement>('[data-inset]')!;
+		const ro = new ResizeObserver(() => { inset = { start: probe.offsetTop, end: probe.offsetHeight }; });
+		ro.observe(probe);
+		ro.observe(el);
+		return () => ro.disconnect();
 	});
 
-	function track(node: HTMLElement, row: Row) {
-		nodes.set(node, row);
-		observer?.observe(node);
-		return {
-			update(next: Row) {
-				const old = nodes.get(node);
-				if (old && heights.has(old)) {
-					const measured = heights.get(old)!;
-					heights.set(next, measured);
-					untrack(() => { if (viewport.resize(next, measured)) revision++; });
-				}
-				nodes.set(node, next);
-			},
-			destroy() {
-				observer?.unobserve(node);
-				nodes.delete(node);
-			}
-		};
-	}
-
-	function pinInteractions() {
-		if (!list) return;
-		const keep = new Set<string>();
-		function pin(el: Element | null) {
-			const node = el?.closest<HTMLElement>('[data-row]');
-			if (node && nodes.has(node)) keep.add(node.dataset.row!);
-		}
-		pin(document.activeElement);
-		for (const el of list.querySelectorAll('details[open], .shown, video, audio')) {
-			if (!(el instanceof HTMLMediaElement) || !el.paused) pin(el);
-		}
-		const selection = window.getSelection();
-		if (selection && !selection.isCollapsed) {
-			for (const [el, row] of nodes) if (selection.containsNode(el, true)) keep.add(keyOf(row));
-		}
-		if (keep.size !== pinned.length || pinned.some(id => !keep.has(id))) pinned = [...keep];
-	}
-
 	/** The "New" marker is above the view: offer to jump up to it. */
-	let marker = $state<HTMLDivElement>();
+	const marker = () => pane?.querySelector<HTMLElement>('[data-marker]');
 	let markerAbove = $state(false);
 	/** The divider has been on screen: no need to point at it any more. */
 	let markerSeen = $state(false);
-	/** `byUser`: the view moved because you scrolled, so a divider on screen has been seen. */
-	function checkMarker(byUser = false) {
-		const m = marker;
-		if (!m || !scroller) return void (markerAbove = false);
-		const r = m.getBoundingClientRect();
-		const s = scroller.getBoundingClientRect();
-		markerAbove = r.bottom < s.top;
-		if (byUser && r.bottom >= s.top && r.top <= s.bottom) markerSeen = true;
+	function checkMarker() {
+		const m = marker(), s = visible();
+		const at = model.indexOf('read-marker');
+		if (at < 0 || !s) return void (markerAbove = false);
+		if (!m) return void (markerAbove = shown.from > at);
+		const r = m.getBoundingClientRect(), box = s.getBoundingClientRect();
+		markerAbove = r.bottom < box.top + inset.start;
+		if (!markerAbove && r.top <= box.bottom - inset.end) markerSeen = true;
+	}
+	let shown = { from: 0, to: 0 };
+	/** Messages that came below while you read further up, and those of them that name you. */
+	let below = $state.raw<{ id: string; mention: boolean }[]>([]);
+	function onvisible(range: { from: number; to: number }) {
+		shown = range;
+		checkMarker();
+		if (below.length) {
+			const left = below.filter((m) => model.indexOf(m.id) >= range.to);
+			if (left.length !== below.length) below = left;
+		}
 	}
 	function markAllRead() {
 		markerSeen = true;
@@ -140,129 +107,50 @@
 	$effect(() => () => {
 		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && !covered && foreground()) void view.markAllRead();
 	});
-	function toMarker() {
-		marker?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-	}
+	const toMarker = () => list?.scrollTo('read-marker', { at: 'center', smooth: true });
 
-	// Select the destination before computing the render window. A far jump
-	// mounts its neighbours in the same commit as the requested message.
+	// Going to a message: once its row is here, and only once for each time it's asked for.
 	let requested: number | undefined;
-	let flashed: number | undefined;
+	let flashing: string | undefined = $state();
 	let flashTimer: ReturnType<typeof setTimeout>;
-	let flashNode: HTMLElement | undefined;
 	$effect(() => () => clearTimeout(flashTimer));
-	$effect.pre(() => {
-		if (!focus || requested === focus.n) return;
-		const hit = rows.find(row => 'item' in row && row.item.kind === 'event' && row.item.eventId === focus?.id);
+	$effect(() => {
+		if (!focus || requested === focus.n || !list) return;
+		const hit = rows.find((row) => 'item' in row && row.item.kind === 'event' && row.item.eventId === focus.id);
 		if (!hit) return;
 		requested = focus.n;
-		position = { mode: 'jump', row: keyOf(hit), id: focus.id, serial: focus.n };
+		const key = keyOf(hit);
+		list.scrollTo(key, { at: 'center' });
+		clearTimeout(flashTimer);
+		flashing = key;
+		flashTimer = setTimeout(() => (flashing = undefined), 1600);
+	});
+	// Opened where you left off, when what's new is more than a screenful.
+	let opened = false;
+	$effect(() => {
+		if (opened || !view.ready || !list || !rows.length) return;
+		opened = true;
+		if (!around && !focus && model.indexOf('read-marker') >= 0) void tick().then(() => list?.scrollTo('read-marker', { at: 'start' }));
 	});
 
-	function more() {
-		if (!scroller || !view.ready) return;
-		const edge = Math.max(1200, height * 2);
-		if (view.pagination === 'idle' && scroller.scrollTop < edge) void view.paginate();
-		if (view.forward === 'idle' && scroller.scrollHeight - scroller.scrollTop - height < edge) void view.paginateForward();
-	}
-
-	function read() {
-		if (!scroller || !list) return;
-		const next = reader.capture(scroller, list, viewport, !around);
-		if (next) position = next;
-		atBottom = next?.mode === 'latest';
-		checkMarker(true);
-	}
-
-	// The browser already coalesces scroll events. Waiting for the next
-	// animation frame here can expose a spacer for a whole frame.
-	function onscroll() {
-		if (!scroller || !reader.moved(scroller)) return;
-		pinInteractions();
-		read();
-		more();
-	}
-
-	function reconcile() {
-		if (!scroller || !list) return;
-		if (reader.moved(scroller) && !(position.mode === 'jump' && flashed !== position.serial)) {
-			onscroll();
-			return;
-		}
-		const target = reader.place(scroller, list, position);
-		if (target === undefined) {
-			// The row was removed or folded. Keep the current physical location.
-			read();
-			return;
-		}
-		atBottom = position.mode === 'latest';
-		if (position.mode === 'jump' && flashed !== position.serial && target) {
-			flashed = position.serial;
-			clearTimeout(flashTimer);
-			flashNode?.classList.remove('flash');
-			flashNode = target;
-			target.classList.add('flash');
-			flashTimer = setTimeout(() => target.classList.remove('flash'), 1600);
-		}
-		checkMarker();
-	}
-
-	$effect(() => {
-		if (!scroller || !content) return;
-		height = scroller.clientHeight;
-		let frame = 0;
-		const ro = new ResizeObserver(entries => {
-			let changed = false;
-			for (const entry of entries) {
-				const row = nodes.get(entry.target);
-				if (!row) continue;
-				const size = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
-				heights.set(row, size);
-				if (viewport.resize(row, size)) changed = true;
-			}
-			// Repair measured drift before paint. Changes to the set of
-			// observed rows wait until the next layout to avoid observer loops.
-			if (scroller && list && !reader.moved(scroller)) reader.place(scroller, list, position);
-			if (changed || height !== scroller?.clientHeight) frame ||= requestAnimationFrame(() => {
-				frame = 0;
-				if (!scroller) return;
-				height = scroller.clientHeight;
-				revision++;
-			});
-		});
-		observer = ro;
-		ro.observe(content);
-		ro.observe(scroller);
-		for (const node of nodes.keys()) ro.observe(node);
-		return () => {
-			cancelAnimationFrame(frame);
-			ro.disconnect();
-			observer = undefined;
-		};
-	});
-
-	$effect(() => {
-		void visible;
-		if (scroller && list) untrack(reconcile);
-	});
-
-	$effect(() => {
+	function onedge(side: 'start' | 'end') {
 		if (!view.ready) return;
-		void view.pagination;
-		void view.forward;
-		void view.items;
-		void height;
-		const frame = requestAnimationFrame(more);
-		return () => cancelAnimationFrame(frame);
-	});
+		if (side === 'start' && view.pagination === 'idle') void view.paginate();
+		if (side === 'end' && view.forward === 'idle') void view.paginateForward();
+	}
 
+	const forYou = (e: TEvent) => !e.isOwn && e.content.type === 'text' && !!session.value.userId && !!e.content.mentions?.includes(session.value.userId);
 	let lastId: string | undefined;
 	$effect.pre(() => {
 		const last = view.items.at(-1);
 		if (!last || last.id === lastId) return;
 		if (!around && lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
-			position = { mode: 'latest' };
+			void tick().then(toBottom);
 			if (untrack(() => rows.some((r) => 'item' in r && r.item.kind === 'readMarker'))) void view.markAllRead();
+		}
+		if (lastId && !around && !untrack(() => atBottom)) {
+			const from = view.items.findIndex((i) => i.id === lastId);
+			if (from >= 0) below = [...untrack(() => below), ...view.items.slice(from + 1).flatMap((i) => i.kind === 'event' && !i.isOwn && i.content.type !== 'notice' ? [{ id: i.id, mention: forYou(i) }] : [])];
 		}
 		lastId = last.id;
 	});
@@ -307,7 +195,7 @@
 		if (!item) return;
 		composerFor(roomId, threadRoot).reply(item);
 		// Focus now, while the touch still counts as the user's: iOS only raises the keyboard then.
-		scroller?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
+		pane?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
 	}
 	function like(id: string, x: number, y: number) {
 		const item = findEvent(id);
@@ -335,7 +223,15 @@
 	}
 
 	function toBottom() {
-		position = { mode: 'latest' };
+		below = [];
+		list?.scrollTo('end', { smooth: true });
+	}
+	/** Down to what names you first, then to the latest. */
+	function down() {
+		const first = below.find((m) => m.mention);
+		if (!first) return toBottom();
+		below = below.filter((m) => m !== first);
+		list?.scrollTo(first.id, { at: 'center', smooth: true });
 	}
 
 	// Selecting messages with the keyboard: the composer's
@@ -345,20 +241,12 @@
 			const row = rows[i];
 			if ('run' in row || row.item.kind !== 'event' || row.item.content.type === 'notice' || row.item.content.type === 'call') continue;
 			selectedId = row.item.id;
-			void tick().then(() => list?.querySelector('article[data-selected]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+			list?.scrollTo(keyOf(row), { smooth: true });
 			return;
 		}
 		if (direction > 0) backToComposer();
 	}
-	$effect(() => {
-		const id = selectedId;
-		if (!id) return;
-		void visible;
-		const el = list?.querySelector(`article[data-item-id="${CSS.escape(id)}"]`);
-		el?.setAttribute('data-selected', '');
-		return () => el?.removeAttribute('data-selected');
-	});
-	const composerEl = () => scroller?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea');
+	const composerEl = () => pane?.closest('section, aside')?.querySelector<HTMLTextAreaElement>('textarea');
 	function backToComposer() {
 		selectedId = undefined;
 		composerEl()?.focus();
@@ -366,8 +254,8 @@
 	function onselectkeydown(e: KeyboardEvent) {
 		// Shortcuts with ⌘ or ⌥ belong to the window (moving between rooms and so on).
 		if (!selectedId || e.metaKey || e.altKey || (e.ctrlKey && !(isMac && (e.key === 'j' || e.key === 'k')))) return;
-		const at = viewport.index.get(selectedId) ?? -1;
-		const el = list?.querySelector<HTMLElement>('article[data-selected]');
+		const at = model.indexOf(selectedId);
+		const el = pane?.querySelector<HTMLElement>('[data-selected] article');
 		const item = findEvent(selectedId);
 		const up = e.key === 'ArrowUp' || (isMac && e.ctrlKey && e.key === 'k');
 		const down = e.key === 'ArrowDown' || (isMac && e.ctrlKey && e.key === 'j');
@@ -393,10 +281,10 @@
 	}
 	/** From the composer (its shortcut sends `selectmessages`): select the newest message. */
 	$effect(() => {
-		const el = scroller;
+		const el = pane;
 		if (!el) return;
 		const start = () => {
-			el.focus({ preventScroll: true });
+			list?.focus();
 			select(rows.length - 1, -1);
 		};
 		el.addEventListener('selectmessages', start);
@@ -414,88 +302,80 @@
 
 
 <div class="timeline-in relative min-h-0 flex-1">
-	<!-- Scrolled under the header, a message is gone by the floating buttons' bottom: none of it shows behind them. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		bind:this={scroller}
-		class="scroll h-full overflow-x-hidden outline-none [overflow-anchor:none] md:[mask-image:linear-gradient(to_bottom,transparent_46px,#000_calc(var(--head-h)+4px))]"
+		bind:this={pane}
+		class="timeline h-full"
 		tabindex="-1"
 		data-timeline
 		data-live={view.ready ? '' : undefined}
-		data-messages={viewport.count}
-		aria-label="Messages"
-		{onscroll}
+		data-messages={rows.length}
 		{ontouchstart}
 		{ontouchmove}
 		onkeydown={onselectkeydown}
-		onfocusout={(e) => !scroller?.contains(e.relatedTarget as Node) && !document.querySelector('dialog[open]') && (selectedId = undefined)}
+		onfocusout={(e) => !pane?.contains(e.relatedTarget as Node) && !document.querySelector('dialog[open]') && (selectedId = undefined)}
+		{@attach fromAction(messageGestures, () => ({ reply, like }))}
 	>
-		<div bind:this={content} class="flex min-h-full flex-col justify-end" style="padding-top: var(--head-h, 0px); padding-right: var(--pane-w, 0px)">
-			<div class="read-col shrink-0">
-				{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
-					{@render intro?.()}
-				{:else}
-					<div class="flex justify-center py-6 text-subtle">
-						{#if !view.ready || view.pagination === 'loading'}
-							<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>
-						{:else}
-							<span class="size-5"></span>
-						{/if}
+		<div data-inset aria-hidden="true" class="pointer-events-none absolute inset-x-0" style="top: var(--head-h, 0px); height: calc(var(--comp-h, 0px) + var(--typing-h, 0px))"></div>
+		<List bind:this={list} {model} label="Messages" role="log" anchor={around ? 'start' : 'end'} estimate={56} {inset} bind:atEnd={atBottom}
+			keep={selectedId ? ['read-marker', selectedId] : ['read-marker']} {onedge} {onvisible} class="h-full">
+			{#snippet before()}
+				<div class="read-col">
+					{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
+						{@render intro?.()}
+					{:else}
+						<div class="flex justify-center py-6 text-subtle">
+							{#if !view.ready || view.pagination === 'loading'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="size-5"></span>{/if}
+						</div>
+					{/if}
+				</div>
+			{/snippet}
+			{#snippet row(row: Row)}
+				<div class="read-col flow-root" class:flash={flashing === keyOf(row)} data-row={keyOf(row)} data-selected={selectedId && 'item' in row && row.item.id === selectedId ? '' : undefined}>
+			{#if 'run' in row}
+				<div data-event="1">
+					<button
+						class="group relative flex min-h-6 w-full items-center pointer-coarse:min-h-7 gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] text-left text-sm text-muted hover:text-fg sm:pr-14"
+						aria-expanded={!!expanded[row.id]}
+						onclick={() => (expanded[row.id] = !expanded[row.id])}
+					>
+						<span class="icon-[lucide--chevron-right] absolute left-[31px] size-4 max-sm:left-[23px] text-subtle transition-transform {expanded[row.id] ? 'rotate-90' : ''}"></span>
+						<span class="min-w-0 truncate">{expanded[row.id] ? `${row.run.length} changes` : summary(row.run)}</span>
+					</button>
+					{#if expanded[row.id]}
+						{#each row.run as e (e.id)}<Message item={e} grouped={false} {roomId} {threadRoot} />{/each}
+					{/if}
+				</div>
+			{:else if row.item.kind === 'event'}
+				{const item = $derived(row.item)}
+				{const grouped = $derived(row.grouped)}
+				<Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} />
+				{#if threadRoot && item.eventId === threadRoot}
+					{const n = $derived(view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length)}
+					<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">
+						<span class="text-xs font-medium text-subtle">{n === 1 ? '1 reply' : `${n} replies`}</span>
+						<span class="h-px flex-1 bg-line"></span>
 					</div>
 				{/if}
-			</div>
-			<div bind:this={list} class="read-col" {@attach fromAction(messageGestures, () => ({ reply, like }))}>
-				{#each visible.slots as { row, gap } (keyOf(row))}
-					{#if gap}<div aria-hidden="true" style:height={`${gap}px`}></div>{/if}
-					<div class="flow-root" data-row={keyOf(row)} {@attach fromAction(track, () => (row))}>
-					{#if 'run' in row}
-						<div data-event="1">
-							<button
-								class="group relative flex min-h-6 w-full items-center pointer-coarse:min-h-7 gap-2 py-0.5 pr-4 pl-[72px] max-sm:pl-[60px] text-left text-sm text-muted hover:text-fg sm:pr-14"
-								aria-expanded={!!expanded[row.id]}
-								onclick={() => (expanded[row.id] = !expanded[row.id])}
-							>
-								<span class="icon-[lucide--chevron-right] absolute left-[31px] size-4 max-sm:left-[23px] text-subtle transition-transform {expanded[row.id] ? 'rotate-90' : ''}"></span>
-								<span class="min-w-0 truncate">{expanded[row.id] ? `${row.run.length} changes` : summary(row.run)}</span>
-							</button>
-							{#if expanded[row.id]}
-								{#each row.run as e (e.id)}<Message item={e} grouped={false} {roomId} {threadRoot} />{/each}
-							{/if}
-						</div>
-					{:else if row.item.kind === 'event'}
-						{const item = $derived(row.item)}
-						{const grouped = $derived(row.grouped)}
-						<Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} />
-						{#if threadRoot && item.eventId === threadRoot}
-							{const n = $derived(view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length)}
-							<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">
-								<span class="text-xs font-medium text-subtle">{n === 1 ? '1 reply' : `${n} replies`}</span>
-								<span class="h-px flex-1 bg-line"></span>
-							</div>
-						{/if}
-					{:else if row.item.kind === 'day' && layout.bubbles}
-						<p class="mt-6 mb-1 text-center text-[11px] text-subtle tabular-nums select-none" role="separator"><span class="font-semibold text-muted">{day(row.item.ts)}</span>{#if row.at}&ensp;{time(row.at)}{/if}</p>
-					{:else if row.item.kind === 'day'}
-						<div class="mx-4 mt-7 mb-2 flex items-center gap-3 select-none" role="separator">
-							<span class="h-px flex-1 bg-line"></span>
-							<span class="text-[12.5px] font-semibold text-muted">{day(row.item.ts)}</span>
-							<span class="h-px flex-1 bg-line"></span>
-						</div>
-					{:else if row.item.kind === 'readMarker'}
-						<div class="mx-4 my-1.5 flex items-center gap-2 select-none" role="separator" aria-label="New messages" bind:this={marker} data-marker>
-							<span class="h-px flex-1 bg-accent/60"></span>
-							<span class="text-[11px] font-semibold text-accent">New</span>
-						</div>
-					{:else}
-						<div></div>
-					{/if}
-					</div>
-				{/each}
-				{#if visible.below}<div aria-hidden="true" style:height={`${visible.below}px`}></div>{/if}
-			</div>
-			<!-- Room under the last message for the typing line, kept even when nobody types so nothing jumps. -->
-			<div class="shrink-0" style="height: calc(var(--comp-h, 0px) + var(--typing-h))"></div>
-		</div>
+			{:else if row.item.kind === 'day' && layout.bubbles}
+				<p class="mt-6 mb-1 text-center text-[11px] text-subtle tabular-nums select-none" role="separator"><span class="font-semibold text-muted">{day(row.item.ts)}</span>{#if row.at}&ensp;{time(row.at)}{/if}</p>
+			{:else if row.item.kind === 'day'}
+				<div class="mx-4 mt-7 mb-2 flex items-center gap-3 select-none" role="separator">
+					<span class="h-px flex-1 bg-line"></span>
+					<span class="text-[12.5px] font-semibold text-muted">{day(row.item.ts)}</span>
+					<span class="h-px flex-1 bg-line"></span>
+				</div>
+			{:else if row.item.kind === 'readMarker'}
+				<div class="mx-4 my-1.5 flex items-center gap-2 select-none" role="separator" aria-label="New messages" data-marker>
+					<span class="h-px flex-1 bg-accent/60"></span>
+					<span class="text-[11px] font-semibold text-accent">New</span>
+				</div>
+			{:else}
+				<div></div>
+			{/if}
+				</div>
+			{/snippet}
+		</List>
 	</div>
 
 	{#if markerAbove && !markerSeen}
@@ -526,7 +406,10 @@
 				</button>
 			{:else}
 				<!-- Scrolled up while someone types: the dots come along on the way back down. -->
-				<button class="floating animate-pop pointer-events-auto grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label={typingText ? `Jump to latest · ${typingText}` : 'Jump to latest'} title={typingText || undefined} onclick={toBottom}>
+				<button class="floating animate-pop pointer-events-auto relative grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label={typingText ? `Jump to latest · ${typingText}` : 'Jump to latest'} title={typingText || undefined} onclick={down}>
+					{#if below.length}
+						<span class="badge absolute -top-1.5 left-1/2 -translate-x-1/2">{below.some((m) => m.mention) ? `@ ${below.filter((m) => m.mention).length}` : below.length > 99 ? '99+' : below.length}</span>
+					{/if}
 					{#if typingText}
 						<span class="flex items-center gap-[3px]" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
 					{:else}
@@ -540,8 +423,16 @@
 </div>
 
 <style>
-	:global(article[data-selected]) {
+	:global([data-selected] article) {
 		background-color: var(--color-hover);
 		box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--color-accent) 70%, transparent);
+	}
+	/* Under the header a message is gone: 16px of fade, nothing half-readable behind the name. */
+	.timeline :global(.aza-scroller) {
+		mask-image: linear-gradient(to bottom, transparent calc(var(--head-h, 0px) - 16px), #000 var(--head-h, 0px));
+		outline: none;
+	}
+	.timeline :global(.aza-content) {
+		padding-right: var(--pane-w, 0px);
 	}
 </style>

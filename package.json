@@ -8,7 +8,9 @@
     "#lib/*": "./src/lib/*",
     "#store": "./.deps/store/web/src/index.ts",
     "#store/rows": "./.deps/store/web/src/rows.ts",
-    "#store/serve": "./.deps/store/web/src/serve.ts"
+    "#store/serve": "./.deps/store/web/src/serve.ts",
+    "#ui": "./.deps/ui-web/src/index.ts",
+    "#ui/*": "./.deps/ui-web/src/*"
   },
   "packageManager": "bun@1.5.0",
   "repository": {
