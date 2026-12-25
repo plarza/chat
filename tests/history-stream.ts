@@ -13,6 +13,8 @@ export type Fault = { status?: number; failed?: boolean; elsewhere?: number; cut
 
 interface Page { start: string; end?: string; chunk: unknown[]; state?: unknown[] }
 
+const OPEN = { 'access-control-allow-origin': '*' };
+
 /** The bytes of one compressed frame, flushed after each line as the server does. */
 async function packed(lines: unknown[]) {
 	const z = createZstdCompress(), out: Uint8Array[] = [];
@@ -31,11 +33,12 @@ export function streaming(hs: string, faults: Fault[]) {
 	const log = { streams: [] as string[], messages: [] as string[] };
 	const link = proxyLink(hs, 0, async (url, _forward, req) => {
 		if (url.pathname.endsWith('/messages')) log.messages.push(url.searchParams.get('from') ?? '');
-		if (url.pathname !== PATH) return undefined;
+		// A browser asks first whether it may ask.
+		if (url.pathname !== PATH || req.method !== 'POST') return undefined;
 		const fault = faults.shift();
 		if (fault?.status) {
 			log.streams.push(String(fault.status));
-			return Response.json({ errcode: 'M_LIMIT_EXCEEDED', error: 'Too many', retry_after_ms: 2000 }, { status: fault.status });
+			return Response.json({ errcode: 'M_LIMIT_EXCEEDED', error: 'Too many', retry_after_ms: 2000 }, { status: fault.status, headers: OPEN });
 		}
 		const { rooms } = (await req.json()) as { rooms: { id: string; from?: string }[] };
 		const [counts, newest, rest]: [unknown[], unknown[], unknown[]] = [[], [], []];
@@ -57,7 +60,7 @@ export function streaming(hs: string, faults: Fault[]) {
 		const all = await packed([...counts, ...newest, ...rest]);
 		log.streams.push(fault ? JSON.stringify(fault) : 'whole');
 		if (process.env.SAY) console.log(JSON.stringify(rooms), [...counts, ...newest, ...rest].map((l: any) => `${l.room} ${l.count ?? ''} ${l.from ?? ''} -> ${l.next ?? ''} (${l.events?.length ?? ''})`));
-		const headers = { 'content-type': 'application/zstd' };
+		const headers = { ...OPEN, 'content-type': 'application/zstd' };
 		if (fault?.cut === undefined) return new Response(all, { headers });
 		const cut = all.subarray(0, Math.floor(all.length * fault.cut));
 		// Chunked, and ended in the middle: what a lost connection looks like behind a proxy.

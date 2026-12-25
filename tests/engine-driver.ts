@@ -279,10 +279,17 @@ export class Engine {
 	}
 }
 
+/** The app before this one is version 2, unless a commit since is asked for (`CHAT_OLD`). */
+export const VERSION_2 = !process.env.CHAT_OLD;
+const oldDriver = () => process.env.CHAT_OLD_DRIVER ?? `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/old/${target}/debug/examples/driver`;
+
 /** Version 2's engine: it speaks in JSON, and says everything on its own. */
-export class OldEngine extends Engine {
+class Version2 extends Engine {
 	constructor() {
-		super({ bin: process.env.CHAT_OLD_DRIVER ?? `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/old/${target}/debug/examples/driver` });
+		super({ bin: oldDriver() });
+	}
+	override async subscribe(topic: string) {
+		await this.run('subscribe', topic);
 	}
 	protected override heard(m: { ev: string; data: unknown }) {
 		this.events.push(m);
@@ -295,3 +302,5 @@ export class OldEngine extends Engine {
 	}
 }
 
+/** The engine of the app before this one. */
+export const oldEngine = (): Engine => (VERSION_2 ? new Version2() : new Engine({ bin: oldDriver() }));

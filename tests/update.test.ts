@@ -1,4 +1,4 @@
-// The update from the app before this one (version 2): a real store of its engine, made with that
+// The update from the app before this one (version 2, or the commit in CHAT_OLD): a real store of its engine, made with that
 // engine against a real homeserver, opened by this one. Nobody is signed out, no key is lost, and
 // no message is missing, doubled or out of order, wherever the update is stopped.
 //
@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildDriver, buildOldDriver, Engine, OldEngine, proxyLink, removeStores, type RoomList } from './engine-driver';
+import { buildDriver, buildOldDriver, Engine, oldEngine, proxyLink, removeStores, VERSION_2, type RoomList } from './engine-driver';
 import type { TEvent, TimelineState } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
@@ -25,7 +25,7 @@ let secret = '';
 let long = '';
 let bot: import('../bench/matrix.ts').Client;
 let recovery = '';
-let old: OldEngine;
+let old: Engine;
 let before: { deviceId: string; total: number };
 let ben: Engine;
 
@@ -61,11 +61,11 @@ beforeAll(async () => {
 	await ben.signIn(HS, 'ben', PASSWORD);
 	await ben.until('rooms', '"Secret"');
 	await ben.subscribe(`timeline:${secret}`);
-	old = new OldEngine();
+	old = oldEngine();
 	engines.push(old);
 	const who = await old.signIn(link.url, 'ana', PASSWORD);
 	await old.until('rooms', '"Secret"');
-	await old.run('subscribe', `timeline:${secret}`);
+	await old.subscribe(`timeline:${secret}`);
 	for (let i = 0; i < 20; i++) {
 		await old.call('send', { roomId: secret, body: `ana ${i}` });
 		await ben.until(`timeline:${secret}`, `ana ${i}"`);
@@ -168,7 +168,7 @@ test('a notification that comes first opens its message and leaves the update to
 	expect(n).toMatchObject({ text: 'while you were away', decrypted: true, roomName: 'Secret' });
 	await look.run('close');
 	look.stop();
-	expect(existsSync(join(old.dir, 'store.sqlite3'))).toBe(true);
+	if (VERSION_2) expect(existsSync(join(old.dir, 'store.sqlite3'))).toBe(true);
 }, 60_000);
 
 test('the same device goes on: keys, backup and the queue, each message once', async () => {
