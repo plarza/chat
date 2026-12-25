@@ -296,7 +296,7 @@ nonisolated enum MessageLayout {
     }
 
     /// Stickers and large emoji have no bubble.
-    private static func bare(_ e: TEvent) -> Bool {
+    static func bare(_ e: TEvent) -> Bool {
         switch e.content {
         case .sticker: true
         case .text(let body, let html, _): e.jumbo || (html != nil && MessageHTML.onlyEmotes(MessageHTML.rich(body: body, html: html)))

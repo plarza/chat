@@ -183,9 +183,17 @@ struct HeldMessage: View {
         }
         .frame(width: held.frame.width, height: held.frame.height)
         .frame(height: height, alignment: .top)
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: held.corners.topLeft, bottomLeadingRadius: held.corners.bottomLeft, bottomTrailingRadius: held.corners.bottomRight, topTrailingRadius: held.corners.topRight))
+        .clipShape(shape)
+        // A grey bubble on a grey blur needs an edge. A sticker or a large emoji has none.
+        .overlay { if edged { shape.strokeBorder(theme.dark ? theme.line : theme.lineStrong, lineWidth: 1).opacity(shown ? 1 : 0) } }
+        .shadow(color: .black.opacity(edged && shown ? (theme.dark ? 0.4 : 0.12) : 0), radius: 16, y: 6)
         .accessibilityHidden(true)
     }
+
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: held.corners.topLeft, bottomLeadingRadius: held.corners.bottomLeft, bottomTrailingRadius: held.corners.bottomRight, topTrailingRadius: held.corners.topRight)
+    }
+    private var edged: Bool { !look.rows && held.line.event.map { !MessageLayout.bare($0) } ?? false }
 
     /// The bubble without what hangs on its edge: half a reaction would be left on it.
     private var bare: RowLayout {
