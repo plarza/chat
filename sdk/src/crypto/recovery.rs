@@ -10,7 +10,6 @@
 use matrix_sdk_crypto::backups::MegolmV1BackupKey;
 use matrix_sdk_crypto::olm::ExportedRoomKey;
 use matrix_sdk_crypto::secret_storage::SecretStorageKey;
-use matrix_sdk_crypto::store::CryptoStore as _;
 use matrix_sdk_crypto::store::types::BackupDecryptionKey;
 use ruma::events::secret::request::SecretName;
 use ruma::events::secret_storage::key::SecretStorageKeyEventContent;
