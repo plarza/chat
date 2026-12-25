@@ -125,6 +125,9 @@ import UIKit
         await frames("the scroller, to today") { n in s.contentOffset.y = top + (end() - top) * min(1, Double(n) / 480); return n < 480 }
         await frames("anywhere at once") { n in s.contentOffset.y = top + (end() - top) * Double((n * 7919) % 997) / 997; return n < 480 }
         await frames("resting") { _ in self.count(120) }
+        for (name, n) in [("a jump two years back", 600_000), ("a jump to the first day", 12), ("a jump to last week", 1_044_000)] {
+            await frames(name) { i in if i == 2 { model.jumps = [long: "$fiveyear-\(n)"] }; return i < 150 }
+        }
         s.contentOffset.y = end()
         try? await Task.sleep(for: .milliseconds(600))
         await arriving(s, "messages arriving")

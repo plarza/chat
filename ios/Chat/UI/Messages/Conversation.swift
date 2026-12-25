@@ -429,6 +429,8 @@ struct MessageList: View {
         var c = ListChrome()
         c.ground = UIColor(theme.main).cgColor
         c.top = 8; c.bottom = 8
+        c.thumb = UIColor(theme.muted).cgColor
+        c.label = UIColor(theme.float).cgColor; c.labelInk = UIColor(theme.fg).cgColor; c.labelLine = UIColor(theme.lineStrong).cgColor
         return c
     }
 
