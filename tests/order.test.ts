@@ -221,17 +221,9 @@ test('a busy group chat shows in the order the server has it, sent here or anywh
 		expect(server).toHaveLength(count);
 		expect(new Set(server.map((m) => m.id)).size).toBe(server.length);
 
-		// Opening and every scroll back must show the same tail of the server's history.
-		let start = false;
-		for (let page = 0; page < 40; page++) {
-			const shown = e.timeline(topic).items.flatMap((i) =>
-				i.kind === 'event' && i.content.type === 'text' ? [{ id: i.eventId, body: i.content.body }] : []
-			);
-			expect(shown).toEqual(start ? server : server.slice(-shown.length));
-			if (start) return;
-			start = await e.paginate(group, 100);
-		}
-		throw new Error('Did not reach the beginning of the chat');
+		// All of it, in the server's order.
+		const shown = (await e.chat(group)).flatMap((i) => (i.kind === 'event' && i.content.type === 'text' ? [{ id: i.eventId, body: i.content.body }] : []));
+		expect(shown).toEqual(server);
 	};
 	await checkHistory(await e.call('send', { roomId: group, body: 'ok' }), sent + 1);
 

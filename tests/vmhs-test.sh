@@ -16,7 +16,10 @@ if [ "${1:-}" != inside ]; then
     "$BASH" "$(realpath "$0")" inside "$dir"
 fi
 cd "$2"
-PATH="$(store '*-foundationdb-7.*')/bin:$(store '*-vmhs-0.*[0-9]')/bin:$PATH"
+fdb_at=$(store '*-foundationdb-7.*[0-9]')
+# CHAT_VMHS_BIN: a folder with a vmhs built there, to test one that isn't deployed yet.
+PATH="$fdb_at/bin:${CHAT_VMHS_BIN:-$(store '*-vmhs-0.*[0-9]')/bin}:$PATH"
+export LD_LIBRARY_PATH="$fdb_at/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p fdb/data fdb/logs media
 new=""
 if [ ! -s fdb.cluster ]; then echo "test:test@127.0.0.1:4500" > fdb.cluster; new=1; fi

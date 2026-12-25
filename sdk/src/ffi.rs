@@ -203,6 +203,7 @@ impl Drop for Watch {
 #[derive(uniffi::Object)]
 pub struct Engine {
     id: u64,
+    pages: crate::store::pages::Reader,
     user_id: String,
     device_id: String,
     homeserver: String,
@@ -228,16 +229,41 @@ impl Engine {
     pub async fn open(dir: String, key: Vec<u8>, sync: bool) -> Res<Arc<Engine>> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let (user_id, device_id, homeserver) = on_engine(move || {
+        let (user_id, device_id, homeserver, pages) = on_engine(move || {
             Box::pin(async move {
                 let c = crate::open(&dir, &key, sync).await?;
-                let out = (c.me.clone(), c.device.clone(), c.api.hs.clone());
+                let out = (c.me.clone(), c.device.clone(), c.api.hs.clone(), c.pages.reader.clone());
                 CLIENTS.with(|m| m.borrow_mut().insert(id, c));
                 Ok::<_, Error>(out)
             })
         })
         .await??;
-        Ok(Arc::new(Engine { id, user_id, device_id, homeserver }))
+        Ok(Arc::new(Engine { id, pages, user_id, device_id, homeserver }))
+    }
+
+    /// A chat's pages before `below` (`store::pages`), or of those only some. Read at once, on this thread's
+    /// time and not the engine's, as are the three after it: for the frame being drawn.
+    pub fn page_table(&self, room: String, below: i64, only: Option<Vec<i64>>) -> Res<Arc<Bytes>> {
+        Ok(Arc::new(Bytes(Arc::new(self.pages.table(room, below, only, false).wait().map_err(Error::from)?))))
+    }
+
+    pub fn pages(&self, room: String, at: Vec<i64>) -> Res<Arc<Bytes>> {
+        Ok(Arc::new(Bytes(Arc::new(self.pages.pages(room, at, false).wait().map_err(Error::from)?))))
+    }
+
+    /// The page an event is in, or a moment.
+    pub fn find_page(&self, room: String, event: Option<String>, ts: u64) -> Res<Option<i64>> {
+        Ok(self.pages.find(room, event, ts).wait().map_err(Error::from)?)
+    }
+
+    /// A picture small, by the source a message names, if it's on the device.
+    pub fn preview(&self, source: String) -> Res<Option<Vec<u8>>> {
+        Ok(self.pages.preview(&source).wait().map_err(Error::from)?)
+    }
+
+    /// How tall pages turned out to be in a look.
+    pub fn measured(&self, room: String, look: String, at: Vec<i64>, heights: Vec<f64>) {
+        self.pages.measured(room, look, at.into_iter().zip(heights).collect());
     }
 
     pub fn user_id(&self) -> String {
@@ -341,4 +367,35 @@ impl Engine {
         .await?
         .map_err(Into::into)
     }
+}
+
+/// Makes a picture small, as the platform does it: JPEG, 256 points at its longest.
+#[uniffi::export(with_foreign)]
+pub trait Shrinker: Send + Sync {
+    fn shrink(&self, picture: Vec<u8>) -> Option<Vec<u8>>;
+}
+
+struct Shrinks(Arc<dyn Shrinker>);
+
+impl crate::history::pictures::Shrink for Shrinks {
+    fn shrink(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+        self.0.shrink(bytes.to_vec())
+    }
+}
+
+/// Set once, before an engine opens.
+#[uniffi::export]
+pub fn shrink_with(shrinker: Arc<dyn Shrinker>) {
+    crate::history::pictures::shrink_with(Arc::new(Shrinks(shrinker)));
+}
+
+/// Which pictures may be fetched ahead now: 0 none, 1 those the server makes small, 2 all.
+#[uniffi::export]
+pub fn fetch_pictures(allowed: u8) {
+    use crate::history::pictures::Allowed;
+    crate::history::pictures::allow(match allowed {
+        0 => Allowed::Nothing,
+        1 => Allowed::Small,
+        _ => Allowed::All,
+    });
 }

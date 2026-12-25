@@ -16,6 +16,14 @@ pub async fn fetch_event(c: &Client, room: &str, event_id: &str) -> Result<Ev> {
     if let Some(found) = c.fetched.borrow().get(event_id) {
         return found.clone().ok_or_else(|| Error::invalid("That message isn't available"));
     }
+    // Most of a chat isn't in memory, but it's here.
+    if let Some((_, rec)) = c.store.events_by_id(vec![event_id.to_owned()]).await?.into_iter().find(|(r, _)| r == room)
+        && let Some(ev) = Event::parse(rec).filter(|e| !e.encrypted || e.rec.clear.is_some())
+    {
+        let ev = Rc::new(ev);
+        c.fetched.borrow_mut().insert(event_id.to_owned(), Some(ev.clone()));
+        return Ok(ev);
+    }
     let path = format!("/_matrix/client/v3/rooms/{}/event/{}", api::encode(room), api::encode(event_id));
     match c.api.get(&path).await {
         Ok(v) => {

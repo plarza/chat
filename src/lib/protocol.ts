@@ -8,6 +8,29 @@
 // ---------------------------------------------------------------------------------------------
 
 export type SessionStatus = 'booting' | 'signedOut' | 'restoring' | 'ready' | 'error';
+/** A stretch of a chat's history (sdk/src/store/pages.rs), without its messages. */
+export interface PageInfo {
+	id: number;
+	/** Still on its way to this device, in its first minutes: nothing can be shown of it. */
+	coming: boolean;
+	/** How many messages it has; unknown until it's made. */
+	rows?: number;
+	/** When it begins. */
+	time?: number;
+	/** What it takes to guess its height at any width. */
+	shape?: Uint16Array;
+	/** Its height, once it was laid out in `look`. */
+	height?: number;
+	look?: string;
+}
+export interface PageContent {
+	id: number;
+	items: TItem[];
+	/** The messages just before it and after it: how its first and last stand hangs on them. */
+	before?: TItem;
+	after?: TItem;
+}
+
 export type SyncStatus = 'idle' | 'running' | 'offline' | 'error' | 'terminated';
 
 export interface SessionState {
@@ -330,6 +353,10 @@ export interface TimelineState {
 	items: TItem[];
 	pagination: PaginationState;
 	fullyRead?: string | null;
+	/** The first of the chat's pages that's live: what's before is read from those. 0: all of it is live. */
+	live?: number;
+	/** All of the chat's history is on this device. */
+	whole?: boolean;
 }
 
 export interface Member {
@@ -502,10 +529,16 @@ export interface Api {
 	permalink(args: { roomId: string; eventId?: string }): string;
 
 	// timeline
-	/** Resolves true once the start of the room is reached. */
+	/** A thread, while its chat's history is still on its way. Resolves true once its first reply is here. */
 	paginate(args: { roomId: string; threadRoot?: string; count: number }): boolean;
-	/** For timelines around an event: load newer history. Resolves true at the live end. */
-	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
+	/** A chat's pages before `below`, or only some of them: what's known of each without reading it. */
+	pageTable(args: { roomId: string; below: number; only?: number[] }): PageInfo[];
+	/** Pages, whole. */
+	pages(args: { roomId: string; at: number[] }): PageContent[];
+	/** The page an event is in, or a moment. */
+	findPage(args: { roomId: string; eventId?: string; ts?: number }): number | null;
+	/** How tall pages turned out to be in a look: `[page, height]`. */
+	measured(args: { roomId: string; look: string; pages: [number, number][] }): void;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
 	/** Every chat's messages (or one chat's), from this device's own index: the best matches first. */
 	/** Newest first. Continue with the last cursor, or recheck the visible prefix while history loads. */
@@ -576,6 +609,8 @@ export interface Topics {
 	spaces: Space[];
 	/** `timeline:<roomId>` or `timeline:<roomId>|<threadRootId>` */
 	timeline: TimelineState;
+	/** `pages:<roomId>`: pages of it that changed; -1 for any of them. */
+	pages: number[];
 	/** `typing:<roomId>`: user ids */
 	typing: string[];
 	/** `call:<callId>` */

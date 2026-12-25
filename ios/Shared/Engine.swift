@@ -189,6 +189,8 @@ nonisolated final class EngineClient: @unchecked Sendable {
     }
 
     var isOpen: Bool { lock.withLock { current != nil } }
+    /// Asks the open engine something it answers at once, on this thread; nothing while it's closed.
+    func now<T>(_ ask: (Engine) throws -> T) -> T? { lock.withLock { current }.flatMap { try? ask($0) } }
 
     /// The open engine, waiting while it's closed. `after`: another than this one.
     fileprivate func live(after old: Engine? = nil) async throws -> Engine {

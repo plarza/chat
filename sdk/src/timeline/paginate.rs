@@ -38,7 +38,7 @@ async fn messages(c: &Client, room: &str, from: Option<&str>, dir: &str, limit: 
     Ok(Page { events, end, state })
 }
 
-fn absorb_members(c: &Client, room: &str, state: &[Value]) {
+pub fn absorb_members(c: &Client, room: &str, state: &[Value]) {
     c.with_room_mut(room, |r| {
         for e in state {
             if e["type"] == "m.room.member"
@@ -214,6 +214,24 @@ pub async fn thread_back(c: &Client, room: &str, root: &str, limit: u32) -> Resu
     Ok(done)
 }
 
+/// A thread's replies, as they're stored.
+pub async fn thread_stored(c: &Client, room: &str, root: &str) -> Result<()> {
+    let events: Vec<Ev> = c.store.about(room, root).await?.into_iter().filter(|e| e.thread_root() == Some(root) && !timeline_edit(e)).map(Rc::new).collect();
+    {
+        let mut threads = c.threads.borrow_mut();
+        let t = threads.entry(root.to_owned()).or_default();
+        if t.events.len() < events.len() {
+            t.events = events;
+        }
+    }
+    c.refresh(&BTreeSet::from([room.to_owned()]));
+    Ok(())
+}
+
+fn timeline_edit(e: &Event) -> bool {
+    crate::timeline::is_edit(e)
+}
+
 #[derive(Default)]
 pub struct ThreadPages {
     events: Vec<Ev>,
@@ -237,6 +255,3 @@ impl ThreadPages {
     }
 }
 
-#[path = "history_window.rs"]
-mod history_window;
-pub use history_window::{Context, context, detached};

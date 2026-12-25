@@ -6,7 +6,7 @@ struct SettingsView: View {
     enum Page: Hashable { case account, notifications, appearance, emoji, security, sessions, gestures, appIcon }
 
     @Environment(Session.self) private var session
-    @Environment(Appearance.self) private var appearance
+    @Environment(Looks.self) private var appearance
     @Environment(Prefs.self) private var prefs
     @Environment(Verification.self) private var verification
     @Environment(\.theme) private var theme
@@ -129,7 +129,7 @@ extension Bundle {
 /// How chats look, as the web app's Appearance: the preview at the top, staying there while the
 /// choices scroll under it, then mode, layout, colours, themes and what the timeline shows.
 struct AppearanceSettings: View {
-    @Environment(Appearance.self) private var appearance
+    @Environment(Looks.self) private var appearance
     @Environment(Prefs.self) private var prefs
     @Environment(\.theme) private var theme
 
@@ -142,8 +142,8 @@ struct AppearanceSettings: View {
             AppearancePreview()
         } content: {
             SettingsGroup {
-                ChoiceRow(title: "Mode", options: Appearance.Mode.allCases.map { ($0, $0.rawValue.capitalized) }, selection: $appearance.mode)
-                ChoiceRow(title: "Messages", options: [(Appearance.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
+                ChoiceRow(title: "Mode", options: Looks.Mode.allCases.map { ($0, $0.rawValue.capitalized) }, selection: $appearance.mode)
+                ChoiceRow(title: "Messages", options: [(Looks.Layout.bubbles, "Bubbles"), (.rows, "Rows")], selection: $appearance.layout)
             }
             ColorChoice(title: "Accent", value: choice(appearance.accent), fallback: base.accent) { appearance.accent = $0 ?? "theme" }
             if appearance.layout == .bubbles {

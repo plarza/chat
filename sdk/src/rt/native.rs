@@ -196,6 +196,26 @@ pub async fn http(method: &str, url: &str, headers: &[(&str, String)], body: Opt
     http_abortable(method, url, headers, body, timeout_ms, "").await
 }
 
+/// An answer whose body comes piece by piece.
+pub struct Streamed {
+    pub status: u16,
+    res: reqwest::Response,
+}
+
+impl Streamed {
+    /// The next of it, or nothing at its end.
+    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let piece = tokio::time::timeout(Duration::from_secs(64), self.res.chunk()).await.map_err(|_| "Timed out".to_owned())?;
+        Ok(piece.map_err(|e| describe(&e))?.map(|b| b.to_vec()))
+    }
+}
+
+/// Sends a request and answers as soon as its headers are here.
+pub async fn stream(url: &str, headers: &[(&str, String)], body: &[u8]) -> Result<Streamed, String> {
+    let res = builder("POST", url, headers, 0)?.body(body.to_vec()).send().await.map_err(|e| describe(&e))?;
+    Ok(Streamed { status: res.status().as_u16(), res })
+}
+
 /// The same, abortable with `abort(key)`.
 pub async fn http_abortable(method: &str, url: &str, headers: &[(&str, String)], body: Option<&[u8]>, timeout_ms: u64, key: &str) -> Result<HttpResponse, String> {
     let mut rb = builder(method, url, headers, timeout_ms)?;

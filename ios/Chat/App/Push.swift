@@ -26,6 +26,10 @@ final class Push {
     /// Signed in: ask to notify (once; iOS remembers the answer), then register with Apple.
     func start(_ client: EngineClient) {
         self.client = client
+        #if DEBUG || CHAT_PROOF
+        // Nothing over the screen while it's looked at.
+        if UserDefaults.standard.string(forKey: "proof") != nil { return }
+        #endif
         Task {
             let center = UNUserNotificationCenter.current()
             let granted = (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) ?? false

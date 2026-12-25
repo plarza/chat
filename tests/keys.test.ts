@@ -162,7 +162,6 @@ test('two devices of one person send at once: every message arrives once, in one
 		// A timeline shows the latest: the rest is there for scrolling back.
 		for (let tries = 0; tries < 128 && texts(e).length < 48; tries++) {
 			await Bun.sleep(512);
-			await e.call('paginate', { roomId: room, count: 60 });
 		}
 		// The new device can't read what was said before it: nothing since may join those.
 		const all = shown(e), unread = all.filter((m) => m.content.type === 'utd').length - (e === twin ? before : 0);

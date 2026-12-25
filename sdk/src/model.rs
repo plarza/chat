@@ -282,7 +282,7 @@ pub struct RoomRecord {
     #[serde(skip)]
     pub state_ver: u64,
     #[serde(skip)]
-    pub names_cache: std::cell::RefCell<Option<(u64, Rc<Names>)>>,
+    pub names_cache: std::cell::RefCell<Option<(u64, std::sync::Arc<Names>)>>,
     /// The spaces list checks every room on each change. Parse creation state once.
     #[serde(skip)]
     pub space_cache: std::cell::Cell<Option<(u64, bool)>>,
@@ -323,7 +323,7 @@ impl RoomRecord {
         self.state.entry(kind.to_owned()).or_default().insert(key.to_owned(), json);
     }
     /// Every member's name and avatar, parsed once per change of the member list.
-    pub fn names(&self) -> Rc<Names> {
+    pub fn names(&self) -> std::sync::Arc<Names> {
         if let Some((g, n)) = &*self.names_cache.borrow()
             && *g == self.state_gen
         {
@@ -342,7 +342,7 @@ impl RoomRecord {
             }
             names.by_user.insert(user.clone(), (name, c["avatar_url"].as_str().map(str::to_owned), membership));
         }
-        let n = Rc::new(names);
+        let n = std::sync::Arc::new(names);
         *self.names_cache.borrow_mut() = Some((self.state_gen, n.clone()));
         n
     }

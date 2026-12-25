@@ -61,7 +61,6 @@ impl Projection {
                 ViewKind::Room => e.thread_root().is_none(),
                 ViewKind::Thread(root) => e.event_id == *root || e.thread_root() == Some(root),
                 ViewKind::Pinned(_) => true,
-                ViewKind::Around(w) => e.thread_root().is_none() || e.event_id == w.target,
                 ViewKind::Opening => false,
             };
             if visible {
@@ -143,14 +142,13 @@ pub fn items(c: &Client, view: &mut View) -> Vec<Item> {
     let derived = c.derived();
     let ignored = &derived.ignored;
     let main = matches!(view.kind, ViewKind::Room);
-    let from = chunks::shown_from(&room.rec);
+    let from = if main { view.from } else { i64::MIN };
     let run = room.events();
     let live = &run[run.partition_point(|e| e.rec.seq < from)..];
     let mut thread = None;
     let base: Cow<[Ev]> = match &view.kind {
         ViewKind::Opening => return vec![],
         ViewKind::Pinned(events) => Cow::Borrowed(events),
-        ViewKind::Around(window) => Cow::Borrowed(&window.events),
         ViewKind::Room => Cow::Borrowed(live),
         ViewKind::Thread(root) => {
             thread = Some(root.as_str());
@@ -230,9 +228,7 @@ pub fn items(c: &Client, view: &mut View) -> Vec<Item> {
     }
     p.start = start;
     let mut out = Vec::with_capacity(p.slots.len() - start + 8);
-    if main && start == 0 && chunks::complete(&room.rec) && room.floor <= from
-        || matches!(&view.kind, ViewKind::Around(w) if w.at_start())
-    {
+    if main && start == 0 && from == i64::MIN && chunks::complete(&room.rec) {
         out.push(Rc::new(Row { id: "start".into(), kind: Kind::Start }));
     }
     let marker = room

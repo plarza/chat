@@ -74,6 +74,12 @@ export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	}).finally(() => aborts.delete(abortKey));
 }
 
+// An answer whose body comes piece by piece: its status, and what reads the next piece.
+export async function stream(url, headers, body) {
+	const res = await fetch(url, { method: 'POST', headers, body, priority: 'low', cache: 'no-store' });
+	const reader = res.body.getReader();
+	return [res.status, async () => (await reader.read()).value];
+}
 // Deletes an IndexedDB database (the crypto store's, on sign-out).
 export function idbDelete(name) {
 	return new Promise((resolve, reject) => {
@@ -134,6 +140,8 @@ extern "C" {
     fn abort_js(key: &str);
     #[wasm_bindgen(js_name = upload)]
     fn upload_js(url: &str, headers: Array, body: Uint8Array, on_progress: &js_sys::Function, timeout_ms: f64, abort_key: &str) -> Promise;
+    #[wasm_bindgen(js_name = stream)]
+    fn stream_js(url: &str, headers: JsValue, body: Uint8Array) -> Promise;
     #[wasm_bindgen(js_name = idbDelete)]
     fn idb_delete_js(name: &str) -> Promise;
 }
@@ -208,6 +216,27 @@ pub fn js_error(e: &JsValue) -> String {
         return if name == "TimeoutError" { "Timed out".to_owned() } else { s };
     }
     format!("{e:?}")
+}
+
+/// An answer whose body comes piece by piece.
+pub struct Streamed {
+    pub status: u16,
+    next: js_sys::Function,
+}
+
+impl Streamed {
+    /// The next of it, or nothing at its end.
+    pub async fn next(&mut self) -> Result<Option<Vec<u8>>, String> {
+        let p: Promise = self.next.call0(&JsValue::NULL).map_err(|e| js_error(&e))?.unchecked_into();
+        let v = JsFuture::from(p).await.map_err(|e| js_error(&e))?;
+        Ok((!v.is_undefined()).then(|| Uint8Array::new(&v).to_vec()))
+    }
+}
+
+/// Sends a request and answers as soon as its headers are here.
+pub async fn stream(url: &str, headers: &[(&str, String)], body: &[u8]) -> Result<Streamed, String> {
+    let a: Array = JsFuture::from(stream_js(url, headers_object(headers), Uint8Array::from(body))).await.map_err(|e| js_error(&e))?.unchecked_into();
+    Ok(Streamed { status: a.get(0).as_f64().unwrap_or(0.0) as u16, next: a.get(1).unchecked_into() })
 }
 
 /// Sends one request. `Err` only when no answer came (offline, timed out, refused).

@@ -66,7 +66,7 @@ final class AppModel {
     }
 
     let session = Session()
-    let appearance = Appearance()
+    let appearance = Looks()
     let prefs = Prefs()
     let rooms: Rooms
     let verification: Verification
@@ -167,6 +167,10 @@ final class AppModel {
     }
 
     func boot() async {
+        Stills.start()
+        #if DEBUG || CHAT_PROOF
+        Proof.start(self)
+        #endif
         appearance.applyWindowStyle()
         await session.boot()
     }

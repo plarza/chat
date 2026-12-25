@@ -27,6 +27,23 @@ nonisolated enum MessageLayout {
         return t.rightToLeft ? row.mirrored(width: t.width) : row
     }
 
+    /// About how tall a page of messages is, from what's known without reading it. Only where the scroller's thumb is hangs
+    /// on this: a page on screen is laid out, and doesn't move when this was wrong.
+    static func guess(_ s: ChatPages.Shape, _ look: MessageLook, width: CGFloat, isDM: Bool) -> Double {
+        let k = Double(look.scale), line = Double(look.body.lineHeightNow), em = 16.5 * k, foot = max(17, 13 * k + 4)
+        var h = s.days * (24 + max(24, 14.5 * k + 8)) + s.notices * (15 * k + 8) + s.quotes * (2.2 * 15.5 * k + 14) + s.reactions * (18 * k + 8)
+        h += s.tall * min(270, Double(width) - 130) + s.cards * 58
+        if look.rows {
+            let text = max(80, min(Double(width) - Double(rowsText) - 16, 520))
+            h += s.lines(text / em) * line + s.messages * 3 + s.groups * (9 + 18 * k + 3)
+        } else {
+            // Yours leave more room beside them than theirs do.
+            let text = max(80, Double(width) - (isDM ? 106 : 125))
+            h += s.lines(text / em) * line + s.texts * 16 + s.messages * 2 + s.groups * (8 + foot + (isDM ? 0 : 9 + 7.5 * k))
+        }
+        return max(1, h)
+    }
+
     // MARK: Between messages
 
     private static func centred(_ text: String, _ style: TextStyle, _ width: CGFloat, inset: CGFloat = 40) -> (TextLayout, CGFloat) {
@@ -181,9 +198,11 @@ nonisolated enum MessageLayout {
     private static func picture(_ e: TEvent, _ media: MediaRef, _ thumb: MediaRef?, video: Bool, radius: CGFloat, _ look: MessageLook, _ size: CGSize) -> Piece {
         Piece(size: size, bleeds: true) { r, parts in
             let blur = thumb?.blurhash ?? media.blurhash
-            if let blur { parts.append(.image("blur:\(blur)", r, radius: radius, placeholder: look.raised)) }
             // A video without a still has none to fetch: the film is, once it's played.
-            if let source = video ? thumb : thumb ?? media { parts.append(.image("media:\(source.json)", r, radius: radius, placeholder: blur == nil ? look.raised : nil)) }
+            let source = video ? thumb : thumb ?? media
+            // Under it, in the frame its row is: the small one that's on the device, or its blur.
+            if source != nil || blur != nil { parts.append(.image("still:\(blur ?? "")\n\(source?.json ?? "")", r, radius: radius, placeholder: look.raised)) }
+            if let source { parts.append(.image("media:\(source.json)", r, radius: radius, placeholder: nil)) }
             if video { parts.append(.island(Name.video, CGRect(x: r.midX - 26, y: r.midY - 26, width: 52, height: 52))) } else if media.animated { parts.append(.island(Name.moving, r)) }
             if e.sending, let p = e.progress, p < 1 { parts.append(.island(Name.upload, CGRect(x: r.midX - 22, y: r.midY - 22, width: 44, height: 44))) }
             parts.append(.button(Name.media, r, label: video ? "Open the video" : "Open the photo"))

@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { OutgoingMessage, PaginationState, SessionState, TEvent, TimelineState, TItem } from '#lib/protocol.ts';
+import type { OutgoingMessage, SessionState, TEvent, TimelineState, TItem } from '#lib/protocol.ts';
 import { sdk, subscribe } from './bridge.ts';
 import { onForget, previewOf, rememberedTimeline, rememberTimeline } from './cache.ts';
 
@@ -56,15 +56,12 @@ export class TimelineView {
 	private readonly stop: () => void;
 	private base = $state.raw<TItem[]>([]);
 	private closed = false;
-	private retry?: ReturnType<typeof setTimeout>;
-	private back = false;
-	private attempts = 0;
-	private forwardAttempts = 0;
-	private forwardRetry?: ReturnType<typeof setTimeout>;
 	ready = $state(false);
 	fullyRead = $state<string>();
-	pagination = $state<PaginationState>('idle');
-	forward = $state<'idle' | 'loading' | 'end'>('end');
+	/** The first of the chat's pages that's live (`history`), 0 when all of it is; unknown until it's open. */
+	live = $state<number>();
+	/** All of its history is on this device. */
+	whole = $state(true);
 	items = $derived.by(() => {
 		const additions = pending.get(this.key);
 		if (!additions?.length) return this.base;
@@ -76,7 +73,6 @@ export class TimelineView {
 		this.roomId = roomId;
 		this.threadRoot = threadRoot;
 		this.key = address(roomId, threadRoot);
-		if (threadRoot?.startsWith('at:')) this.forward = 'idle';
 		if (!threadRoot) {
 			const cached = previewOf(roomId);
 			if (cached) this.base = cached;
@@ -92,46 +88,12 @@ export class TimelineView {
 		if (this.closed) return;
 		if (!this.ready) this.fullyRead = state.fullyRead ?? undefined;
 		this.ready = true;
-		this.pagination = state.pagination;
+		this.live = state.live ?? 0;
+		this.whole = state.whole ?? true;
 		if (this.base === state.items) return;
 		const prior = this.base;
 		this.base = state.items;
 		if (!this.threadRoot) rememberTimeline(this.roomId, state.items, prior);
-	}
-
-	async paginate(count = 40) {
-		if (this.closed || !this.ready || this.back || this.retry || this.pagination !== 'idle') return;
-		this.back = true;
-		this.pagination = 'loading';
-		try {
-			const start = await sdk.paginate({ roomId: this.roomId, threadRoot: this.threadRoot, count });
-			if (!this.closed) this.pagination = start ? 'start' : 'idle';
-			this.attempts = 0;
-		} catch {
-			if (this.closed) return;
-			this.pagination = 'idle';
-			this.retry = setTimeout(() => {
-				this.retry = undefined;
-				void this.paginate(count);
-			}, Math.min(30_000, 1000 * 2 ** this.attempts++));
-		} finally { this.back = false; }
-	}
-
-	async paginateForward(count = 40) {
-		if (this.closed || !this.ready || this.forward !== 'idle' || !this.threadRoot) return;
-		this.forward = 'loading';
-		try {
-			const end = await sdk.paginateForward({ roomId: this.roomId, threadRoot: this.threadRoot, count });
-			if (!this.closed) this.forward = end ? 'end' : 'idle';
-			this.forwardAttempts = 0;
-		} catch {
-			if (this.closed) return;
-			// Re-arm edge detection after the delay. A failure must neither
-			// spin a request per frame nor strand a reader at a short page.
-			this.forwardRetry = setTimeout(() => {
-				if (!this.closed) this.forward = 'idle';
-			}, Math.min(30_000, 1000 * 2 ** this.forwardAttempts++));
-		}
 	}
 
 	async markAllRead() {
@@ -147,8 +109,6 @@ export class TimelineView {
 	destroy() {
 		if (this.closed) return;
 		this.closed = true;
-		clearTimeout(this.retry);
-		clearTimeout(this.forwardRetry);
 		this.stop();
 	}
 }

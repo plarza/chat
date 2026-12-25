@@ -10,13 +10,14 @@
 //   POST /demo/slow {seconds}           uploads take that much longer
 //   DEMO_EMPTY=1                        an account with no chats
 import { readFileSync } from 'node:fs';
+import { FROM, numbered, past } from './demo-long.ts';
 import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SERVER, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
 
 const img = new URL('../src/lib/demo/img/', import.meta.url).pathname;
 const id = (w: string) => `@${w}:${SERVER}`;
 const me = id(ME);
 type Ev = { event_id: string; type: string; sender: string; origin_server_ts: number; content: any; state_key?: string; unsigned?: any; at: number };
-interface Room { id: string; events: Ev[]; state: Map<string, Ev>; data: Record<string, any>; receipts: Record<string, any>; typing: string[]; changed: number; made: number; invite?: boolean }
+interface Room { id: string; events: Ev[]; state: Map<string, Ev>; data: Record<string, any>; receipts: Record<string, any>; typing: string[]; changed: number; made: number; invite?: boolean; long?: number; head?: number }
 const rooms = new Map<string, Room>();
 const account: Record<string, any> = {}, media = new Map<string, { bytes: Uint8Array; type: string }>(), names = new Map<string, any>();
 const keys = { devices: {} as Record<string, any>, master: undefined as any, self: undefined as any, user: undefined as any, backup: undefined as any, stored: { rooms: {} as any } };
@@ -109,6 +110,24 @@ const cafe = room('cafe'); cafe.invite = true;
 put(cafe, 'm.room.create', id(INVITE.from), { room_version: '11' }, old, ''); put(cafe, 'm.room.name', id(INVITE.from), { name: INVITE.name }, old, '');
 put(cafe, 'm.room.avatar', id(INVITE.from), { url: picture(`${INVITE.avatar}.png`) }, old, ''); join(cafe, INVITE.from, old); put(cafe, 'm.room.member', id(INVITE.from), { membership: 'invite', ...names.get(me) }, Date.now(), me);
 
+// `DEMO_LONG=1048576`: a chat of that many events over five years, and `DEMO_CHATS=255` others of
+// 4,096 each.
+const base = (r: Room) => r.long ?? 0, total = (r: Room) => base(r) + r.events.length;
+const part = (r: Room, from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, k) => {
+	const i = from + k, head = r.head ?? 0;
+	return i < head ? strip(r.events[i]) : i < head + base(r) ? past(r.id, base(r), i - head, id, picture) : strip(r.events[i - base(r)]);
+});
+if (Number(process.env.DEMO_LONG)) {
+	const long = (key: string, name: string, count: number) => {
+		const r = room(key);
+		start(r, 'mira', [], { name }, FROM);
+		r.long = count; r.head = r.events.length;
+		['Five years of this', 'and all of it is here', 'from the first day'].forEach((body, i) => put(r, 'm.room.message', id('mira'), { msgtype: 'm.text', body }, Date.now() - 60_000 * (3 - i)));
+	};
+	for (let i = 0; i < Number(process.env.DEMO_CHATS ?? 0); i++) long('year' + String(i).padStart(4, '0'), 'Chat ' + (i + 1), 4096);
+	long('fiveyear', 'Five years', Number(process.env.DEMO_LONG));
+}
+
 if (process.env.DEMO_EMPTY) { rooms.clear(); account['m.direct'] = {}; }
 
 const strip = ({ at, ...e }: Ev) => e;
@@ -124,10 +143,10 @@ function sync(pos: number, body: any) {
 		if (!fresh && r.changed <= pos) continue;
 		const state = [...r.state.values()].map(strip);
 		if (r.invite) { out[r.id] = { initial: fresh, invite_state: state.map(({ type, state_key, sender, content }) => ({ type, state_key, sender, content })), bump_stamp: r.changed, membership: 'invite' }; continue; }
-		const limit = subs.has(r.id) ? 30 : 5, news = fresh ? r.events.slice(-limit) : r.events.filter((e) => e.at > pos);
+		const limit = subs.has(r.id) ? 30 : 5, news = fresh ? r.events.slice(Math.max(r.head ?? 0, r.events.length - limit)) : r.events.filter((e) => e.at > pos);
 		const dm = Object.entries(account['m.direct']).find(([, l]) => (l as string[]).includes(r.id))?.[0], from = r.events.indexOf(news[0]);
 		out[r.id] = { initial: fresh, name: r.state.get('m.room.name|')?.content.name, ...(dm ? { is_dm: true, heroes: [{ user_id: dm, ...(({ displayname, avatar_url }) => ({ name: displayname, avatar: avatar_url }))(names.get(dm)) }] } : {}),
-			...(fresh ? { required_state: state } : { required_state: news.filter((e) => e.state_key !== undefined).map(strip) }), timeline: news.map(strip), limited: fresh && from > 0, prev_batch: `b${from}`, num_live: fresh ? 0 : news.length, bump_stamp: r.changed, membership: 'join', ...summary(r) };
+			...(fresh ? { required_state: state } : { required_state: news.filter((e) => e.state_key !== undefined).map(strip) }), timeline: news.map(strip), limited: fresh && base(r) + from > 0, prev_batch: `b${base(r) + from}`, num_live: fresh ? 0 : news.length, bump_stamp: r.changed, membership: 'join', ...summary(r) };
 		if (Object.keys(r.receipts).length) receipts[r.id] = { type: 'm.receipt', content: r.receipts };
 		typing[r.id] = { type: 'm.typing', content: { user_ids: r.typing } };
 		if (Object.keys(r.data).length) data[r.id] = Object.entries(r.data).map(([type, content]) => ({ type, content }));
@@ -137,6 +156,28 @@ function sync(pos: number, body: any) {
 		account_data: { global: accountChanged > pos || pos === 0 ? Object.entries(account).map(([type, content]) => ({ type, content })) : [], rooms: data }, receipts: { rooms: receipts }, typing: { rooms: typing } } };
 }
 let accountChanged = clock;
+
+/** `network.aza.history`: how much there is, each chat's newest part, then the rest of each. */
+function history(wanted: { id: string; from?: string }[]) {
+	const asked = wanted.map((x) => ({ r: rooms.get(x.id), from: x.from ? Number(x.from.slice(1)) : undefined }));
+	const jobs: { room: number; from: number }[] = [], rest: typeof jobs = [];
+	asked.forEach(({ r, from }, room) => { if (r) for (let i = from ?? total(r), first = true; i > 0; i -= 256, first = false) (first ? jobs : rest).push({ room, from: i }); });
+	jobs.push(...rest);
+	const pack = (lines: unknown[]) => new Uint8Array(Bun.zstdCompressSync(lines.map((x) => JSON.stringify(x) + '\n').join(''), { level: 3 }));
+	const members = (r: Room) => [...r.state.values()].filter((e) => e.type === 'm.room.member').map(strip);
+	let k = 0;
+	return new Response(new ReadableStream({
+		start: (c) => c.enqueue(pack(asked.map(({ r, from }, room) => (r ? { room, count: from ?? total(r) } : { room, refused: true })))),
+		async pull(c) {
+			if (k === jobs.length) return c.close();
+			c.enqueue(pack(jobs.slice(k, (k += 8)).map(({ room, from }) => {
+				const r = asked[room].r!, to = Math.max(0, from - 256);
+				return { room, from: `b${from}`, ...(to > 0 ? { next: `b${to}` } : {}), events: part(r, to, from).reverse(), ...(from === (asked[room].from ?? total(r)) ? { members: members(r) } : {}) };
+			})));
+			await Bun.sleep(Number(process.env.DEMO_PACE ?? 0));
+		}
+	}), { headers: { ...cors, 'content-type': 'application/zstd' } });
+}
 
 let refuse = false, slow = 0;
 const options = {
@@ -177,6 +218,8 @@ const options = {
 		}
 		if (c.startsWith('/room_keys/version')) { if (req.method === 'POST') { keys.backup = { ...(await json()), version: '1', count: 0, etag: '0' }; return J({ version: '1' }); } return keys.backup ? J(keys.backup) : J({ errcode: 'M_NOT_FOUND', error: 'No backup' }, 404); }
 		if (c.startsWith('/room_keys/keys')) return req.method === 'PUT' ? J({ count: 0, etag: '0' }) : J({ rooms: {} });
+		// Whole chats at once, as our vmhs streams them.
+		if (p === '/_matrix/client/unstable/network.aza.history' && !process.env.DEMO_PLAIN) return history((await json()).rooms);
 		if (c === '/user_directory/search') { const { search_term } = await json(); return J({ limited: false, results: [...names].filter(([k, v]) => k !== me && `${k} ${v.displayname}`.toLowerCase().includes(search_term.toLowerCase())).map(([user_id, v]) => ({ user_id, display_name: v.displayname, avatar_url: v.avatar_url })) }); }
 		let m = c.match(/^\/profile\/([^/]+)(?:\/(\w+))?/);
 		if (m) return names.has(m[1]) ? J(m[2] ? { [m[2]]: names.get(m[1])[m[2]] } : names.get(m[1])) : J({ errcode: 'M_NOT_FOUND', error: 'No such person' }, 404);
@@ -201,12 +244,12 @@ const options = {
 			if ((k = rest.match(/^state\/([^/]+)\/?(.*)$/)) && req.method === 'PUT') return J({ event_id: put(r, k[1], me, await json(), Date.now(), k[2]).event_id });
 			if (rest === 'members') return J({ chunk: [...r.state.values()].filter((e) => e.type === 'm.room.member').map(strip) });
 			if (rest === 'messages') {
-				const back = u.searchParams.get('dir') !== 'f', limit = Number(u.searchParams.get('limit') ?? 30), from = u.searchParams.get('from'), i = from ? Number(from.slice(1)) : back ? r.events.length : 0;
-				const chunk = back ? r.events.slice(Math.max(0, i - limit), i).reverse() : r.events.slice(i, i + limit), end = back ? i - limit : i + limit;
-				return J({ chunk: chunk.map(strip), start: `b${i}`, ...((back ? end > 0 : end < r.events.length) ? { end: `b${end}` } : {}) });
+				const back = u.searchParams.get('dir') !== 'f', limit = Number(u.searchParams.get('limit') ?? 30), from = u.searchParams.get('from'), all = total(r), i = from ? Number(from.slice(1)) : back ? all : 0;
+				const chunk = back ? part(r, Math.max(0, i - limit), i).reverse() : part(r, i, Math.min(all, i + limit)), end = back ? i - limit : i + limit;
+				return J({ chunk, start: `b${i}`, ...((back ? end > 0 : end < all) ? { end: `b${end}` } : {}) });
 			}
 			if ((k = rest.match(/^context\/(.+)$/))) { const i = r.events.findIndex((e) => e.event_id === k![1]); return i < 0 ? J({ errcode: 'M_NOT_FOUND', error: 'none' }, 404) : J({ event: strip(r.events[i]), events_before: r.events.slice(Math.max(0, i - 20), i).reverse().map(strip), events_after: r.events.slice(i + 1, i + 21).map(strip), start: `b${Math.max(0, i - 20)}`, end: `b${i + 21}`, state: [] }); }
-			if ((k = rest.match(/^event\/(.+)$/))) { const e = r.events.find((e) => e.event_id === k![1]); return e ? J(strip(e)) : J({ errcode: 'M_NOT_FOUND', error: 'none' }, 404); }
+			if ((k = rest.match(/^event\/(.+)$/))) { const i = r.long ? numbered(r.id, k[1]) : undefined, e = i === undefined ? r.events.find((e) => e.event_id === k![1]) : { ...past(r.id, r.long!, i, id, picture), at: 0 }; return e ? J(strip(e)) : J({ errcode: 'M_NOT_FOUND', error: 'none' }, 404); }
 			if ((k = rest.match(/^relations\/([^/]+)/))) return J({ chunk: r.events.filter((e) => e.content?.['m.relates_to']?.event_id === k![1]).reverse().map(strip) });
 			if (rest.startsWith('typing/')) return J({});
 			if (rest === 'read_markers' || rest.startsWith('receipt/')) {

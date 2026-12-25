@@ -397,8 +397,12 @@ export const demo = (() => {
 				return { hits, more: end < matches.length, pending: false };
 			}
 			case 'paginate':
-			case 'paginateForward':
 				return true;
+			case 'pageTable':
+			case 'pages':
+				return [];
+			case 'findPage':
+				return null;
 			case 'getAccountData':
 				return structuredClone(accountData.get(arg));
 			case 'setAccountData':

@@ -81,7 +81,7 @@ nonisolated func onColor(_ hex: String, min: Double = 4.5) -> Color {
 
 /// Appearance, as the web app stores it: the mode, a theme for each, an accent and bubble colours.
 @Observable
-final class Appearance {
+final class Looks {
     enum Mode: String, CaseIterable { case system, light, dark }
     nonisolated enum Layout: String { case bubbles, rows }
 
@@ -144,7 +144,7 @@ extension EnvironmentValues {
 
 /// Puts the theme for the current scheme in the environment.
 struct Themed: ViewModifier {
-    @Environment(Appearance.self) private var appearance
+    @Environment(Looks.self) private var appearance
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {

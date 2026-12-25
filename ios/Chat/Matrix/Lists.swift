@@ -133,7 +133,7 @@ nonisolated struct RoomMember: Sendable, Identifiable {
 }
 
 /// A message found.
-nonisolated struct Hit: Sendable, Identifiable {
+nonisolated struct Hit: Sendable, Identifiable, Equatable {
     var id: String { eventId }
     let eventId: String
     let roomId: String

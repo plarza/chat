@@ -2,7 +2,7 @@
 // independently of its target, even after the room's loaded tail stopped including it.
 import { beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, removeStores } from './engine-driver';
-import type { MessageHit, TimelineState } from '../src/lib/protocol.ts';
+import type { MessageHit, PageContent } from '../src/lib/protocol.ts';
 
 // Cold Rust builds have their own setup budget, separate from the sync assertions.
 beforeAll(buildDriver, 600_000);
@@ -30,29 +30,12 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		message('tied'), { ...edit('tied', 'winner'), origin_server_ts: 500 }, { ...edit('tied', 'loser'), origin_server_ts: 500 }
 	];
 	const next = [redact('unloaded'), redact('withdrawn'), redact('retracted'), message('synced')];
-	let contextCalls = 0;
 	const release = Promise.withResolvers<void>();
 	const server = Bun.serve({
 		port: 0, hostname: '127.0.0.1',
 		async fetch(req) {
 			const url = new URL(req.url);
 			const path = url.pathname;
-			if (path.includes('/context/')) {
-				contextCalls++;
-				if (decodeURIComponent(path).endsWith('/$remote')) return Response.json({
-					event: message('remote'),
-					// The edit of this neighbour is outside the server page.
-					events_before: [message('second'), { ...message('stale'), event_id: '$remote' }, message('first'), initial.find(e => e.event_id === '$original')],
-					events_after: [message('third'), message('fourth')], end: 'cursorA'
-				});
-				return Response.json({ event: message('wrong'), events_after: [message('missing')] });
-			}
-			if (path.endsWith('/messages')) {
-				switch (url.searchParams.get('from')) {
-					case 'cursorA': return Response.json({ chunk: [message('fourth'), message('fifth')], end: 'cursorB' });
-					case 'cursorB': return Response.json({ chunk: [message('sixth')], end: 'cursorA' });
-				}
-			}
 			if (path.endsWith('/versions')) return Response.json({ versions: ['v1.11'], unstable_features: { 'org.matrix.simplified_msc3575': true } });
 			if (path.endsWith('/login')) return Response.json(req.method === 'GET' ? { flows: [{ type: 'm.login.password' }] } : { user_id: '@tester:example.org', access_token: 'test', device_id: 'TEST' });
 			if (path.endsWith('/sync')) {
@@ -81,11 +64,8 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		// A match from a chat we left must not hide the only result we can still open.
 		expect(await first()).toMatchObject([{ text: 'previous' }]);
 		await e.subscribe(topic);
-		for (let i = 0; i < 6; i++) {
-			if (await e.paginate(room, 100)) break;
-		}
-		const state = e.events.findLast(ev => ev.ev === topic)!.data as TimelineState;
-		const item = (id: string) => state.items.find(i => i.kind === 'event' && i.eventId === '$' + id);
+		const items = await e.chat(room);
+		const item = (id: string) => items.find(i => i.kind === 'event' && i.eventId === '$' + id);
 		const result = {
 			authentic: await search('authentic'), impostor: await search('impostor'),
 			previous: await search('previous'), withdrawn: await search('withdrawn'),
@@ -102,34 +82,16 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 			deleted: { content: { type: 'redacted' } }
 		});
 		expect(item('tied')).toMatchObject({ content: { body: 'winner' } });
-		const jump = topic + '|at:$original';
-		await e.subscribe(jump);
-		const context = e.events.findLast(ev => ev.ev === jump)!.data as TimelineState;
-		expect(context.items.find(i => i.kind === 'event' && i.eventId === '$original')).toMatchObject({ eventId: '$original', content: { body: 'previous' } });
-		const far = topic + '|at:$filler100';
-		const args = { roomId: room, threadRoot: 'at:$filler100', count: 17 };
-		await e.subscribe(far);
-		for (let i = 0; i < 10; i++) {
-			const edges = await Promise.all([e.call('paginate', args), e.call('paginateForward', args)]);
-			if (edges.every(Boolean)) break;
-		}
-		const all = await e.when(() => { const now = e.timeline(far); return now.items.some(i => i.kind === 'event' && i.eventId === '$synced') ? now : undefined; }, 'both ends');
-		const ids = all.items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
+		const ids = items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
 		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 210 }, (_, i) => '$filler' + i));
 		expect(ids.at(-1)).toBe('$synced');
-		expect(contextCalls).toBe(0);
-		// A neighbour with the right ID cannot substitute for an invalid center.
-		const invalid = topic + '|at:$missing';
-		await expect(e.subscribe(invalid)).rejects.toThrow();
-		expect(contextCalls).toBe(1);
-		const remote = topic + '|at:$remote';
-		await e.subscribe(remote);
-		const remoteArgs = { roomId: room, threadRoot: 'at:$remote' };
-		expect(await e.call('paginateForward', remoteArgs)).toBe(false);
-		expect(await e.call('paginateForward', remoteArgs)).toBe(true);
-		const frame = e.events.findLast(ev => ev.ev === remote)!.data as TimelineState;
-		expect(frame.items.flatMap(i => i.kind === 'event' && i.content.type === 'text' ? [i.content.body] : []))
-			.toEqual(['previous', 'first', 'second', 'remote', 'third', 'fourth', 'fifth', 'sixth']);
+		// Where a message is, wherever in the chat, and nowhere for one that isn't there.
+		const live = e.timeline(topic).live!;
+		const page = await e.call('findPage', { roomId: room, eventId: '$filler3' });
+		expect(page).toBeLessThan(live);
+		const [content]: PageContent[] = await e.call('pages', { roomId: room, at: [page!] });
+		expect(content.items.some(i => i.kind === 'event' && i.eventId === '$filler3')).toBe(true);
+		expect(await e.call('findPage', { roomId: room, eventId: '$missing' })).toBeNull();
 	} finally {
 		release.resolve();
 		e.stop();

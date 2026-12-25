@@ -8,6 +8,8 @@ import type {
 	MessageHit,
 	MessagePreview,
 	NotificationMode,
+	PageContent,
+	PageInfo,
 	PaginationState,
 	RoomSummary,
 	SendState,
@@ -149,7 +151,8 @@ export function item(r: Row): TItem {
 }
 
 const PAGINATION: PaginationState[] = ['idle', 'loading', 'start'];
-export const timelineState = (r: Row) => ({ pagination: PAGINATION[r.number(0)], fullyRead: some(r, 1) ?? null });
+/** `live`: the first of a chat's pages that's live, 0 when all of it is. `whole`: all its history is on this device. */
+export const timelineState = (r: Row) => ({ pagination: PAGINATION[r.number(0)], fullyRead: some(r, 1) ?? null, live: r.number(2), whole: r.number(3) === 1 });
 
 // ---------------------------------------------------------------------------------------------
 // The chat list and spaces
@@ -259,7 +262,32 @@ const past = (r: Row) => ({ id: r.text(0), name: r.text(1), avatarUrl: some(r, 2
 const all = <T>(changes: Change[], make: (row: Row) => T) => Array.from(changes[0].rows, make);
 
 /** What the engine answers to `list(method)`, by method. */
+/** Copied out: the buffer it came in goes with its rows. */
+const shorts = (b: Uint8Array) => new Uint16Array(b.slice().buffer);
+
+const pageInfo = (r: Row): PageInfo => ({
+	id: r.number(0),
+	coming: r.number(1) === 2,
+	rows: number(r, 2),
+	time: number(r, 3),
+	shape: r.isNull(4) ? undefined : shorts(r.bytes(4)),
+	height: number(r, 5),
+	look: some(r, 6)
+});
+
+function pageContents(changes: Change[]): PageContent[] {
+	const about = changes.find((c) => c.view === 100)?.rows;
+	if (!about) return [];
+	return Array.from(about, (a, i) => {
+		const items = Array.from(changes[i].rows, item);
+		const after = a.number(2) ? items.pop() : undefined, before = a.number(1) ? items.shift() : undefined;
+		return { id: a.number(0), items, before, after };
+	});
+}
+
 export const LISTS = {
+	pageTable: (c: Change[]) => Array.from(c[0]?.rows ?? [], pageInfo),
+	pages: pageContents,
 	roomPreview: (c: Change[]) => all(c, item),
 	members: (c: Change[]) => all(c, member),
 	spaceChildren: (c: Change[]) => all(c, child),

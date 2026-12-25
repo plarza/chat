@@ -36,6 +36,7 @@ use serde::de::DeserializeOwned;
 use crate::error::{Error, Result};
 use crate::model::{EvRecord, Event, RoomRecord};
 use crate::rt;
+use packs::Events;
 
 /// What a message adds to, or takes from, the search index.
 #[derive(Clone, Debug)]
@@ -51,7 +52,7 @@ enum Write {
     DelMeta(String),
     Room(String, Vec<u8>),
     DelRoom(String),
-    Event { room: String, seq: i64, id: String, ts: u64, utd: Option<String>, v: Vec<u8>, text: Option<Text> },
+    Event { room: String, seq: i64, id: String, ts: u64, utd: Option<String>, v: Vec<u8>, text: Option<Text>, about: Vec<(String, bool)> },
     DelEvent(String, i64),
     ClearEvents(String),
     File(String, std::sync::Arc<Vec<u8>>),
@@ -74,6 +75,8 @@ const SAMPLES: u32 = 4000;
 const DICT_BYTES: usize = 64 * 1024;
 /// zstd's level: fast to write, and the dictionary does most of the work.
 const LEVEL: i32 = 3;
+/// Pages of the search index put together in one step.
+const MEND: i64 = 64;
 
 /// The account's dictionary, to compress and decompress events with.
 pub struct Codec {
@@ -131,8 +134,12 @@ fn store_err(e: impl std::fmt::Display) -> Error {
     Error::Store(e.to_string())
 }
 
+/// The search index over what messages say.
+const WORDS: Index = Index { name: "words", table: "events", id: "n", columns: &["body"], scopes: &["room"], inside: true };
+
+/// A step that has shipped can't change by a letter: a store that took it wouldn't open any more.
+/// `the_steps_that_shipped_stay_as_they_were` keeps watch.
 fn schema() -> Schema {
-    let words = Index { name: "words", table: "events", id: "n", columns: &["body"], scopes: &["room"], inside: true }.sql();
     Schema::Keep(vec![
         "CREATE TABLE meta (k TEXT PRIMARY KEY, v BLOB NOT NULL) STRICT, WITHOUT ROWID;
          CREATE TABLE rooms (id TEXT PRIMARY KEY, n INTEGER NOT NULL UNIQUE, v BLOB) STRICT, WITHOUT ROWID;
@@ -149,7 +156,8 @@ fn schema() -> Schema {
          CREATE TABLE files (k TEXT PRIMARY KEY, v BLOB NOT NULL) STRICT;
          CREATE TABLE import (k TEXT PRIMARY KEY, below INTEGER NOT NULL) STRICT, WITHOUT ROWID;"
             .into(),
-        words.into(),
+        WORDS.sql().into(),
+        format!("{}\n{}\n{}\n{}", pages::SCHEMA, packs::SCHEMA, previews::SCHEMA, WORDS.sql_to_fill()).into(),
     ])
 }
 
@@ -216,13 +224,15 @@ impl Store {
     /// look at one message.
     pub async fn open(prefix: &str, key: &[u8; 32]) -> Result<Store> {
         let (path, media) = rt::store_paths(prefix)?;
-        let db = aza_store::Store::open(Options::new(path, schema()).key(*key).cache(8192, 4096));
+        let db = aza_store::Store::open(Options::new(path, schema()).key(*key).cache(16384, 4096));
         db.ready().await?;
         let media = aza_store::Store::open(Options::new(media, Schema::Cache(MEDIA.into())).key(*key).readers(1).cache(1024, 1024));
         let old = old::Old::open(prefix, key, &db).await?;
         let dict: Option<Vec<u8>> = db.read(|db| db.one("SELECT v FROM meta WHERE k = 'zdict'", (), |r| r.get(0))).await?;
         let codec = std::sync::Arc::new(std::sync::RwLock::new(dict.map(|d| Codec::new(&d).map(std::sync::Arc::new)).transpose()?));
-        Ok(Store { db, media, old, codec })
+        let store = Store { db, media, old, codec };
+        store.index_form().await?;
+        Ok(store)
     }
 
     /// Commits what waits and lets go of every file and lock.
@@ -282,8 +292,10 @@ impl Store {
         let codec = self.codec();
         self.call(move |c| {
             let Some(n) = room_n_of(c, &room)? else { return Ok(vec![]) };
-            let rows: Vec<Vec<u8>> = c.prepare_cached("SELECT v FROM events WHERE room = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3")?.query_map(params![n, before, count], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-            Ok(rows.iter().rev().filter_map(|v| event_of(codec.as_deref(), v)).collect())
+            let events = Events::new(c, codec.as_deref());
+            let mut rows: Vec<Option<EvRecord>> = c.prepare_cached("SELECT room, seq, v FROM events WHERE room = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3")?.query_map(params![n, before, count], |r| events.of(r, 0))?.collect::<rusqlite::Result<_>>()?;
+            rows.reverse();
+            Ok(rows.into_iter().flatten().collect())
         })
         .await
     }
@@ -294,15 +306,16 @@ impl Store {
         let codec = self.codec();
         self.call(move |c| {
             let Some(n) = room_n_of(c, &room)? else { return Ok(vec![]) };
+            let events = Events::new(c, codec.as_deref());
             let sql = if forward {
-                "SELECT v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq LIMIT ?4"
+                "SELECT room, seq, v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq LIMIT ?4"
             } else {
-                "SELECT v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4"
+                "SELECT room, seq, v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq DESC LIMIT ?4"
             };
-            let mut rows = c.prepare_cached(sql)?.query_map(params![n, lo, hi, count], |r| r.get::<_, Vec<u8>>(0))?
+            let mut rows = c.prepare_cached(sql)?.query_map(params![n, lo, hi, count], |r| events.of(r, 0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if !forward { rows.reverse(); }
-            Ok(rows.iter().filter_map(|v| event_of(codec.as_deref(), v)).collect())
+            Ok(rows.into_iter().flatten().collect())
         }).await
     }
 
@@ -313,14 +326,16 @@ impl Store {
         self.call(move |c| {
             let mut out = std::collections::HashMap::new();
             let Some(n) = room_n_of(c, &room)? else { return Ok(out) };
-            let mut st = c.prepare_cached("SELECT seq, v FROM events WHERE h = ?1 AND room = ?2")?;
+            let mut st = c.prepare_cached("SELECT room, seq, v FROM events WHERE h = ?1 AND room = ?2")?;
+            let events = Events::new(c, codec.as_deref());
             for id in ids {
-                let rows: Vec<(i64, Vec<u8>)> = st.query_map(params![hash(&id), n], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                let rows: Vec<i64> = st.query_map(params![hash(&id), n], |r| r.get(1))?.collect::<rusqlite::Result<_>>()?;
                 // The hash finds it; its id says it's the one.
                 let found = match rows.len() {
                     0 => None,
-                    1 => Some(rows[0].0),
-                    _ => rows.into_iter().find(|(_, v)| event_of(codec.as_deref(), v).and_then(|e| crate::sync::event_id_of(&e.raw)).as_deref() == Some(id.as_str())).map(|(s, _)| s),
+                    1 => Some(rows[0]),
+                    _ => st.query_map(params![hash(&id), n], |r| Ok((r.get::<_, i64>(1)?, events.of(r, 0)?)))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter()
+                        .find(|(_, e)| e.as_ref().and_then(|e| crate::sync::event_id_of(&e.raw)).as_deref() == Some(id.as_str())).map(|(s, _)| s),
                 };
                 if let Some(seq) = found {
                     out.insert(id, seq);
@@ -350,12 +365,13 @@ impl Store {
     pub async fn events_by_id(&self, ids: Vec<String>) -> Result<Vec<(String, EvRecord)>> {
         let codec = self.codec();
         self.call(move |c| {
-            let mut st = c.prepare_cached("SELECT r.id, e.v FROM events e JOIN rooms r ON r.n = e.room WHERE e.h = ?1")?;
+            let mut st = c.prepare_cached("SELECT r.id, e.room, e.seq, e.v FROM events e JOIN rooms r ON r.n = e.room WHERE e.h = ?1")?;
+            let events = Events::new(c, codec.as_deref());
             let mut out = Vec::with_capacity(ids.len());
             for id in ids {
-                let rows: Vec<(String, Vec<u8>)> = st.query_map([hash(&id)], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                let rows: Vec<(String, Option<EvRecord>)> = st.query_map([hash(&id)], |r| Ok((r.get(0)?, events.of(r, 1)?)))?.collect::<rusqlite::Result<_>>()?;
                 // The hash finds it; its id says it's the one.
-                if let Some((room, ev)) = rows.into_iter().filter_map(|(room, v)| Some((room, event_of(codec.as_deref(), &v)?))).find(|(_, e)| crate::sync::event_id_of(&e.raw).as_deref() == Some(id.as_str())) {
+                if let Some((room, ev)) = rows.into_iter().filter_map(|(room, e)| Some((room, e?))).find(|(_, e)| crate::sync::event_id_of(&e.raw).as_deref() == Some(id.as_str())) {
                     out.push((room, ev));
                 }
             }
@@ -369,12 +385,13 @@ impl Store {
         let codec = self.codec();
         // A page of history may be on its way in: its messages wait for these keys as well.
         self.call_after_writes(move |c| {
-            let mut st = c.prepare_cached("SELECT r.id, e.v FROM events e JOIN rooms r ON r.n = e.room WHERE e.utd = ?1")?;
+            let mut st = c.prepare_cached("SELECT r.id, e.room, e.seq, e.v FROM events e JOIN rooms r ON r.n = e.room WHERE e.utd = ?1")?;
+            let events = Events::new(c, codec.as_deref());
             let mut out = Vec::new();
             for s in sessions {
-                for row in st.query_map([s], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
-                    let (room, v) = row?;
-                    if let Some(ev) = event_of(codec.as_deref(), &v) {
+                for row in st.query_map([s], |r| Ok((r.get::<_, String>(0)?, events.of(r, 1)?)))? {
+                    let (room, ev) = row?;
+                    if let Some(ev) = ev {
                         out.push((room, ev));
                     }
                 }
@@ -391,9 +408,10 @@ impl Store {
 
     /// All searches page by the same unique, time-ordered row number. Room and sender
     /// restrictions apply before LIMIT, even if a whole page would have been filtered out.
-    pub async fn search(&self, term: String, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32) -> Result<Vec<Hit>> {
-        // What's on screen is found, though its write may still be on its way.
-        if before.is_none() {
+    pub async fn search(&self, term: String, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32, settled: bool) -> Result<Vec<Hit>> {
+        // What's on screen is found, though its write may still be on its way. Not while history
+        // comes in: writes are many then, and it's asked again anyway.
+        if before.is_none() && settled {
             self.db.write(|_| Ok(())).await?;
         }
         let request = lookup::Request { term, rooms, ignored, before, limit };
@@ -407,14 +425,15 @@ impl Store {
     pub async fn compact(&self) -> Result<bool> {
         if self.codec().is_none() {
             let dict = self.call(|c| {
-                if !c.prepare_cached("SELECT 1 FROM events LIMIT 1 OFFSET ?1")?.exists([TRAIN_AT - 1])? {
+                // Rows by themselves are the newest: history comes in packs, which need no dictionary.
+                if !c.prepare_cached("SELECT 1 FROM (SELECT v FROM events ORDER BY n DESC LIMIT ?1 * 2) WHERE v <> x'02' LIMIT 1 OFFSET ?1 - 1")?.exists([TRAIN_AT])? {
                     return Ok(None);
                 }
                 // A bounded sample, even for multi-megabyte events. On native the
                 // database thread can train without blocking the engine. In the
                 // browser use raw dictionary content, avoiding a synchronous
                 // training pass and its large permanent wasm heap high-water mark.
-                let mut rows = c.prepare("SELECT substr(v, 2, 1024) FROM events ORDER BY n DESC LIMIT ?1")?;
+                let mut rows = c.prepare("SELECT substr(v, 2, 1024) FROM events WHERE v <> x'02' ORDER BY n DESC LIMIT ?1")?;
                 let mut samples = Vec::new();
                 let mut bytes = 0;
                 for row in rows.query_map([SAMPLES], |r| r.get::<_, Vec<u8>>(0))? {
@@ -456,6 +475,30 @@ impl Store {
                 None => tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('zdone', x'')", ())?,
             };
             Ok(!rows.is_empty())
+        });
+        Ok(more.await?)
+    }
+
+    /// Puts together the pieces a search index was left in, a few pages at a time: until this version
+    /// every message read back was a piece of its own once its chat had an edit in it. Once a store;
+    /// answers whether there's more to do.
+    pub async fn mend(&self) -> Result<bool> {
+        self.mend_by(MEND).await
+    }
+
+    async fn mend_by(&self, pages: i64) -> Result<bool> {
+        let more = self.db.write(move |tx| {
+            let c = tx.raw();
+            let at: Option<Vec<u8>> = tx.one("SELECT v FROM meta WHERE k = 'mended'", (), |r| r.get(0))?;
+            if at.as_deref() == Some(b"done") {
+                return Ok(false);
+            }
+            let before = c.total_changes();
+            // The first step, asked with a negative number, gathers every piece.
+            c.prepare_cached("INSERT INTO words (words, rank) VALUES ('merge', ?1)")?.execute([if at.is_none() { -pages } else { pages }])?;
+            let done = c.total_changes() - before < 2;
+            tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('mended', ?1)", [if done { &b"done"[..] } else { &b"going"[..] }])?;
+            Ok(!done)
         });
         Ok(more.await?)
     }
@@ -523,25 +566,26 @@ impl Store {
 }
 
 mod lookup;
+pub mod pages;
 mod old;
+mod packs;
+mod previews;
 mod writer;
 
 fn clear_events(tx: &Connection, room: &str) -> rusqlite::Result<usize> {
+    pages::cleared(tx, room)?;
     tx.prepare_cached("DELETE FROM message_links WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])?;
+    tx.prepare_cached("DELETE FROM packs WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])?;
     tx.prepare_cached("DELETE FROM events WHERE room = (SELECT n FROM rooms WHERE id = ?1)")?.execute([room])
 }
 
-fn link(tx: &Connection, codec: Option<&Codec>, room: i64, target: &str, seq: i64) -> rusqlite::Result<()> {
-    tx.prepare_cached("INSERT OR IGNORE INTO message_links (room, target, seq) VALUES (?1, ?2, ?3)")?.execute(params![room, target, seq])?;
-    refresh_message(tx, codec, room, target)
-}
-
 fn linked(c: &Connection, codec: Option<&Codec>, room: i64, id: &str) -> rusqlite::Result<Vec<Event>> {
-    let mut links = c.prepare_cached("SELECT e.v FROM message_links l JOIN events e ON e.room = l.room AND e.seq = l.seq WHERE l.room = ?1 AND l.target = ?2 ORDER BY l.seq")?;
+    let mut links = c.prepare_cached("SELECT e.room, e.seq, e.v FROM message_links l JOIN events e ON e.room = l.room AND e.seq = l.seq WHERE l.room = ?1 AND l.target = ?2 ORDER BY l.seq")?;
     let mut related = Vec::new();
-    for v in links.query_map(params![room, id], |r| r.get::<_, Vec<u8>>(0))? {
+    let events = Events::new(c, codec);
+    for e in links.query_map(params![room, id], |r| events.of(r, 0))? {
         // Keep redacted edits here: removing the only edit restores the original.
-        if let Some(ev) = event_of(codec, &v?).and_then(Event::parse) {
+        if let Some(ev) = e?.and_then(Event::parse) {
             related.push(ev);
         }
     }
@@ -555,30 +599,54 @@ fn refresh_message(tx: &Connection, codec: Option<&Codec>, room: i64, id: &str) 
     if related.is_empty() {
         return Ok(());
     }
-    let row = tx.prepare_cached("SELECT n, v FROM events WHERE room = ?1 AND h = ?2")?
-        .query_row(params![room, hash(id)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?))).optional()?;
-    let Some((key, v)) = row else { return Ok(()) };
-    let Some(ev) = event_of(codec, &v).and_then(Event::parse).filter(|e| e.event_id == id && !e.redacted) else { return Ok(()) };
+    let row = tx.prepare_cached("SELECT n, room, seq, v FROM events WHERE room = ?1 AND h = ?2")?
+        .query_row(params![room, hash(id)], |r| Ok((r.get::<_, i64>(0)?, Events::new(tx, codec).of(r, 1)?))).optional()?;
+    let Some((key, rec)) = row else { return Ok(()) };
+    let Some(ev) = rec.and_then(Event::parse).filter(|e| e.event_id == id && !e.redacted) else { return Ok(()) };
+    let ev = Rc::new(ev);
+    match said(&ev, &related)? {
+        Said::Gone(rec) => {
+            tx.prepare_cached("UPDATE events SET body = NULL, sender = NULL, ts = NULL, emotes = NULL, utd = NULL, v = ?2 WHERE n = ?1")?
+                .execute(params![key, encode(codec, rec)])?;
+            pages::changed(tx, room, &ev)?;
+            if let Some(("m.replace", original)) = ev.relates_to() {
+                refresh_message(tx, codec, room, original)?;
+            }
+        }
+        Said::Now(text) => {
+            let (body, emotes) = text.map_or((None, None), |(b, e)| (Some(b), e));
+            tx.prepare_cached("UPDATE events SET body = ?2, emotes = ?3, sender = ?4, ts = ?5 WHERE n = ?1")?
+                .execute(params![key, body, emotes, ev.sender, ev.ts as i64])?;
+        }
+        Said::Itself => {}
+    }
+    Ok(())
+}
+
+/// What's left of an event with everything said about it.
+enum Said {
+    /// Redacted: its record as it's kept from now on.
+    Gone(Vec<u8>),
+    /// What it says now, to search in.
+    Now(Option<(String, Option<String>)>),
+    /// An edit, which isn't a message of its own.
+    Itself,
+}
+
+fn said(ev: &Rc<Event>, related: &[Rc<Event>]) -> rusqlite::Result<Said> {
     if let Some(redaction) = related.iter().find(|e| e.kind == "m.room.redaction" && !e.redacted) {
         let mut rec = ev.rec.clone();
         rec.redacted_by = Some(redaction.event_id.clone());
         rec.clear = None;
         rec.utd = None;
-        let data = rmp_serde::to_vec_named(&rec).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-        tx.prepare_cached("UPDATE events SET body = NULL, sender = NULL, ts = NULL, emotes = NULL, utd = NULL, v = ?2 WHERE n = ?1")?
-            .execute(params![key, encode(codec, data)])?;
-        if let Some(("m.replace", original)) = ev.relates_to() {
-            refresh_message(tx, codec, room, original)?;
-        }
-    } else if !crate::timeline::is_edit(&ev) {
-        let ev = Rc::new(ev);
-        let edits = crate::timeline::aggregate(std::slice::from_ref(&ev), &related);
-        let content = edits.get(id).and_then(|a| a.edit.as_ref()).unwrap_or(&ev.content);
-        let (body, emotes) = crate::search::indexed(&ev.kind, content).map_or((None, None), |(b, e)| (Some(b), e));
-        tx.prepare_cached("UPDATE events SET body = ?2, emotes = ?3, sender = ?4, ts = ?5 WHERE n = ?1")?
-            .execute(params![key, body, emotes, ev.sender, ev.ts as i64])?;
+        return Ok(Said::Gone(rmp_serde::to_vec_named(&rec).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?));
     }
-    Ok(())
+    if crate::timeline::is_edit(ev) {
+        return Ok(Said::Itself);
+    }
+    let edits = crate::timeline::aggregate(std::slice::from_ref(ev), related);
+    let content = edits.get(&ev.event_id).and_then(|a| a.edit.as_ref()).unwrap_or(&ev.content);
+    Ok(Said::Now(crate::search::indexed(&ev.kind, content)))
 }
 
 /// Writes collected to commit as one.
@@ -634,7 +702,7 @@ impl Batch {
         let ts = parsed.ts;
         let utd = ev.utd.as_ref().and_then(|u| u.session_id.clone());
         let text = crate::search::text_of(ev, parsed);
-        self.writes.push(Write::Event { room: room.to_owned(), seq: ev.seq, id, ts, utd, v: pack(ev)?, text });
+        self.writes.push(Write::Event { room: room.to_owned(), seq: ev.seq, id, ts, utd, v: pack(ev)?, text, about: crate::timeline::about(parsed) });
         Ok(())
     }
     pub fn del_event(&mut self, room: &str, seq: i64) {
@@ -648,6 +716,268 @@ impl Batch {
     }
     pub fn file(&mut self, key: &str, bytes: std::sync::Arc<Vec<u8>>) {
         self.writes.push(Write::File(key.to_owned(), bytes));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod filling {
+    use super::*;
+    use serde_json::json;
+
+    fn said(seq: i64) -> EvRecord {
+        let content = match seq % 64 {
+            // An edit of the one before: from the first of these on, the run used to be written backwards.
+            63 => json!({ "msgtype": "m.text", "body": "* x", "m.new_content": { "msgtype": "m.text", "body": format!("edited {}", seq - 1) }, "m.relates_to": { "rel_type": "m.replace", "event_id": format!("${}", seq - 1) } }),
+            _ => json!({ "msgtype": "m.text", "body": format!("number {seq} is here") }),
+        };
+        let raw = json!({ "event_id": format!("${seq}"), "type": "m.room.message", "sender": "@a:x", "origin_server_ts": 1_700_000_000_000_i64 + seq * 1000, "content": content }).to_string();
+        EvRecord { seq, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None }
+    }
+
+    async fn page(s: &Store, seqs: std::ops::Range<i64>) {
+        let mut b = Batch::default();
+        seqs.rev().for_each(|n| b.event("!a:x", &said(n)).unwrap());
+        s.commit(b, false).await.unwrap();
+    }
+
+    async fn pieces(s: &Store) -> i64 {
+        s.db.read(|db| Ok(db.one("SELECT count(DISTINCT segid) FROM words_idx", (), |r| r.get(0))?.unwrap_or(0))).await.unwrap()
+    }
+
+    async fn right(s: &Store, count: i64) {
+        s.db.write(|tx| tx.run("INSERT INTO words (words) VALUES ('integrity-check')", ())).await.unwrap();
+        let found = |q: &str| s.search(q.into(), None, Default::default(), None, 100_000, true);
+        let edited = found("edited").await.unwrap();
+        assert_eq!(edited.len() as i64, count / 64);
+        assert!(edited.is_sorted_by_key(|h| std::cmp::Reverse(h.ts)));
+        assert_eq!(found("is here").await.unwrap().len() as i64, count - count / 64 * 2);
+        assert_eq!(found("number 1000 is").await.unwrap().len(), 1);
+    }
+
+    fn run(name: &str, f: impl AsyncFnOnce(Store, String)) {
+        let dir = std::env::temp_dir().join(format!("chat-fill-{name}-{}", std::process::id())).to_str().unwrap().to_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+            f(Store::open(&dir, &[0; 32]).await.unwrap(), dir.clone()).await;
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// History comes newest first, and chats have edits: neither may leave the index in a piece a message.
+    #[test]
+    fn a_chat_with_edits_fills_the_index_in_few_pieces() {
+        run("few", async |s, _| {
+            for p in (0..32).rev() {
+                page(&s, p * 256..p * 256 + 256).await;
+            }
+            let n = pieces(&s).await;
+            assert!(n <= 16, "{n} pieces");
+            right(&s, 8192).await;
+            s.close();
+        });
+    }
+
+    /// How long a store that was filled in pieces is mended for, and the longest anything waits for a step of it.
+    #[test]
+    #[ignore]
+    fn mending() {
+        run("mending", async |s, _| {
+            let number = |name: &str, or: i64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+            let (count, by) = (number("MESSAGES", 1 << 17), number("PAGES", MEND));
+            page(&s, count..count + 1).await;
+            let words = "quick coffee yesterday near your place really good shall go again friday rain okay maybe later tonight then see you there".split(' ').collect::<Vec<_>>();
+            for p in (0..count / 512).rev() {
+                let words = words.clone();
+                s.db.write(move |tx| {
+                    for n in (p * 512..p * 512 + 512).rev() {
+                        let body: Vec<_> = (0..8).map(|k| words[(n * 7 + k * k * 5) as usize % words.len()]).collect();
+                        tx.raw().prepare_cached("INSERT INTO events (n, room, seq, h, body, sender, ts, v) VALUES (?1, 1, ?1, ?1 * 0x9E3779B1, ?2, '@a:x', ?1, x'00')")?.execute(params![n, body.join(" ")])?;
+                        // As SQLite did for every row whose trigger wrote to the index.
+                        tx.raw().prepare_cached("INSERT INTO words (words) VALUES ('flush')")?.execute([])?;
+                    }
+                    Ok(())
+                }).await.unwrap();
+            }
+            let had = pieces(&s).await;
+            let (all, mut worst, mut steps) = (std::time::Instant::now(), 0.0f64, 0);
+            loop {
+                let t = std::time::Instant::now();
+                let more = s.mend_by(by).await.unwrap();
+                worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+                steps += 1;
+                if !more { break }
+            }
+            println!("{count} rows, {had} pieces, {by} pages a step: {:.1} s in {steps} steps, the longest {worst:.0} ms, {} left", all.elapsed().as_secs_f64(), pieces(&s).await);
+            s.close();
+        });
+    }
+
+    /// Updated halfway through: what the version before left in pieces is right, the rest goes in
+    /// whole, and the pieces are put together.
+    #[test]
+    fn a_fill_begun_by_the_version_before_ends_right_and_whole() {
+        run("half", async |s, dir| {
+            // As it was: each row by itself, backwards, its trigger putting its words in.
+            for p in (16..32).rev() {
+                for n in (p * 256..p * 256 + 256).rev() {
+                    page(&s, n..n + 1).await;
+                }
+            }
+            s.close();
+            let s = Store::open(&dir, &[0; 32]).await.unwrap();
+            for p in (0..16).rev() {
+                page(&s, p * 256..p * 256 + 256).await;
+            }
+            right(&s, 8192).await;
+            while s.mend().await.unwrap() {}
+            assert!(!s.mend().await.unwrap());
+            assert_eq!(pieces(&s).await, 1);
+            right(&s, 8192).await;
+            s.close();
+        });
+    }
+}
+
+/// Today's phones: what the version before this one left, opened by this one.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod updating {
+    use super::*;
+    use serde_json::json;
+
+    const KEY: [u8; 32] = [3; 32];
+    const ROOM: &str = "!a:x";
+
+    fn raw(seq: i64) -> String {
+        let content = if seq % 32 == 0 {
+            json!({ "msgtype": "m.image", "body": "a.jpg", "url": format!("mxc://x/{seq}"), "info": { "w": 1200, "h": 1600 } })
+        } else {
+            json!({ "msgtype": "m.text", "body": format!("number {seq} and some words that people say to each other") })
+        };
+        json!({ "event_id": format!("${seq}"), "type": "m.room.message", "sender": "@a:x", "origin_server_ts": 1_600_000_000_000_i64 + seq * 150_000, "content": content }).to_string()
+    }
+
+    /// The first two steps of the schema, each event in a row of its own, and what isn't sent yet.
+    async fn before(dir: &str, count: i64) {
+        let Schema::Keep(mut steps) = schema() else { unreachable!() };
+        steps.truncate(2);
+        let (path, _) = rt::store_paths(dir).unwrap();
+        let db = aza_store::Store::open(Options::new(path, Schema::Keep(steps)).key(KEY).cache(16384, 4096));
+        db.ready().await.unwrap();
+        for from in (0..count).step_by(4096) {
+            db.write(move |tx| {
+                let c = tx.raw();
+                c.execute("INSERT OR IGNORE INTO rooms (id, n, v) VALUES (?1, 1, x'00')", [ROOM])?;
+                for seq in from..(from + 4096).min(count) {
+                    let rec = EvRecord { seq, raw: raw(seq), clear: None, shield: None, utd: None, txn: None, redacted_by: None };
+                    let (v, words) = (pack(&rec).unwrap(), (seq % 32 != 0).then(|| format!("number {seq} and some words that people say to each other")));
+                    let ts = 1_600_000_000_000_i64 + seq * 150_000;
+                    c.prepare_cached("INSERT INTO events (n, room, seq, h, body, sender, ts, v) VALUES (?1, 1, ?2, ?3, ?4, '@a:x', ?5, ?6)")?
+                        .execute(params![order_key(ts as u64), seq, hash(&format!("${seq}")), words, ts, encode(None, v)])?;
+                }
+                Ok(())
+            }).await.unwrap();
+        }
+        db.write(|tx| {
+            tx.run("INSERT INTO files (k, v) VALUES ('a photo not sent', x'0102')", ())?;
+            tx.run("INSERT INTO meta (k, v) VALUES ('a message not sent', x'03')", ())
+        }).await.unwrap();
+        db.close().wait().unwrap();
+    }
+
+    fn size(dir: &str) -> u64 {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum()
+    }
+
+    async fn all_there(s: &Store, count: i64) {
+        let of = |sql: &'static str| s.db.read(move |db| Ok(db.one(sql, (), |r| r.get::<_, Vec<u8>>(0))?));
+        assert_eq!(of("SELECT v FROM files WHERE k = 'a photo not sent'").await.unwrap(), Some(vec![1, 2]));
+        assert_eq!(of("SELECT v FROM meta WHERE k = 'a message not sent'").await.unwrap(), Some(vec![3]));
+        let events = s.events_before(ROOM, i64::MAX, count as u32 + 1).await.unwrap();
+        assert_eq!(events.len() as i64, count);
+        assert!(events.iter().enumerate().all(|(i, e)| e.seq == i as i64 && e.raw == raw(e.seq)));
+        let found = s.search("number 77 and".into(), None, Default::default(), None, count as u32, true).await.unwrap();
+        assert!(found.iter().any(|h| h.id == "$77"));
+    }
+
+    fn run(f: impl Future<Output = ()>) {
+        tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(f);
+    }
+
+    /// In a process of its own, which is killed: opens the store and makes pages until then.
+    #[test]
+    #[ignore]
+    fn child() {
+        let dir = std::env::var("STORE").unwrap();
+        run(async {
+            let s = Store::open(&dir, &KEY).await.unwrap();
+            println!("open");
+            while !s.index("@a:x", None, 8, true).await.unwrap().is_empty() {}
+            println!("done");
+        });
+    }
+
+    #[test]
+    fn it_is_all_there_whenever_the_first_opening_is_killed() {
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("chat-killed-{}", std::process::id())).to_str().unwrap().to_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        run(before(&dir, 16384));
+        for n in 0..24_u64 {
+            let mut child = Command::new(std::env::current_exe().unwrap()).args(["updating::child", "--ignored", "--nocapture"]).env("STORE", &dir)
+                .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(4 + n * n));
+            let _ = child.kill();
+            child.wait().unwrap();
+        }
+        run(async {
+            let s = Store::open(&dir, &KEY).await.unwrap();
+            all_there(&s, 16384).await;
+            while !s.index("@a:x", None, 8, true).await.unwrap().is_empty() {}
+            let made = s.db.read(|db| Ok(db.one("SELECT count(*) FROM pages p JOIN page_rows r USING (room, at) WHERE p.fresh = 1", (), |r| r.get::<_, i64>(0))?)).await.unwrap();
+            assert_eq!(made, Some(64));
+            s.close();
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// How long the first opening takes, a page before any was made, and what it needs on the disk.
+    #[test]
+    #[ignore]
+    fn first_opening() {
+        let count: i64 = std::env::var("MESSAGES").ok().and_then(|n| n.parse().ok()).unwrap_or(1 << 18);
+        let dir = std::env::temp_dir().join("chat-first-opening").to_str().unwrap().to_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        run(async {
+            before(&dir, count).await;
+            let had = size(&dir);
+            let t = std::time::Instant::now();
+            let s = Store::open(&dir, &KEY).await.unwrap();
+            let opened = t.elapsed();
+            let r = pages::Reader::new(&s, "@a:x");
+            let t = std::time::Instant::now();
+            r.table(ROOM.into(), i64::MAX, None, false).wait().unwrap();
+            r.pages(ROOM.into(), vec![(count >> 8) / 2], false).wait().unwrap();
+            println!("{count} events, {} MB: opened in {opened:.0?}, a page from the middle after {:.0?} more", had / 1_000_000, t.elapsed());
+            let (t, mut most) = (std::time::Instant::now(), 0);
+            while !s.index("@a:x", None, 8, true).await.unwrap().is_empty() { most = most.max(size(&dir)) }
+            println!("all pages made in {:.1} s; at most {} MB on the way", t.elapsed().as_secs_f64(), most / 1_000_000);
+            all_there(&s, count).await;
+            s.close();
+            println!("{} MB in the end", size(&dir) / 1_000_000);
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// SHA-256 of each step a store out there has taken.
+#[test]
+fn the_steps_that_shipped_stay_as_they_were() {
+    use sha2::Digest;
+    const SHIPPED: [&str; 2] = ["60a57d04892c0dc59d30185f01b2ab8d9d9f5fca5bf97c86e4d2571a499660b6", "f92b58bca6e2c51e6455aa0b9790dd161215049cc317300f80055b4c0940b86d"];
+    let Schema::Keep(steps) = schema() else { panic!() };
+    for (step, was) in steps.iter().zip(SHIPPED) {
+        let is: String = sha2::Sha256::digest(step.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(is, was);
     }
 }
 
@@ -687,21 +1017,21 @@ fn search_pages_do_not_skip_messages_sent_in_the_same_millisecond() {
             }
             store.commit(batch, false).await.unwrap();
         }
-        let burst = store.search("burst".into(), None, Default::default(), None, 1000).await.unwrap();
+        let burst = store.search("burst".into(), None, Default::default(), None, 1000, true).await.unwrap();
         assert_eq!(burst.len(), 400);
         assert!(burst.is_sorted_by_key(|h| std::cmp::Reverse(h.ts)));
         for scope in [None, Some(vec!["!a:x".to_owned()]), Some(vec!["!a:x".to_owned(), "!b:x".to_owned()])] {
             for term in ["o", "ok", "OKAY", "kay"] {
-                let mut rows = store.search(term.into(), scope.clone(), Default::default(), None, 100).await.unwrap();
+                let mut rows = store.search(term.into(), scope.clone(), Default::default(), None, 100, true).await.unwrap();
                 assert_eq!(rows.len(), 100);
                 let cursor = rows.last().unwrap().cursor;
-                rows.extend(store.search(term.into(), scope.clone(), Default::default(), Some(cursor), 100).await.unwrap());
+                rows.extend(store.search(term.into(), scope.clone(), Default::default(), Some(cursor), 100, true).await.unwrap());
                 assert_eq!(rows.len(), 101);
                 assert_eq!(rows.iter().map(|h| &h.id).collect::<std::collections::HashSet<_>>().len(), 101);
             }
         }
-        assert!(store.search("okay".into(), None, ["@a:x".into()].into(), None, 100).await.unwrap().is_empty());
-        assert!(store.search("okay".into(), Some(vec![]), Default::default(), None, 100).await.unwrap().is_empty());
+        assert!(store.search("okay".into(), None, ["@a:x".into()].into(), None, 100, true).await.unwrap().is_empty());
+        assert!(store.search("okay".into(), Some(vec![]), Default::default(), None, 100, true).await.unwrap().is_empty());
         store.close();
         std::fs::remove_dir_all(dir).unwrap();
     });
@@ -714,7 +1044,7 @@ fn first_batch_dictionary_is_bounded_and_reopens() {
     for i in 0..150 {
         b.writes.push(Write::Event {
             room: "chat".into(), seq: i, id: format!("event-{i}"), ts: i as u64,
-            utd: None, v: format!("example event {i} {}", "hello".repeat(400)).into_bytes(), text: None,
+            about: vec![], utd: None, v: format!("example event {i} {}", "hello".repeat(400)).into_bytes(), text: None,
         });
     }
     let (sample, encoder) = b.initial_dictionary().unwrap();

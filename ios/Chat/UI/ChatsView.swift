@@ -36,7 +36,7 @@ struct ChatsView: View {
                 .scrollDismissesKeyboard(.interactively)
         } else {
         ScrollView {
-            LazyVStack(spacing: 2) {
+            LazyVStack(spacing: 0) {
                 ForEach(sections) { section in
                     if let title = section.title { label(title) }
                     if section.id == .invite {
@@ -117,7 +117,7 @@ struct ChatsView: View {
 
     /// What the search found, read from the bottom up: the chats by name, the messages above them.
     private func found(_ chats: [RoomEntry], _ search: MessageSearch.Query) -> some View {
-        LazyVStack(spacing: 2) {
+        LazyVStack(spacing: 0) {
             MessageSearchFooter(messages: messages, query: search)
             if chats.isEmpty, messages.hits.isEmpty, messages.state == .done {
                 EmptyState(icon: "search", title: "No results") {
@@ -471,7 +471,7 @@ struct RoomRow: View {
             .lineLimit(1)
         }
         .padding(.horizontal, Spacing.margin - ChatsView.rowInset)
-        .frame(minHeight: 68)
+        .frame(minHeight: 64)
         .contentShape(.rect)
     }
 
@@ -561,7 +561,7 @@ struct MessageHitRow: View {
             }
         }
         .padding(.horizontal, Spacing.margin - ChatsView.rowInset)
-        .frame(minHeight: 68)
+        .frame(minHeight: 64)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -698,8 +698,11 @@ nonisolated enum Format {
         let cal = Calendar.current
         if cal.isDateInToday(d) { return "Today" }
         if cal.isDateInYesterday(d) { return "Yesterday" }
-        return d.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        if cal.isDate(d, equalTo: .now, toGranularity: .year) { return d.formatted(.dateTime.weekday(.wide).day().month(.wide)) }
+        return d.formatted(.dateTime.day().month(.wide).year())
     }
+    /// Where the scroller is, as it's dragged.
+    static func month(_ d: Date) -> String { d.formatted(.dateTime.month(.wide).year()) }
 }
 
 /// Read a room's preview inside the row, so offscreen changes never ask

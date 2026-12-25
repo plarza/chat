@@ -3,7 +3,7 @@ import type { TEvent, TItem } from '#lib/protocol.ts';
 type MessageRow = { item: TItem; grouped: boolean; tail: boolean; gap?: boolean; at?: number; /** Photos and videos sent together, this one first: one grid. */ photos?: TEvent[] };
 export type Row = MessageRow | { run: TEvent[]; id: string };
 export const keyOf = (row: Row) => ('run' in row ? row.id : row.item.id);
-type Options = { reveal?: string; fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
+export type RowOptions = { reveal?: string; fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
 
 const isMessage = (e: TEvent) => e.content.type !== 'notice' && e.content.type !== 'call';
 const marker: MessageRow = { item: { kind: 'readMarker', id: 'read-marker' }, grouped: false, tail: true };
@@ -36,7 +36,7 @@ export function timelineRows() {
 		return next;
 	}
 
-	return (source: readonly TItem[], opts: Options): Row[] => {
+	return (source: readonly TItem[], opts: RowOptions): Row[] => {
 		const items: TItem[] = [];
 		let day: TItem | undefined;
 		let readAt = -1;

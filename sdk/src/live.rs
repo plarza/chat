@@ -6,12 +6,13 @@
 //! |---|---|---|
 //! | `rooms` | the chat list | whether it's all there |
 //! | `spaces` | the spaces you're in | |
-//! | `timeline:<room>`, `timeline:<room>|<thread root, pinned or at:event>` | its rows | how far back it is, and what was read up to |
+//! | `timeline:<room>`, `timeline:<room>|<thread root, pinned or at:event>` | its rows, of a room those after its pages | whether it's loading, what was read up to, its first live page, whether all of its history is here |
+//! | `pages:<room>` | which pages of it changed since the last look | |
 //! | `session`, `crypto`, `verification`, `settings`, `history`, `typing:<room>` | one row: the state, as JSON | |
 //! | `events` | what happened since the last look, each a name and JSON | |
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
 
 use aza_store::Change;
@@ -39,6 +40,16 @@ impl Shown for Happened {
     fn put(&self, r: &mut Cells) {
         r.text(&self.0);
         r.text(&self.1);
+    }
+}
+
+/// A page that isn't what it was; -1 for every one.
+struct Changed(i64);
+
+impl Shown for Changed {
+    const COLUMNS: usize = 1;
+    fn put(&self, r: &mut Cells) {
+        r.int(self.0.max(-1));
     }
 }
 
@@ -101,7 +112,8 @@ impl Feeds {
 enum Shows {
     Rooms(Vec<Rc<Summary>>, Option<bool>),
     Spaces(Option<Vec<Rc<spaces::Space>>>),
-    Timeline { key: String, opening: u64, items: Vec<Item>, about: Option<(Pagination, Option<String>)> },
+    Timeline { key: String, opening: u64, items: Vec<Item>, about: Option<(Pagination, Option<String>, i64, bool)> },
+    Pages(Rc<RefCell<BTreeSet<i64>>>),
     State(Option<Rc<str>>),
     Events,
 }
@@ -129,7 +141,10 @@ impl Feed {
                     if let Some(room) = topic.strip_prefix("typing:") {
                         topics::typing(c, room);
                     }
-                    Shows::State(None)
+                    match topic.strip_prefix("pages:") {
+                        Some(room) => Shows::Pages(c.pages.tell(room)),
+                        None => Shows::State(None),
+                    }
                 }
             },
         };
@@ -188,14 +203,24 @@ impl Feed {
                 items.clone_from(&view.items);
                 // Said even when its message is outside the window shown.
                 let read = c.with_room(&view.room, |r| r.rec.account_data.get("m.fully_read").and_then(|x| x["event_id"].as_str()).map(str::to_owned)).flatten();
-                let now = Some((view.pagination, read));
+                let whole = c.with_room(&view.room, |r| timeline::chunks::complete(&r.rec)).unwrap_or(true);
+                let now = Some((view.pagination, read, crate::store::pages::page_of(view.from), whole));
                 if *about != now {
-                    let (pagination, read) = now.as_ref().expect("just made");
-                    out.push(rows::about(js, 2, |r| {
+                    let (pagination, read, live, whole) = now.as_ref().expect("just made");
+                    out.push(rows::about(js, 4, |r| {
                         r.int(*pagination as i64);
                         r.some(read.as_deref());
+                        // JavaScript's numbers end before this: no pages at all.
+                        r.int((*live).max(0));
+                        r.int((*whole).into());
                     }));
                     *about = now;
+                }
+            }
+            Shows::Pages(changed) => {
+                let all: Vec<Changed> = std::mem::take(&mut *changed.borrow_mut()).into_iter().map(Changed).collect();
+                if !all.is_empty() {
+                    out.push(rows::whole(&all, js));
                 }
             }
             Shows::State(shown) => {

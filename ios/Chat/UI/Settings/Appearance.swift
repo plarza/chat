@@ -78,7 +78,7 @@ struct ColorChoice: View {
 /// Appearance's preview: a short exchange drawn with the timeline's own message rows, so every
 /// choice on the page (mode, theme, layout, accent, bubble colours) shows here at once.
 struct AppearancePreview: View {
-    @Environment(Appearance.self) private var appearance
+    @Environment(Looks.self) private var appearance
     @Environment(Session.self) private var session
     @Environment(Reactions.self) private var reactions
     @Environment(\.theme) private var theme

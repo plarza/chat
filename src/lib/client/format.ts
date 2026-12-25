@@ -127,6 +127,10 @@ export function day(ts: number): string {
 	return (d.getFullYear() === today.getFullYear() ? dayFmt : dayYearFmt).format(d);
 }
 
+const monthFmt = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+/** What the scrollbar says while it's dragged. */
+export const month = (ts: number) => monthFmt.format(ts);
+
 /** "Today at 3:04 PM" / "Yesterday at…" / "12/3/26 3:04 PM" — for message headers. */
 export function stamp(ts: number): string {
 	const label = day(ts);

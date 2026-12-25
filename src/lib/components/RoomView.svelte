@@ -36,7 +36,7 @@
 
 	$effect(() => {
 		if (invited) return;
-		const current = new Conversation(roomId, () => toast('Couldn’t load that message', { tone: 'danger' }));
+		const current = new Conversation(roomId);
 		visit = current;
 		return () => {
 			current.destroy();
@@ -137,8 +137,8 @@
 				</div>
 			</div>
 		{:else if visit}
-			{#key visit.display}
-				<Timeline view={visit.display} {roomId} {intro} focus={visit.focus} onpresent={() => visit?.present()} />
+			{#key visit.live}
+				<Timeline view={visit.live} {roomId} {intro} focus={visit.focus} />
 			{/key}
 			<div class="composer-dock pointer-events-none absolute inset-x-0 bottom-0 z-20 *:pointer-events-auto" style="padding-right: var(--pane-w)" bind:clientHeight={composerH}>
 				{#if dmPeer && people.ignored.includes(dmPeer.userId)}

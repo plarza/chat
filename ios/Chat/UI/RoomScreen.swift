@@ -28,9 +28,6 @@ struct RoomScreen: View {
     @State private var showPinned = false
     @State private var viewing: Viewing?
     @State private var jump: String?
-    /// A window of history around a message too far back to be loaded, shown in place of the chat
-    /// until you go back to the present (as the web app does).
-    @State private var around: TimelineModel?
     /// Who else is in a small chat, to say how many are here now.
     @State private var people: [String] = []
     @Namespace private var media
@@ -43,8 +40,7 @@ struct RoomScreen: View {
         let room = rooms.summary(roomId)
         ZStack {
             if let timeline {
-                let shown = around ?? timeline
-                MessageList(timeline: shown, room: room, inThread: threadRoot != nil,
+                MessageList(timeline: timeline, room: room, inThread: threadRoot != nil,
                             root: threadRoot.flatMap { id in
                                 (model.openTimeline(room: roomId)?.items ?? []).lazy.compactMap(\.event).first { $0.eventId == id }
                                     ?? timeline.items.lazy.compactMap(\.event).first { $0.eventId == id }
@@ -53,13 +49,11 @@ struct RoomScreen: View {
                                 && !showInfo && !searching && !showPinned && viewing == nil,
                             media: media, jump: $jump,
                             buffer: buffer,
-                            onFar: { await open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
-                    viewing = Viewing(items: shown.items.compactMap { i in i.event.flatMap { ViewerItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
-                }
-                // A fresh list for the window, and again for the present: each opens on its own place.
-                .id(around.map { "around:\($0.focus ?? "")" } ?? "live")
-            } else {
-                PatientSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                            onView: { item in
+                    // The pictures around it, wherever in the chat it is.
+                    let near = threadRoot == nil ? timeline.pages.flatMap { p in p.find(item.id).map(p.near) } ?? [] : []
+                    viewing = Viewing(items: (near + timeline.items).compactMap { i in i.event.flatMap { ViewerItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
+                })
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) { header(room) }
@@ -73,8 +67,7 @@ struct RoomScreen: View {
                          ),
                          onSent: {
                              if let room = rooms.summary(roomId) { Suggestions.sent(to: room) }
-                             // Sending while reading old history goes back to the present, to what you sent.
-                             present()
+                             jump = nil
                          }) { jump = $0 }
             }
         }
@@ -110,9 +103,6 @@ struct RoomScreen: View {
             timeline = t
             await t?.open()
             guard !Task.isCancelled else { return }
-            // Returning from a thread or the media viewer also restores the search window.
-            await around?.open()
-            guard !Task.isCancelled else { return }
             // Opened at a message (a search result): go to it, however far back.
             if threadRoot == nil, let event = model.jumps.removeValue(forKey: roomId) { jump = event }
         }
@@ -136,35 +126,10 @@ struct RoomScreen: View {
         }
         .onDisappear {
             jump = nil
-            around?.close()
             guard model.session.client != nil else { return }
             buffer.flush()
             timeline?.typing(false)
         }
-    }
-
-    /// Keep the current list until the requested message is ready. The new list takes
-    /// over the same jump, so an older request can never replace a newer selection.
-    private func open(around id: String) async {
-        guard let client = model.session.client else { jump = nil; return }
-        let t = TimelineModel(roomId: roomId, client: client, focus: id)
-        await t.open()
-        guard !Task.isCancelled, jump == id else { t.close(); return }
-        guard !t.failed, t.items.contains(where: { $0.event?.eventId == id }) else {
-            t.close()
-            jump = nil
-            toast("Couldn’t load that message", danger: true)
-            return
-        }
-        around?.close()
-        around = t
-    }
-
-    private func present() {
-        jump = nil
-        guard let t = around else { return }
-        around = nil
-        t.close()
     }
 
     private func stopEditing() {

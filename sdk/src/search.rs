@@ -195,7 +195,7 @@ pub async fn search(c: &Client, query: Query, js: bool) -> Result<Vec<Change>> {
         crate::history::more(c, id).await?;
     }
     let reading = pending().is_some();
-    let mut hits = c.store.search(query.term, rooms.clone(), ignored, before, count.saturating_add(1)).await?;
+    let mut hits = c.store.search(query.term, rooms.clone(), ignored, before, count.saturating_add(1), !reading).await?;
     let more = reading || hits.len() > count as usize;
     hits.truncate(count as usize);
     // Row numbers go by eighths of a second, and a burst runs past its own: within the page what

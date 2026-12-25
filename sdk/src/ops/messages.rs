@@ -7,7 +7,7 @@ use crate::client::Client;
 use crate::error::{Error, Result};
 use std::rc::Rc;
 
-use crate::timeline::{Pagination, paginate, relations, send};
+use crate::timeline::{paginate, relations, send};
 use crate::{api, markdown, media, timeline};
 
 
@@ -15,10 +15,13 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
     let me = c.me.clone();
     Ok(Some(match method {
         "paginate" => json!(paginate_view(c, s(a, "roomId")?, opt(a, "threadRoot"), a["count"].as_u64().unwrap_or(30) as u32).await?),
-        "paginateForward" => {
-            let room = s(a, "roomId")?;
-            let key = format!("{room}|{}", s(a, "threadRoot")?);
-            json!(paginate::detached(c, room, &key, true, a["count"].as_u64().unwrap_or(30) as u32).await?)
+        // The page an event is in, or a moment.
+        "findPage" => json!(c.pages.reader.find(s(a, "roomId")?.to_owned(), opt(a, "eventId").map(str::to_owned), a["ts"].as_u64().unwrap_or(0)).await?),
+        // How tall pages turned out to be in a look.
+        "measured" => {
+            let pages = a["pages"].as_array().into_iter().flatten().filter_map(|p| Some((p[0].as_i64()?, p[1].as_f64()?))).collect();
+            c.pages.reader.measured(s(a, "roomId")?.to_owned(), s(a, "look")?.to_owned(), pages);
+            Value::Null
         }
         "pin" => {
             pin(c, s(a, "roomId")?, s(a, "eventId")?, a["pinned"].as_bool().unwrap_or(true)).await?;
@@ -309,50 +312,12 @@ async fn edit(c: &Client, a: &Value) -> Result<()> {
     Ok(())
 }
 
-/// A page back in a view (room, thread, or window around an event).
+/// A page back in a thread whose chat isn't all here yet. A chat itself has no pages to ask for.
 async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32) -> Result<bool> {
-    let key = match thread {
-        Some(t) => format!("{room}|{t}"),
-        None => room.to_owned(),
-    };
-    let subscription = c.subscription(&key);
-    timeline::set_pagination(c, &key, Pagination::Loading);
-    let out: Result<bool> = async {
-        match thread {
-            Some(t) if t.starts_with("at:") || t == "pinned" => paginate::detached(c, room, &key, false, count).await,
-            Some(t) => paginate::thread_back(c, room, t, count).await,
-            None => {
-                // Show more of what's stored before asking the server.
-                let Some(shown) = c.views.borrow_mut().get_mut(&key).map(|v| {
-                    let shown = v.window;
-                    v.window += count as usize;
-                    shown
-                }) else {
-                    return Ok(true);
-                };
-                let more_loaded = c.with_room(room, |r| {
-                    let from = timeline::chunks::shown_from(&r.rec);
-                    r.events().iter().filter(|e| e.rec.seq >= from && timeline::shown(e) && e.thread_root().is_none()).nth(shown).is_some()
-                }).unwrap_or(false);
-                if more_loaded {
-                    changed(c, room);
-                } else {
-                    paginate::back(c, room, count.max(20)).await?;
-                }
-                timeline::current(c, &key);
-                Ok(c.views.borrow().get(&key).is_none_or(|view| view.at_start()))
-            }
-        }
+    match thread {
+        Some(t) if t != "pinned" => paginate::thread_back(c, room, t, count).await,
+        _ => Ok(true),
     }
-    .await;
-    let state = match &out {
-        Ok(true) => Pagination::Start,
-        _ => Pagination::Idle,
-    };
-    if c.subscription(&key) == subscription {
-        timeline::set_pagination(c, &key, state);
-    }
-    out
 }
 
 pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Option<Vec<u8>>) -> Result<()> {

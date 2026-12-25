@@ -233,9 +233,13 @@ impl Inner {
     }
 
     pub async fn persist(&self, mut batch: Batch, durable: bool) -> Result<()> {
+        // One after another: what the one before is still writing isn't saved yet as far as this
+        // one knows, and would all be written again.
+        let _turn = self.saving.lock().await;
         let through = self.rooms.borrow_mut().prepare(&mut batch)?;
         if !batch.is_empty() {
             self.store.commit(batch, durable).await?;
+            self.pages.wake();
             let released = self.rooms.borrow_mut().acknowledge(through);
             if !released.is_empty() {
                 self.park(released.iter().map(String::as_str));

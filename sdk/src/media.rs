@@ -172,6 +172,14 @@ async fn load_from(c: &Client, src: &Value, size: Option<(u32, u32, bool)>) -> R
     fetch(c, url, size).await
 }
 
+/// A picture for a small one to be made of: `side` long where the server can make it that, or
+/// the whole file. Not kept: only what's made of it is.
+pub async fn small(c: &Client, source: &str, side: u32) -> Result<Arc<Vec<u8>>> {
+    let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
+    let size = src.get("file").is_none().then_some((side, side, false));
+    Ok(load_from(c, &src, size).await?.0)
+}
+
 /// Uploads bytes to the media repository; answers the `mxc://` URI.
 pub async fn upload_bytes(c: &Client, data: &[u8], mimetype: &str, filename: Option<&str>, progress: Option<(rt::Progress, &str)>) -> Result<String> {
     let mut path = "/_matrix/media/v3/upload".to_owned();

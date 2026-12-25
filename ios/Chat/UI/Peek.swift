@@ -19,8 +19,7 @@ struct Peek: View {
             }
             .padding(.horizontal, Spacing.margin).padding(.vertical, 12)
             if let timeline {
-                MessageList(timeline: timeline, room: room, inThread: false, root: nil, readable: false, media: media, jump: .constant(nil), buffer: buffer,
-                            onFar: { _ in }, onPresent: nil, onView: { _ in })
+                MessageList(timeline: timeline, room: room, inThread: false, root: nil, readable: false, media: media, jump: .constant(nil), buffer: buffer, onView: { _ in })
             } else {
                 Color.clear
             }

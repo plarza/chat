@@ -1,5 +1,6 @@
 import AzaList
 import AzaMedia
+import ImageIO
 import SwiftUI
 import UIKit
 
@@ -51,9 +52,25 @@ import UIKit
     private static func target(_ id: String, _ pixels: CGSize) -> Target { Target(pixels, scale: 1, id.hasPrefix("emote:") ? .fit : .fill) }
 
     static func cached(_ id: String, _ pixels: CGSize) -> Any? {
+        // There in the frame its row is: a photo never pops out of nothing.
+        if id.hasPrefix("still:") { return still(id) }
         if let item = item(id, pixels) { return pipeline?.cached(item, target(id, pixels))?.contents }
         return id.hasPrefix("avatar:") ? initial(id, pixels) : nil
     }
+
+    /// The small picture that's kept of every one in every chat; the blur sent with it, in the minutes before it's here.
+    private static func still(_ id: String) -> CGImage? {
+        if let hit = stills.object(forKey: id as NSString) { return hit }
+        let parts = id.dropFirst(6).split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        if parts.count == 2, !parts[1].isEmpty, let data = Media.shared.client?.now({ try $0.preview(source: String(parts[1])) }) ?? nil,
+           let source = CGImageSourceCreateWithData(data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
+            stills.setObject(image, forKey: id as NSString)
+            return image
+        }
+        return parts.first.flatMap { $0.isEmpty ? nil : Preview.blurHash(String($0)).image }
+    }
+    /// 256 of them are 48 MB at most.
+    private static let stills: NSCache<NSString, CGImage> = { let c = NSCache<NSString, CGImage>(); c.countLimit = 256; return c }()
 
     static func load(_ id: String, _ pixels: CGSize) async -> Any? {
         if let item = item(id, pixels), let pipeline, let picture = try? await pipeline.picture(item, target(id, pixels)) { return picture.contents }

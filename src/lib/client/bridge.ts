@@ -89,6 +89,8 @@ function reader(topic: string): (bytes: Uint8Array) => unknown {
 			return state;
 		};
 	}
+	// Which pages of a chat changed; -1: any of them.
+	if (name === 'pages') return (bytes) => Array.from(decode(bytes).changes[0]?.rows ?? [], (r) => r.number(0));
 	if (name === 'rooms') {
 		let rooms: RoomSummary[] = [];
 		let loaded = false;
@@ -171,8 +173,7 @@ export function subscribe<K extends TopicKey>(topic: K, listener: (value: TopicD
 			const live = link!.live(
 				topic,
 				(bytes) => feeds.get(topic) === made && deliver(topic, read(bytes)),
-				// A window around a message that isn't there: open, with nothing in it.
-				() => topic.includes('|at:') && deliver(topic, { items: [], pagination: 'start' }),
+				() => {},
 				{ hidden: UNSEEN.has(topic.split(':')[0]) }
 			);
 			return () => live.stop();

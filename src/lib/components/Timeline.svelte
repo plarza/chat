@@ -3,11 +3,12 @@
 	import { layout, prefs } from '#lib/client/prefs.svelte.ts';
 	import { vanish } from '#lib/client/motion.ts';
 	import type { Snippet } from 'svelte';
-	import { dialogs, List, ListModel, toast } from '#ui';
+	import { dialogs, List, toast } from '#ui';
+	import { ChatHistory, LIVE } from '#lib/client/history.svelte.ts';
 	import { keyOf, timelineRows, type Row } from '#lib/client/timeline-rows.ts';
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
-	import { day, time } from '#lib/client/format.ts';
+	import { day, month, time } from '#lib/client/format.ts';
 	import { galleries, lightbox } from './Lightbox.svelte';
 	import { rooms, session, ui, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
@@ -26,24 +27,28 @@
 		roomId,
 		threadRoot,
 		intro,
-		focus,
-		onpresent
-	}: { view: TimelineView; roomId: string; threadRoot?: string; intro?: Snippet; focus?: { id: string; n: number }; onpresent?: () => void } = $props();
-
-	/** A window of history around a message, not the live end of the room. */
-	const around = untrack(() => !!view.threadRoot?.startsWith('at:'));
+		focus
+	}: { view: TimelineView; roomId: string; threadRoot?: string; intro?: Snippet; focus?: { id: string; n: number } } = $props();
 
 	/** The conversation as the page has it; `list` draws what's on screen of it. */
 	let pane = $state<HTMLDivElement>();
 	let list = $state<ReturnType<typeof List<Row>>>();
-	let atBottom = $state(!untrack(() => view.threadRoot?.startsWith('at:')));
+	let atBottom = $state(true);
 	let typing = $state<string[]>([]);
 
 	let expanded = $state<Record<string, boolean>>({});
 	const project = timelineRows();
-	const rows = $derived(project(view.items, {
-		reveal: focus?.id, fullyRead: view.fullyRead, threadRoot, showDeleted: prefs.showDeleted, showUpdates: prefs.showUpdates
-	}));
+	const options = $derived({ reveal: focus?.id, fullyRead: view.fullyRead, threadRoot, showDeleted: prefs.showDeleted, showUpdates: prefs.showUpdates });
+	/** All of the chat before its live end. A thread is all live. */
+	const history = untrack(() => new ChatHistory(roomId));
+	$effect(() => () => history.destroy());
+	/** The live end: it goes on from the page before it, the day and who's speaking too. */
+	const rows = $derived.by(() => {
+		const lead = history.lead;
+		if (!lead || threadRoot || lead.kind !== 'event') return project(view.items, options);
+		const [first] = view.items, goesOn = first?.kind === 'day' && new Date(first.ts).toDateString() === new Date(lead.ts).toDateString();
+		return project([lead, ...(goesOn ? view.items.slice(1) : view.items)], options).filter((row) => !('item' in row) || row.item !== lead);
+	});
 
 	const noticeText = (e: TEvent) => (e.content.type === 'notice' ? e.content.text : '');
 	function summary(run: TEvent[]) {
@@ -51,30 +56,32 @@
 		return `${shown} and ${run.length - 2} more`;
 	}
 
-	const model = new ListModel<Row>({ key: keyOf });
+	const model = history.rows;
 	const visible = () => pane?.querySelector<HTMLElement>('.aza-scroller') ?? undefined;
 	/** What the header and the composer cover. */
 	let inset = $state({ start: 0, end: 0 });
-	/** The message a window opened at, held in the middle until the reader moves. */
-	let centred: string | undefined;
-	/** Whether it's still there, or as near as the rows leave room for. However the reader moved, it isn't. */
-	function inMiddle() {
-		const box = visible(), hit = centred && box?.querySelector(`[data-row="${CSS.escape(centred)}"]`);
-		if (!box || !hit) return false;
-		const view = box.getBoundingClientRect(), row = hit.getBoundingClientRect();
-		const off = row.top + row.height / 2 - (view.top + inset.start + (view.height - inset.start - inset.end) / 2);
-		return Math.abs(off) < 8 || (off < 0 ? box.scrollTop <= 1 : box.scrollTop + box.clientHeight >= box.scrollHeight - 1);
-	}
 	$effect.pre(() => {
 		const next = rows;
-		untrack(() => {
-			if (centred && !inMiddle()) centred = undefined;
-			// At its very top a list stays at the top, whatever comes in above: around a message, it stays on what's read.
-			const at = around && !centred && !visible()?.scrollTop ? list?.place() : undefined;
-			model.set(next);
-			if (centred && list) list.scrollTo(centred, { at: 'center' });
-			else if (at) list?.restore(at);
-		});
+		untrack(() => history.show(next));
+	});
+	$effect.pre(() => {
+		const opts = options;
+		untrack(() => history.arrange(opts));
+	});
+	$effect(() => {
+		if (!threadRoot && view.live !== undefined) void history.open(view.live);
+	});
+	// What heights go by: how wide the messages are, how large their words, and how they're laid out.
+	$effect(() => {
+		const el = pane, bubbles = layout.bubbles;
+		if (!el || threadRoot) return undefined;
+		const look = () => {
+			const row = el.querySelector<HTMLElement>('.read-col');
+			history.resize({ width: row?.clientWidth || el.clientWidth, text: parseFloat(getComputedStyle(row ?? el).fontSize) || 16, bubbles });
+		};
+		const ro = new ResizeObserver(look);
+		ro.observe(el);
+		return () => ro.disconnect();
 	});
 	let selectedId = $state<string>();
 	$effect(() => {
@@ -123,43 +130,59 @@
 	const foreground = () => document.visibilityState === 'visible' && document.hasFocus();
 	let shownAt = Date.now();
 	$effect(() => () => {
-		if (atBottom && !around && !threadRoot && view.ready && Date.now() - shownAt > 2000 && !covered && foreground()) void view.markAllRead();
+		if (atBottom && !threadRoot && view.ready && Date.now() - shownAt > 2000 && !covered && foreground()) void view.markAllRead();
 	});
 	const toMarker = () => list?.scrollTo('read-marker', { at: 'center', smooth: true });
 
 	// Going to a message: once its row is here, and only once for each time it's asked for.
 	let requested: number | undefined;
+	/** Where the reader was before going to a message: the way back is to there. */
+	let back = $state.raw<NonNullable<ReturnType<NonNullable<typeof list>['place']>>>();
 	let flashing: string | undefined = $state();
 	let flashTimer: ReturnType<typeof setTimeout>;
 	$effect(() => () => clearTimeout(flashTimer));
 	$effect(() => {
-		if (!focus || requested === focus.n || !list) return;
-		const hit = rows.find((row) => 'item' in row && row.item.kind === 'event' && (row.item.eventId === focus.id || row.photos?.some((p) => p.eventId === focus.id)));
-		if (!hit) return;
-		requested = focus.n;
-		const key = keyOf(hit);
-		list.scrollTo(key, { at: 'center' });
-		centred = around ? key : undefined;
-		clearTimeout(flashTimer);
-		flashing = key;
-		flashTimer = setTimeout(() => (flashing = undefined), 1600);
+		const to = focus;
+		if (!to || requested === to.n || !list || !view.ready) return;
+		requested = to.n;
+		untrack(() => void go(to.id, to.n));
 	});
+	const holds = (row: Row, id: string) => 'item' in row && row.item.kind === 'event' && (row.item.eventId === id || !!row.photos?.some((p) => p.eventId === id));
+	/** To a message, wherever in the chat it is. Only in a new device's first minute can it still be on its way. */
+	async function go(id: string, n: number) {
+		let at: { page: number; key: string } | undefined;
+		for (let tries = 0; tries < 64; tries++) {
+			const here = rows.find((row) => holds(row, id));
+			at = here ? { page: LIVE, key: keyOf(here) } : threadRoot ? undefined : await history.find(id);
+			if (focus?.n !== n) return;
+			if (at || (view.whole && history.ready) || threadRoot) break;
+			await new Promise((r) => setTimeout(r, 256));
+		}
+		if (!at || !list) {
+			toast('That message isn’t in this chat any more', { tone: 'danger' });
+			return;
+		}
+		const was = list.place();
+		await tick();
+		list.scrollTo(at, { at: 'center' });
+		if (opened && at.page !== LIVE) back ??= was;
+		clearTimeout(flashTimer);
+		flashing = at.key;
+		flashTimer = setTimeout(() => (flashing = undefined), 1600);
+	}
 	// Opened where you left off, when what's new is more than a screenful.
 	let opened = false;
 	$effect(() => {
-		if (opened || !view.ready || !list || !rows.length) return;
+		if (opened || !view.ready || !list || !(threadRoot || history.ready)) return;
 		opened = true;
-		if (!around && !focus && model.indexOf('read-marker') >= 0) void tick().then(() => list?.scrollTo('read-marker', { at: 'start' }));
+		if (focus) return;
+		if (model.indexOf('read-marker') >= 0) void tick().then(() => list?.scrollTo('read-marker', { at: 'start' }));
+		// Further up than what's live: the line is in its page.
+		else if (!threadRoot && view.fullyRead && !view.items.some((i) => i.kind === 'event' && i.eventId === view.fullyRead)) void history.find(view.fullyRead).then((at) => { if (at && !focus) list?.scrollTo({ page: at.page, key: 'read-marker' }, { at: 'start' }); });
 	});
 
-	function onedge(side: 'start' | 'end') {
-		if (!view.ready) return;
-		if (side === 'start' && view.pagination === 'idle') void view.paginate();
-		if (side === 'end' && view.forward === 'idle') void view.paginateForward();
-	}
-
 	$effect(() => {
-		const mine = () => view.items;
+		const mine = () => [...history.items(), ...view.items];
 		galleries.add(mine);
 		return () => { galleries.delete(mine); };
 	});
@@ -169,11 +192,11 @@
 	$effect.pre(() => {
 		const last = view.items.at(-1);
 		if (!last || last.id === lastId) return;
-		if (!around && lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
+		if (lastId && last.kind === 'event' && last.isOwn && last.isLocal) {
 			void tick().then(toBottom);
 			if (untrack(() => rows.some((r) => 'item' in r && r.item.kind === 'readMarker'))) void view.markAllRead();
 		}
-		if (lastId && !around && !untrack(() => atBottom)) {
+		if (lastId && !untrack(() => atBottom)) {
 			const from = view.items.findIndex((i) => i.id === lastId);
 			if (from >= 0) below = [...untrack(() => below), ...view.items.slice(from + 1).flatMap((i) => i.kind === 'event' && !i.isOwn && i.content.type !== 'notice' ? [{ id: i.id, mention: forYou(i) }] : [])];
 		}
@@ -199,7 +222,7 @@
 	});
 	$effect(() => {
 		void view.items.length;
-		if (!atBottom || !active || covered || !view.ready || around) return;
+		if (!atBottom || !active || covered || !view.ready) return;
 		const r = rooms.get(roomId);
 		if (!threadRoot && r && r.unread.messages === 0 && r.unread.notifications === 0 && !r.unread.marked) return;
 		const markTimer = setTimeout(() => {
@@ -214,7 +237,7 @@
 	});
 
 	// Touch: swipe a message left to reply to it, double-tap it to like it.
-	const findEvent = (id: string) => view.items.find((i): i is TEvent => i.kind === 'event' && i.id === id);
+	const findEvent = (id: string) => view.items.find((i): i is TEvent => i.kind === 'event' && i.id === id) ?? history.event(id);
 	function reply(id: string) {
 		const item = findEvent(id);
 		if (!item) return;
@@ -249,10 +272,16 @@
 
 	function toBottom() {
 		below = [];
+		back = undefined;
 		list?.scrollTo('end', { smooth: true });
 	}
-	/** Down to what names you first, then to the latest. */
+	/** Back to where you were, then down to what names you first, then to the latest. */
 	function down() {
+		if (back) {
+			const to = back;
+			back = undefined;
+			return list?.restore(to);
+		}
 		const first = below.find((m) => m.mention);
 		if (!first) return toBottom();
 		below = below.filter((m) => m !== first);
@@ -262,8 +291,9 @@
 	// Selecting messages with the keyboard: the composer's
 	// shortcut selects the newest; arrows move; keys act on the selected one.
 	function select(at: number, direction: 1 | -1) {
-		for (let i = at; i >= 0 && i < rows.length; i += direction) {
-			const row = rows[i];
+		for (let i = at; i >= 0 && i < model.total; i += direction) {
+			const row = model.at(i);
+			if (!row) return;
 			if ('run' in row || row.item.kind !== 'event' || row.item.content.type === 'notice' || row.item.content.type === 'call') continue;
 			selectedId = row.item.id;
 			list?.scrollTo(keyOf(row), { smooth: true });
@@ -310,7 +340,7 @@
 		if (!el) return;
 		const start = () => {
 			list?.focus();
-			select(rows.length - 1, -1);
+			select(model.total - 1, -1);
 		};
 		el.addEventListener('selectmessages', start);
 		return () => el.removeEventListener('selectmessages', start);
@@ -342,17 +372,11 @@
 		{@attach fromAction(messageGestures, () => ({ reply, like }))}
 	>
 		<div data-inset aria-hidden="true" class="pointer-events-none absolute inset-x-0" style="top: var(--head-h, 0px); height: calc(var(--comp-h, 0px) + var(--typing-h, 0px))"></div>
-		<List bind:this={list} {model} label="Messages" role="log" anchor={around ? 'start' : 'end'} estimate={56} {inset} bind:atEnd={atBottom}
-			keep={selectedId ? ['read-marker', selectedId] : ['read-marker']} {onedge} {onvisible} class="h-full">
+		<List bind:this={list} {model} label="Messages" role="log" anchor="end" estimate={56} {inset} bind:atEnd={atBottom} bar
+			mark={(i) => month(history.rows.time(i))} keep={selectedId ? ['read-marker', selectedId] : ['read-marker']} {onvisible} class="h-full">
 			{#snippet before()}
 				<div class="read-col">
-					{#if view.pagination === 'start' || (view.ready && view.items.some((i) => i.kind === 'start'))}
-						{@render intro?.()}
-					{:else}
-						<div class="flex justify-center py-6 text-subtle">
-							{#if !view.ready || view.pagination === 'loading'}<span class="icon-[lucide--loader-circle] size-5 animate-spin"></span>{:else}<span class="size-5"></span>{/if}
-						</div>
-					{/if}
+					{#if view.ready && view.whole}{@render intro?.()}{/if}
 				</div>
 			{/snippet}
 			{#snippet row(row: Row)}
@@ -414,22 +438,17 @@
 		</div>
 	{/if}
 
-	{#if typingText && atBottom && !around}
+	{#if typingText && atBottom}
 		<p out:vanish={{ scale: 1, duration: 120 }} class="typing-line animate-fade absolute flex items-center gap-2 text-[13px] text-muted" style="bottom: var(--comp-h, 0px); height: var(--typing-h); padding-top: {layout.bubbles ? 6 : 3}px; left: calc(max(0px, min(calc((100vw - var(--read-w, 100%)) / 2 - var(--side-w, 0px)), calc(100% - var(--pane-w, 0px) - var(--read-w, 100%)))) + var(--typing-inset, 72px))">
 			<span class="typing-dots text-muted" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
 			{typingText}
 		</p>
 	{/if}
 
-	{#if around || !atBottom}
+	{#if !atBottom}
 		<!-- On the reading column, at the composer's right edge: it stays put as panes open and close. -->
 		<div out:vanish={{ y: 6, scale: 1 }} class="pointer-events-none absolute inset-x-0 z-10" style="bottom: calc(var(--comp-h, 0px) + 12px); padding-right: var(--pane-w, 0px)">
 		<div class="read-col flex justify-end px-3">
-			{#if around}
-				<button class="floating animate-pop pointer-events-auto flex h-10 items-center gap-1.5 rounded-full pr-4 pl-3.5 text-sm font-medium text-muted hover:text-fg" onclick={onpresent}>
-					<span class="icon-[lucide--arrow-down] size-4"></span>Jump to present
-				</button>
-			{:else}
 				<!-- Scrolled up while someone types: the dots come along on the way back down. -->
 				<button class="floating animate-pop pointer-events-auto relative grid size-10 place-items-center rounded-full text-muted hover:text-fg" aria-label={typingText ? `Jump to latest · ${typingText}` : 'Jump to latest'} title={typingText || undefined} onclick={down}>
 					{#if below.length}
@@ -441,7 +460,6 @@
 						<span class="icon-[lucide--arrow-down] size-4"></span>
 					{/if}
 				</button>
-			{/if}
 		</div>
 		</div>
 	{/if}

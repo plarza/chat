@@ -4,8 +4,8 @@ import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The messages, newest at the bottom; older ones load as you scroll up. AzaList draws them
-/// (MessageLayout); this decides what they are, where the list stands and what a touch does.
+/// The messages, all of them, newest at the bottom: pages of what the device has (ChatPages), then the live end. AzaList
+/// draws them (MessageLayout); this decides what they are, where the list stands and what a touch does.
 struct MessageList: View {
     let timeline: TimelineModel
     let room: RoomSummary?
@@ -16,14 +16,10 @@ struct MessageList: View {
     let media: Namespace.ID
     @Binding var jump: String?
     let buffer: ChatDraft
-    /// A message that isn't loaded: the screen opens the history around it.
-    let onFar: (String) async -> Void
-    /// Showing history around a message: back to the present.
-    let onPresent: (() -> Void)?
     let onView: (ViewerItem) -> Void
 
     @Environment(AppModel.self) private var model
-    @Environment(Appearance.self) private var appearance
+    @Environment(Looks.self) private var appearance
     @Environment(Prefs.self) private var prefs
     @Environment(NameColors.self) private var nameColors
     @Environment(Rooms.self) private var rooms
@@ -69,55 +65,127 @@ struct MessageList: View {
         var controller: ListController<MessageLine, MessageLook>?
         var press: HoldRecognizer?
         var ahead: Prefetcher?
+        /// The live end's lines, as the list has them.
+        var now: [MessageLine] = []
+        var pages: ChatPages?
+        /// Where you were before you followed a reply, a date or a search result.
+        var back: (page: Int64, id: String, offset: CGFloat)?
+        var look: MessageLook?
+        var isDM = false
+        var rows: ((Int64) -> [MessageLine])?
+    }
+
+    /// The live end's page: after every other.
+    private static let live = Int64.max
+
+    /// What the lines of every page hang on besides their messages.
+    private struct Stamp: Equatable {
+        var pinned: [String], deleted: Bool, updates: Bool, previews: Bool, highlighted: String?, revealed: String?, expanded: Set<String>, links: Int, dark: Bool, isDM: Bool, names: Int
+    }
+    private var stamp: Stamp {
+        Stamp(pinned: room?.pinned ?? [], deleted: prefs.showDeleted, updates: prefs.showUpdates, previews: prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted),
+              highlighted: highlighted, revealed: jump ?? revealed, expanded: expanded, links: links.count, dark: theme.dark, isDM: room?.isDM == true, names: nameColors.of.count)
     }
 
     // MARK: Lines
 
+    /// The live end.
     private func lines() -> [MessageLine] {
-        let items = timeline.items, me = timeline.me
-        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: jump ?? revealed)
-        let pinned = Set(room?.pinned ?? []), previews = prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted)
-        let latestOwn = onPresent == nil ? items.last { $0.event?.isOwn == true && $0.event?.content.isEvent == false }?.id : nil
-        // Whoever read something later read yours too.
-        let seen = items.lastIndex { $0.id == latestOwn }.map { at in Set(items[at...].flatMap { i in (i.event?.readBy.map(\.userId) ?? []) + (i.event.map { $0.isOwn ? [] : [$0.senderId] } ?? []) }).count } ?? 0
-        // A thread's last voice is someone whose picture is usually here already.
-        var faces: [String: String] = [:]
-        for i in items { if let e = i.event, let a = e.senderAvatar { faces[e.senderId] = a } }
-        func ink(_ id: String?) -> CGColor? { id.map { Color.name($0, chosen: nameColors.color($0, dark: theme.dark), dark: theme.dark) } }
-        func message(_ e: TEvent, id: String, grouped: Bool, tail: Bool, root: Bool = false) -> MessageLine {
+        var items = timeline.items
+        let last = root == nil ? timeline.pages?.last : nil
+        // The day goes on from the page before.
+        if let last, case .day(let d)? = items.first?.kind, let e = last.event, Calendar.current.isDate(d, inSameDayAs: e.date) { items.removeFirst() }
+        var out: [MessageLine] = []
+        if let root, let id = root.eventId {
+            out.append(Lines(self, items).message(root, id: id, grouped: false, tail: true, root: true))
+            out.append(MessageLine(id: "replies", kind: .replies(root.threadCount)))
+        }
+        out += lines(items, before: last, live: true)
+        // What was new has been deleted since.
+        if out.last?.kind == .unread { out.removeLast() }
+        // Under the latest message, where their words will come.
+        if !timeline.typing.isEmpty, !inThread, timeline.ready {
+            var faces: [String: String] = [:]
+            for i in items { if let e = i.event, let a = e.senderAvatar { faces[e.senderId] = a } }
+            out.append(MessageLine(id: "typing", kind: .typing(timeline.typing.map { TEvent.Face(id: $0, name: Self.name(of: $0, in: timeline), avatar: faces[$0]) })))
+        }
+        return out
+    }
+
+    /// A page before it.
+    private func lines(page id: Int64) -> [MessageLine] {
+        timeline.pages.map { lines($0.content(id)) } ?? []
+    }
+    private func lines(_ c: ChatPages.Content) -> [MessageLine] {
+        var items: [TItem] = [], day = c.before?.event?.date
+        for i in c.items {
+            if let d = i.event?.date, day.map({ !Calendar.current.isDate($0, inSameDayAs: d) }) ?? true { items.append(TItem(id: "day:\(i.id)", kind: .day(Calendar.current.startOfDay(for: d)))); day = d }
+            items.append(i)
+        }
+        return lines(items, before: c.before, after: c.after)
+    }
+
+    /// What lines are made with, the same for all that are made together.
+    private struct Lines {
+        let me: String, isDM: Bool, inThread: Bool, root: String?, pinned: Set<String>, previews: Bool, highlighted: String?, links: [URL: LinkInfo], latestOwn: String?, seen: Int
+        let faces: [String: String]
+        let ink: (String?) -> CGColor?
+
+        init(_ v: MessageList, _ items: [TItem], live: Bool = true) {
+            me = v.timeline.me; isDM = v.room?.isDM == true; inThread = v.inThread; root = v.root?.eventId
+            pinned = Set(v.room?.pinned ?? []); previews = v.prefs.linkPreviews && (v.room?.isEncrypted != true || v.prefs.linkPreviewsEncrypted)
+            highlighted = v.highlighted; links = v.links
+            let own = live ? items.last { $0.event?.isOwn == true && $0.event?.content.isEvent == false }?.id : nil
+            latestOwn = own
+            // Whoever read something later read yours too.
+            seen = items.lastIndex { $0.id == own }.map { at in Set(items[at...].flatMap { i in (i.event?.readBy.map(\.userId) ?? []) + (i.event.map { $0.isOwn ? [] : [$0.senderId] } ?? []) }).count } ?? 0
+            // A thread's last voice is someone whose picture is usually here already.
+            var faces: [String: String] = [:]
+            for i in items { if let e = i.event, let a = e.senderAvatar { faces[e.senderId] = a } }
+            self.faces = faces
+            let colors = v.nameColors, dark = v.theme.dark
+            ink = { id in id.map { Color.name($0, chosen: colors.color($0, dark: dark), dark: dark) } }
+        }
+
+        func message(_ e: TEvent, id: String, grouped: Bool, tail: Bool, root isRoot: Bool = false) -> MessageLine {
             var e = e
             // The thread's first message stands at its top: replies to it needn't say so.
-            if inThread, let first = self.root?.eventId, e.replyTo?.eventId == first { e.replyTo = nil }
+            if inThread, let root, e.replyTo?.eventId == root { e.replyTo = nil }
             if let f = e.threadFace { e.threadFace?.avatar = faces[f.id] }
-            var l = MessageLine(id: id, kind: .message(e), grouped: grouped, tail: tail, isDM: room?.isDM == true, inThread: inThread)
+            var l = MessageLine(id: id, kind: .message(e), grouped: grouped, tail: tail, isDM: isDM, inThread: inThread)
             l.highlighted = e.eventId != nil && highlighted == e.eventId
             l.pinned = e.eventId.map(pinned.contains) ?? false
             l.forYou = !e.isOwn && e.mentions.contains(me)
-            l.latestOwn = !root && id == latestOwn
+            l.latestOwn = !isRoot && id == latestOwn
             if l.latestOwn { l.seen = seen }
             if !e.isOwn { l.ink = ink(e.senderId) }
             l.quoteInk = ink(e.replyTo?.senderId)
             if previews, case .text(let body, _, .text) = e.content, let url = LinkPreviews.firstLink(body) { l.link = links[url] ?? (LinkPreviews.shared.cached(url) ?? nil) }
             return l
         }
+    }
+
+    private func lines(_ items: [TItem], before: TItem?, after: TItem? = nil, live: Bool = false) -> [MessageLine] {
+        // Only a message says something about the one next to it.
+        func said(_ i: TItem?) -> [TItem] { i.flatMap { if case .message = $0.layout { [$0] } else { nil } } ?? [] }
+        let lead = said(before), trail = said(after), with = lead + items + trail
+        let rows = TimelineRow.make(with, deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: jump ?? revealed)
+        let make = Lines(self, items, live: live)
         var out: [MessageLine] = []
-        if let root, let id = root.eventId {
-            out.append(message(root, id: id, grouped: false, tail: true, root: true))
-            out.append(MessageLine(id: "replies", kind: .replies(root.threadCount)))
-        }
         for row in rows {
+            if row.run == nil, row.index < lead.count || row.index >= with.count - trail.count { continue }
             defer { if row.id == handle.left { out.append(MessageLine(id: "new", kind: .unread)) } }
             if let run = row.run {
-                let each = run.compactMap { items[$0].event.map { Convert.preview($0.content) } }, open = expanded.contains(row.id)
+                let each = run.compactMap { with[$0].event.map { Convert.preview($0.content) } }, open = expanded.contains(row.id)
                 out.append(MessageLine(id: row.id, kind: .run(open ? "\(each.count) changes" : each.prefix(2).joined(separator: ", ") + " and \(each.count - 2) more", open ? each : nil)))
                 continue
             }
-            let item = items[row.index]
+            let item = with[row.index]
             switch item.kind {
             case .event(let e):
                 if e.content.isEvent { out.append(MessageLine(id: row.id, kind: .notice(Convert.preview(e.content), call: { if case .call = e.content { true } else { false } }()))) }
                 else {
-                    let line = message(e, id: row.id, grouped: row.grouped, tail: row.tail)
+                    let line = make.message(e, id: row.id, grouped: row.grouped, tail: row.tail)
                     if let last = out.indices.last, out[last].join(line) { handle.within[row.id] = out[last].id } else { out.append(line); handle.within[row.id] = nil }
                 }
             case .day(let d): out.append(MessageLine(id: row.id, kind: .day(Format.day(d))))
@@ -125,12 +193,6 @@ struct MessageList: View {
             case .readMarker: if handle.left == nil, !opened || !atEnd || !readable { out.append(MessageLine(id: "new", kind: .unread)) }
             case .start: break
             }
-        }
-        // What was new has been deleted since.
-        if out.last?.kind == .unread { out.removeLast() }
-        // Under the latest message, where their words will come.
-        if !timeline.typing.isEmpty, onPresent == nil, !inThread, timeline.ready {
-            out.append(MessageLine(id: "typing", kind: .typing(timeline.typing.map { TEvent.Face(id: $0, name: Self.name(of: $0, in: timeline), avatar: faces[$0]) })))
         }
         return out
     }
@@ -141,24 +203,89 @@ struct MessageList: View {
         latestRow = newest?.id
         if handle.left == nil, let i = now.firstIndex(where: { $0.kind == .unread }), i > 0 { handle.left = now[i - 1].id }
         let sent = newest?.event.map { $0.isOwn && $0.sending } == true && newest?.id != last
-        list.set(now, animated: opened && !reduceMotion && (atEnd || sent))
-        guard !now.isEmpty else { return }
+        handle.now = now
+        handle.isDM = room?.isDM == true
+        handle.look = MessageLook(theme, rows: appearance.layout == .rows)
+        handle.rows = { lines(page: $0) }
+        guard timeline.ready || !now.isEmpty else { return }
+        if handle.pages !== timeline.pages || list.loaded.isEmpty { start() }
+        else { list.change(pages: [Self.live], animated: opened && !reduceMotion && (atEnd || sent)) }
+        guard !now.isEmpty || timeline.pages != nil else { return }
         if !opened, timeline.ready {
             opened = true
             // Where you left off, if what's new is more than a screenful; otherwise the latest.
-            if onPresent == nil, jump == nil, let line = now.first(where: { $0.kind == .unread }) {
+            if jump == nil, let line = now.first(where: { $0.kind == .unread }) {
                 list.scroll(to: line.id, .top, animated: false)
                 atEnd = list.isAtEnd
                 if !atEnd, let i = now.firstIndex(of: line) { arrived(now[(i + 1)...]) }
+            } else if jump == nil, !inThread, let read = timeline.readUpTo, let page = timeline.pages?.find(read), let row = timeline.pages?.content(page).items.first(where: { $0.eventId == read }) {
+                // Further up than what's live: the line is in its page.
+                handle.left = row.id
+                list.change(pages: [page])
+                list.scroll(to: "new", in: page, .top, animated: false)
+                atEnd = list.isAtEnd
             }
         // At the end it follows by itself.
         } else if sent { if !atEnd { latest() } } else if !atEnd, let last, let i = now.lastIndex(where: { $0.id == last }) { arrived(now[(i + 1)...]) }
-        page()
         settle()
     }
 
+    /// Hands the list the whole chat.
+    private func start() {
+        let pages = inThread ? nil : timeline.pages
+        handle.pages = pages
+        list.open(pages: (pages?.order ?? []) + [Self.live], rows: { [handle] id in id == Self.live ? handle.now : handle.rows?(id) ?? [] }, height: { [handle] id, width in
+            guard id != Self.live, let page = handle.pages?.pages[id], let look = handle.look else { return Double(handle.now.count) * 56 }
+            if let h = page.height, page.look == Self.name(look, width) { return h }
+            return page.shape.map { MessageLayout.guess($0, look, width: width, isDM: handle.isDM) } ?? Double(page.rows ?? 160) * 56
+        })
+        list.onNear = { [handle] ids in handle.pages?.ready(ids.filter { $0 != Self.live }) }
+        list.onMeasured = { [handle] id, height, width in if id != Self.live, let look = handle.look { handle.pages?.measured(id, height, look: Self.name(look, width)) } }
+        let coming = { [weak pages, weak timeline] in timeline?.whole == true ? 0 : pages?.coming.count ?? 0 }
+        pages?.onChange = { ids, gone in list.change(pages: ids, gone: gone); list.coming = coming() }
+        list.coming = coming()
+        list.mark = { [handle] page, row in
+            let date = row?.event?.date ?? handle.pages?.time(page)
+            return date.map { Format.month($0) }
+        }
+    }
+
+    /// Lays out every page there is, away from the main thread, so that how far it is to any day is known and not guessed.
+    /// Once for a chat, a width and a text size: it's remembered. Waits while the list moves.
+    private func measureAll() async {
+        guard !inThread, let pages = timeline.pages, let look = handle.look, let traits = list.traits else { return }
+        let name = Self.name(look, traits.width)
+        var below: Int64?
+        #if DEBUG || CHAT_PROOF
+        var off = 0.0, thought = 0.0, all = 0.0, count = 0; let began = Date.now
+        #endif
+        while !Task.isCancelled {
+            let next = pages.unmeasured(name, below: below, most: 16)
+            guard let last = next.last else { break }
+            below = last
+            var known: [(page: Int64, height: Double)] = []
+            for id in next {
+                while list.isMoving || !readable, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(256)) }
+                guard !Task.isCancelled, let c = await pages.quietly(id) else { return }
+                let lines = lines(c)
+                let height = await Task.detached(priority: .utility) { lines.reduce(0.0) { $0 + Double(MessageLayout.make($1, look, traits).height) } }.value
+                #if DEBUG || CHAT_PROOF
+                if let s = pages.pages[id]?.shape { let g = MessageLayout.guess(s, look, width: traits.width, isDM: handle.isDM); off += abs(g - height); thought += g; all += height; count += 1 }
+                #endif
+                pages.measured(id, height, look: name)
+                known.append((id, height))
+            }
+            list.know(known)
+        }
+        #if DEBUG || CHAT_PROOF
+        if count > 0 { NSLog("MEASURED \(count) pages in \(Int(-began.timeIntervalSinceNow)) s: guessed \(Int(thought)) for \(Int(all)) points, a page off by \(Int(off / all * 1000)) in 1000") }
+        #endif
+    }
+
+    /// A look, for what was measured in it.
+    private static func name(_ look: MessageLook, _ width: CGFloat) -> String { "\(Int(width)) \(Int(look.scale * 100)) \(look.rows)" }
+
     private func arrived(_ new: ArraySlice<MessageLine>) {
-        guard onPresent == nil else { return }
         let theirs = new.filter { $0.event.map { !$0.isOwn } ?? false }
         below += theirs.map(\.id)
         mentions += theirs.filter(\.forYou).map(\.id)
@@ -171,23 +298,17 @@ struct MessageList: View {
         list.scroll(to: .end, animated: !reduceMotion)
     }
 
-    /// Down to what names you first, then to the latest.
+    /// Back to where you were, then down to what names you first, then to the latest.
     private func down() {
-        if let first = mentions.first {
+        if let back = handle.back {
+            handle.back = nil
+            list.spot = back
+        } else if let first = mentions.first {
             mentions.removeFirst()
             list.scroll(to: first, .center)
             if let id = list.row(first)?.event?.eventId { flash(id) }
         } else { latest() }
         Haptics.tap()
-    }
-
-    // MARK: More history
-
-    private func page() {
-        guard timeline.ready, jump == nil || timeline.focus != nil else { return }
-        let near = list.visible
-        if !timeline.atStart, near.lowerBound < 24 { Task { await timeline.page(forward: false) } }
-        if !timeline.atEnd, near.upperBound > list.count - 24 { Task { await timeline.page(forward: true) } }
     }
 
     // MARK: Going to a message
@@ -201,16 +322,31 @@ struct MessageList: View {
     }
 
     private func go(to id: String) async {
-        guard let item = await timeline.itemForJump(id, thread: inThread) else {
-            guard !Task.isCancelled, jump == id else { return }
-            if inThread || timeline.focus == id { jump = nil; toast("Couldn’t load that message", danger: true) } else { await onFar(id) }
-            return
+        var page: Int64?, row: String?
+        if let item = await timeline.itemForJump(id, thread: inThread) { row = item.id }
+        // On the device, wherever in the chat. Only in a new device's first minute can it still be on its way.
+        else if !inThread {
+            for _ in 0..<64 {
+                page = timeline.pages?.find(id)
+                guard page == nil, timeline.pages != nil, !timeline.whole, !Task.isCancelled else { break }
+                try? await Task.sleep(for: .milliseconds(256))
+            }
+            row = page.flatMap { p in timeline.pages?.content(p).items.first { $0.eventId == id }?.id }
         }
         guard !Task.isCancelled, jump == id else { return }
+        guard let row else {
+            jump = nil
+            toast("That message isn’t in this chat any more", danger: true)
+            return
+        }
         revealed = id
-        list.set(lines())
-        let row = root?.eventId == id ? id : handle.within[item.id] ?? item.id
-        list.scroll(to: row, .center, animated: opened && !reduceMotion && list.index(of: row).map { abs($0 - list.visible.lowerBound) < 64 } == true)
+        let was = list.spot
+        list.change(pages: list.loaded)
+        if let page { _ = lines(page: page) }
+        let to = root?.eventId == id ? id : handle.within[row] ?? row
+        let near = opened && !reduceMotion && list.index(of: to).map { abs($0 - list.visible.lowerBound) < 64 } == true
+        if opened, !near, handle.back == nil { handle.back = was }
+        list.scroll(to: to, in: page ?? Self.live, .center, animated: near)
         jump = nil
         flash(id)
         Haptics.tap()
@@ -220,15 +356,15 @@ struct MessageList: View {
     private func settle() {
         guard !below.isEmpty else { return }
         let seen = list.visible.upperBound
-        below.removeAll { id in (list.index(of: id) ?? 0) < seen }
-        mentions.removeAll { id in (list.index(of: id) ?? 0) < seen }
+        below.removeAll { id in list.index(of: id).map { $0 < seen } ?? false }
+        mentions.removeAll { id in list.index(of: id).map { $0 < seen } ?? false }
     }
 
     // MARK: Drawing
 
     var body: some View {
         let now = lines()
-        let receipt = readable && timeline.ready && onPresent == nil && jump == nil && atEnd && opened ? timeline.items.last?.id : nil
+        let receipt = readable && timeline.ready && jump == nil && atEnd && opened ? timeline.items.last?.id : nil
         ListView(list, look: MessageLook(theme, rows: appearance.layout == .rows)) { MessageLayout.make($0, $1, $2) }
             .style(chrome)
             .images(Pictures.list)
@@ -242,14 +378,10 @@ struct MessageList: View {
             .controller(attach)
             .overlay(alignment: .topLeading) { source }
             .overlay { bursts }
-            .overlay(alignment: .top) {
-                if timeline.paginating, opened {
-                    ProgressView().controlSize(.small).padding(10).glassEffect(.regular, in: .circle).padding(.top, 8).transition(.opacity)
-                }
-            }
-            .overlay { if !timeline.atStart && !now.contains(where: { $0.event != nil }) { PatientSpinner() } }
             .overlay(alignment: .bottomTrailing) { returning }
             .onChange(of: now, initial: true) { _, now in refresh(now) }
+            // Pages in sight are looked at again when what they're drawn with changes.
+            .onChange(of: stamp) { list.change(pages: list.loaded.filter { $0 != Self.live }) }
             .onAppear(perform: listen)
             .onDisappear { handle.ahead?.stop() }
             .task(id: receipt) {
@@ -263,15 +395,17 @@ struct MessageList: View {
                 await Task.yield()
                 await go(to: jump)
             }
-            .task(id: timeline.olderRevision &+ timeline.newerRevision) { page() }
             .task(id: missingLinks(now)) { await fetchLinks(now) }
+            .task(id: "\(timeline.roomId) \(opened) \(timeline.whole) \(appearance.layout) \(MessageLook(theme, rows: false).scale)") {
+                guard opened, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                await measureAll()
+            }
             .task(id: timeline.roomId) { canPin = (try? await model.session.client?.call("permissions", timeline.roomId, as: Wire.Permissions.self))?.canPin ?? false }
-            .fullScreenCover(item: $held) { h in
+            .over(item: $held) { h in
                 HeldMessage(held: h, quick: reactions.list, actions: actions(h.line), look: MessageLook(theme, rows: appearance.layout == .rows)) { choice in
                     held = nil
                     perform(choice, h.line)
                 }
-                .presentationBackground(.clear)
             }
             .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
                 Button("Delete for everyone", role: .destructive) { if let e = deleting { timeline.delete(e); Haptics.success() }; deleting = nil }
@@ -299,14 +433,7 @@ struct MessageList: View {
     }
 
     @ViewBuilder private var returning: some View {
-        if let onPresent {
-            // Reading old history: the way back to the chat as it is now.
-            Button { onPresent(); Haptics.tap() } label: {
-                Label("Jump to present", icon: "arrow-down").font(.ui(size: 15, weight: .medium)).padding(.leading, 14).padding(.trailing, 16).frame(height: 44)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-            }
-            .buttonStyle(.plain).padding(Spacing.margin)
-        } else if !atEnd, readable {
+        if !atEnd, readable {
             Button(action: down) {
                 Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: .circle)
@@ -368,10 +495,9 @@ struct MessageList: View {
     private func listen() {
         list.onEnd = { now in
             withAnimation(.snappy(duration: 0.2)) { atEnd = now }
-            if now { below = []; mentions = [] }
+            if now { below = []; mentions = []; handle.back = nil }
         }
         list.onVisible = { _ in settle() }
-        list.onReach = { _ in page() }
         list.onAhead = { rows in
             guard let pipeline = Pictures.pipeline else { return }
             if handle.ahead == nil { handle.ahead = pipeline.prefetcher() }

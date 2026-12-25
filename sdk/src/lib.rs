@@ -21,6 +21,7 @@ mod media;
 mod model;
 mod notification;
 mod ops;
+mod pages;
 mod presence;
 mod optimistic;
 mod room;

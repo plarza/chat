@@ -141,7 +141,6 @@ pub enum ViewKind {
     Room,
     Thread(String),
     Pinned(Vec<Ev>),
-    Around(timeline::paginate::Context),
 }
 
 /// An open timeline and the items it last showed.
@@ -160,13 +159,9 @@ pub struct View {
     pub pagination: timeline::Pagination,
     /// How many of the room's newest timeline events it shows (grows as it paginates).
     pub window: usize,
+    /// Where the chat's live end begins: what's before is in pages.
+    pub from: i64,
     pub projection: timeline::Projection,
-}
-
-impl View {
-    pub fn at_start(&self) -> bool {
-        self.items.first().is_some_and(|item| item.kind == timeline::item::Kind::Start)
-    }
 }
 
 /// What the room list works out from global account data, for every room alike.
@@ -208,6 +203,7 @@ pub struct Inner {
     pub runtime: Rc<crate::runtime::Runtime>,
     pub api: Rc<Api>,
     pub store: Store,
+    pub pages: crate::pages::State,
     pub olm: OlmMachine,
     pub me: String,
     pub device: String,
@@ -241,6 +237,8 @@ pub struct Inner {
     pub threads: RefCell<HashMap<String, crate::timeline::paginate::ThreadPages>>,
     /// One encryption at a time: room keys are shared in order.
     pub encrypting: async_lock::Mutex<()>,
+    /// Held by whoever saves (`persist`).
+    pub saving: async_lock::Mutex<()>,
     pub verification: RefCell<crate::crypto::verify::Current>,
     /// Held while this process may change the encryption keys: the app all the while it's open,
     /// the notification extension only when the app isn't.

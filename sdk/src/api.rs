@@ -219,6 +219,27 @@ impl Api {
         Some(res.status == 200 && who["user_id"] == s.user_id.as_str() && who["device_id"] == s.device_id.as_str())
     }
 
+    /// A request whose answer is read as it comes. `None`: this server has no such thing.
+    pub async fn stream(&self, path: &str, body: &[u8]) -> Result<Option<rt::Streamed>> {
+        for again in [false, true] {
+            if self.signed_out.get() {
+                return Err(Error::SignedOut { soft: false });
+            }
+            self.refresh_if_expiring().await?;
+            let mut headers = self.auth_headers();
+            headers.push(("content-type", "application/json".to_owned()));
+            let res = rt::stream(&self.url(path), &headers, body).await.map_err(Error::Network)?;
+            match res.status {
+                200 => return Ok(Some(res)),
+                404 | 405 => return Ok(None),
+                // An ordinary request sorts the token out, as it always does.
+                401 if !again => drop(self.get("/_matrix/client/v3/account/whoami").await?),
+                s => return Err(Error::Network(format!("The server answered {s}"))),
+            }
+        }
+        Ok(None)
+    }
+
     /// Runs a request with the session's token until it answers 2xx: refreshing the token
     /// before it expires and once on a 401 that says it's stale, and waiting out rate limits.
     async fn authed<'a, F, Fut>(&self, content_type: Option<&str>, mut request: F) -> Result<rt::HttpResponse>

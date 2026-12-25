@@ -34,6 +34,21 @@ impl Cells {
     pub fn number(&mut self, n: Option<u64>) {
         self.rows.push(n.map_or(aza_store::Value::Null, |n| aza_store::Value::Int(n as i64)));
     }
+    /// A cell as the store has it.
+    pub fn value(&mut self, v: aza_store::rusqlite::types::ValueRef<'_>) {
+        use aza_store::rusqlite::types::ValueRef as V;
+        use aza_store::Value;
+        self.rows.push(match v {
+            V::Null => Value::Null,
+            V::Integer(n) => Value::Int(n),
+            V::Real(n) => Value::Real(n),
+            V::Text(t) => std::str::from_utf8(t).map_or(Value::Null, Value::Text),
+            V::Blob(b) => Value::Blob(b),
+        });
+    }
+    pub fn done(self) -> aza_store::Rows {
+        self.rows.finish()
+    }
     /// Short names without line breaks (IDs), together in one cell.
     pub fn names<'a>(&mut self, names: impl IntoIterator<Item = &'a String>) {
         let all: Vec<&str> = names.into_iter().map(String::as_str).collect();

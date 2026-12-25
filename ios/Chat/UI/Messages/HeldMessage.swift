@@ -140,7 +140,10 @@ struct HeldMessage: View {
                         .modifier(Unfold(shown: shown, still: reduceMotion, from: mine ? .bottomTrailing : .bottomLeading))
                         .offset(x: place.faces.x, y: place.faces.y)
                 }
-                menu.onGeometryChange(for: CGSize.self) { $0.size } action: { sizes.menu = $0 }
+                ScrollView { menu.onGeometryChange(for: CGSize.self) { $0.size } action: { sizes.menu = $0 } }
+                    .scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden)
+                    .frame(width: width, height: place.height)
+                    .modifier(Raised(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
                     .modifier(Unfold(shown: shown, still: reduceMotion, from: mine ? .topTrailing : .topLeading))
                     .offset(x: place.menu.x, y: place.menu.y)
             }
@@ -160,17 +163,25 @@ struct HeldMessage: View {
         .accessibilityAction(.escape) { leave(.none) }
     }
 
+    /// Where the keyboard begins, or the screen's end while it's away.
+    private var keyboard: CGFloat {
+        let app = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.windowLevel == .normal && !$0.isHidden }
+        guard let app, app.keyboardLayoutGuide.layoutFrame.height > app.safeAreaInsets.bottom + 1 else { return .greatestFiniteMagnitude }
+        return app.keyboardLayoutGuide.layoutFrame.minY
+    }
+
     /// Where each part goes: the bubble as near its place as the rest leaves room for.
-    private func place(in screen: CGSize, safe: EdgeInsets) -> (bubble: CGRect, faces: CGPoint, menu: CGPoint) {
-        let gap: CGFloat = 10, top = safe.top + 8, bottom = screen.height - max(safe.bottom, 12)
-        let above = canReact ? sizes.faces.height + gap : 0, below = sizes.menu.height + gap
+    private func place(in screen: CGSize, safe: EdgeInsets) -> (bubble: CGRect, faces: CGPoint, menu: CGPoint, height: CGFloat) {
+        // iOS keeps the keyboard over everything, so all of it goes above.
+        let gap: CGFloat = 10, top = safe.top + 8, bottom = min(screen.height - max(safe.bottom, 12), keyboard - 8)
+        let above = canReact ? sizes.faces.height + gap : 0, menu = min(sizes.menu.height, bottom - top - above - gap - min(held.frame.height, 60)), below = menu + gap
         let height = min(held.frame.height, max(60, bottom - top - above - below))
         let y = min(max(held.frame.minY, top + above), bottom - below - height)
         // The three share an edge: yours the right one, theirs the left. A photo too near the other side
         // for the menu to fit moves over with it.
         let edge = mine ? max(held.frame.maxX, 12 + width) : min(held.frame.minX, screen.width - 12 - width)
         let x = mine ? edge - width : edge
-        return (CGRect(x: mine ? edge - held.frame.width : edge, y: y, width: held.frame.width, height: height), CGPoint(x: x, y: y - above), CGPoint(x: x, y: y + height + gap))
+        return (CGRect(x: mine ? edge - held.frame.width : edge, y: y, width: held.frame.width, height: height), CGPoint(x: x, y: y - above), CGPoint(x: x, y: y + height + gap), max(menu, 0))
     }
 
     private func bubble(height: CGFloat) -> some View {
@@ -316,7 +327,6 @@ struct HeldMessage: View {
         .foregroundStyle(theme.fg)
         .padding(.vertical, 6)
         .frame(width: width)
-        .modifier(Raised(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
     }
 }
 

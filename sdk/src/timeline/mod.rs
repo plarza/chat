@@ -57,6 +57,32 @@ pub fn folded(kind: &str) -> bool {
     )
 }
 
+/// What an event is about, of the messages before it, whether or not it has been redacted: what it
+/// changes the row of (true), and what it only quotes.
+pub fn about(ev: &Event) -> Vec<(String, bool)> {
+    let clear = ev.rec.clear.as_deref().and_then(|c| serde_json::from_str::<Value>(c).ok());
+    let raw = (ev.redacted || ev.kind == "m.room.redaction").then(|| serde_json::from_str::<Value>(&ev.rec.raw).ok()).flatten();
+    let mut out = Vec::new();
+    for c in [Some(&ev.content), clear.as_ref().filter(|_| ev.redacted).map(|c| &c["content"]), raw.as_ref().map(|r| &r["content"])].into_iter().flatten() {
+        let r = &c["m.relates_to"];
+        if let (Some(_), Some(id)) = (r["rel_type"].as_str(), r["event_id"].as_str()) {
+            out.push((id.to_owned(), true));
+        }
+        if let Some(id) = crate::model::replied(c) {
+            out.push((id.to_owned(), false));
+        }
+        if ev.kind == "m.room.redaction" && let Some(id) = c["redacts"].as_str() {
+            out.push((id.to_owned(), true));
+        }
+    }
+    if let Some(id) = raw.as_ref().and_then(|r| r["redacts"].as_str()) {
+        out.push((id.to_owned(), true));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn is_edit(ev: &Event) -> bool {
     matches!(ev.relates_to(), Some(("m.replace", _)))
 }
@@ -205,7 +231,7 @@ fn message_content(c: &Value, is_reply: bool) -> Content {
     }
 }
 
-fn membership_text(ev: &Event, rec: &RoomRecord) -> (String, bool) {
+fn membership_text(ev: &Event) -> (String, bool) {
     let target = ev.state_key.clone().unwrap_or_default();
     let now = ev.content.get("membership").and_then(Value::as_str).unwrap_or("leave");
     let prev = ev.prev_content.as_ref().and_then(|p| p.get("membership").and_then(Value::as_str)).unwrap_or("leave");
@@ -241,7 +267,6 @@ fn membership_text(ev: &Event, rec: &RoomRecord) -> (String, bool) {
         (_, "knock") => "asked to join",
         _ => "changed their membership",
     };
-    let _ = rec;
     (format!("{name} {verb}{reason}"), true)
 }
 
@@ -387,9 +412,13 @@ pub fn aggregate(events: &[Ev], extra: &[Ev]) -> HashMap<String, Agg> {
     out
 }
 
-/// What one event says.
+/// What one event says, to someone who knows the chat's people.
 pub fn content(rec: &RoomRecord, ev: &Event, agg: Option<&Agg>, me: &str) -> Content {
-    let who = display_name(rec, &ev.sender);
+    says(&display_name(rec, &ev.sender), &|| rec_call_active(rec), ev, agg, me)
+}
+
+/// What one event says. `who`: its sender, by name.
+pub fn says(who: &str, active: &dyn Fn() -> bool, ev: &Event, agg: Option<&Agg>, me: &str) -> Content {
     if ev.redacted {
         return Content::Redacted { reason: ev.unsigned.get("redacted_because").and_then(|r| text_at(&r["content"], "reason")) };
     }
@@ -409,12 +438,12 @@ pub fn content(rec: &RoomRecord, ev: &Event, agg: Option<&Agg>, me: &str) -> Con
         },
         "m.poll.start" | "org.matrix.msc3381.poll.start" => poll_content(c, agg, me, agg.is_some_and(|a| a.ended)),
         "m.call.invite" => Content::Call { text: format!("{who} started a call"), active: false },
-        "m.rtc.notification" | "org.matrix.msc4075.rtc.notification" => Content::Call { text: format!("{who} started a call"), active: rec_call_active(rec) },
+        "m.rtc.notification" | "org.matrix.msc4075.rtc.notification" => Content::Call { text: format!("{who} started a call"), active: active() },
         "m.room.member" => {
-            let (text, update) = membership_text(ev, rec);
+            let (text, update) = membership_text(ev);
             Content::Notice { text, user: ev.state_key.clone(), update }
         }
-        _ if ev.is_state() => Content::Notice { text: state_text(ev, &who), user: None, update: true },
+        _ if ev.is_state() => Content::Notice { text: state_text(ev, who), user: None, update: true },
         other => Content::Unsupported { kind: other.to_owned() },
     }
 }
@@ -498,20 +527,42 @@ pub fn embedded(cx: &Ctx, event_id: &str) -> Quote {
 }
 
 pub fn event_item(cx: &Ctx, ev: &Event, read_by: Vec<(String, u64)>) -> Row {
-    let me = &cx.c.me;
     let rec = &cx.room.rec;
-    let agg = cx.agg.get(&ev.event_id);
-    let content = content(rec, ev, agg, me);
-    let (name, avatar, ambiguous) = profile(rec, &ev.sender);
-    let own = ev.sender == *me;
+    let facts = Facts {
+        me: &cx.c.me,
+        ignored: cx.ignored,
+        who: &|user| profile(rec, user),
+        named: &|user| display_name(rec, user),
+        quote: &|id| embedded(cx, id),
+        active: &|| rec_call_active(rec),
+    };
+    row_of(&facts, ev, cx.agg.get(&ev.event_id), read_by)
+}
+
+/// What a row says that isn't in its event or in what's folded onto it.
+pub struct Facts<'a> {
+    pub me: &'a str,
+    pub ignored: &'a std::collections::BTreeSet<String>,
+    /// Someone's name, picture, and whether another goes by the same name.
+    pub who: &'a dyn Fn(&str) -> (Option<String>, Option<String>, bool),
+    pub named: &'a dyn Fn(&str) -> String,
+    pub quote: &'a dyn Fn(&str) -> Quote,
+    pub active: &'a dyn Fn() -> bool,
+}
+
+pub fn row_of(f: &Facts, ev: &Event, agg: Option<&Agg>, read_by: Vec<(String, u64)>) -> Row {
+    let me = f.me;
+    let content = says(&(f.named)(&ev.sender), f.active, ev, agg, me);
+    let (name, avatar, ambiguous) = (f.who)(&ev.sender);
+    let own = ev.sender == me;
     let id = match ev.txn_id() {
         Some(txn) if own => format!("txn:{txn}"),
         _ => ev.event_id.clone(),
     };
     let editable = own && matches!(content, Content::Text { .. } | Content::Media { kind: File::Image | File::Video | File::Audio | File::Voice | File::File, .. });
     let reactions = agg.map(|a| a.reactions.as_slice()).unwrap_or_default().iter().filter_map(|(key, all)| {
-        let senders: Vec<String> = all.iter().filter(|u| !cx.ignored.contains(*u)).cloned().collect();
-        (!senders.is_empty()).then(|| Reaction { key: key.clone(), mine: all.contains(me), senders })
+        let senders: Vec<String> = all.iter().filter(|u| !f.ignored.contains(*u)).cloned().collect();
+        (!senders.is_empty()).then(|| Reaction { key: key.clone(), mine: all.iter().any(|u| u == me), senders })
     });
     let message = Message {
         event_id: Some(ev.event_id.clone()),
@@ -522,15 +573,15 @@ pub fn event_item(cx: &Ctx, ev: &Event, read_by: Vec<(String, u64)>) -> Row {
         ambiguous,
         own,
         ts: ev.ts,
-        edited: agg.is_some_and(|a| a.edit.is_some()),
+        edited: !ev.redacted && agg.is_some_and(|a| a.edit.is_some()),
         editable,
         can_reply: !ev.is_state() && !ev.redacted,
         reactions: reactions.collect(),
         read_by,
         sending: None,
-        reply: ev.reply_to().map(|r| embedded(cx, r)),
+        reply: ev.reply_to().map(|r| (f.quote)(r)),
         thread_root: ev.thread_root().map(str::to_owned),
-        thread: agg.filter(|a| !a.thread.is_empty()).map(|a| (a.thread.len() as u64, a.thread.last().map(|l| embedded(cx, &l.event_id)))),
+        thread: agg.filter(|a| !a.thread.is_empty()).map(|a| (a.thread.len() as u64, a.thread.last().map(|l| (f.quote)(&l.event_id)))),
         shield: ev.rec.shield.clone(),
         jumbo: matches!(&content, Content::Text { html: None, body, .. } if only_emoji(body)),
         content,
@@ -582,9 +633,8 @@ pub fn current(c: &Client, key: &str) {
     if view.dirty && !matches!(view.kind, ViewKind::Opening) {
         view.dirty = false;
         view.items = items(c, &mut view);
-        // Live arrivals can push the first message out of the window shown again.
-        if view.pagination == Pagination::Start && matches!(view.kind, ViewKind::Room) && !view.at_start() {
-            view.pagination = Pagination::Idle;
+        if matches!(view.kind, ViewKind::Room) {
+            crate::pages::meet(c, &view.room);
         }
     }
     c.views.borrow_mut().insert(key.to_owned(), view);

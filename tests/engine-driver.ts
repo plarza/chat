@@ -36,7 +36,7 @@ export function removeStores() {
 }
 
 /** Intercept a request or hold its real response while other requests keep going. */
-export function proxyLink(hs: string, ms: number, intercept?: (url: URL, forward: () => Promise<Response>) => Promise<Response | undefined>) {
+export function proxyLink(hs: string, ms: number, intercept?: (url: URL, forward: () => Promise<Response>, req: Request) => Promise<Response | undefined>) {
 	const server = Bun.serve({
 		port: 0,
 		idleTimeout: 0,
@@ -51,7 +51,7 @@ export function proxyLink(hs: string, ms: number, intercept?: (url: URL, forward
 				if (ms) await Bun.sleep(ms);
 				return new Response(body, { status: res.status, headers: res.headers });
 			};
-			return (await intercept?.(url, forward)) ?? forward();
+			return (await intercept?.(url, forward, req)) ?? forward();
 		}
 	});
 	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
@@ -231,11 +231,14 @@ export class Engine {
 		return last.data as TimelineState;
 	}
 
-	/** Reads further back; answers whether that's the beginning, once the timeline shows it. */
-	async paginate(roomId: string, count: number): Promise<boolean> {
-		const start = await this.call('paginate', { roomId, count });
-		if (start) await this.when(() => this.timeline(`timeline:${roomId}`).pagination === 'start' || undefined, 'the beginning');
-		return start;
+	/** All of a chat, first to last: its pages, then what's live of it. It must be open (`timeline:`), and all here. */
+	async chat(roomId: string): Promise<TItem[]> {
+		const topic = `timeline:${roomId}`;
+		await this.when(() => this.timeline(topic).whole || undefined, `all of ${roomId}`, 240_000);
+		const { live = 0, items } = this.timeline(topic);
+		const table: PageInfo[] = live ? await this.call('pageTable', { roomId, below: live }) : [];
+		const pages: PageContent[] = table.length ? await this.call('pages', { roomId, at: table.map((p) => p.id) }) : [];
+		return [...pages.flatMap((p) => p.items), ...items];
 	}
 
 	/** Waits until an event on `topic` (or a topic starting `topic:`) carries `text`. */

@@ -1,6 +1,6 @@
 //! Local search. Filtering by room, ignored senders and the exact cursor always comes before the
 //! page's limit, and only the rows of the page have their events read.
-use super::{Codec, Hit, event_of, room_n_of};
+use super::{Codec, Hit, room_n_of};
 use aza_store::rusqlite::{Connection, Result, params_from_iter, types::Value};
 use aza_store::text::Search;
 use std::collections::BTreeSet;
@@ -44,16 +44,16 @@ impl Request {
         args.append(&mut more);
         args.push(i64::from(self.limit).into());
         let mut stmt = db.prepare_cached(&format!(
-            "SELECT r.id, e.sender, e.ts, e.body, e.emotes, e.v, e.n
+            "SELECT r.id, e.sender, e.ts, e.body, e.emotes, e.n, e.room, e.seq, e.v
              FROM words f CROSS JOIN events e ON e.n = f.rowid JOIN rooms r ON r.n = e.room
              WHERE f.words MATCH ? AND holds(?, e.body){conditions} ORDER BY f.rowid DESC LIMIT ?"
         ))?;
         let mut rows = stmt.query(params_from_iter(args))?;
+        let events = super::packs::Events::new(db, codec);
         let mut hits = Vec::new();
         while let Some(row) = rows.next()? {
-            let blob = row.get_ref(5)?.as_blob()?;
-            let Some(id) = event_of(codec, blob).and_then(|ev| crate::sync::event_id_of(&ev.raw)) else { continue };
-            hits.push(Hit { room: row.get(0)?, sender: row.get(1)?, ts: row.get::<_, i64>(2)? as u64, body: row.get(3)?, emotes: row.get(4)?, cursor: row.get(6)?, id });
+            let Some(id) = events.of(row, 6)?.and_then(|ev| crate::sync::event_id_of(&ev.raw)) else { continue };
+            hits.push(Hit { room: row.get(0)?, sender: row.get(1)?, ts: row.get::<_, i64>(2)? as u64, body: row.get(3)?, emotes: row.get(4)?, cursor: row.get(5)?, id });
         }
         Ok(hits)
     }

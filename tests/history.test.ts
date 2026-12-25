@@ -160,8 +160,7 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	// The chat's events, from compressed rows: back to the café, 1500 messages up.
 	await ben.until('rooms', '"Long"');
 	await ben.subscribe(`timeline:${longId}`);
-	for (let i = 0; i < 20 && !ben.events.some((e) => e.ev === `timeline:${longId}` && JSON.stringify(e.data).includes('Crème brûlée')); i++) await ben.call('paginate', { roomId: longId, count: 100 });
-	await ben.until(`timeline:${longId}`, 'Crème brûlée at the café', 30_000);
+	expect(JSON.stringify(await ben.chat(longId))).toContain('Crème brûlée at the café');
 }, 180_000);
 
 test('a page of older history can arrive between two search results', async () => {

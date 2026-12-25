@@ -7,7 +7,10 @@ nonisolated struct ConversationFrame: Sendable {
     var items: [TItem] = []
     /// Rises with every change to `items`.
     var revision: UInt64 = 0
-    var pagination = "idle"
+    /// The first of a chat's pages that's live, 0 when all of it is; the last message read; and whether all its history is here.
+    var live: Int64 = 0
+    var read: String?
+    var whole = false
     /// The one row that differs from the revision before.
     var replacement: (UInt64, Int)?
 
@@ -19,7 +22,7 @@ nonisolated struct ConversationFrame: Sendable {
         }
         for c in u.changes {
             guard c.view == 0 else {
-                pagination = ["idle", "loading", "start"][c.rows.first?.int(0) ?? 0]
+                if let r = c.rows.first { read = r.isNull(1) ? nil : r.string(1); live = Int64(r.int(2)); whole = r.int(3) == 1 }
                 continue
             }
             items.apply(c, TItem.init)

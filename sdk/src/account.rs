@@ -105,7 +105,9 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         }
     };
     let restored = !records.is_empty();
+    let pages = crate::pages::State::new(crate::store::pages::Reader::new(&store, &session.user_id));
     let c = Rc::new(Inner {
+        pages,
         runtime: Runtime::new(),
         api: Api::new(session.clone()),
         store,
@@ -146,6 +148,7 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         qr: Default::default(),
         verification: Default::default(),
         encrypting: async_lock::Mutex::new(()),
+        saving: async_lock::Mutex::new(()),
         derived: Default::default(),
         history: Default::default(),
         recovery: Default::default(),
@@ -164,6 +167,7 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         crypto::pump(&c);
         crypto::recovery::watch(&c);
         history::start(&c);
+        c.runtime.clone().spawn(crate::pages::run(c.clone()));
     }
     Ok(c)
 }

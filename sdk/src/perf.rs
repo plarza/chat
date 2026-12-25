@@ -68,6 +68,7 @@ fn incoming() {
                 let mut rec = RoomRecord {
                     id: id.clone(),
                     joined_count: 2,
+                    chunks: vec![timeline::chunks::Chunk { id: 0, lo: 0, hi: 0, back: None }],
                     ..Default::default()
                 };
                 rec.set_state(
@@ -211,6 +212,7 @@ fn indexed_updates_match_rebuild() {
                 let rec = RoomRecord {
                     id: id.clone(),
                     joined_count: 2,
+                    chunks: vec![timeline::chunks::Chunk { id: 0, lo: 0, hi: 0, back: None }],
                     ..Default::default()
                 };
                 let mut r = RoomState::new(rec);
@@ -282,6 +284,7 @@ fn indexed_updates_match_rebuild() {
                     failed: None,
                     pagination: Default::default(),
                     window,
+                    from: i64::MIN,
                     projection: Default::default(),
                 };
                 let expected = timeline::items(&c, &mut fresh);

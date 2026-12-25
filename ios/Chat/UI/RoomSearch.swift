@@ -62,11 +62,16 @@ struct MessageSearchFooter: View {
     let messages: MessageSearch
     let query: MessageSearch.Query
     @Environment(Session.self) private var session
+    @Environment(\.theme) private var theme
 
     var body: some View {
         switch messages.state {
         case .loading, .more:
-            PatientSpinner().padding(.vertical, 20)
+            Group {
+                if messages.arriving, messages.hits.isEmpty {
+                    Text("Older messages are still arriving").font(.ui(size: 13)).foregroundStyle(theme.subtle).padding(.vertical, 20)
+                } else { Color.clear.frame(height: 1) }
+            }
                 .task(id: messages.state == .more ? messages.hits.count : -1) {
                     if messages.state == .more { messages.fetch(query, client: session.client) }
                 }

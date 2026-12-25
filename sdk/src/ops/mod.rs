@@ -48,7 +48,11 @@ pub async fn call(c: &Client, method: &str, a: Value) -> Result<Value> {
 /// A request whose answer is a list, as rows (`rows`).
 pub async fn list(c: &Client, method: &str, a: Value, js: bool) -> Result<Vec<u8>> {
     let id = || a.as_str().ok_or_else(|| Error::invalid("Missing the chat"));
+    let at = |k: &str| -> Option<Vec<i64>> { Some(a[k].as_array()?.iter().filter_map(Value::as_i64).collect()) };
     let changes = match method {
+        // A chat's pages (`store::pages`): which there are, and some of them whole.
+        "pageTable" => return Ok(c.pages.reader.table(s(&a, "roomId")?.to_owned(), a["below"].as_i64().unwrap_or(0), at("only"), js).await?),
+        "pages" => return Ok(c.pages.reader.pages(s(&a, "roomId")?.to_owned(), at("at").unwrap_or_default(), js).await?),
         "searchPage" => crate::search::search(c, serde_json::from_value(a)?, js).await?,
         "members" => vec![rows::whole(&crate::room::members::members(c, id()?).await?, js)],
         "roomPreview" => vec![rows::whole(&topics::preview(c, id()?).await?.iter().map(|r| (**r).clone()).collect::<Vec<_>>(), js)],

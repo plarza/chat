@@ -29,7 +29,8 @@ impl Opening {
             watchers: 1,
             failed: None,
             pagination: Pagination::Idle,
-            window: 40,
+            window: usize::MAX,
+            from: i64::MIN,
             projection: Default::default(),
         };
         c.views.borrow_mut().insert(key.to_owned(), view);
@@ -41,14 +42,15 @@ impl Opening {
     }
 
     async fn load(&self, c: &Client) -> Result<ViewKind> {
-        if let Some(id) = self.detail.as_deref().and_then(|s| s.strip_prefix("at:")) {
-            return paginate::context(c, &self.room, id)
-                .await
-                .map(ViewKind::Around);
-        }
         let _lease = c.ensure_loaded(&self.room).await?;
         Ok(match self.detail.as_deref() {
-            None => ViewKind::Room,
+            None => {
+                let from = crate::pages::live_end(c, &self.room).await?;
+                if let Some(view) = c.views.borrow_mut().get_mut(&self.key) {
+                    view.from = from;
+                }
+                ViewKind::Room
+            }
             Some("pinned") => {
                 let ids = c
                     .with_room(&self.room, |r| {
@@ -88,6 +90,8 @@ impl Opening {
         }
         let client = c.clone();
         if main {
+            // Its history is brought in before any other's.
+            crate::history::prefer(c, &room);
             let empty = c
                 .with_room(&room, |r| {
                     r.events().is_empty() && !timeline::chunks::complete(&r.rec)
@@ -111,7 +115,13 @@ impl Opening {
                     return;
                 }
                 timeline::set_pagination(&client, &key, Pagination::Loading);
-                let start = paginate::back(&client, &room, 30).await.unwrap_or(false);
+                let nothing = || client.with_room(&room, |r| r.events().is_empty() && !timeline::chunks::complete(&r.rec)).unwrap_or(false);
+                while nothing() && crate::history::streamed(&client, &room).await {}
+                let start = if nothing() {
+                    paginate::back(&client, &room, 30).await.unwrap_or(false)
+                } else {
+                    client.with_room(&room, |r| timeline::chunks::complete(&r.rec)).unwrap_or(false)
+                };
                 if client.subscription(&key) == Some(token) {
                     timeline::set_pagination(&client, &key, if start { Pagination::Start } else { Pagination::Idle });
                 }
@@ -126,7 +136,11 @@ impl Opening {
                     return;
                 }
                 client.refresh(&std::collections::BTreeSet::from([room.clone()]));
-                let _ = paginate::thread_back(&client, &room, &root, 50).await;
+                // All of it is here, unless the chat's history is still on its way.
+                let _ = paginate::thread_stored(&client, &room, &root).await;
+                if !client.with_room(&room, |r| timeline::chunks::complete(&r.rec)).unwrap_or(true) {
+                    let _ = paginate::thread_back(&client, &room, &root, 50).await;
+                }
             });
         }
     }
@@ -174,6 +188,7 @@ pub fn unwatch(c: &Client, key: &str, opening: u64) {
     };
     if key == view.room {
         c.subscribed.borrow_mut().remove(key);
+        crate::pages::forget(c, key);
     }
     if let ViewKind::Thread(root) = view.kind {
         c.threads.borrow_mut().remove(&root);
@@ -207,6 +222,7 @@ pub async fn preview(c: &Client, room: &str) -> Result<Vec<Item>> {
         failed: None,
         pagination: Pagination::Idle,
         window: 12,
+        from: i64::MIN,
         projection: Default::default(),
     };
     Ok(timeline::items(c, &mut view))

@@ -1,6 +1,9 @@
 //! One demand-driven queue feeds preview repair, search and archive reads.
 //! The durable progress indicator is each room's chunk table. Room changes
 //! update the queue by ID, and the executor sleeps when no work is eligible.
+mod bulk;
+pub mod pictures;
+
 use crate::client::{Client, Inner, RoomState};
 use crate::error::{Error, Result};
 use crate::model::Membership;
@@ -29,6 +32,11 @@ pub struct State {
     wake: Option<oneshot::Sender<()>>,
     asked: BTreeSet<String>,
     all: bool,
+    /// Everything is on its way in one stream: a page asked for meanwhile would only move the
+    /// place the stream's next part goes on from.
+    streaming: bool,
+    /// The chat last opened.
+    open: Option<String>,
     /// Rooms whose events are still in the store of the app before this one.
     old: HashSet<String>,
     /// One page of them at a time.
@@ -135,6 +143,9 @@ impl State {
             self.retry.remove(&id);
             self.update(c, &id);
         }
+        if let Some(id) = self.open.as_ref().filter(|id| self.ranks.contains_key(*id)) {
+            return Some((id.clone(), false));
+        }
         self.ready
             .first()
             .map(|((kind, _), id)| (id.clone(), *kind == 1))
@@ -193,6 +204,27 @@ pub fn pending(c: &Client, scope: Option<&[String]>) -> Option<String> {
         .map(|r| r.rec.id.clone())
 }
 
+/// A chat was opened: its history comes before the others'.
+pub fn prefer(c: &Client, room: &str) {
+    let mut h = c.history.borrow_mut();
+    h.open = Some(room.to_owned());
+    h.signal();
+}
+
+/// More of everyone's history is stored: a search that waits for some looks again.
+fn came(c: &Client) {
+    for tx in std::mem::take(&mut c.history.borrow_mut().waiting).into_values().flatten() {
+        let _ = tx.send(Ok(()));
+    }
+}
+
+/// While everything is on its way in one stream: waits for the next of it. Answers whether it was.
+pub async fn streamed(c: &Client, room: &str) -> bool {
+    let streaming = c.history.borrow().streaming;
+    streaming && more(c, room.to_owned()).await.is_ok()
+}
+
+/// Resolves once more of a chat's history is here: the next part of the stream, or a page of its own.
 pub async fn more(c: &Client, room: String) -> Result<()> {
     if c.stopped.get() {
         return Err(Error::Cancelled);
@@ -254,6 +286,50 @@ pub fn start(c: &Client) {
     c.runtime.clone().spawn(run(c.clone()));
 }
 
+/// Between two tries of a stream the server wouldn't begin: it has as many as it can take, or is
+/// starting. Meanwhile history comes page by page.
+const AGAIN_MS: u64 = 64_000;
+
+/// Everything there is of every chat, in one go. Answers when to ask again for what it left.
+async fn stream(c: &Client) -> u64 {
+    loop {
+        let rooms: Vec<String> = {
+            let h = c.history.borrow();
+            let old: HashSet<&String> = h.old.iter().collect();
+            let first = h.open.iter().filter(|id| h.ranks.contains_key(*id)).cloned();
+            first.chain(h.ready.iter().map(|(_, id)| id.clone())).filter(|id| !old.contains(id)).collect()
+        };
+        if rooms.is_empty() {
+            return 0;
+        }
+        let mut got = 0;
+        c.history.borrow_mut().streaming = true;
+        let read = bulk::read(c, rooms.clone(), &mut got).await;
+        {
+            let mut h = c.history.borrow_mut();
+            h.streaming = false;
+            for id in &rooms {
+                h.update(c, id);
+            }
+        }
+        came(c);
+        match read {
+            Ok(true) => return 0,
+            Ok(false) => return u64::MAX,
+            Err(_) if c.stopped.get() => return u64::MAX,
+            // Cut on the way: it goes on from the last part that came whole.
+            Err(e) if got > 0 => {
+                aza_rt::warn!("the stream of history was cut", why = aza_rt::kind(&e));
+                rt::sleep(250).await;
+            }
+            Err(e) => {
+                aza_rt::warn!("no stream of history now", why = aza_rt::kind(&e));
+                return rt::now_ms() + AGAIN_MS;
+            }
+        }
+    }
+}
+
 async fn run(c: Client) {
     while !c.history.borrow().initialized {
         idle(&c, None).await;
@@ -261,6 +337,10 @@ async fn run(c: Client) {
     if c.history.borrow().waiting.is_empty() {
         idle(&c, Some(1500)).await;
     }
+    // Everything, in one go. What it leaves (another server's history, a chat that moved on
+    // meanwhile), and all of it where the server can't, comes page by page.
+    crate::crypto::recovery::download_all(&c).await.unwrap_or_else(|e| aza_rt::warn!("reading the key backup failed", why = aza_rt::kind(&e)));
+    let mut again_at = stream(&c).await;
     let mut pages = 0usize;
     loop {
         #[cfg(target_arch = "wasm32")]
@@ -315,6 +395,9 @@ async fn run(c: Client) {
         }
         c.history.borrow_mut().active = Some(id.clone());
         let result = read(&c, &id, preview).await;
+        // A page past where the stream had to end (events only other servers have): what's below
+        // comes in one go again.
+        let again = rt::now_ms() >= again_at && result.is_ok() && !preview && c.with_room(&id, |r| needed(r, &c.history.borrow().old)).unwrap_or(false);
         if result.is_ok() {
             pages += 1;
             if pages.is_multiple_of(20)
@@ -341,6 +424,9 @@ async fn run(c: Client) {
                 );
             }
         }
+        if again {
+            again_at = stream(&c).await;
+        }
         if pages > 0 && pages.is_multiple_of(20) && c.history.borrow().waiting.is_empty() {
             if let Err(e) = c.store.compact().await {
                 aza_rt::warn!("compressing the store failed", why = aza_rt::kind(&e));
@@ -353,7 +439,11 @@ async fn run(c: Client) {
 /// between steps: run between pages of history, and once it's all in.
 async fn compact(c: &Client) {
     loop {
-        match c.store.compact().await {
+        let step = match c.store.compact().await {
+            Ok(false) => c.store.mend().await,
+            other => other,
+        };
+        match step {
             Ok(true) if !c.stopped.get() && c.history.borrow().waiting.is_empty() => {
                 #[cfg(target_arch = "wasm32")]
                 {

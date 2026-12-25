@@ -26,8 +26,6 @@ final class TimelineModel {
     }
 
     private(set) var ready = false
-    private(set) var paginating = false
-    private(set) var atStart = false
     private(set) var typing: [String] = []
 
     @ObservationIgnored private let client: EngineClient
@@ -36,33 +34,29 @@ final class TimelineModel {
 
     /// The room's pinned messages rather than its history.
     let pinned: Bool
-    /// A window of history around this message rather than the room's latest (a jump to a message
-    /// too far back to page to): it loads newer ones as you scroll down, and sends no receipts.
-    let focus: String?
-    /// The newest message is loaded (always, but for a window around one).
-    private(set) var atEnd = true
-    /// Couldn't open: the message to open around isn't there to load.
-    private(set) var failed = false
+    /// Everything before what's live: nothing for a thread, whose rows are all live, or a chat short enough to be.
+    private(set) var pages: ChatPages?
+    /// All of the chat's history is on this device.
+    private(set) var whole = false
+    /// The last message you've read.
+    private(set) var readUpTo: String?
     /// What others may see: read receipts and typing (Settings → Security → Privacy).
     @ObservationIgnored var privacy: () -> (receipts: Bool, typing: Bool) = { (true, true) }
 
-    init(roomId: String, client: EngineClient, threadRoot: String? = nil, pinned: Bool = false, focus: String? = nil) {
+    init(roomId: String, client: EngineClient, threadRoot: String? = nil, pinned: Bool = false) {
         self.roomId = roomId
         self.client = client
         me = client.userId
         self.threadRoot = threadRoot
         self.pinned = pinned
-        self.focus = focus
-        atEnd = focus == nil
     }
 
-    /// The view's key in the engine: the room, then a thread, `pinned` or `at:<event>`.
-    private var view: String? { pinned ? "pinned" : focus.map { "at:\($0)" } ?? threadRoot }
+    /// The view's key in the engine: the room, then a thread or `pinned`.
+    private var view: String? { pinned ? "pinned" : threadRoot }
     private var topic: String { "timeline:\(roomId)" + (view.map { "|\($0)" } ?? "") }
 
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var version: UInt64?
-    @ObservationIgnored private var opening: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var receiptProfiles: [String: RoomMember] = [:]
     @ObservationIgnored private var loadingProfiles = false
     @ObservationIgnored private var local: [TItem] = []
@@ -105,10 +99,6 @@ final class TimelineModel {
                 guard let self, !Task.isCancelled, visit == token else { return }
                 show(frame)
             }
-            // The message to open around isn't there to load.
-            guard let self, !Task.isCancelled, visit == token, !ready else { return }
-            failed = true
-            finishOpening()
         })
         if view == nil {
             let updates = client.states("typing:\(roomId)", as: [String].self)
@@ -120,42 +110,17 @@ final class TimelineModel {
                 }
             })
         }
-        guard focus != nil && !ready else { return }
-        let timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(8)) } catch { return }
-            guard let self, visit == token, !ready else { return }
-            failed = true
-            finishOpening()
-        }
-        defer { timeout.cancel() }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { c in
-                if Task.isCancelled || ready || visit != token { c.resume() }
-                else { opening = c }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                if self?.visit == token { self?.finishOpening() }
-            }
-        }
-    }
-
-    private func finishOpening() {
-        let pending = opening
-        opening = nil
-        pending?.resume()
     }
 
     func close() {
         visit += 1
-        fetching.removeAll()
+        pages?.close()
         for task in tasks { task.cancel() }
         tasks.removeAll()
         for waiter in arrivals.values { waiter.finish() }
         arrivals.removeAll()
         loadingProfiles = false
         version = nil
-        finishOpening()
     }
 
     /// Keep a bounded, paintable tail. Reopening it starts a new subscription
@@ -166,8 +131,6 @@ final class TimelineModel {
         receiptProfiles = [:]
         if items.count > 24 { items = Array(items.suffix(24)) }
         typing = []
-        paginating = false
-        atStart = false
         ready = false
         displayed = nil
         layout = nil
@@ -207,9 +170,16 @@ final class TimelineModel {
     }
 
     private func show(_ frame: ConversationFrame) {
-        let busy = frame.pagination == "loading", start = frame.pagination == "start"
-        if busy != paginating { paginating = busy }
-        if start != atStart { atStart = start }
+        if view == nil {
+            if whole != frame.whole { whole = frame.whole }
+            if readUpTo != frame.read { readUpTo = frame.read }
+            // Before the rows: what's live begins where the pages end.
+            if frame.live > 0 {
+                let p = pages ?? ChatPages(room: roomId, client: client)
+                p.open(before: frame.live)
+                if pages == nil { pages = p }
+            } else if pages != nil { pages?.close(); pages = nil }
+        }
         guard frame.revision != version else { return }
         version = frame.revision
         if !local.isEmpty {
@@ -237,9 +207,7 @@ final class TimelineModel {
             } else if items != rows { items = rows }
         }
         displayed = version
-        if failed { failed = false }
         if !ready { ready = true }
-        finishOpening()
         for waiter in arrivals.values { waiter.yield() }
         identifyReaders()
     }
@@ -297,40 +265,6 @@ final class TimelineModel {
         let client = client
         Task {
             do { try await client.call(method, arg) } catch { if !quietly { Toasts.shared.error(error) } }
-        }
-    }
-
-    // One request per direction, even while the engine is reporting a
-    // pagination status from another frame. Only the owning visit can commit.
-    private(set) var olderRevision = 0
-    private(set) var newerRevision = 0
-    @ObservationIgnored private var fetching: Set<Bool> = []
-
-    func page(forward: Bool) async {
-        guard !Task.isCancelled, ready, !pinned, forward ? !atEnd : !atStart,
-              fetching.insert(forward).inserted else { return }
-        let token = visit
-        defer {
-            if token == visit {
-                fetching.remove(forward)
-                if forward { newerRevision += 1 } else { olderRevision += 1; paginating = false }
-            }
-        }
-        if !forward { paginating = true }
-        var args: [String: Any] = ["roomId": roomId, "count": 48]
-        if let view { args["threadRoot"] = view }
-        do {
-            let result = try await client.call(forward ? "paginateForward" : "paginate", args)
-            guard token == visit else { return }
-            if (result as? Bool) == true {
-                if forward { atEnd = true } else { atStart = true }
-            } else {
-                // Allow the published frame to update edge visibility before
-                // rechecking. A fully filtered page still advances revision.
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-        } catch {
-            try? await Task.sleep(for: .seconds(2))
         }
     }
 
@@ -506,7 +440,7 @@ final class TimelineModel {
     /// `whole`: the whole chat, threads too (opening it, leaving it).
     func markRead(whole: Bool = false) {
         // Old history being read isn't the chat read.
-        guard ready, !pinned, focus == nil else { return }
+        guard ready, !pinned else { return }
         act("markRead", args(["fully": whole]), quietly: true)
     }
 

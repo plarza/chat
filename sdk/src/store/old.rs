@@ -304,7 +304,7 @@ mod tests {
                 assert!(n % 50 == 4 || (ev.raw == was.raw && ev.redacted_by.is_none()), "{n}");
                 assert_eq!(ev.redacted_by.is_some(), n % 50 == 4 && n + 4 < EACH as usize, "{n}");
             }
-            let find = async |what: String| store.search(what, Some(vec![id.clone()]), Default::default(), None, 100).await.unwrap().into_iter().map(|h| h.id).collect::<Vec<_>>();
+            let find = async |what: String| store.search(what, Some(vec![id.clone()]), Default::default(), None, 100, true).await.unwrap().into_iter().map(|h| h.id).collect::<Vec<_>>();
             assert_eq!(find("changed 207".into()).await, [format!("$e{room}-206")]);
             assert_eq!(find(format!("message 206 of chat {room}")).await, [""; 0], "the text before the edit");
             assert_eq!(find("message 204 of".into()).await, [""; 0], "a deleted message");

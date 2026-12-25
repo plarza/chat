@@ -1,8 +1,10 @@
 //! A timeline's rows, as the screens are given them.
 
+use serde::{Deserialize, Serialize};
+
 use crate::rows::{Cells, Listed, Shown};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Media {
     /// The media source, as JSON: `{"url": "mxc://…"}`, or an encrypted file with its keys.
     pub source: String,
@@ -16,14 +18,14 @@ pub struct Media {
     pub animated: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Say {
     Text,
     Notice,
     Emote,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum File {
     Image,
     Video,
@@ -33,7 +35,7 @@ pub enum File {
     Sticker,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Answer {
     pub id: String,
     pub text: String,
@@ -41,7 +43,7 @@ pub struct Answer {
     pub mine: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Content {
     Text { say: Say, body: String, html: Option<String>, mentions: Vec<String> },
     Media { kind: File, filename: String, caption: Option<String>, html: Option<String>, media: Media, waveform: Vec<u64> },
@@ -92,7 +94,7 @@ impl Content {
 }
 
 /// Another message in small: what a reply quotes, a thread's latest.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Quote {
     pub event_id: String,
     pub sender: Option<String>,
@@ -102,7 +104,7 @@ pub struct Quote {
     pub state: QuoteState,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum QuoteState {
     Ready,
     /// Being fetched.
@@ -111,7 +113,7 @@ pub enum QuoteState {
     Unavailable,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reaction {
     pub key: String,
     /// Who, the first first.
@@ -119,14 +121,14 @@ pub struct Reaction {
     pub mine: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Sending {
     Going(Option<(u64, u64)>),
     Failed { error: String, recoverable: bool },
     Sent,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     pub event_id: Option<String>,
     pub txn: Option<String>,
@@ -155,7 +157,7 @@ pub struct Message {
     pub jumbo: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum Kind {
     Message(Message),
@@ -167,7 +169,7 @@ pub enum Kind {
     Start,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Row {
     /// Stays the same from the local echo to the server's copy.
     pub id: String,
