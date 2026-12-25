@@ -18,7 +18,7 @@ test('photos sent together are one grid, and the viewer goes on from one picture
 	await page.keyboard.press('ArrowLeft');
 	expect(await shown()).toBe('topology.png');
 	await page.keyboard.press('Escape');
-	expect(await page.getByRole('button', { name: 'Next photo' }).count()).toBe(0);
+	await page.getByRole('button', { name: 'Next photo' }).waitFor({ state: 'detached', timeout: 5000 });
 	// What's done from the menu is done to the photo it was opened on.
 	await grid.getByRole('button').nth(2).click({ button: 'right' });
 	await page.getByRole('menuitem', { name: 'Reply', exact: true }).click();
