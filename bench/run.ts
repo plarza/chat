@@ -44,7 +44,7 @@ const note = (k: string, v: unknown) => {
 const appServer = await serveApp(buildDir, 5390);
 const hsServer = await proxyHomeserver(hs(), 8019);
 
-const chromePath = (() => {
+const chromePath = process.env.CHAT_CHROME || (() => {
 	const base = `${homedir()}/Library/Caches/ms-playwright`;
 	const dir = readdirSync(base).filter((d) => /^chromium-\d+$/.test(d)).sort().at(-1);
 	return `${base}/${dir}/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
@@ -147,7 +147,7 @@ async function until(page: Page, cond: string, timeout = 60_000): Promise<number
 }
 
 // A virtual list exposes its logical size. Still require painted row controls.
-const ROWS = `(document.querySelector('aside [data-room-key] button.row') ? Number(document.querySelector('aside [data-room-count]')?.dataset.roomCount ?? document.querySelectorAll('aside [data-room-key]').length) : 0)`;
+const ROWS = `(document.querySelector('aside :is(ul li, [data-room-key]) button.row') ? Number(document.querySelector('aside [data-room-count]')?.dataset.roomCount ?? document.querySelectorAll('aside :is(ul li, [data-room-key])').length) : 0)`;
 const MESSAGES = `document.querySelectorAll('section [data-item-id]').length`;
 const SIGNIN = `!!document.querySelector('input[autocomplete=url]')`;
 const settle = (page: Page, ms = 1500) => page.waitForTimeout(ms);
@@ -209,9 +209,9 @@ await phase('firstVisit', async () => {
 /** Opens the big room from the list, as a person would. */
 async function openBig() {
 	await until(page, `${ROWS} >= 20`, 60_000);
-	const current = await page.evaluate(() => document.querySelector('aside [data-room-key] button[aria-current=page]')?.textContent ?? '');
-	if (!current.includes('General')) await page.click('aside [data-room-key] button:has-text("General")', { timeout: 20_000 });
-	if (Number.isNaN(await until(page, `${MESSAGES} >= 10 && !!document.querySelector('aside [data-room-key] button[aria-current=page]')?.textContent?.includes('General')`)))
+	const current = await page.evaluate(() => document.querySelector('aside :is(ul li, [data-room-key]) button[aria-current=page]')?.textContent ?? '');
+	if (!current.includes('General')) await page.click('aside :is(ul li, [data-room-key]) button:has-text("General")', { timeout: 20_000 });
+	if (Number.isNaN(await until(page, `${MESSAGES} >= 10 && !!document.querySelector('aside :is(ul li, [data-room-key]) button[aria-current=page]')?.textContent?.includes('General')`)))
 		throw new Error('the big room never showed its messages');
 	await settle(page, 1000);
 }
@@ -257,7 +257,7 @@ async function switchTo(index: number) {
 			new Promise<{ ms: number; live: number; shell: number; long: number }>((resolve, reject) => {
 				const section = () => document.querySelector('section');
 				section()?.querySelectorAll('[data-item-id]').forEach((e) => e.setAttribute('data-bench-old', ''));
-				const target = document.querySelectorAll<HTMLButtonElement>('aside [data-room-key] button')[i];
+				const target = document.querySelectorAll<HTMLButtonElement>('aside :is(ul li, [data-room-key]) button')[i];
 				if (!target) return reject(new Error(`no room ${i}`));
 				if (target.getAttribute('aria-current') === 'page') return resolve({ ms: -1, live: -1, shell: -1, long: 0 });
 				let long = 0;
@@ -365,12 +365,13 @@ await phase('scroll', async () => {
 	// Validate the actual rendered content separately, outside the timed run.
 	// A low DOM count alone would also reward a blank viewport.
 	const jumps = await page.evaluate(async (rounds) => {
-		const area = document.querySelector<HTMLElement>('section [data-timeline]')!;
+		// Today's version scrolls the timeline itself; the list in the new one scrolls from its end.
+		const area = document.querySelector<HTMLElement>('section [data-timeline] .aza-scroller') ?? document.querySelector<HTMLElement>('section [data-timeline]')!;
 		const ids = new Set<string>();
 		const counts: number[] = [];
 		for (let i = 0; i < rounds * 4; i++) {
 			const fraction = [0.75, 0.25, 0.5, 1][i % 4];
-			area.scrollTop = (area.scrollHeight - area.clientHeight) * fraction;
+			area.scrollTop = (area.scrollHeight - area.clientHeight) * (area.classList.contains('aza-scroller') ? -fraction : fraction);
 			for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
 			const box = area.getBoundingClientRect();
 			const center = (box.top + box.bottom) / 2;
