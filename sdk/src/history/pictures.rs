@@ -14,8 +14,10 @@ use crate::media;
 use crate::store::Store;
 use crate::store::previews::PageId;
 
-/// The longest side asked of the server, and kept. A photo of that size is some 9 KB.
-pub const SIDE: u32 = 256;
+/// The shortest side asked of the server, which makes one that covers 320 by 240 of it and keeps
+/// that: a pixel more, and it would keep one four times as large. The phone keeps 256 pixels of
+/// its longest side, some 9 KB.
+const SIDE: u32 = 240;
 /// Fetched at once.
 const AT_ONCE: usize = 8;
 /// Pages gone through between two looks at which chat is open, and at what else is to be done.
@@ -23,7 +25,7 @@ const PAGES: usize = 4;
 /// The most a picture may take where nothing can make it small.
 const LARGEST: usize = 64 * 1024;
 
-/// Makes a picture small: a JPEG [`SIDE`] long, or nothing if it isn't one. On any thread.
+/// Makes a picture small: a JPEG 256 pixels long, or nothing if it isn't one. On any thread.
 pub trait Shrink: Send + Sync {
     fn shrink(&self, bytes: &[u8]) -> Option<Vec<u8>>;
 }
@@ -85,10 +87,11 @@ pub struct Left {
 /// Goes through some of the pages that have pictures without a small one. Answers whether there
 /// are more that can be had now.
 pub async fn some(c: &Client, open: Option<String>, left: &mut Left) -> Result<bool> {
-    some_of(&c.store, open, left, allowed(), || c.stopped.get(), async |source| one(c, &source).await).await
+    let server = c.me.split_once(':').map(|(_, s)| s).unwrap_or_default();
+    some_of(&c.store, open, left, allowed(), server, || c.stopped.get(), async |source| one(c, &source).await).await
 }
 
-async fn some_of(store: &Store, open: Option<String>, left: &mut Left, on: Allowed, stopped: impl Fn() -> bool, fetch: impl AsyncFn(String) -> Result<Vec<u8>>) -> Result<bool> {
+async fn some_of(store: &Store, open: Option<String>, left: &mut Left, on: Allowed, server: &str, stopped: impl Fn() -> bool, fetch: impl AsyncFn(String) -> Result<Vec<u8>>) -> Result<bool> {
     if left.on != Some(on) {
         *left = Left { on: Some(on), pages: vec![] };
     }
@@ -98,7 +101,7 @@ async fn some_of(store: &Store, open: Option<String>, left: &mut Left, on: Allow
     let pages = store.unpictured(open, left.pages.clone(), PAGES).await?;
     let more = pages.len() == PAGES;
     for page in pages {
-        let now: Vec<String> = page.missing.iter().filter(|source| on == Allowed::All || !is_whole(source)).cloned().collect();
+        let now: Vec<String> = page.missing.iter().filter(|source| (on == Allowed::All || !is_whole(source)) && is_at(source, server)).cloned().collect();
         let mut done = now.len() == page.missing.len();
         let mut got = Vec::with_capacity(now.len());
         let mut all = futures_util::stream::iter(now)
@@ -133,6 +136,13 @@ fn is_whole(source: &str) -> bool {
     source.contains("\"file\"")
 }
 
+/// Kept by our own server. One of another's would have ours download the original and keep it,
+/// for good: that's for pictures someone looks at.
+fn is_at(source: &str, server: &str) -> bool {
+    let Some((_, rest)) = source.split_once("mxc://") else { return true };
+    rest.split_once('/').is_some_and(|(at, _)| at == server)
+}
+
 /// A picture made small; empty when there is none to be had, which isn't asked again.
 async fn one(c: &Client, source: &str) -> Result<Vec<u8>> {
     let bytes = match media::small(c, source, SIDE).await {
@@ -158,7 +168,7 @@ mod tests {
     use serde_json::json;
     use std::cell::RefCell;
 
-    /// A chat of 32 pages, each with a picture the server can make small and one that's encrypted.
+    /// A chat of 32 pages, each with a picture the server can make small, one that's encrypted and one of another server's.
     async fn chat(name: &str) -> (Store, String) {
         let dir = std::env::temp_dir().join(format!("chat-pictures-{name}-{}", std::process::id())).to_str().unwrap().to_owned();
         let _ = std::fs::remove_dir_all(&dir);
@@ -167,6 +177,7 @@ mod tests {
         for seq in 0..32 * 256_i64 {
             let info = json!({ "w": 10, "h": 10 });
             let content = match seq % 256 {
+                5 => json!({ "msgtype": "m.image", "body": "c.jpg", "url": format!("mxc://elsewhere.org/{seq}"), "info": info }),
                 7 => json!({ "msgtype": "m.image", "body": "a.jpg", "url": format!("mxc://x/open{seq}"), "info": info }),
                 9 => json!({ "msgtype": "m.image", "body": "b.jpg", "file": { "url": format!("mxc://x/secret{seq}"), "iv": "x", "hashes": {}, "key": {}, "v": "v2" }, "info": info }),
                 _ => json!({ "msgtype": "m.text", "body": "hi" }),
@@ -183,7 +194,7 @@ mod tests {
     async fn all(s: &Store, left: &mut Left, on: Allowed, fails: &str) -> Option<Vec<String>> {
         let asked = RefCell::new(vec![]);
         for _ in 0..256 {
-            let more = some_of(s, None, left, on, || false, async |source: String| {
+            let more = some_of(s, None, left, on, "x", || false, async |source: String| {
                 asked.borrow_mut().push(source.clone());
                 if !fails.is_empty() && source.contains(fails) {
                     return Err(Error::Server { status: 500, errcode: String::new(), message: String::new(), retry_after_ms: None, body: serde_json::Value::Null });
@@ -217,6 +228,7 @@ mod tests {
             let rest = all(&s, &mut left, Allowed::All, "").await.expect("it rests");
             assert_eq!(rest.len(), 32);
             assert!(rest.iter().all(|x| x.contains("secret")));
+            // Another server's are never fetched ahead.
             assert!(all(&s, &mut Left::default(), Allowed::All, "").await.unwrap().is_empty());
             s.close();
             std::fs::remove_dir_all(dir).unwrap();
