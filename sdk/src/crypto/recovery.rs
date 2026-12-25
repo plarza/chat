@@ -10,6 +10,7 @@
 use matrix_sdk_crypto::backups::MegolmV1BackupKey;
 use matrix_sdk_crypto::olm::ExportedRoomKey;
 use matrix_sdk_crypto::secret_storage::SecretStorageKey;
+use matrix_sdk_crypto::store::CryptoStore as _;
 use matrix_sdk_crypto::store::types::BackupDecryptionKey;
 use ruma::events::secret::request::SecretName;
 use ruma::events::secret_storage::key::SecretStorageKeyEventContent;
@@ -111,6 +112,10 @@ pub fn watch(c: &Client) {
             }
             let generation=c.runtime.keys.get();
             let mut retry=false;
+            if let Err(e) = take_backup_key(&c).await {
+                retry=true;
+                aza_rt::warn!("the backup's key from another device didn't take", why = aza_rt::kind(&e), status = e.status());
+            }
             if let Err(e) = backup_round(&c, None).await
                 && !matches!(e, Error::SignedOut { .. })
             {
@@ -200,6 +205,33 @@ async fn resume_backup(c: &Client) -> Result<()> {
     {
         enable_backup(c, &key, version).await?;
     }
+    Ok(())
+}
+
+/// The backup's key, as another device of yours tells it to one it has just verified: with it,
+/// messages from before this device can be read.
+async fn take_backup_key(c: &Client) -> Result<()> {
+    if c.olm.backup_machine().get_backup_keys().await?.decryption_key.is_some() {
+        return Ok(());
+    }
+    let told = c.olm.store().get_secrets_from_inbox(&SecretName::RecoveryKey).await?;
+    if told.is_empty() {
+        return Ok(());
+    }
+    if let Some(info) = server_backup(c).await? {
+        let parsed: matrix_sdk_crypto::types::RoomKeyBackupInfo = serde_json::from_value(info.clone())?;
+        let key = told.iter().filter_map(|k| BackupDecryptionKey::from_base64(k).ok()).find(|k| k.backup_key_matches(&parsed));
+        if let (Some(key), Some(version)) = (key, info["version"].as_str()) {
+            enable_backup(c, &key, version).await?;
+            let c = c.clone();
+            c.runtime.clone().spawn(async move {
+                if let Err(e) = download_all(&c).await {
+                    aza_rt::warn!("reading the backup failed", why = aza_rt::kind(&e), status = e.status());
+                }
+            });
+        }
+    }
+    c.olm.store().delete_secrets_from_inbox(&SecretName::RecoveryKey).await?;
     Ok(())
 }
 

@@ -151,10 +151,13 @@ test('two devices of one person send at once: every message arrives once, in one
 	await Promise.all([ben, twin].flatMap((e, d) => Array.from({ length: 24 }, (_, i) => e.call('send', { roomId: room, body: `twin ${d} ${i}` }))));
 	const texts = (e: Engine) => shown(e).filter((m) => !m.isLocal).flatMap((m) => (m.content.type === 'text' && m.content.body.startsWith('twin ') ? [m.content.body] : []));
 	for (const [who, e] of Object.entries({ ana, ben, twin })) {
-		await e.when(() => (texts(e).length >= 48 ? true : undefined), 'all of them', 90_000).catch((error) => {
-			const all = shown(e);
-			throw new Error(`${who} has ${texts(e).length}, ${all.filter((m) => m.isLocal).length} on their way, ${all.filter((m) => m.content.type === 'utd').length} unread: ${error.message}`);
-		});
+		// A timeline shows the latest: the rest is there for scrolling back.
+		for (let tries = 0; tries < 128 && texts(e).length < 48; tries++) {
+			await Bun.sleep(512);
+			await e.call('paginate', { roomId: room, count: 60 });
+		}
+		const all = shown(e);
+		expect([who, texts(e).length, all.filter((m) => m.isLocal).length, all.filter((m) => m.content.type === 'utd').length]).toEqual([who, 48, 0, 0]);
 	}
 	expect(new Set(texts(ana)).size).toBe(48);
 	expect(texts(ana)).toHaveLength(48);

@@ -10,6 +10,9 @@ export function setPage(p: Page) {
 	page = p;
 }
 
+/** Chrome where it's installed (or at `CHAT_CHROME`), else Playwright's own Chromium. */
+export const launch = () => (process.env.CHAT_CHROME ? chromium.launch({ executablePath: process.env.CHAT_CHROME }) : chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch()));
+
 /** The app in `dir` on a dev server of its own. */
 export async function dev(dir: string, port: number, env: Record<string, string>) {
 	const url = `http://localhost:${port}/`;
@@ -45,8 +48,7 @@ export function serve(env: Record<string, string> | (() => Record<string, string
 	let server: Awaited<ReturnType<typeof dev>>;
 	beforeAll(async () => {
 		server = await dev(new URL('..', import.meta.url).pathname, port, typeof env === 'function' ? env() : env);
-		// Chrome where it's installed, else Playwright's own Chromium.
-		browser = process.env.CHAT_CHROME ? await chromium.launch({ executablePath: process.env.CHAT_CHROME }) : await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+		browser = await launch();
 		if (suite) {
 			const { observeInteractions } = await import('../bench/interaction-probe');
 			browser = observeInteractions(browser, suite);

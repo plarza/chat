@@ -82,7 +82,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		expect(await first()).toMatchObject([{ text: 'previous' }]);
 		await e.subscribe(topic);
 		for (let i = 0; i < 6; i++) {
-			if (await e.call('paginate', { roomId: room, count: 100 })) break;
+			if (await e.paginate(room, 100)) break;
 		}
 		const state = e.events.findLast(ev => ev.ev === topic)!.data as TimelineState;
 		const item = (id: string) => state.items.find(i => i.kind === 'event' && i.eventId === '$' + id);

@@ -107,8 +107,15 @@ impl Runtime {
 
     /// Waits this long, or until the key is signalled.
     pub async fn rest(&self, key: &str, ms: u64) {
-        let woken = Cell::new(false);
-        self.until(key, ms, || woken.replace(true)).await;
+        if self.closed.get() {
+            return;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.observers.borrow_mut().entry(key.to_owned()).or_default().push(tx);
+        drop(futures_util::future::select(rx, Box::pin(rt::sleep(ms))).await);
+        if let Some(group) = self.observers.borrow_mut().get_mut(key) {
+            group.retain(|tx| !tx.is_canceled());
+        }
     }
 
     pub fn is_closed(&self) -> bool {
@@ -152,6 +159,24 @@ mod tests {
                 assert_eq!(count.get(), 1);
                 assert!(a.jobs.borrow().is_empty());
                 assert!(b.jobs.borrow().is_empty());
+            })
+        }))
+        .unwrap();
+    }
+
+    #[test]
+    fn a_rest_lasts_until_its_end_or_the_signal() {
+        futures::executor::block_on(rt::on_engine(|| {
+            Box::pin(async {
+                let r = Runtime::new();
+                let t = rt::monotonic();
+                r.rest("key", 64).await;
+                assert!(rt::monotonic() - t >= 60.0);
+                let other = r.clone();
+                r.clone().spawn(async move { other.signal("key") });
+                let t = rt::monotonic();
+                r.rest("key", 60_000).await;
+                assert!(rt::monotonic() - t < 1_000.0);
             })
         }))
         .unwrap();

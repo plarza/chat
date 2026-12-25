@@ -229,7 +229,7 @@ test('a busy group chat shows in the order the server has it, sent here or anywh
 			);
 			expect(shown).toEqual(start ? server : server.slice(-shown.length));
 			if (start) return;
-			start = await e.call('paginate', { roomId: group, count: 100 });
+			start = await e.paginate(group, 100);
 		}
 		throw new Error('Did not reach the beginning of the chat');
 	};

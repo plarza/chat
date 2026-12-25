@@ -15,3 +15,4 @@ node_modules
 /sdk/.old
 /ios/Core
 /push/target
+/.build

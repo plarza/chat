@@ -231,6 +231,13 @@ export class Engine {
 		return last.data as TimelineState;
 	}
 
+	/** Reads further back; answers whether that's the beginning, once the timeline shows it. */
+	async paginate(roomId: string, count: number): Promise<boolean> {
+		const start = await this.call('paginate', { roomId, count });
+		if (start) await this.when(() => this.timeline(`timeline:${roomId}`).pagination === 'start' || undefined, 'the beginning');
+		return start;
+	}
+
 	/** Waits until an event on `topic` (or a topic starting `topic:`) carries `text`. */
 	until(topic: string, text: string, ms = 60_000): Promise<Ev> {
 		let index = 0;

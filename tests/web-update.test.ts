@@ -4,9 +4,9 @@
 //   tests/remote.sh web-update
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, symlinkSync } from 'node:fs';
-import { chromium, type Browser, type BrowserContext, type Page } from '../bench/node_modules/playwright-core';
+import type { Browser, BrowserContext, Page } from '../bench/node_modules/playwright-core';
 import { freePort, removeHomeservers, startHomeserver } from './homeserver';
-import { dev } from './support';
+import { dev, launch } from './support';
 
 const name = `chat-test-web-update-${process.pid}`;
 const root = new URL('..', import.meta.url).pathname;
@@ -46,7 +46,7 @@ beforeAll(async () => {
 	const modules = `${root}sdk/.old/web/node_modules`;
 	if (!existsSync(modules)) symlinkSync('../../../node_modules', modules);
 	await serve(`${root}sdk/.old/web`);
-	browser = await chromium.launch(process.env.CHAT_CHROME ? { executablePath: process.env.CHAT_CHROME } : { channel: 'chrome' });
+	browser = await launch();
 	context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
 	context.on('weberror', (e) => console.error(`[page] ${e.error().stack ?? e.error().message}`));
 	page = await context.newPage();

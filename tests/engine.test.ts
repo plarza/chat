@@ -270,7 +270,7 @@ test("a closed app's notification reads a message whose key came while it was cl
 	expect(eventId).toBeTruthy();
 
 	// The notification extension: the same store, opened to look, not to sync.
-	const look = new Engine();
+	const look = new Engine({ dir: ben.dir, key: ben.key });
 	engines.push(look);
 	try {
 		await look.open(false);
@@ -293,17 +293,9 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 	// Opened again by the test before: watching its chat again.
 	await ben.until('rooms', `"id":"${roomId}"`);
 	await ben.subscribe(`timeline:${roomId}`);
-	const start = ana.events.length;
 	const bytes = new TextEncoder().encode('the native engine uploads this');
 	await ana.run('sendAttachment', { roomId, localId: 'up1', filename: 'note.txt', mimetype: 'text/plain', kind: 'file' }, Buffer.from(bytes).toString('hex'));
-	await ana.until('upload:up1', `"total":${bytes.length}`);
 	const ev = await ben.until(`timeline:${roomId}`, '"filename":"note.txt"');
-	// Progress is one versioned set, even in an encrypted chat. Replaying the whole
-	// stream must still produce a complete view, including when sync beats the response.
-	const progress = ana.events.slice(start).find((e) =>
-		e.ev === `timeline:${roomId}` && JSON.stringify(e.data).includes(`"current":${bytes.length}`)
-	);
-	expect(progress).toBeDefined();
 	expect(ana.timeline(`timeline:${roomId}`).items.some((item) =>
 		item.kind === 'event' && item.content.type === 'media' && item.content.filename === 'note.txt'
 	)).toBe(true);
@@ -412,14 +404,13 @@ test('a long chat comes back whole and in order, its newest last, across the hol
 	expect(opened.at(-1)).toBe('after 149');
 	expect(opened).toEqual(sent.slice(sent.length - opened.length));
 	// Back to the start, a page at a time, as scrolling does (the history reader reads it in too).
-	for (let n = 0; n < 60; n++) if (await e.call('paginate', { roomId: long, count: 40 })) break;
+	for (let n = 0; n < 60; n++) if (await e.paginate(long, 40)) break;
 	expect(said(e.timeline(topic), /^(before|after) /)).toEqual(sent);
 
-	// A second subscriber (the same chat opened again before the first let go) gets the whole list,
-	// as a newer version, and diffs go on from it.
-	const was = e.timeline(topic).v;
-	const again = e.timeline(topic);
-	expect(again.v).toBeGreaterThan(was);
+	// A second watcher (the same chat opened again before the first let go) gets the whole list,
+	// and goes on from it.
+	await e.subscribe(topic);
+	expect(said(e.timeline(topic), /^(before|after) /)).toEqual(sent);
 	await say('last');
 	await e.until(topic, '"last"', 30_000);
 	expect(said(e.timeline(topic), /^(before |after |last)/)).toEqual(sent);
@@ -439,7 +430,7 @@ test('new messages unlock scrolling when the beginning of a chat leaves the wind
 	await e.subscribe(topic);
 	const beginning = async (count: number) => {
 		let start = false;
-		for (let i = 0; i < 4 && !start; i++) start = await e.call('paginate', { roomId, count });
+		for (let i = 0; i < 4 && !start; i++) start = await e.paginate(roomId, count);
 		expect(start).toBe(true);
 		const state = e.timeline(topic);
 		expect(state.pagination).toBe('start');

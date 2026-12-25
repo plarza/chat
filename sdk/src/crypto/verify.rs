@@ -70,7 +70,7 @@ fn watch(c: &Client, r: VerificationRequest) {
             if let VerificationRequestState::Transitioned { verification: Verification::SasV1(sas), .. } = s
                 && let Some(out) = sas.accept()
             {
-                watch_sas(&c, sas);
+                watch_sas(&c, *sas);
                 if let Err(e) = crypto::send_request(&c, &out.into()).await {
                     aza_rt::warn!("couldn't accept a verification", why = aza_rt::kind(&e), status = e.status());
                 }
