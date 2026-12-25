@@ -786,3 +786,30 @@ test('overlapping ignore edits do not lose a new entry when the first request fa
 		proxy.stop();
 	}
 }, 32_768);
+
+test('a message the server refuses is said to be unsent in the chat list, and sent once it can be', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const refused = await account('refused');
+	const roomId = await refused.createRoom({ name: 'Refused' });
+	let refuse = true;
+	const proxy = proxyLink(HS, 0, async (url) =>
+		refuse && url.pathname.includes('/send/m.room.message/') ? Response.json({ errcode: 'M_FORBIDDEN', error: 'No' }, { status: 403 }) : undefined
+	);
+	const view = new Engine();
+	const latest = () => (view.events.findLast((e) => e.ev === 'rooms')?.data as RoomList | undefined)?.rooms.find((r) => r.id === roomId)?.latest;
+	try {
+		await view.signIn(proxy.url, 'refused', PASSWORD);
+		await view.until('rooms', '"Refused"');
+		await view.subscribe(`timeline:${roomId}`);
+		await view.call('send', { roomId, body: 'let me in' });
+		await view.when(() => latest()?.failed, 'unsent in the list');
+		expect(latest()).toMatchObject({ text: 'let me in', sending: false, failed: true });
+		refuse = false;
+		const items = (view.events.findLast((e) => e.ev === `timeline:${roomId}`)?.data as { items: { id: string; send?: { state: string } }[] }).items;
+		await view.call('retrySend', { roomId, itemId: items.find((i) => i.send?.state === 'failed')!.id });
+		await view.when(() => (latest()?.text === 'let me in' && !latest()?.failed && !latest()?.sending) || undefined, 'sent');
+	} finally {
+		view.stop();
+		proxy.stop();
+	}
+}, 65_536);
