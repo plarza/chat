@@ -58,7 +58,9 @@ struct ChatsView: View {
                             Button("Show every chat") { model.place = nil }.buttonStyle(PillButton())
                         }
                     } else if feed.invites.isEmpty {
-                        EmptyState(icon: "messages-square", title: "No chats yet")
+                        EmptyState(icon: "messages-square", title: "No chats yet") {
+                            Button("New chat") { starting = true }.buttonStyle(PillButton())
+                        }
                     }
                 }
             }
@@ -68,6 +70,7 @@ struct ChatsView: View {
         .scrollDismissesKeyboard(.interactively)
         }
         }
+        .task(id: rooms.loaded) { await model.warm() }
         #if CHAT_BENCHMARK && targetEnvironment(simulator)
         .onAppear { TouchClock.shared.mark("inbox") }
         #endif

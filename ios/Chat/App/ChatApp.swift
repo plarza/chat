@@ -191,6 +191,21 @@ final class AppModel {
         }
     }
 
+    /// Reads the end of the chats at the top of the list, so the first one opened slides in with its
+    /// messages. One at a time, and never one that's on screen.
+    func warm() async {
+        guard rooms.loaded else { return }
+        let top = rooms.catalog(in: nil).sections.filter { $0.id != .invite }.flatMap(\.entries).prefix(8).map(\.id)
+        for room in top where timelines[.room(room)] == nil {
+            guard path.isEmpty, !Task.isCancelled, let t = timeline(room: room) else { return }
+            recent.removeAll { $0 == .room(room) }
+            recent.insert(.room(room), at: 0)
+            await t.open()
+            for _ in 0..<32 where !t.ready { try? await Task.sleep(for: .milliseconds(32)) }
+            if path.last != .room(room) { t.park() }
+        }
+    }
+
     private func releaseInactive() {
         let visible = Set(path)
         var retained = 0
@@ -280,8 +295,6 @@ final class AppModel {
         showSettings = false
         showRecovery = false
         jumps = event.map { [room: $0] } ?? [:]
-        // Read while the screen slides in, not once it's there.
-        if let t = timeline(room: room) { Task { await t.open() } }
         path = [.room(room)]
     }
 }
