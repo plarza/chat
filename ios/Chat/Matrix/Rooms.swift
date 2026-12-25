@@ -42,14 +42,19 @@ final class Rooms {
     func rows(in space: String?) -> [RoomEntry] { catalog(in: space).chats }
     func rooms(in space: String?) -> [RoomSummary] { rows(in: space).map(\.summary) }
 
-    func badge(space: SpaceSummary) -> (mentions: Int, unread: Bool) {
-        var total = 0, unread = false
+    func badge(space: SpaceSummary) -> (mentions: Int, chats: Int) {
+        var total = 0, unread = 0
         for id in space.descendants {
             guard let row = mailbox.entry(id), row.group != .invite, row.group != .space else { continue }
             total += row.badge.mentions
-            unread = unread || row.badge.unread
+            if row.badge.unread { unread += 1 }
         }
         return (total, unread)
+    }
+
+    /// Chats other than this one with something for you.
+    func waiting(besides id: String) -> Int {
+        mailbox.catalog.chats.count { $0.id != id && $0.badge.count > 0 && $0.summary.mode != .mute }
     }
 
     private func publish() {

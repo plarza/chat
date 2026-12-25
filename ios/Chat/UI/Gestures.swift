@@ -59,35 +59,6 @@ struct HorizontalSwipe: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Two quick taps, recognised alongside everything else: links, menus and single taps still
-/// work at once, nothing waits for a second tap.
-struct DoubleTap: UIGestureRecognizerRepresentable {
-    var enabled = true
-    let action: () -> Void
-
-    func updateUIGestureRecognizer(_ recognizer: UITapGestureRecognizer, context: Context) { recognizer.isEnabled = enabled }
-
-    func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
-        let g = UITapGestureRecognizer()
-        g.numberOfTapsRequired = 2
-        g.cancelsTouchesInView = false
-        g.delaysTouchesEnded = false
-        g.delegate = context.coordinator
-        g.isEnabled = enabled
-        return g
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func handleUIGestureRecognizerAction(_ g: UITapGestureRecognizer, context: Context) {
-        if g.state == .ended { action() }
-    }
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-    }
-}
-
 /// Turns the navigation stack's swipe back from anywhere on or off for the screen it's on (the
 /// edge swipe always works).
 struct SwipeBack: UIViewControllerRepresentable {

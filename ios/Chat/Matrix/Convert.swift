@@ -163,6 +163,16 @@ nonisolated struct TEvent: Equatable, Sendable {
     var threadCount: Int
     var threadLatest: String?
     var jumbo: Bool
+    /// Whom it names.
+    var mentions: [String] = []
+    /// Of an upload on its way, how much has gone: 0 to 1.
+    var progress: Double?
+    /// Of a recording or video, in seconds.
+    var duration: Double?
+    /// Who replied last in its thread.
+    var threadFace: Face?
+
+    struct Face: Equatable, Sendable { var id: String; var name: String; var avatar: String? }
 
     var displayName: String { senderName ?? senderId }
 }
@@ -248,22 +258,5 @@ nonisolated struct TimelineRow: Identifiable {
         }
         flushNotices()
         return rows
-    }
-}
-
-
-/// Lazy stack offsets are estimates. Look ahead from the visible identities
-/// instead. The two edges can be visible together on a short context page.
-nonisolated struct HistoryEdges: Equatable {
-    var older = false
-    var newer = false
-    var latest = false
-
-    init() {}
-
-    init(rows: [TimelineRow], visible: Set<String>) {
-        older = rows.isEmpty || rows.prefix(16).contains { visible.contains($0.id) }
-        newer = rows.isEmpty || rows.suffix(16).contains { visible.contains($0.id) }
-        latest = rows.last.map { visible.contains($0.id) } ?? true
     }
 }

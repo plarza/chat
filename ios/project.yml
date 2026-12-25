@@ -9,6 +9,11 @@ packages:
   # `cargo xtask apple`.
   Core:
     path: Core/protocol
+  # The conversation's list, and its pictures (deps.sh unpacks both).
+  AzaList:
+    path: ../.deps/list
+  AzaMedia:
+    path: ../.deps/media
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -38,6 +43,8 @@ targets:
         product: ChatEngine
       - package: Core
         product: AzaStoreRows
+      - package: AzaList
+      - package: AzaMedia
       # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.
       - framework: build/SvtAv1Enc.xcframework
         embed: false

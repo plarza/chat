@@ -174,7 +174,15 @@ struct RoomScreen: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
+            .overlay(alignment: .topTrailing) {
+                let n = rooms.waiting(besides: roomId)
+                if threadRoot == nil, n > 0 {
+                    Text(n > 99 ? "99+" : "\(n)").font(.ui(size: 10.5, weight: .bold).monospacedDigit()).padding(.horizontal, 4).frame(minWidth: 17, minHeight: 17)
+                        .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg).overlay(Capsule().stroke(theme.main, lineWidth: 2)).offset(x: 4, y: -3)
+                }
+            }
             .accessibilityLabel("Back")
+            .accessibilityValue(rooms.waiting(besides: roomId) > 0 ? "\(rooms.waiting(besides: roomId)) chats waiting" : "")
             Button { if threadRoot == nil { showInfo = true } } label: {
                 // Its own width; a name too long for that runs to the margin, where it's cut. (Cut
                 // text is only as wide as what's left of it, which left the pill short of the margin.)
@@ -215,9 +223,8 @@ struct RoomScreen: View {
         }
         .padding(.horizontal, Spacing.margin)
         .padding(.bottom, 6)
-        // The conversation fades out under the status bar and the glass, in the theme's colour,
-        // so they float over calm ground instead of over half a message.
-        .background { Fade(color: theme.main, toward: .top).ignoresSafeArea(edges: .top).padding(.bottom, -Fade.tail) }
+        // Solid: messages go under it cleanly, none is half-readable behind the name.
+        .background { theme.main.overlay(alignment: .bottom) { theme.line.frame(height: 0.5) }.ignoresSafeArea(edges: .top) }
     }
 
     /// The chat's picture, name and what's happening in it, as the header's pill shows them.
@@ -263,410 +270,6 @@ struct RoomScreen: View {
             }
         }
         return room.memberCount == 1 ? "1 member" : "\(room.memberCount) members"
-    }
-}
-
-private struct TimelineCell<Message: View>: View {
-    let row: TimelineRow
-    let items: [TItem]
-    let config: RowConfig
-    @Binding var expanded: Bool
-    @ViewBuilder let message: (TEvent) -> Message
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        if let indices = row.run {
-            NoticeRun(run: indices.compactMap { items[$0].event }, expanded: $expanded, rows: config.layout == .rows)
-        } else {
-            switch items[row.index].kind {
-            case .event(let event): message(event)
-            case .start: Color.clear.frame(height: 0).accessibilityHidden(true)
-            case .day(let date):
-                Text(Format.day(date))
-                    .font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.subtle)
-                    .padding(.horizontal, 10).frame(minHeight: 24).background(theme.sunken, in: .capsule)
-                    .padding(.top, 18).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
-            case .readMarker:
-                HStack(spacing: 8) {
-                    Rectangle().fill(theme.accent.opacity(0.5)).frame(height: 1)
-                    Text("New").font(.ui(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
-                }
-                .padding(.horizontal, Spacing.margin).padding(.vertical, 8)
-            }
-        }
-    }
-}
-
-/// The messages, newest at the bottom; older ones load as you scroll up.
-struct MessageList: View {
-    let timeline: TimelineModel
-    let room: RoomSummary?
-    let inThread: Bool
-    /// In a thread, the message it's about.
-    let root: TEvent?
-    let readable: Bool
-    let media: Namespace.ID
-    @Binding var jump: String?
-    let buffer: ChatDraft
-    /// A message that isn't loaded: the screen opens the history around it.
-    let onFar: (String) async -> Void
-    /// Showing history around a message: back to the present.
-    let onPresent: (() -> Void)?
-    let onView: (MediaItem) -> Void
-
-    @Environment(AppModel.self) private var model
-    @Environment(Appearance.self) private var appearance
-    @Environment(Prefs.self) private var prefs
-    @Environment(\.theme) private var theme
-    @State private var nearBottom = true
-    @State private var atEndOfContent = false
-    @State private var returningToLatest = false
-    private struct Destination: Equatable {
-        let event: String
-        let row: String
-        let request = UUID()
-    }
-    @State private var position = ScrollPosition(idType: String.self)
-    @State private var destination: Destination?
-    @State private var revealed: String?
-    @State private var landed: UUID?
-    @State private var highlighted: String?
-    // Keep the full set out of view invalidation. The body only depends
-    // on the edge transitions, not the identities passing by on every fling.
-    private final class VisibleRows { var ids: Set<String> = [] }
-    @State private var visibleRows = VisibleRows()
-    @State private var edges = HistoryEdges()
-    @State private var dragging = false
-    @State private var reacting: TEvent?
-    @State private var deleting: TEvent?
-    /// Messages that arrived while scrolled up.
-    @State private var unseen = 0
-    /// Runs of room changes opened out to show each one.
-    @State private var expandedRuns: Set<String> = []
-    @State private var canPin = false
-    @Environment(Rooms.self) private var rooms
-    @Environment(Reactions.self) private var reactions
-
-    private var config: RowConfig {
-        RowConfig(layout: appearance.layout, swipeToReply: prefs.swipeToReply, replyDirection: prefs.replyDirection,
-                  doubleTap: prefs.doubleTapToReact, reactions: reactions.list,
-                  linkPreviews: prefs.linkPreviews && (room?.isEncrypted != true || prefs.linkPreviewsEncrypted),
-                  canPin: canPin)
-    }
-
-    private func message(_ event: TEvent, row: TimelineRow, config: RowConfig) -> some View {
-        let pinned = event.eventId.map { room?.pinned.contains($0) == true } ?? false
-        return MessageRow(event: event, grouped: row.grouped, tail: row.tail, isDM: room?.isDM == true,
-                          inThread: inThread, highlighted: event.eventId != nil && highlighted == event.eventId,
-                          pinned: pinned, config: config, media: media,
-                          onReact: { timeline.react(event, $0) },
-                          onReply: { buffer.reply(event) }, onEdit: { buffer.edit(event) },
-                          onDelete: { deleting = event }, onRetry: { timeline.retry(event) },
-                          onPin: { timeline.pin(event, !pinned) },
-                          nameOf: { Self.name(of: $0, in: timeline) },
-                          onThread: {
-                              if let root = event.eventId { model.path.append(.thread(room: timeline.roomId, root: root)) }
-                          },
-                          onView: onView, onJump: { jump = $0 }, onMoreReactions: { reacting = event })
-            .equatable()
-    }
-
-    var body: some View {
-        let items = timeline.items
-        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: jump ?? revealed)
-        let config = config
-        // Don't page from the provisional top of a new history window.
-        // Once the jump lands, the visible IDs decide which edge needs data.
-        let canPage = timeline.ready && jump == nil
-        let canRead = readable && canPage && onPresent == nil && destination == nil
-            && !dragging && !returningToLatest && nearBottom && atEndOfContent
-        let receipt = canRead ? items.last?.id : nil
-        let older = canPage && !timeline.atStart && (edges.older || rows.count <= 16)
-        let newer = canPage && !timeline.atEnd && (edges.newer || rows.count <= 16)
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if let root, let rootID = root.eventId {
-                    threadRoot(root, config: config)
-                        .id(rootID)
-                        .background { landingProbe(rootID) }
-                }
-                ForEach(rows) { row in
-                    // One lazy child per logical row. The row and item snapshots belong to
-                    // the same frame even if the next sync arrives before this view mounts.
-                    TimelineCell(row: row, items: items, config: config,
-                                 expanded: Binding(get: { expandedRuns.contains(row.id) }, set: {
-                                     if $0 { expandedRuns.insert(row.id) } else { expandedRuns.remove(row.id) }
-                                 })) { event in
-                        message(event, row: row, config: config)
-                    }
-                    .background {
-                        landingProbe(row.id)
-                        if returningToLatest, row.id == rows.last?.id {
-                            Color.clear.onAppear {
-                                guard returningToLatest else { return }
-                                returningToLatest = false
-                                position.scrollTo(edge: .bottom)
-                            }
-                        }
-                    }
-                }
-            }
-            .scrollTargetLayout()
-            .padding(.bottom, 8)
-        }
-        // Loading spinners float over the conversation rather than being rows in it: a row that
-        // comes and goes changes the content's height under your finger, and the list jumps.
-        // Who's typing is said in the header, so nothing here moves when someone starts or stops.
-        .overlay(alignment: .top) {
-            if timeline.paginating {
-                ProgressView().controlSize(.small).padding(10).glassEffect(.regular, in: .circle).padding(.top, 8)
-                    .transition(.opacity)
-            }
-        }
-        // Until there's something to show: an empty chat right after launch is still loading, not empty.
-        .overlay { if !timeline.atStart && !timeline.items.contains(where: { $0.event != nil }) { PatientSpinner() } }
-        .scrollPosition($position)
-        // Tapping the conversation puts the keyboard away.
-        .simultaneousGesture(TapGesture().onEnded { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) })
-        .defaultScrollAnchor(onPresent == nil ? .bottom : .center, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .alignment)
-        .defaultScrollAnchor(onPresent == nil && nearBottom && !dragging && destination == nil && jump == nil ? .bottom : nil, for: .sizeChanges)
-        .scrollDismissesKeyboard(.interactively)
-        #if CHAT_BENCHMARK && targetEnvironment(simulator)
-        .onChange(of: rows.isEmpty, initial: true) { _, empty in
-            if !empty { TouchClock.shared.mark("messages") }
-        }
-        #endif
-        // Visibility callbacks can describe an earlier layout while a lazy
-        // stack estimates the heights of newly inserted rows. Only a scroll
-        // or an explicit jump should release the bottom anchor.
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.containerSize.height > 0 &&
-                geometry.contentSize.height + geometry.contentInsets.bottom - geometry.visibleRect.maxY <= 8
-        } action: { _, atEnd in
-            atEndOfContent = atEnd
-            if atEnd, jump == nil, destination == nil {
-                nearBottom = true
-                unseen = 0
-            } else if dragging && !atEnd {
-                nearBottom = false
-            }
-        }
-        .task(id: receipt) {
-            guard let receipt else { return }
-            // Coalesce bursts and cancel a pending receipt on navigation,
-            // backgrounding or a scroll back into history.
-            do { try await Task.sleep(for: .milliseconds(256)) } catch { return }
-            guard !Task.isCancelled, timeline.items.last?.id == receipt else { return }
-            timeline.markRead(whole: true)
-        }
-        .onScrollPhaseChange { _, phase in
-            dragging = phase == .interacting || phase == .decelerating
-            if phase == .interacting {
-                // A finger takes priority over an outstanding network response
-                // or layout correction. Keep a revealed update in the list.
-                returningToLatest = false
-                destination = nil
-                jump = nil
-                highlighted = nil
-            }
-        }
-        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.01) { visible in
-            visibleRows.ids = Set(visible)
-            checkEdges(rows)
-        }
-        .onChange(of: rows.count) { _, _ in
-            // Prepending a page can leave the very same IDs on screen.
-            checkEdges(rows)
-            if let target = destination, !dragging {
-                position.scrollTo(id: target.row, anchor: .center)
-            }
-        }
-        .task(id: older ? timeline.olderRevision : nil) {
-            if older { await timeline.page(forward: false) }
-        }
-        .task(id: newer ? timeline.newerRevision : nil) {
-            if newer { await timeline.page(forward: true) }
-        }
-        .task(id: destination?.request) {
-            guard let target = destination else { return }
-            // Reissue an off-screen request only until a measured row appears.
-            // Layout and pagination can supersede the first scroll command.
-            for wait in [0, 80, 200, 500, 1000] {
-                if wait > 0 { try? await Task.sleep(for: .milliseconds(wait)) }
-                guard !Task.isCancelled, destination == target else { return }
-                position.scrollTo(id: target.row, anchor: .center)
-            }
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            if destination == target, jump == target.event {
-                destination = nil
-                jump = nil
-                toast("Couldn’t load that message", danger: true)
-            }
-        }
-        .task(id: landed) {
-            guard landed != nil else { return }
-            do { try await Task.sleep(for: .seconds(1.4)) } catch { return }
-            highlighted = nil
-        }
-        .onChange(of: timeline.items.last?.id) { previous, _ in
-            // Prepending history increases the count without adding unread
-            // messages. Count only arrivals after the last displayed ID.
-            guard timeline.ready, !nearBottom, jump == nil, onPresent == nil else { return }
-            if let event = timeline.items.last?.event, event.isOwn, event.sending {
-                latest()
-            } else if let previous, let index = timeline.items.lastIndex(where: { $0.id == previous }) {
-                let incoming = timeline.items[(index + 1)...].filter { $0.event.map { !$0.isOwn && !$0.content.isEvent } ?? false }
-                unseen += incoming.count
-            }
-        }
-        // A new selection, returning to the present or leaving the screen cancels
-        // both the wait for the live list and any outstanding context request.
-        .task(id: jump) { [jump] in
-            guard let jump else { return }
-            await Task.yield()
-            await go(to: jump)
-        }
-        // Pin is offered only where you're allowed to pin.
-        .task(id: timeline.roomId) { canPin = (try? await model.session.client?.call("permissions", timeline.roomId, as: Wire.Permissions.self))?.canPin ?? false }
-        .confirmationDialog("Delete this message?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("Delete for everyone", role: .destructive) {
-                if let e = deleting { timeline.delete(e); Haptics.success() }
-                deleting = nil
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("It’s removed for everyone in the chat. This can’t be undone.")
-        }
-        .sheet(isPresented: Binding(get: { reacting != nil }, set: { if !$0 { reacting = nil } })) {
-            EmojiPicker(roomId: timeline.roomId) { emoji in if let e = reacting { timeline.react(e, emoji) } }.themedSheet()
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let onPresent {
-                // Reading old history: the way back to the chat as it is now.
-                Button { onPresent(); Haptics.tap() } label: {
-                    Label("Jump to present", icon: "arrow-down")
-                        .font(.ui(size: 15, weight: .medium))
-                        .padding(.leading, 14).padding(.trailing, 16)
-                        .frame(height: 44)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, Spacing.margin)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .background { Fade(color: theme.main, toward: .bottom).padding(.vertical, -Fade.tail) }
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if onPresent == nil, !nearBottom {
-                Button { latest(); Haptics.tap() } label: {
-                    Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold))
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .overlay(alignment: .top) {
-                            if unseen > 0 {
-                                Text(unseen > 99 ? "99+" : "\(unseen)").font(.ui(size: 11, weight: .bold).monospacedDigit())
-                                    .contentTransition(.numericText(value: Double(unseen)))
-                                    .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
-                                    .background(theme.accent, in: .capsule).foregroundStyle(theme.accentFg)
-                                    .offset(y: -8)
-                                    .transition(.scale)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .padding(Spacing.margin)
-                .accessibilityLabel(unseen == 1 ? "1 new message" : unseen > 0 ? "\(unseen) new messages" : "Jump to the latest")
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
-            }
-        }
-    }
-
-    private func threadRoot(_ e: TEvent, config: RowConfig) -> some View {
-        VStack(spacing: 0) {
-            MessageRow(event: e, grouped: false, tail: true, isDM: room?.isDM == true, inThread: true, highlighted: false,
-                       config: config, media: media, onReact: { _ in }, onReply: {}, onEdit: {}, onDelete: {}, onRetry: {}, onThread: {},
-                       onView: onView, onJump: { _ in }, onMoreReactions: {})
-                .allowsHitTesting(false)
-            HStack(spacing: 10) {
-                Rectangle().fill(theme.line).frame(height: 1)
-                Text(e.threadCount == 0 ? "No replies yet" : e.threadCount == 1 ? "1 reply" : "\(e.threadCount) replies").font(.ui(size: 12, weight: .semibold)).foregroundStyle(theme.subtle).fixedSize()
-                Rectangle().fill(theme.line).frame(height: 1)
-            }
-            .padding(.horizontal, Spacing.margin).padding(.top, 14)
-        }
-    }
-
-    /// Scroll to a loaded message, or open a window around it.
-    private func go(to eventId: String) async {
-        guard !Task.isCancelled, jump == eventId else { return }
-        highlighted = nil
-        returningToLatest = false
-        destination = nil
-        let found = await timeline.itemForJump(eventId, thread: inThread)
-        guard !Task.isCancelled, jump == eventId else { return }
-        guard let item = found else {
-            if inThread || timeline.focus == eventId {
-                jump = nil
-                toast("Couldn’t load that message", danger: true)
-            } else {
-                await onFar(eventId)
-            }
-            return
-        }
-        revealed = eventId
-        destination = Destination(event: eventId, row: root?.eventId == eventId ? eventId : item.id)
-        nearBottom = false
-    }
-
-    private func checkEdges(_ rows: [TimelineRow]) {
-        let next = HistoryEdges(rows: rows, visible: visibleRows.ids)
-        if edges != next { edges = next }
-    }
-
-    private func latest() {
-        destination = nil
-        jump = nil
-        highlighted = nil
-        unseen = 0
-        // Find the final row first. Once it's mounted, align the measured
-        // content edge so estimated offscreen heights can't shorten the jump.
-        nearBottom = true
-        let rows = timeline.rows(deleted: prefs.showDeleted, updates: prefs.showUpdates, excluding: root?.eventId, reveal: revealed)
-        returningToLatest = !rows.isEmpty
-        if let last = rows.last { position.scrollTo(id: last.id, anchor: .bottom) }
-        else { position.scrollTo(edge: .bottom) }
-    }
-
-    // Only the selected row reads geometry. Use the scroll container in
-    // row-local coordinates, independent of heights estimated off screen.
-    @ViewBuilder private func landingProbe(_ row: String) -> some View {
-        if let target = destination, target.row == row {
-            Color.clear
-                .id(target.request)
-                .onGeometryChange(for: Bool.self) { proxy in
-                    guard let viewport = proxy.bounds(of: .scrollView), viewport.height > 0,
-                          proxy.size.height > 0 else { return false }
-                    return viewport.minY < proxy.size.height && viewport.maxY > 0
-                } action: { visible in
-                    guard visible, target == destination, !dragging else { return }
-                    // The first and last rows can't always be centred. Retire the
-                    // request before aligning once, so layout can't reissue it.
-                    destination = nil
-                    position.scrollTo(id: row, anchor: .center)
-                    landed = target.request
-                    highlighted = target.event
-                    if jump == target.event { jump = nil }
-                    if atEndOfContent && edges.latest { nearBottom = true }
-                    Haptics.tap()
-                }
-        }
-    }
-
-    static func name(of id: String, in timeline: TimelineModel) -> String {
-        if id == timeline.me { return "You" }
-        return timeline.items.lazy.compactMap(\.event).last { $0.senderId == id }?.displayName ?? shortName(id)
     }
 }
 
@@ -902,7 +505,7 @@ struct Composer: View {
                     .overlay { if a.kind == .video { PlayMark(size: 30) } }
             } else {
                 HStack(spacing: 8) {
-                    Image(icon: MessageRow.fileIcon(a.filename)).font(.system(size: 17)).foregroundStyle(theme.muted)
+                    Image(icon: FileIcon.of(a.filename)).font(.system(size: 17)).foregroundStyle(theme.muted)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(a.filename).font(.ui(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                         Text(ByteCountFormatter.string(fromByteCount: Int64(a.data.count), countStyle: .file)).font(.ui(size: 12)).foregroundStyle(theme.subtle)
@@ -1078,7 +681,7 @@ private struct PinnedContent: View {
                 .padding(.top, 4)
                 .accessibilityLabel("Sticker: \(body)")
         case .file(_, let filename, let size, let caption):
-            attachment(icon: MessageRow.fileIcon(filename), name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, caption: caption)
+            attachment(icon: FileIcon.of(filename), name: filename, detail: size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }, caption: caption)
         case .audio(_, let filename, let voice, let caption):
             attachment(icon: "audio-lines", name: voice ? "Voice message" : filename, detail: nil, caption: caption)
         case .location(let body):
@@ -1147,61 +750,6 @@ private struct PinnedContent: View {
 }
 
 nonisolated extension MediaRef: Identifiable { var id: String { json } }
-
-/// Room changes in a row, as one line: the first two and how many more. Tapping it lists them all.
-struct NoticeRun: View {
-    let run: [TEvent]
-    @Binding var expanded: Bool
-    /// In rows the line starts where the messages' text does, rather than centred.
-    var rows = false
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var summary: String {
-        run.prefix(2).map { Convert.preview($0.content) }.joined(separator: ", ") + " and \(run.count - 2) more"
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { expanded.toggle() }
-                Haptics.selection()
-            } label: {
-                HStack(spacing: 5) {
-                    Text(expanded ? "\(run.count) changes" : summary).lineLimit(2).multilineTextAlignment(rows ? .leading : .center)
-                        // Too long, the names give way and "and 2 more" stays whole.
-                        .truncationMode(.middle)
-                    Image(icon: "chevron-right").font(.ui(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                }
-                .font(.ui(size: 12.5))
-                .foregroundStyle(theme.subtle)
-                .padding(.leading, rows ? MessageRow.rowsText : 40).padding(.trailing, rows ? Spacing.margin : 40)
-                .frame(maxWidth: .infinity, minHeight: 32, alignment: rows ? .leading : .center)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(expanded ? "\(run.count) changes" : summary)
-            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            .accessibilityHint(expanded ? "Hides them" : "Lists each one")
-            if expanded {
-                VStack(alignment: rows ? .leading : .center, spacing: 6) {
-                    ForEach(Array(run.enumerated()), id: \.offset) { _, e in
-                        Text(Convert.preview(e.content))
-                    }
-                }
-                .font(.ui(size: 12.5))
-                .foregroundStyle(theme.subtle)
-                .multilineTextAlignment(rows ? .leading : .center)
-                .frame(maxWidth: .infinity, alignment: rows ? .leading : .center)
-                .padding(.leading, rows ? MessageRow.rowsText : 40).padding(.trailing, rows ? Spacing.margin : 40)
-                .padding(.bottom, 8)
-                .transition(.opacity)
-            }
-        }
-        .padding(.vertical, 2)
-    }
-}
 
 /// The theme's background behind a bar of glass, solid all the way down it so nothing reads through
 /// the glass half-hidden, then fading out over `tail` past its edge.

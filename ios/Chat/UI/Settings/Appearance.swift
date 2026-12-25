@@ -82,13 +82,12 @@ struct AppearancePreview: View {
     @Environment(Session.self) private var session
     @Environment(Reactions.self) private var reactions
     @Environment(\.theme) private var theme
-    @Namespace private var media
 
     var body: some View {
-        let config = RowConfig(layout: appearance.layout, swipeToReply: false, doubleTap: false)
+        let look = MessageLook(theme, rows: appearance.layout == .rows)
         VStack(spacing: 0) {
-            row(theirs, config: config, grouped: false)
-            row(mine, config: config, grouped: appearance.layout == .bubbles)
+            DrawnMessage(line: MessageLine(id: "1", kind: .message(theirs), ink: Color.name(theirs.senderId, chosen: nil, dark: theme.dark)), look: look)
+            DrawnMessage(line: MessageLine(id: "2", kind: .message(mine), grouped: appearance.layout == .bubbles, latestOwn: true), look: look)
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
@@ -96,12 +95,6 @@ struct AppearancePreview: View {
         .overlay(RoundedRectangle(cornerRadius: Spacing.corner, style: .continuous).stroke(theme.line, lineWidth: 1))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private func row(_ e: TEvent, config: RowConfig, grouped: Bool) -> some View {
-        MessageRow(event: e, grouped: grouped, tail: true, isDM: false, inThread: false, highlighted: false,
-                   config: config, media: media, onReact: { _ in }, onReply: {}, onEdit: {}, onDelete: {}, onRetry: {},
-                   onThread: {}, onView: { _ in }, onJump: { _ in }, onMoreReactions: {})
     }
 
     private var theirs: TEvent {

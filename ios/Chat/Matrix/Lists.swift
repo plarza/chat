@@ -28,7 +28,11 @@ nonisolated extension TEvent {
             },
             readBy: r.list(24) { TReceipt(userId: $0.string(0), date: $0.date(1)) }.filter { $0.userId != sender },
             sending: state == 0, failed: state == 1 || state == 2, replyTo: r.list(25, TQuote.init).first, threadCount: r.int(27),
-            threadLatest: latest.flatMap { $0.ready ? "\($0.senderName ?? $0.senderId ?? ""): \($0.text)" : nil }, jumbo: r.has(3, bit: 4))
+            threadLatest: latest.flatMap { $0.ready ? "\($0.senderName ?? $0.senderId ?? ""): \($0.text)" : nil }, jumbo: r.has(3, bit: 4),
+            mentions: (0...2).contains(r.int(9)) ? r.names(21) : [],
+            progress: r.optionalInt(32).flatMap { total in total > 0 ? Double(r.int(31)) / Double(total) : nil },
+            duration: r.optionalInt(20).map { Double($0) / 1000 },
+            threadFace: latest.flatMap { q in q.senderId.map { TEvent.Face(id: $0, name: q.senderName ?? $0) } })
     }
 }
 

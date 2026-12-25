@@ -13,14 +13,14 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable {
     let sender: String
     let date: Date
     /// What the bubble shows, so the viewer opens on it at once.
-    let preview: String
+    let still: MediaRef?
 
     static func from(_ e: TEvent, id: String) -> MediaItem? {
         switch e.content {
         case .image(let media, let thumb, let caption, let filename), .video(let media, let thumb, let caption, let filename):
             let video = if case .video = e.content { true } else { false }
             return MediaItem(id: id, media: media, thumb: thumb, video: video, caption: caption?.body, filename: filename,
-                             sender: e.displayName, date: e.date, preview: Media.key(mxc: nil, json: (thumb ?? media).json, size: MessageRow.mediaSize(media: media, thumb: thumb).longest))
+                             sender: e.displayName, date: e.date, still: thumb ?? (video ? nil : media))
         default: return nil
         }
     }
@@ -248,7 +248,7 @@ private struct MediaPage: View {
             ZoomableImage(image: image, zoomed: $zoomed) { chrome.toggle() }
         default:
             ZStack {
-                ZoomableImage(image: Media.shared.cached(item.preview), zoomed: $zoomed) { chrome.toggle() }
+                ZoomableImage(image: Pictures.shown(item.still), zoomed: $zoomed) { chrome.toggle() }
                 if case .failed = content {
                     Button("Retry", action: retry).buttonStyle(.glass)
                 } else {

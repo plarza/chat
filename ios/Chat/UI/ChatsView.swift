@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The chat list: spaces across the top, search, then every chat (or a space's), latest first.
+/// The chat list: spaces across the top, every chat (or a space's) latest first, and search under the thumb.
 struct ChatsView: View {
     /// How far the list sits in from the screen: rows pad the rest of the margin, so their pressed
     /// pill reaches past what's on them.
@@ -12,6 +12,7 @@ struct ChatsView: View {
     @State private var query = ""
     @FocusState private var searching: Bool
     @State private var leaving: RoomSummary?
+    @State private var starting = false
     /// Messages that match what's typed, across every chat (or the space's).
     @State private var messages = MessageSearch()
 
@@ -27,23 +28,8 @@ struct ChatsView: View {
         let scope = model.place == nil || query.isEmpty ? nil : feed.chats.map(\.id).sorted()
         let search = MessageSearch.Query(term: term, roomIds: scope)
         ScrollView {
+            if !term.isEmpty { found(matches, search) } else {
             LazyVStack(spacing: 2) {
-                // In a space: which one, and the way back to every chat.
-                if let place = model.place, let space = rooms.spaces.first(where: { $0.id == place }) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(space.name).font(.ui(size: 20, weight: .bold)).tracking(-0.3).lineLimit(1)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
-                        Button { model.place = nil; Haptics.selection() } label: {
-                            Text("All chats").font(.ui(size: 14, weight: .semibold)).foregroundStyle(theme.muted)
-                                .frame(minHeight: 44).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    // In line with the rows: pictures on the left, times on the right.
-                    .padding(.horizontal, Spacing.margin - Self.rowInset)
-                    .transition(.opacity)
-                }
                 ForEach(sections) { section in
                     if let title = section.title { label(title) }
                     if section.id == .invite {
@@ -54,27 +40,9 @@ struct ChatsView: View {
                         }
                     }
                 }
-                // Then the messages that say it, in the chats searched.
-                if !messages.hits.isEmpty {
-                    label("Messages")
-                    ForEach(messages.hits) { h in
-                        Button { model.open(h.roomId, at: h.id) } label: {
-                            MessageHitRow(hit: h, room: rooms.summary(h.roomId), match: term)
-                        }
-                        .buttonStyle(RowStyle())
-                    }
-                }
-                MessageSearchFooter(messages: messages, query: search)
-                if matches.isEmpty, messages.hits.isEmpty, messages.state == .done {
+                if matches.isEmpty {
                     if !rooms.loaded {
                         ProgressView().padding(.top, 100)
-                    } else if !term.isEmpty, model.place != nil {
-                        // Nothing in this space: the same search across every chat is one tap away.
-                        EmptyState(icon: "search", title: "No results") {
-                            Button("Search every chat") { model.place = nil; Haptics.selection() }.buttonStyle(PillButton())
-                        }
-                    } else if !term.isEmpty {
-                        EmptyState(icon: "search", title: "No results")
                     } else if let place = model.place {
                         EmptyState(icon: "layers-2", title: "Nothing here yet") {
                             if rooms.editable.contains(place) {
@@ -88,15 +56,20 @@ struct ChatsView: View {
                 }
             }
             .padding(.horizontal, Self.rowInset)
-            .padding(.bottom, 90)
+            .padding(.bottom, 8)
+            }
         }
-        .scrollDismissesKeyboard(.immediately)
+        // What's found grows up from the field, the best of it nearest.
+        .defaultScrollAnchor(term.isEmpty ? .top : .bottom)
+        .id(term.isEmpty)
+        .scrollDismissesKeyboard(.interactively)
         #if CHAT_BENCHMARK && targetEnvironment(simulator)
         .onAppear { TouchClock.shared.mark("inbox") }
         #endif
         .onChange(of: search, initial: true) { _, q in messages.search(q, client: session.client) }
-        .safeAreaBar(edge: .top, spacing: 0) { header(matches) }
-        .overlay(alignment: .bottom) { verifyPrompt }
+        .safeAreaBar(edge: .top, spacing: 0) { if !searching && term.isEmpty { SpaceStrip().padding(.top, 4).padding(.bottom, 6).transition(.opacity) } }
+        .safeAreaBar(edge: .bottom, spacing: 0) { bar(matches) }
+        .sheet(isPresented: $starting) { NewChat().themedSheet() }
         .background(theme.main)
         .toolbar(.hidden, for: .navigationBar)
         .animation(.snappy(duration: 0.25), value: model.place)
@@ -127,32 +100,50 @@ struct ChatsView: View {
             .padding(.bottom, 4)
     }
 
-    private func header(_ list: [RoomEntry]) -> some View {
+    /// What the search found, read from the bottom up: the chats by name, the messages above them.
+    private func found(_ chats: [RoomEntry], _ search: MessageSearch.Query) -> some View {
+        LazyVStack(spacing: 2) {
+            MessageSearchFooter(messages: messages, query: search)
+            if chats.isEmpty, messages.hits.isEmpty, messages.state == .done {
+                EmptyState(icon: "search", title: "No results") {
+                    // Nothing in this space: the same search across every chat is one tap away.
+                    if model.place != nil { Button("Search every chat") { model.place = nil; Haptics.selection() }.buttonStyle(PillButton()) }
+                }
+                .padding(.bottom, 80)
+            }
+            ForEach(messages.hits.reversed()) { h in
+                Button { model.open(h.roomId, at: h.id) } label: { MessageHitRow(hit: h, room: rooms.summary(h.roomId), match: term) }
+                    .buttonStyle(RowStyle())
+            }
+            if !messages.hits.isEmpty { label("Messages") }
+            ForEach(chats.reversed()) { ChatEntryView(entry: $0, query: term, leaving: $leaving) }
+            if !chats.isEmpty { label("Chats") }
+        }
+        .padding(.horizontal, Self.rowInset)
+        .padding(.top, 8)
+    }
+
+    /// Search and a new chat, where the thumb is.
+    private func bar(_ list: [RoomEntry]) -> some View {
         VStack(spacing: 8) {
-            SpaceStrip()
+            if !searching { verifyPrompt }
             GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                searchField(list)
-                // While searching, a way out: clears it and puts the keyboard away.
-                if searching {
-                    Button("Cancel") { query = ""; searching = false }
-                        .font(.ui(size: 16))
-                        .foregroundStyle(theme.fg)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .contentShape(.capsule)
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        // Out of the search field's glass, as a drop leaves another.
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                HStack(spacing: 8) {
+                    searchField(list)
+                    // While searching, a way out: clears it and puts the keyboard away.
+                    Button { if searching || !query.isEmpty { query = ""; searching = false } else { starting = true } } label: {
+                        Image(icon: searching || !query.isEmpty ? "x" : "square.and.pencil").font(.system(size: 17, weight: .medium))
+                            .contentTransition(.symbolEffect(.replace)).frame(width: 44, height: 44).contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel(searching || !query.isEmpty ? "Stop searching" : "New chat")
                 }
             }
-            }
             .padding(.horizontal, Spacing.margin)
-            .animation(.snappy(duration: 0.25), value: searching)
         }
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.vertical, 8)
+        .animation(.snappy(duration: 0.25), value: searching)
     }
 
     private func searchField(_ list: [RoomEntry]) -> some View {
@@ -168,16 +159,6 @@ struct ChatsView: View {
                     guard !q.isEmpty, let best = list.first(where: { $0.name.hasPrefix(q) }) ?? list.first else { return }
                     model.open(best.id)
                 }
-            // One way out at a time: while typing, Cancel (beside it) clears it too.
-            if !query.isEmpty, !searching {
-                Button { query = "" } label: {
-                    Image(icon: "circle-x").font(.system(size: 16)).foregroundStyle(theme.subtle)
-                        .frame(width: 44, height: 40).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .padding(.trailing, -12)
-                .accessibilityLabel("Clear search")
-            }
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
@@ -197,12 +178,11 @@ struct ChatsView: View {
                     .glassEffect(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain)
-            .padding(.bottom, 12)
         }
     }
 }
 
-/// Spaces as 40pt rounded squares, as on the web; tapping one shows its chats, tapping it again goes
+/// Every chat, then the spaces, each with its name; tapping one shows its chats, tapping it again goes
 /// back to all. Drag one to reorder them: the order is saved for every device.
 struct SpaceStrip: View {
     @Environment(AppModel.self) private var model
@@ -211,9 +191,18 @@ struct SpaceStrip: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 2) {
+                    Button { model.place = nil; Haptics.selection() } label: {
+                        named("All", on: model.place == nil) {
+                            Image(systemName: "bubble.left.and.bubble.right.fill").font(.system(size: 16)).foregroundStyle(model.place == nil ? theme.main : theme.muted)
+                                .frame(width: 40, height: 40).background(model.place == nil ? theme.fg : theme.raised, in: Avatar.squircle(40)).padding(3)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("All chats")
+                    .accessibilityAddTraits(model.place == nil ? .isSelected : [])
                     ForEach(rooms.topSpaces) { s in
                         let on = model.place == s.id
                         let badge = rooms.badge(space: s)
@@ -221,11 +210,13 @@ struct SpaceStrip: View {
                             model.place = on ? nil : s.id
                             Haptics.selection()
                         } label: {
-                            Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40, square: true)
-                                .padding(3)
-                                .overlay(Avatar.squircle(46).stroke(theme.fg, lineWidth: 1.5).scaleEffect(on ? 1 : 0.86).opacity(on ? 1 : 0))
-                                .animation(.spring(duration: 0.3, bounce: 0.3), value: on)
-                                .overlay(alignment: .bottomTrailing) { SpaceBadge(mentions: badge.mentions, unread: badge.unread) }
+                            named(s.name, on: on) {
+                                Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40, square: true)
+                                    .padding(3)
+                                    .overlay(Avatar.squircle(46).stroke(theme.fg, lineWidth: 1.5).scaleEffect(on ? 1 : 0.86).opacity(on ? 1 : 0))
+                                    .animation(.spring(duration: 0.3, bounce: 0.3), value: on)
+                                    .overlay(alignment: .topTrailing) { SpaceBadge(mentions: badge.mentions, unread: badge.chats) }
+                            }
                         }
                         .buttonStyle(.plain)
                         .draggable(s.id) { Avatar(url: s.avatarURL, name: s.name, id: s.id, size: 40, square: true) }
@@ -246,7 +237,7 @@ struct SpaceStrip: View {
                             if rooms.editable.contains(s.id) {
                                 Button("Add existing room", icon: "list-plus") { model.addingTo = s.id }
                             }
-                            if badge.unread || badge.mentions > 0 {
+                            if badge.chats > 0 || badge.mentions > 0 {
                                 Button("Mark all as read", icon: "mail-open") {
                                     for r in rooms.rooms(in: s.id) where r.isUnread { rooms.markRead(r.id) }
                                     Haptics.success()
@@ -256,13 +247,13 @@ struct SpaceStrip: View {
                             .tint(theme.fg)
                         }
                         .accessibilityLabel(s.name)
-                        .accessibilityValue(badge.mentions > 0 ? "\(badge.mentions) mentions" : badge.unread ? "Unread" : "")
+                        .accessibilityValue(badge.mentions > 0 ? "\(badge.mentions) mentions" : badge.chats > 0 ? "\(badge.chats) unread" : "")
                         .accessibilityAddTraits(on ? .isSelected : [])
                         .accessibilityHint(on ? "Shows every chat" : "Shows this space’s chats")
                     }
                 }
-                .padding(.horizontal, Spacing.margin - 3)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
             }
             .scrollIndicators(.hidden)
             Button { model.showSettings = true } label: {
@@ -283,9 +274,18 @@ struct SpaceStrip: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
             .accessibilityValue(session.syncing ? "Syncing" : session.offline ? "Offline" : "")
-            .padding(.trailing, Spacing.margin)
+            .padding(.trailing, Spacing.margin).padding(.top, 7)
         }
-        .frame(height: 46)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func named(_ name: String, on: Bool, @ViewBuilder _ picture: () -> some View) -> some View {
+        VStack(spacing: 2) {
+            picture()
+            Text(name).font(.ui(size: 11, weight: on ? .bold : .medium)).foregroundStyle(on ? theme.fg : theme.muted).lineLimit(1)
+        }
+        .frame(width: 62)
+        .contentShape(.rect)
     }
 }
 
@@ -315,21 +315,21 @@ private struct SyncDot: View {
 
 struct SpaceBadge: View {
     var mentions: Int
-    var unread: Bool
+    /// How many of its chats have something new.
+    var unread: Int
     @Environment(\.theme) private var theme
 
     var body: some View {
-        if mentions > 0 {
-            Text(mentions > 99 ? "99+" : "\(mentions)")
-                .font(.ui(size: 10, weight: .bold).monospacedDigit())
+        let n = mentions > 0 ? mentions : unread
+        if n > 0 {
+            Text(n > 99 ? "99+" : "\(n)")
+                .font(.ui(size: 10.5, weight: .bold).monospacedDigit())
                 .padding(.horizontal, 4)
-                .frame(minWidth: 16, minHeight: 16)
-                .background(theme.accent, in: .capsule)
-                .foregroundStyle(theme.accentFg)
+                .frame(minWidth: 17, minHeight: 17)
+                .background(mentions > 0 ? theme.accent : theme.lineStrong.mix(with: theme.main, by: 0.4), in: .capsule)
+                .foregroundStyle(mentions > 0 ? theme.accentFg : theme.fg)
                 .overlay(Capsule().stroke(theme.main, lineWidth: 2))
-                .offset(x: 2, y: 2)
-        } else if unread {
-            Circle().fill(theme.fg).frame(width: 9, height: 9).overlay(Circle().stroke(theme.main, lineWidth: 2)).offset(x: 1, y: 1)
+                .offset(x: 5, y: -3)
         }
     }
 }
@@ -411,7 +411,7 @@ struct RoomRow: View {
                    presenceOf: room.isDM ? room.dmUserId : nil)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    title.font(.ui(size: 16, weight: room.isUnread ? .semibold : .medium)).tracking(-0.15)
+                    title.font(.ui(size: 16, weight: room.isUnread ? .bold : .medium)).tracking(-0.15)
                     Spacer(minLength: 4)
                     if let date = latest?.date {
                         Text(Format.listTime(date))
@@ -424,6 +424,11 @@ struct RoomRow: View {
                     if let draft, !draft.isEmpty {
                         Text("\(Text("Draft: ").foregroundStyle(theme.danger))\(draft.replacingOccurrences(of: "\n", with: " "))")
                     } else {
+                        // Yours says where it stands: on its way, or there.
+                        if let l = latest, l.isOwn, !l.isUpdate {
+                            Image(icon: l.sending ? "clock" : "check").font(.system(size: 10, weight: .bold)).foregroundStyle(l.sending ? theme.subtle : theme.accent)
+                                .accessibilityLabel(l.sending ? "Sending" : "Sent")
+                        }
                         if let still = latest?.still { StillThumb(still: still, size: 18, corner: 4) }
                         Text(previewText)
                     }
@@ -445,8 +450,11 @@ struct RoomRow: View {
         if room.mode == .mute {
             Image(icon: "bell-off").font(.system(size: 12)).foregroundStyle(theme.subtle).accessibilityLabel("Muted")
         } else if badge.count > 0 {
-            let prefix = badge.mention && !room.isDM ? "@" : ""
-            Text("\(prefix)\(badge.count)")
+            HStack(spacing: 4) {
+            if badge.mention && !room.isDM {
+                Text("@").font(.ui(size: 12, weight: .bold)).frame(width: 20, height: 20).background(theme.accent, in: .circle).foregroundStyle(theme.accentFg).accessibilityHidden(true)
+            }
+            Text("\(badge.count)")
                 .font(.ui(size: 12, weight: .semibold).monospacedDigit())
                 .contentTransition(.numericText(value: Double(badge.count)))
                 .padding(.horizontal, 6)
@@ -454,6 +462,7 @@ struct RoomRow: View {
                 .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
                 .foregroundStyle(badge.mention ? theme.accentFg : theme.muted)
                 .accessibilityLabel(badge.mention ? "\(badge.count) mentions" : "\(badge.count) unread")
+            }
         } else if badge.dot {
             Circle().fill(theme.accent).frame(width: 9, height: 9).accessibilityLabel("Unread")
         }
@@ -462,7 +471,6 @@ struct RoomRow: View {
     private var previewText: String {
         guard let l = latest else { return room.topic ?? "" }
         if l.isUpdate { return l.text }
-        if l.isOwn { return "You: \(l.text)" }
         if !room.isDM, let n = l.senderName { return "\(n): \(l.text)" }
         return l.text
     }
@@ -545,7 +553,7 @@ struct InviteRow: View {
             // Its name says what it is: the picture is the name's, not something to read.
             Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48, square: room.isSpace).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(1)
+                Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(2)
                 Text(room.isSpace
                      // What it is first: the end of a long line is what's cut.
                      ? room.inviterName.map { "Space · \($0)" } ?? "Space"
@@ -595,7 +603,10 @@ struct InviteRow: View {
             .accessibilityLabel("Join \(room.name)")
             }
         }
-        .padding(.horizontal, Spacing.margin - ChatsView.rowInset).frame(minHeight: 68)
+        .padding(.horizontal, 10).padding(.vertical, 10)
+        // A card of its own, so it isn't taken for a chat.
+        .background(theme.accent.opacity(0.1), in: .rect(cornerRadius: 22, style: .continuous))
+        .padding(.vertical, 3)
     }
 }
 
