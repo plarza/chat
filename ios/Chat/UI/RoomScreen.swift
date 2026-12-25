@@ -315,6 +315,9 @@ struct Composer: View {
         return editing != nil ? written : loading == 0 && (written || !attachments.isEmpty)
     }
 
+    /// A line of text with its room, which the buttons beside the last line are as high as.
+    private var line: CGFloat { max(44, UIFont.systemFont(ofSize: TextScale.scaled(16.5)).lineHeight + 22) }
+
     var body: some View {
         // One card: what you're replying to or editing on top, then the field.
         VStack(spacing: 0) {
@@ -359,7 +362,7 @@ struct Composer: View {
                     Image(icon: "plus").font(.system(size: 18, weight: .medium))
                         .frame(width: 36, height: 36)
                         .foregroundStyle(muted)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 44, height: line)
                         .contentShape(.rect)
                 }
                 .menuOrder(.fixed)
@@ -378,7 +381,7 @@ struct Composer: View {
                     Image(icon: "smile").font(.system(size: 18.5)).foregroundStyle(muted)
                         // The system swaps in a filled face on dark: the same one in both.
                         .environment(\.colorScheme, .light)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 44, height: line)
                         .contentShape(.rect)
                 }
                 .buttonStyle(PressScale())
@@ -391,7 +394,7 @@ struct Composer: View {
                             .frame(width: 36, height: 36)
                             .foregroundStyle(theme.accentFg)
                             .glassEffect(.regular.tint(theme.accent).interactive(), in: .circle)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 44, height: line)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)

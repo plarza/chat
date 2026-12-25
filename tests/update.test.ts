@@ -195,6 +195,7 @@ test('the same device goes on: keys, backup and the queue, each message once', a
 	const said = (s: TimelineState) => s.items.flatMap((i) => (i.kind !== 'event' || i.isLocal ? [] : i.content.type === 'text' ? [i.content.body] : i.content.type === 'media' ? [i.content.filename] : []));
 	await e.when(() => (said(shown(e, topic)).at(-1) === 'good' && said(shown(e, topic)).includes('updated') ? true : undefined), 'everything back from the server');
 	expect(said(shown(e, topic)).slice(-tail.length)).toEqual(tail);
+	await ben.when(() => said(shown(ben, topic)).at(-1) === 'good' || undefined, 'its own message back from the server');
 	expect(said(shown(ben, topic)).slice(-tail.length)).toEqual(tail);
 	const media = (shown(ben, topic).items.find((i) => i.kind === 'event' && i.content.type === 'media') as TEvent).content;
 	if (media.type !== 'media') throw new Error('not a file');

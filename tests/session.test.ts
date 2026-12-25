@@ -181,10 +181,11 @@ test('a resize cannot pull a newer thumb drag back to the previous row', async (
 	await page.waitForFunction(() => {
 		const area = document.querySelector<HTMLElement>('section [data-timeline]')!;
 		if (Number(area.dataset.messages) >= 500) return true;
-		area.scrollTop = 0;
+		// It opens at its end, which is where its scroll counts from.
+		area.querySelector('.aza-scroller')!.scrollTop = -1e9;
 		return false;
 	}, undefined, { polling: 100, timeout: 60_000 });
-	const groups = await timeline.evaluate(async (node) => {
+	const groups = await timeline.locator('.aza-scroller').evaluate(async (node) => {
 		const el = node as HTMLElement;
 		const observed = [];
 		for (let round = 0; round < 3; round++) {
@@ -192,7 +193,7 @@ test('a resize cannot pull a newer thumb drag back to the previous row', async (
 			for (const fraction of [0.8, 0.2, 0.5, 1]) {
 				el.style.width = round % 2 ? '96%' : '98%';
 				await new Promise(requestAnimationFrame);
-				el.scrollTop = fraction * (el.scrollHeight - el.clientHeight);
+				el.scrollTop = -fraction * (el.scrollHeight - el.clientHeight);
 				for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
 				const rect = el.getBoundingClientRect();
 				const centre = (rect.top + rect.bottom) / 2;

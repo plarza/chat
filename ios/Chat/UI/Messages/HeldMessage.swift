@@ -271,7 +271,7 @@ struct HeldMessage: View {
                     ForEach(large, id: \.self) { a in
                         placed(.action(a), Button { leave(.action(a)) } label: {
                             VStack(spacing: 5) {
-                                Image(icon: a.icon).font(.system(size: 19)).frame(height: 24)
+                                Image(icon: a.icon).font(.system(size: min(TextScale.scaled(19), 26))).frame(height: 26)
                                 Text(a.title).font(.ui(size: 12.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             .frame(maxWidth: .infinity).frame(height: 62)
@@ -285,8 +285,8 @@ struct HeldMessage: View {
             }
             ForEach(rest, id: \.self) { a in
                 placed(.action(a), Button { leave(.action(a)) } label: {
-                    HStack(spacing: 14) {
-                        Image(icon: a.icon).font(.system(size: a == .edit ? 19 : 17)).frame(width: 26)
+                    HStack(spacing: 12) {
+                        Image(icon: a.icon).font(.system(size: min(TextScale.scaled(a == .edit ? 19 : 17), 26))).frame(width: 28)
                         Text(a.title).font(.ui(size: 16.5))
                         Spacer(minLength: 0)
                     }
