@@ -87,8 +87,16 @@ fn main() {
                         let data = hex::decode(s(&a, 1)).unwrap_or_default();
                         current()?.send_attachment(a[0].to_string(), data, a.get(2).and_then(Value::as_str).map(|t| hex::decode(t).unwrap_or_default())).await.map(|_| Value::Null)
                     }
+                    "logout" => {
+                        let e = engine.lock().unwrap().take();
+                        if let Some(e) = e {
+                            e.logout(s(&a, 0)).await?;
+                        }
+                        Ok(Value::Null)
+                    }
                     "close" => {
-                        if let Some(e) = engine.lock().unwrap().take() {
+                        let e = engine.lock().unwrap().take();
+                        if let Some(e) = e {
                             e.close().await;
                         }
                         Ok(Value::Null)

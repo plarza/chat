@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { applyOps, type RoomSummary, type RoomsEvent, type Space } from '#lib/protocol.ts';
+import type { RoomSummary, RoomsEvent, Space } from '#lib/protocol.ts';
 import { discardPreview, type Remembered } from './cache.ts';
 import { sdk } from './bridge.ts';
 
@@ -39,14 +39,12 @@ class Directory {
 
 	apply(update: RoomsEvent) {
 		const before = this.sequence;
-		if (update.kind === 'snapshot') {
+		if (update.first) {
 			if (!update.loaded && this.order.length) this.fallback ??= this.order;
 			this.live.clear();
-			this.sequence = update.order;
-		} else if (update.ops.length) {
-			this.sequence = applyOps(before.slice(), update.ops);
 		}
-		for (const row of update.rooms) {
+		if (update.first || before.length !== update.rooms.length || update.rooms.some((r, i) => r.id !== before[i])) this.sequence = update.rooms.map((r) => r.id);
+		for (const row of update.changed) {
 			discardPreview(row.id);
 			this.live.set(row.id, row);
 			this.rows.set(row.id, row);

@@ -10,6 +10,7 @@
 
 mod api;
 mod auth;
+mod blurhash;
 mod client;
 mod crypto;
 mod error;
@@ -20,6 +21,7 @@ mod media;
 mod model;
 mod notification;
 mod ops;
+mod presence;
 mod optimistic;
 mod room;
 mod rows;
@@ -41,7 +43,7 @@ mod account;
 mod directory;
 mod runtime;
 mod signin;
-pub use account::{close, logout, open, session_ended, wake};
+pub use account::{close, logout, open, session_ended, use_origin, wake};
 pub use signin::{
     abort_oauth, discover, finish_oauth, login_password, new_session_user, start_oauth,
 };

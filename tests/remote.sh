@@ -8,5 +8,7 @@ exec "$HOME/aza/rebuild/remote.sh" "
 s() { find /nix/store -maxdepth 1 -name \"\$1\" ! -name '*.drv' | sort | tail -1; }
 ssl=\$(s '*-openssl-3.6*-dev'); lib=\$(dirname \$(find /nix/store -maxdepth 3 -name 'libcrypto.so' -path '*openssl-3.6*' | sort | tail -1))
 export OPENSSL_INCLUDE_DIR=\$ssl/include OPENSSL_LIB_DIR=\$lib LD_LIBRARY_PATH=\$lib PATH=\$(s '*-bun-1.5.0')/bin:\$PATH
+# Its disk is small and shared: no debugging information, and no libraries for iPhone.
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=1.100.1
 export CHAT_TEST_HOST=local CHAT_VMHS_TEST=\"bash \$PWD/tests/vmhs-test.sh\"
-which cargo rustc bun; ${CHAT_TEST_COMMAND:-bun test --timeout 240000 $files}"
+${CHAT_TEST_COMMAND:-bun test --timeout 240000 $files}"

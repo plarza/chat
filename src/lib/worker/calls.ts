@@ -3,9 +3,9 @@
 // keys. The tab relays postMessage traffic between the iframe and here, as JSON text.
 
 import type { CallStart } from '#lib/protocol.ts';
-import { emit, handle, hasSubscribers, topicStarter } from './hub';
-import { knownRooms } from './rooms';
-import { call, ctx, requireClient, route } from './session';
+import { knownRooms } from './notify';
+import { call, ctx, requireClient, whenHappens } from './session';
+import { callTopic, forgetCall, handle } from './topics';
 import { cs } from './api';
 
 interface Call {
@@ -13,8 +13,6 @@ interface Call {
 	roomId: string;
 	/** What the widget may do, as it asked and was allowed. */
 	capabilities: string[];
-	/** Messages for the widget sent before the tab subscribed. */
-	outbox: string[];
 	/** Requests sent to the widget, waiting for its answer. */
 	waiting: Map<string, (response: unknown) => void>;
 	next: number;
@@ -24,10 +22,7 @@ interface Call {
 const calls = new Map<string, Call>();
 
 function post(c: Call, message: object) {
-	const text = JSON.stringify(message);
-	const topic = `call:${c.id}`;
-	if (!hasSubscribers(topic)) return void c.outbox.push(text);
-	emit(topic, { kind: 'toWidget', message: text }, { snapshot: false });
+	callTopic(c.id).say({ kind: 'toWidget', message: JSON.stringify(message) });
 }
 
 /** A request to the widget; resolves with its answer. */
@@ -44,15 +39,6 @@ function tell(c: Call, action: string, data: object) {
 	const requestId = `chat-${c.next++}`;
 	post(c, { api: 'toWidget', widgetId: c.id, requestId, action, data });
 }
-
-// The tab subscribes after startCall resolves; hand it what was sent already.
-topicStarter('call', (topic, id) => {
-	const c = calls.get(id);
-	if (!c) return;
-	queueMicrotask(() => {
-		for (const m of c.outbox.splice(0)) emit(topic, { kind: 'toWidget', message: m }, { snapshot: false });
-	});
-});
 
 // ---------------------------------------------------------------------------------------------
 // What the widget may see and do
@@ -112,18 +98,18 @@ async function start(c: Call) {
 }
 
 // What arrives while a call is on: events in its room, and to-device messages.
-route('roomEvent', (topic, _kind, ev: { type: string; state_key?: string }) => {
-	const roomId = topic.slice('roomEvent:'.length);
+whenHappens((name, ev: { type: string; state_key?: string }) => {
+	if (name === 'toDevice') {
+		for (const c of calls.values()) if (c.started && allows(c, RECV_TODEVICE, ev.type)) tell(c, 'send_to_device', ev);
+		return;
+	}
+	const roomId = name.startsWith('roomEvent:') ? name.slice('roomEvent:'.length) : undefined;
 	for (const c of calls.values()) {
 		if (c.roomId !== roomId || !c.started) continue;
 		if (ev.state_key !== undefined) {
 			if (allows(c, RECV_STATE, ev.type, ev.state_key)) tell(c, 'update_state', { state: [ev] });
 		} else if (allows(c, RECV_EVENT, ev.type)) tell(c, 'send_event', ev);
 	}
-});
-
-route('toDevice', (_topic, _kind, ev: { type: string }) => {
-	for (const c of calls.values()) if (c.started && allows(c, RECV_TODEVICE, ev.type)) tell(c, 'send_to_device', ev);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -240,7 +226,7 @@ handle('startCall', async (a: CallStart) => {
 		intent
 	});
 	const url = `${a.elementCallUrl}#?${params.toString()}`;
-	calls.set(callId, { id: callId, roomId: a.roomId, capabilities: [], outbox: [], waiting: new Map(), next: 0, started: false });
+	calls.set(callId, { id: callId, roomId: a.roomId, capabilities: [], waiting: new Map(), next: 0, started: false });
 	return { callId, url };
 });
 
@@ -269,7 +255,8 @@ function end(callId: string) {
 	if (!c) return;
 	calls.delete(callId);
 	if (![...calls.values()].some((o) => o.roomId === c.roomId)) void call('unwatchRoom', c.roomId).catch(() => {});
-	emit(`call:${callId}`, { kind: 'ended' }, { snapshot: false });
+	callTopic(callId).say({ kind: 'ended' });
+	forgetCall(callId);
 }
 
 handle('endCall', (callId: string) => end(callId));

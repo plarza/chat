@@ -35,7 +35,7 @@
                 ./package.json
                 ./bun.lock
                 ./scripts/precompress.mjs
-                ./src/lib/engine
+                ./src/lib/core
               ];
             };
             nativeBuildInputs = [
@@ -45,17 +45,32 @@
             inherit bunDeps;
             buildPhase = ''
               runHook preBuild
-              bun scripts/precompress.mjs --seed $out src/lib/engine node_modules/@element-hq/element-call-embedded/dist
+              bun scripts/precompress.mjs --seed $out src/lib/core node_modules/@element-hq/element-call-embedded/dist
               runHook postBuild
             '';
             dontInstall = true;
           };
+          # Our own libraries at the commits deps.lock pins, as deps.sh lays them out.
+          deps = pkgs.runCommand "chat-deps" { } (
+            lib.concatMapStrings (
+              line:
+              let
+                p = lib.splitString " " line;
+                from = builtins.fetchGit {
+                  url = "https://git.aza.network/aza/${builtins.elemAt p 1}";
+                  rev = builtins.elemAt p 2;
+                  allRefs = true;
+                };
+              in
+              "mkdir -p $out/${builtins.head p}; cp -r --no-preserve=mode ${from}/. $out/${builtins.head p}/\n"
+            ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./deps.lock)))
+          );
           site =
             { homeserver ? "matrix.org" }:
             pkgs.stdenv.mkDerivation {
               pname = "chat";
               version = self.shortRev or self.dirtyShortRev or "dev";
-              # The engine's wasm and bindings are committed (src/lib/engine): building them takes
+              # The engine's wasm and bindings are committed (src/lib/core): building them takes
               # a Rust toolchain (`cargo xtask web` in sdk/), so it isn't done here.
               src = lib.fileset.toSource {
                 root = ./.;
@@ -86,6 +101,7 @@
               LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
               # The server the sign-in screen suggests.
               VITE_HOMESERVER = homeserver;
+              postPatch = "ln -s ${deps} .deps";
               buildPhase = ''
                 runHook preBuild
                 node node_modules/.bin/vite build
@@ -108,11 +124,14 @@
           # every route falling back to index.html. Dependencies come from bun.nix, which must
           # say what bun.lock says: `bun run nix:lock` after changing them.
           default = lib.makeOverridable site { };
-          # The push gateway (push/gateway.ts): the homeserver's notifications, on to Apple.
-          push = pkgs.writeShellApplication {
-            name = "chat-push";
-            runtimeInputs = [ bun ];
-            text = ''exec bun ${./push/gateway.ts}'';
+          # The push gateway (push/): the homeserver's notifications, on to Apple.
+          push = pkgs.rustPlatform.buildRustPackage {
+            pname = "chat-push";
+            version = self.shortRev or self.dirtyShortRev or "dev";
+            src = ./push;
+            cargoLock.lockFile = ./push/Cargo.lock;
+            postUnpack = "ln -s ${deps} .deps";
+            meta.mainProgram = "chat-push";
           };
         }
       );

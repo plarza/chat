@@ -1,4 +1,5 @@
 import AuthenticationServices
+import AzaStoreRows
 import ChatEngine
 import Foundation
 import UIKit
@@ -66,7 +67,6 @@ final class Session {
     var sharePresence: Bool { (pendingPrivacy ?? settings?.privacy)?.presence ?? false }
 
     @ObservationIgnored private(set) var client: EngineClient?
-    @ObservationIgnored private var topics = Topics()
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var started: [@MainActor (EngineClient) async -> Void] = []
     @ObservationIgnored private var stopped: [@MainActor () -> Void] = []
@@ -215,10 +215,9 @@ final class Session {
     /// Opens the account's store and starts syncing. `fresh`: a sign-in just finished, kept only
     /// once its store is open.
     private func open(_ account: Account, fresh: Bool = false) async {
-        topics = Topics()
         let client: EngineClient
         do {
-            client = try await EngineClient.open(account, sync: true, topics: topics)
+            client = try await EngineClient.open(account, sync: true)
         } catch {
             // A store with no session in it never will have one: signed out, and it goes.
             let none = (error as? ChatError)?.message == "Not signed in"
@@ -247,46 +246,40 @@ final class Session {
         Media.shared.client = client
         listen(client)
         status = .ready
+        if foreground { _ = schedulePresence(active: true) }
         for fn in started {
             guard self.client === client, ending == nil else { return }
             await fn(client)
         }
         guard self.client === client, ending == nil else { return }
-        mark()
         settle()
     }
 
     /// The account's state, as the engine sends it.
     private func listen(_ client: EngineClient) {
         tasks.append(Task { [weak self] in
-            for await next in client.decoded(client.updates("settings"), as: Wire.Settings.self) {
+            for await next in client.states("settings", as: Wire.Settings.self) {
                 guard !Task.isCancelled, let self, self.client === client else { return }
-                let previous = settings?.privacy.presence
                 settings = next
                 for fn in preferences { fn(next) }
-                if previous != next.privacy.presence && foreground {
-                    _ = schedulePresence(active: true)
-                }
             }
         })
         tasks.append(Task { [weak self] in
-            for await u in client.updates("session") {
+            for await s in client.states("session", as: Wire.Session.self) {
                 guard !Task.isCancelled, self?.client === client else { return }
-                guard let s = Wire.decode(Wire.Session.self, u.data) else { continue }
                 self?.apply(s)
             }
         })
         tasks.append(Task { [weak self] in
-            for await u in client.updates("crypto") {
+            for await c in client.states("crypto", as: Wire.Crypto.self) {
                 guard !Task.isCancelled, self?.client === client else { return }
-                guard let c = Wire.decode(Wire.Crypto.self, u.data) else { continue }
                 self?.verified = c.verification == "unknown" ? nil : c.verification == "verified"
                 self?.recovery = switch c.recovery { case "enabled": .enabled; case "disabled": .disabled; case "incomplete": .incomplete; default: .unknown }
                 self?.hasOtherDevices = c.hasOtherDevices
             }
         })
         tasks.append(Task { [weak self] in
-            for await _ in client.updates("signedOut") {
+            for await u in client.updates("events") where u.changes.contains(where: { $0.rows.contains { $0.string(0) == "signedOut" } }) {
                 guard !Task.isCancelled, self?.client === client else { return }
                 await self?.signOut(callServer: false)
                 return
@@ -317,11 +310,9 @@ final class Session {
         let client = self.client
         self.client = nil
         Media.shared.client = nil
-        mark()
         for fn in stopped { fn() }
         for t in tasks { t.cancel() }
         tasks = []
-        topics.reset()
         outgoing = OutgoingWork()
         endGrace()
         Emotes.shared.clear()
@@ -329,7 +320,6 @@ final class Session {
         RichText.clear()
         paused = false
         wakeWaiting()
-        mark()
         userId = nil
         displayName = nil
         avatarURL = nil
@@ -374,24 +364,7 @@ final class Session {
         outgoing.signal()
         if !on && client != nil { beginGrace() }
         if on { retry?.cancel(); retry = nil }
-        mark()
         settle()
-    }
-
-    /// Tells the notification extension the app is open and syncing, every few seconds while it is.
-    @ObservationIgnored private var marking: Task<Void, Never>?
-    private func mark() {
-        marking?.cancel()
-        marking = nil
-        let on = foreground && client != nil
-        Foreground.mark(on)
-        guard on else { return }
-        marking = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: Foreground.every)
-                if !Task.isCancelled { Foreground.mark(true) }
-            }
-        }
     }
 
     /// Returns once the engine is open: in front of anything that can run as the app comes back,
@@ -498,17 +471,14 @@ final class Session {
 
     // MARK: Presence
 
-    /// You're using the app (online) or it's gone to the background (away); offline when you've
-    /// chosen not to share it.
+    /// You're using the app, or it's gone to the background. The engine tells the server.
     private func schedulePresence(active: Bool) -> Task<Void, Never> {
         let previous = presenceWrite
         previous?.cancel()
         let next = Task { [weak self, weak client] in
             await previous?.value
-            guard let self, let client, self.client === client, !Task.isCancelled,
-                  let privacy = settings?.privacy, foreground == active else { return }
-            let state = !privacy.presence ? "offline" : active ? "online" : "unavailable"
-            _ = try? await client.call("setPresence", state)
+            guard let self, let client, self.client === client, !Task.isCancelled, foreground == active else { return }
+            _ = try? await client.call("setActive", active)
         }
         presenceWrite = next
         return next

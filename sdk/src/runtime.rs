@@ -105,6 +105,12 @@ impl Runtime {
         }
     }
 
+    /// Waits this long, or until the key is signalled.
+    pub async fn rest(&self, key: &str, ms: u64) {
+        let woken = Cell::new(false);
+        self.until(key, ms, || woken.replace(true)).await;
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed.get()
     }

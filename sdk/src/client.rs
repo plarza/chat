@@ -233,6 +233,7 @@ pub struct Inner {
     pub media: crate::media::Cache,
     pub sends: RefCell<crate::timeline::send::Queue>,
     pub profile: RefCell<(Option<String>, Option<String>)>,
+    pub presence: crate::presence::State,
     /// Events fetched outside the timelines (quotes, thread roots, pins); `None`: not there.
     pub fetched: RefCell<HashMap<String, Option<Ev>>>,
     pub fetching: RefCell<BTreeSet<String>>,

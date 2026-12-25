@@ -2,37 +2,6 @@ import SwiftUI
 import Foundation
 import UIKit
 
-nonisolated extension ConversationFrame {
-    static func frames(_ client: EngineClient, topic: String) -> AsyncStream<ConversationFrame> {
-        let incoming = client.watch(topic)
-        let (stream, output) = AsyncStream<ConversationFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let reader = Task.detached(priority: .userInitiated) {
-            defer { output.finish() }
-            let decoder = JSONDecoder()
-            var frame = ConversationFrame()
-            var repairing = false
-            for await update in incoming {
-                if Task.isCancelled { break }
-                let decoded = try? decoder.decode(Wire.TimelineEvent.self, from: update.data)
-                let result = decoded.map { frame.consume($0) } ?? .repair
-                switch result {
-                case .ignore: continue
-                case .display:
-                    if frame.initial { repairing = false }
-                    if case .terminated = output.yield(frame) { return }
-                case .repair:
-                    guard !repairing else { continue }
-                    repairing = true
-                    do { try await client.call("timelineSnapshot", ["topic": topic]) }
-                    catch { repairing = false }
-                }
-            }
-        }
-        output.onTermination = { _ in reader.cancel() }
-        return stream
-    }
-}
-
 /// One room's messages (or one thread's, its pinned messages, or a window around one message),
 /// live: the engine's `timeline:` topic, a snapshot and then changes to it.
 @Observable
@@ -94,7 +63,7 @@ final class TimelineModel {
     @ObservationIgnored private var visit = 0
     @ObservationIgnored private var version: UInt64?
     @ObservationIgnored private var opening: CheckedContinuation<Void, Never>?
-    @ObservationIgnored private var receiptProfiles: [String: Wire.Member] = [:]
+    @ObservationIgnored private var receiptProfiles: [String: Member] = [:]
     @ObservationIgnored private var loadingProfiles = false
     @ObservationIgnored private var local: [TItem] = []
 
@@ -133,12 +102,16 @@ final class TimelineModel {
         let stream = ConversationFrame.frames(client, topic: topic)
         tasks.append(Task { [weak self] in
             for await frame in stream {
-                guard let self, !Task.isCancelled, visit == token else { break }
+                guard let self, !Task.isCancelled, visit == token else { return }
                 show(frame)
             }
+            // The message to open around isn't there to load.
+            guard let self, !Task.isCancelled, visit == token, !ready else { return }
+            failed = true
+            finishOpening()
         })
         if view == nil {
-            let updates = client.decoded(client.watch("typing:\(roomId)"), as: [String].self)
+            let updates = client.states("typing:\(roomId)", as: [String].self)
             tasks.append(Task { [weak self] in
                 for await users in updates {
                     guard let self, visit == token, !Task.isCancelled else { break }
@@ -205,7 +178,7 @@ final class TimelineModel {
         loadingProfiles = true
         let token = visit, client = client, room = roomId
         tasks.append(Task { [weak self] in
-            let result = try? await client.call("members", room, as: [Wire.Member].self)
+            let result = try? await client.members(room)
             guard let self, !Task.isCancelled, visit == token else { return }
             guard let result else { loadingProfiles = false; return }
             receiptProfiles = Dictionary(result.map { ($0.userId, $0) }, uniquingKeysWith: { _, last in last })
@@ -431,6 +404,7 @@ final class TimelineModel {
                         args["height"] = h
                     }
                     if let d = a.duration, let ms = Int(exactly: (d * 1000).rounded()), ms >= 0 { args["durationMs"] = ms }
+                    if let blur = a.blurhash { args["blurhash"] = blur }
                     if let t = a.thumb { args["thumbnail"] = ["mimetype": "image/jpeg", "width": Int(t.size.width), "height": Int(t.size.height)] }
                     if !body.isEmpty { args["caption"] = body; args["emotes"] = emotes; args["mentions"] = NSNull() }
                     if i == 0, let id = replyTo?.eventId { args["replyTo"] = id }

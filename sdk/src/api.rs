@@ -61,6 +61,9 @@ pub struct Session {
 
 pub struct Api {
     pub hs: String,
+    /// Where requests go when that's another way to the same server: the page's own address, so a
+    /// browser doesn't ask for leave (a CORS preflight) before every one of them.
+    via: RefCell<Option<String>>,
     session: RefCell<Session>,
     refreshing: async_lock::Mutex<()>,
     /// Bumped by each refresh: a 401 from an older token just goes again.
@@ -96,6 +99,7 @@ impl Api {
     pub fn new(session: Session) -> Rc<Self> {
         Rc::new(Self {
             hs: session.homeserver.trim_end_matches('/').to_owned(),
+            via: RefCell::new(None),
             session: RefCell::new(session),
             refreshing: async_lock::Mutex::new(()),
             generation: Cell::new(0),
@@ -195,7 +199,24 @@ impl Api {
     }
 
     fn url(&self, path: &str) -> String {
-        if path.starts_with("http") { path.to_owned() } else { format!("{}{}", self.hs, path) }
+        if path.starts_with("http") { path.to_owned() } else { format!("{}{}", self.via.borrow().as_deref().unwrap_or(&self.hs), path) }
+    }
+
+    pub fn go_via(&self, origin: Option<String>) {
+        self.via.replace(origin.filter(|o| *o != self.hs));
+    }
+
+    /// Whether this account's own server answers at `origin`: it knows the token, and whose it is.
+    /// `None`: no answer, which says nothing.
+    pub async fn is_at(&self, origin: &str) -> Option<bool> {
+        self.refresh_if_expiring().await.ok()?;
+        let res = rt::http("GET", &format!("{origin}/_matrix/client/v3/account/whoami"), &self.auth_headers(), None, TIMEOUT_MS).await.ok()?;
+        if res.status >= 500 || res.status == 429 {
+            return None;
+        }
+        let who: Value = serde_json::from_slice(&res.body).unwrap_or(Value::Null);
+        let s = self.session.borrow();
+        Some(res.status == 200 && who["user_id"] == s.user_id.as_str() && who["device_id"] == s.device_id.as_str())
     }
 
     /// Runs a request with the session's token until it answers 2xx: refreshing the token
@@ -325,7 +346,7 @@ impl Api {
                 let body = serde_json::to_vec(&json!({ "refresh_token": refresh_token }))?;
                 let res = rt::http(
                     "POST",
-                    &format!("{}/_matrix/client/v3/refresh", self.hs),
+                    &self.url("/_matrix/client/v3/refresh"),
                     &[("content-type", "application/json".to_owned())],
                     Some(&body),
                     TIMEOUT_MS,

@@ -1,7 +1,7 @@
 // The wire protocol between the UI (any number of tabs) and the SDK worker.
 //
-// uniffi objects can't cross postMessage, so everything here is plain, structured-cloneable
-// data. The worker owns every SDK object and sends the UI snapshots and diffs.
+// What the engine and its screens speak of. Requests and small states are plain data; lists come
+// as rows (client/rows.ts reads them), and what's watched as changes to them.
 
 // ---------------------------------------------------------------------------------------------
 // Session
@@ -21,6 +21,10 @@ export interface SessionState {
 	/** The SDK's debounced "something is syncing" signal, for a subtle spinner. */
 	syncing: boolean;
 	error?: string;
+	/** Which worker says so. */
+	era?: string;
+	/** A newer version's worker waits for the store: reload onto it. */
+	reload?: boolean;
 }
 
 export const expiredLogin = 'Sign-in changed. Select the homeserver again.';
@@ -161,38 +165,14 @@ export interface RoomSummary {
 	pinned: string[];
 }
 
-/** A change to an ordered list (room ids, a timeline's items), mirroring the SDK's VectorDiff. */
-export type ListOp<T = string> =
-	| { op: 'append' | 'reset'; values: T[] }
-	| { op: 'clear' | 'popFront' | 'popBack' }
-	| { op: 'pushFront' | 'pushBack'; value: T }
-	| { op: 'insert' | 'set'; index: number; value: T }
-	| { op: 'remove'; index: number }
-	| { op: 'truncate'; length: number };
-
-/** Apply a list's ops to it, in place. */
-export function applyOps<T>(out: T[], ops: ListOp<T>[]): T[] {
-	for (const o of ops) {
-		switch (o.op) {
-			case 'reset': out.length = 0; out.push(...o.values); break;
-			case 'append': out.push(...o.values); break;
-			case 'clear': out.length = 0; break;
-			case 'pushFront': out.unshift(o.value); break;
-			case 'pushBack': out.push(o.value); break;
-			case 'popFront': out.shift(); break;
-			case 'popBack': out.pop(); break;
-			case 'insert': out.splice(o.index, 0, o.value); break;
-			case 'set': out[o.index] = o.value; break;
-			case 'remove': out.splice(o.index, 1); break;
-			case 'truncate': out.length = Math.min(out.length, o.length); break;
-		}
-	}
-	return out;
+/** The chat list after a change: whole, and which rows are new or differ. */
+export interface RoomsEvent {
+	rooms: RoomSummary[];
+	changed: RoomSummary[];
+	/** A new list: what was shown before it goes. */
+	first: boolean;
+	loaded: boolean;
 }
-
-export type RoomsEvent =
-	| { kind: 'snapshot'; order: string[]; rooms: RoomSummary[]; loaded: boolean }
-	| { kind: 'delta'; ops: ListOp[]; rooms: RoomSummary[]; loaded: boolean };
 
 export interface Space {
 	id: string;
@@ -341,41 +321,13 @@ export type TVirtual =
 
 export type TItem = TEvent | TVirtual;
 
-export type ItemOp = ListOp<TItem>;
-
 export type PaginationState = 'idle' | 'loading' | 'start';
 
-/**
- * A timeline's list: a snapshot, then diffs on it. Each version of the list has a number (`v`), and
- * a diff goes from one (`base`) to the next: it applies only to the list it was made from. A diff
- * that doesn't follow on from what a subscriber has means its copy is wrong, and it asks for the
- * whole list again (`timelineSnapshot`), rather than showing what applying it would make.
- */
-export type TimelineEvent =
-	| { kind: 'snapshot'; v: number; items: TItem[]; pagination: PaginationState; fullyRead?: string | null }
-	| { kind: 'diff'; base: number; v: number; ops: ItemOp[] }
-	| { kind: 'pagination'; state: PaginationState };
-
-/** A timeline as a subscriber holds it. */
-export type TimelineState = Extract<TimelineEvent, { kind: 'snapshot' }>;
-
-/**
- * The timeline after `e`: `stale` when `e` is a diff that doesn't follow on from `s` (or
- * there's no `s` yet). A snapshot older than `s` changes nothing.
- */
-export function applyTimeline(s: TimelineState | undefined, e: TimelineEvent): TimelineState | 'stale' {
-	switch (e.kind) {
-		case 'snapshot':
-			return s && s.v > e.v ? s : e;
-		case 'diff':
-			if (!s) return 'stale';
-			// Already applied (a copy made after it): nothing to do.
-			if (s.v >= e.v) return s;
-			if (s.v !== e.base) return 'stale';
-			return { ...s, v: e.v, items: applyOps(s.items.slice(), e.ops) };
-		case 'pagination':
-			return s ? { ...s, pagination: e.state } : 'stale';
-	}
+/** A timeline as it stands. `items` is another array after each change to them. */
+export interface TimelineState {
+	items: TItem[];
+	pagination: PaginationState;
+	fullyRead?: string | null;
 }
 
 export interface Member {
@@ -482,6 +434,8 @@ export interface Api {
 	setAvatar(args: { data: ArrayBuffer; mimetype: string }): void;
 	/** You're using the app: online now, away after five minutes without. */
 	presenceActive(): void;
+	/** Whether the worker answers. */
+	ping(): boolean;
 	/** Global account data, as JSON. */
 	getAccountData(type: string): unknown;
 	setAccountData(args: { type: string; content: unknown }): void;
@@ -548,8 +502,6 @@ export interface Api {
 	// timeline
 	/** Resolves true once the start of the room is reached. */
 	paginate(args: { roomId: string; threadRoot?: string; count: number }): boolean;
-	/** A timeline topic's whole list again, sent on it to every subscriber (see `TimelineEvent`). */
-	timelineSnapshot(args: { topic: string }): void;
 	/** For timelines around an event: load newer history. Resolves true at the live end. */
 	paginateForward(args: { roomId: string; threadRoot: string; count: number }): boolean;
 	pin(args: { roomId: string; eventId: string; pinned: boolean }): void;
@@ -559,7 +511,6 @@ export interface Api {
 	searchPage(args: { term: string; roomIds?: string[]; before?: string; showing?: number; limit?: number; advance?: boolean }): {
 		hits: MessageHit[]; more: boolean; pending: boolean;
 	};
-	searchMessages(args: { term: string; roomIds?: string[]; before?: string; showing?: number; limit?: number }): MessageHit[];
 	send(message: OutgoingMessage): void;
 	sendAttachment(attachment: OutgoingAttachment): void;
 	/** `caption`: the message is a photo or file, and the body its caption. */
@@ -591,8 +542,10 @@ export interface Api {
 	uploadMedia(args: { data: ArrayBuffer; mimetype: string }): string;
 
 	// media
-	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean; reload?: boolean }): { data: ArrayBuffer; mimetype?: string };
-	mxcThumbnail(args: { mxc: string; size: number }): { data: ArrayBuffer };
+	media(args: { source: MediaRef; width?: number; height?: number; animated?: boolean; reload?: boolean }): { data: Blob; mimetype?: string };
+	/** A blur of a small copy of a picture (32 pixels across), to send with it. */
+	blurhash(args: { rgba: Uint8Array; width: number; height: number }): string | undefined;
+	mxcThumbnail(args: { mxc: string; size: number }): { data: Blob };
 
 	// calls
 	startCall(args: CallStart): { callId: string; url: string };
@@ -625,8 +578,6 @@ export interface Topics {
 	typing: string[];
 	/** `call:<callId>` */
 	call: CallEvent;
-	/** `upload:<localId>` */
-	upload: { current: number; total: number; done?: boolean; error?: string };
 	/** Something to show as a desktop notification. */
 	notify: Notice;
 }
@@ -640,50 +591,3 @@ export type TopicData<K extends string> = K extends `${infer N}:${string}`
 	: K extends TopicName
 		? Topics[K]
 		: never;
-
-export type ToWorker =
-	| { t: 'hello'; tabId: string }
-	| { t: 'bye' }
-	| { t: 'req'; id: number; method: ApiMethod; arg: unknown }
-	| { t: 'sub'; topic: string }
-	| { t: 'unsub'; topic: string }
-	/** Are you there? Answered with `pong` by the worker's own JavaScript, not the SDK. */
-	| { t: 'ping' }
-	/** Something the worker should have answered never was: close, and have another started. */
-	| { t: 'restart'; reason: string };
-
-/** A tab to the broker (worker/broker.ts), which connects every tab to the engine. */
-export type ToBroker =
-	| { t: 'join'; tabId: string }
-	/** This tab runs the engine now. */
-	| { t: 'leader'; tabId: string }
-	/** This tab's channel to the engine stopped answering: a new one. */
-	| { t: 'reconnect'; tabId: string }
-	/** The engine is stuck: have the tab running it start another. */
-	| { t: 'respawn'; reason: string };
-
-/** The broker to a tab. */
-export type FromBroker =
-	| { t: 'ready' }
-	/** A channel to the engine (the message's one port): use it from now on. */
-	| { t: 'port' }
-	/** To the tab running the engine: hand the engine this channel (the message's port) to a tab. */
-	| { t: 'connect'; tabId: string }
-	/** To the tab running the engine: start another. */
-	| { t: 'respawn'; reason: string };
-
-/** The tab running the engine, to its worker: a channel to a tab (the message's port). */
-export type ToEngine = { t: 'connect' };
-/** The engine's worker, to the tab running it: it broke, and is closing. */
-export type FromEngine = { t: 'fatal'; reason: string };
-
-export type FromWorker =
-	| { t: 'res'; id: number; ok: true; value: unknown }
-	| { t: 'res'; id: number; ok: false; error: string }
-	| { t: 'ev'; topic: string; data: unknown }
-	| { t: 'log'; level: 'info' | 'warn' | 'error'; message: string }
-	/** The SDK broke beyond repair (a wasm trap or panic): the worker is closing, and another starts. */
-	| { t: 'fatal'; reason: string }
-	/** A newer version's worker is waiting for the store: reload onto it. */
-	| { t: 'reload' }
-	| { t: 'pong' };

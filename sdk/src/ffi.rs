@@ -88,6 +88,12 @@ pub fn start() {
     aza_rt::start("network.aza.chat");
 }
 
+/// A blur of a small copy of a picture, to send with it.
+#[uniffi::export]
+pub fn blurhash(rgba: Vec<u8>, width: u32, height: u32) -> Option<String> {
+    crate::blurhash::encode(&rgba, width as usize, height as usize)
+}
+
 #[uniffi::export]
 pub fn engine_version() -> String {
     crate::version().to_owned()

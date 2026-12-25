@@ -20,8 +20,10 @@ nonisolated struct Attachment: Identifiable, Sendable {
     var mimetype: String
     var size: CGSize?
     var duration: TimeInterval?
-    /// A video's frame.
+    /// A photo made small, or a video's frame.
     var thumb: Thumb?
+    /// A blur of it, shown until the thumbnail is there.
+    var blurhash: String?
     /// What the composer shows.
     var preview: UIImage?
 
@@ -83,6 +85,9 @@ nonisolated struct Attachment: Identifiable, Sendable {
             out.mimetype = jpeg.format.mimetype
             out.size = jpeg.size
         }
+        let small = ImageEncoding.thumbnail(original.data)
+        out.thumb = small.jpeg.map { Thumb(data: $0.data, size: $0.size) }
+        out.blurhash = small.blurhash
         return out
     }
 

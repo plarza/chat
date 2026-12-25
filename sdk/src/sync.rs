@@ -434,6 +434,7 @@ impl Frame {
         let first = c.sync.replace(next).pos.is_none();
         if first || self.account {
             c.emit_settings();
+            crate::presence::follow(c);
         }
         c.runtime.signal("crypto-ready");
         crate::history::notify(c, &self.changed);

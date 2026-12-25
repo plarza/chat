@@ -1,3 +1,4 @@
+import AzaStoreRows
 import ChatEngine
 import CryptoKit
 import Foundation
@@ -7,8 +8,8 @@ nonisolated let engineLog = Logger(subsystem: "network.aza.chat", category: "eng
 
 // Chat's engine (sdk/, the same Rust the web app runs as wasm), as the app and its notification
 // extension use it: one account's store in the app group, opened with a key from the Keychain.
-// Every request is `call(method, argument)` with the web app's names and JSON (protocol.ts);
-// everything the UI watches arrives on topics.
+// Every request is `call(method, argument)` with the web app's names (protocol.ts); lists come as
+// rows (Rows.swift), and what a screen watches as updates to them.
 
 /// The signed-in account: where its store is and the key that opens it. In the Keychain, shared
 /// with the notification extension.
@@ -42,109 +43,73 @@ nonisolated struct Account: Codable, Sendable {
     }
 }
 
-/// One update on a topic: `kind` is `snapshot`, `delta` or `event`, as on the web.
-nonisolated struct TopicUpdate: Sendable {
-    let kind: String
-    let data: Data
+nonisolated extension Bytes {
+    /// Read in place: the buffer lives as long as anything that came from it.
+    var update: Update { Update(base: UnsafeRawPointer(bitPattern: UInt(address())) ?? UnsafeRawPointer(bitPattern: 8)!, count: Int(count()), owner: self) }
+
+    /// The bytes themselves, not copied.
+    var data: Data {
+        let n = Int(count())
+        guard n > 0, let at = UnsafeMutableRawPointer(bitPattern: UInt(address())) else { return Data() }
+        return Data(bytesNoCopy: at, count: n, deallocator: .custom { _, _ in withExtendedLifetime(self) {} })
+    }
 }
 
-/// A listener is scoped to one native open. Closing invalidates the old
-/// generation before the next open can publish into existing view streams.
-nonisolated final class Topics: @unchecked Sendable {
-    private typealias Consumer = AsyncStream<TopicUpdate>.Continuation
-    private final class Feed {
-        var consumers: [UUID: Consumer] = [:]
-        var snapshot: TopicUpdate?
-        var bootstrap: [TopicUpdate] = []
-        var observed = false
-    }
+/// What a topic says next: the changes to its list since the last time.
+nonisolated struct TopicUpdate: Sendable {
+    let changes: [Change]
+    /// The first since the engine opened: what was shown before it goes.
+    let first: Bool
 
-    private final class Input: Listener, Sendable {
-        let topics: Topics
-        let generation: UInt64
-        init(_ topics: Topics, _ generation: UInt64) {
-            self.topics = topics
-            self.generation = generation
-        }
-        func emit(topic: String, kind: String, payload: String) {
-            topics.receive(topic, generation, TopicUpdate(kind: kind, data: Data(payload.utf8)))
+    /// A state (`session`, `typing:…`): its value.
+    func decoded<T: Decodable>(_ type: T.Type) -> T? {
+        guard let row = changes.first?.rows.first else { return nil }
+        do { return try row.withBytes(0) { try JSONDecoder().decode(type, from: Data($0)) } } catch {
+            engineLog.error("couldn't read \(String(describing: type), privacy: .public)")
+            return nil
         }
     }
+}
 
-    private let lock = NSRecursiveLock()
-    private var generation: UInt64 = 0
-    private var feeds: [String: Feed] = [:]
+/// A topic, for as long as it's iterated: across the background, where the engine is closed, and
+/// until the account is. Waiting for the next update is what makes the engine look, so a busy
+/// screen gets one update for many changes. It ends when the topic can't be opened.
+nonisolated struct TopicUpdates: AsyncSequence, Sendable {
+    let client: EngineClient
+    let topic: String
 
-    func listener() -> any Listener {
-        lock.withLock {
-            generation &+= 1
-            return Input(self, generation)
+    func makeAsyncIterator() -> Iterator { Iterator(client: client, topic: topic) }
+
+    struct Iterator: AsyncIteratorProtocol {
+        let client: EngineClient
+        let topic: String
+        private var engine: Engine?
+        private var watch: Watch?
+
+        init(client: EngineClient, topic: String) {
+            self.client = client
+            self.topic = topic
         }
-    }
 
-    func invalidate() {
-        lock.withLock { generation &+= 1 }
-    }
-
-    private func feed(_ name: String) -> Feed {
-        if let known = feeds[name] { return known }
-        let channel = Feed()
-        feeds[name] = channel
-        return channel
-    }
-
-    private func receive(_ name: String, _ token: UInt64, _ event: TopicUpdate) {
-        lock.withLock {
-            guard token == generation else { return }
-            // Transient streams are requested explicitly. A delayed update
-            // after the last subscriber leaves must not recreate their cache.
-            if name.contains(":"), feeds[name] == nil { return }
-            let channel = feed(name)
-            if name == "rooms" {
-                if channel.consumers.isEmpty && !channel.observed { channel.bootstrap.append(event) }
-            } else if !name.hasPrefix("timeline:"), event.kind == "snapshot" || name == "signedOut" {
-                channel.snapshot = event
+        mutating func next() async -> TopicUpdate? {
+            while !Task.isCancelled {
+                do {
+                    if watch == nil {
+                        let open = try await client.live(after: engine)
+                        (engine, watch) = (open, try await open.watch(topic: topic))
+                    }
+                    if let bytes = try await watch?.next() {
+                        let update = bytes.update
+                        return TopicUpdate(changes: update.changes, first: update.version == 1)
+                    }
+                    // Closed: it goes on when the engine opens again.
+                    watch = nil
+                } catch {
+                    return nil
+                }
             }
-            for receiver in channel.consumers.values { receiver.yield(event) }
+            return nil
         }
-    }
-
-    func stream(_ name: String, onEnd: (@Sendable () -> Void)? = nil) -> AsyncStream<TopicUpdate> {
-        let id = UUID()
-        let replaceable = ["session", "crypto", "spaces", "history"].contains(name) || name.hasPrefix("typing:")
-        let pair = AsyncStream<TopicUpdate>.makeStream(bufferingPolicy: replaceable ? .bufferingNewest(1) : .unbounded)
-        // Registration and replay share one critical section with publication.
-        // Otherwise an arriving delta could be delivered before its snapshot.
-        lock.withLock {
-            let channel = feed(name)
-            channel.observed = true
-            channel.consumers[id] = pair.continuation
-            if let snapshot = channel.snapshot { pair.continuation.yield(snapshot) }
-            for event in channel.bootstrap { pair.continuation.yield(event) }
-            channel.bootstrap = []
-        }
-        pair.continuation.onTermination = { [weak self] _ in
-            self?.remove(name, id)
-            onEnd?()
-        }
-        return pair.stream
-    }
-
-    private func remove(_ name: String, _ id: UUID) {
-        lock.withLock {
-            guard let channel = feeds[name] else { return }
-            channel.consumers[id] = nil
-            if channel.consumers.isEmpty && name.contains(":") { feeds[name] = nil }
-        }
-    }
-
-    func reset() {
-        let old = lock.withLock {
-            generation &+= 1
-            defer { feeds.removeAll() }
-            return feeds.values.flatMap { $0.consumers.values }
-        }
-        for receiver in old { receiver.finish() }
     }
 }
 
@@ -189,7 +154,6 @@ nonisolated func translating<T>(_ run: () async throws -> T) async throws -> T {
 /// completes every outstanding waiter.
 nonisolated final class EngineClient: @unchecked Sendable {
     let account: Account
-    let topics: Topics
     let sync: Bool
     let dir: String
     let userId: String
@@ -202,11 +166,9 @@ nonisolated final class EngineClient: @unchecked Sendable {
     private var waiters: [UUID: CheckedContinuation<Engine, Error>] = [:]
     private var failure: ChatError?
     private var ended = false
-    private var interests: [String: Set<UUID>] = [:]
 
-    private init(_ engine: Engine, account: Account, topics: Topics, sync: Bool) {
+    private init(_ engine: Engine, account: Account, sync: Bool) {
         self.account = account
-        self.topics = topics
         self.sync = sync
         self.dir = account.dir
         userId = engine.userId()
@@ -215,30 +177,29 @@ nonisolated final class EngineClient: @unchecked Sendable {
         current = engine
     }
 
-    static func open(_ account: Account, sync: Bool, topics: Topics) async throws -> EngineClient {
-        let engine = try await create(account, sync, topics)
-        return EngineClient(engine, account: account, topics: topics, sync: sync)
+    static func open(_ account: Account, sync: Bool) async throws -> EngineClient {
+        let engine = try await create(account, sync)
+        return EngineClient(engine, account: account, sync: sync)
     }
 
-    private static func create(_ account: Account, _ sync: Bool, _ topics: Topics) async throws -> Engine {
-        let listener = topics.listener()
-        return try await translating {
-            try await Engine.open(dir: account.dir, key: account.keyBytes, sync: sync, listener: listener)
-        }
+    private static func create(_ account: Account, _ sync: Bool) async throws -> Engine {
+        // The engine's own log is made before anything else is.
+        start()
+        return try await translating { try await Engine.open(dir: account.dir, key: account.keyBytes, sync: sync) }
     }
 
     var isOpen: Bool { lock.withLock { current != nil } }
 
-    private func live() async throws -> Engine {
+    /// The open engine, waiting while it's closed. `after`: another than this one.
+    fileprivate func live(after old: Engine? = nil) async throws -> Engine {
         try Task.checkCancellation()
-        if let value = lock.withLock({ current }) { return value }
         let id = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.withLock {
                     if Task.isCancelled || ended { continuation.resume(throwing: CancellationError()) }
-                    else if let current { continuation.resume(returning: current) }
-                    else if let failure { continuation.resume(throwing: failure) }
+                    else if let current, current !== old { continuation.resume(returning: current) }
+                    else if current == nil, let failure { continuation.resume(throwing: failure) }
                     else { waiters[id] = continuation }
                 }
             }
@@ -275,7 +236,6 @@ nonisolated final class EngineClient: @unchecked Sendable {
             defer { current = nil }
             return current
         }
-        topics.invalidate()
         if ending { finishWaiters(.failure(CancellationError())) }
         await old?.close()
     }
@@ -288,12 +248,8 @@ nonisolated final class EngineClient: @unchecked Sendable {
         guard !isOpen else { return }
         lock.withLock { failure = nil }
         do {
-            let next = try await Self.create(account, sync, topics)
-            let active = lock.withLock {
-                current = next
-                return Array(interests.keys)
-            }
-            for topic in active { begin(topic, engine: next) }
+            let next = try await Self.create(account, sync)
+            lock.withLock { current = next }
             finishWaiters(.success(next))
         } catch {
             let reason = ChatError(error.localizedDescription)
@@ -312,71 +268,27 @@ nonisolated final class EngineClient: @unchecked Sendable {
             try await self.reopen()
             let engine = try await self.live()
             self.lock.withLock { self.ended = true; self.current = nil }
-            self.topics.invalidate()
             self.finishWaiters(.failure(CancellationError()))
             try await translating { try await engine.logout(dir: self.dir) }
         }
     }
 
-    func updates(_ topic: String) -> AsyncStream<TopicUpdate> { topics.stream(topic) }
+    /// Watches a topic, for as long as the answer is iterated.
+    func updates(_ topic: String) -> TopicUpdates { TopicUpdates(client: self, topic: topic) }
 
-    func decoded<T: Decodable & Sendable>(_ input: AsyncStream<TopicUpdate>, as type: T.Type) -> AsyncStream<T> {
-        let (stream, output) = AsyncStream<T>.makeStream()
+    /// A topic's state, each time it changes.
+    func states<T: Decodable & Sendable>(_ topic: String, as type: T.Type) -> AsyncStream<T> {
+        let updates = updates(topic)
+        let (stream, output) = AsyncStream<T>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let reader = Task.detached(priority: .userInitiated) {
-            let decoder = JSONDecoder()
             defer { output.finish() }
-            for await item in input {
-                if Task.isCancelled { break }
-                do {
-                    let change = try decoder.decode(type, from: item.data)
-                    if case .terminated = output.yield(change) { break }
-                } catch {
-                    engineLog.error("Invalid update for \(String(describing: type), privacy: .public)")
-                }
+            for await u in updates {
+                if let value = u.decoded(type), case .terminated = output.yield(value) { break }
             }
         }
         output.onTermination = { _ in reader.cancel() }
         return stream
     }
-
-    private func begin(_ topic: String, engine: Engine) {
-        Task { [weak self] in
-            guard let self, lock.withLock({ current === engine && interests[topic] != nil }) else { return }
-            do {
-                try await engine.subscribe(topic: topic)
-                lock.withLock {
-                    if current === engine && interests[topic] == nil { engine.unsubscribe(topic: topic) }
-                }
-            } catch {
-                engineLog.error("Subscription failed: \(error.localizedDescription, privacy: .private)")
-            }
-        }
-    }
-
-    private func leave(_ topic: String, _ id: UUID) {
-        lock.withLock {
-            guard interests[topic]?.remove(id) != nil, interests[topic]?.isEmpty == true else { return }
-            interests[topic] = nil
-            current?.unsubscribe(topic: topic)
-        }
-    }
-
-    func watch(_ topic: String) -> AsyncStream<TopicUpdate> {
-        let id = UUID()
-        let stream = topics.stream(topic) { [weak self] in self?.leave(topic, id) }
-        let (engine, first) = lock.withLock {
-            interests[topic, default: []].insert(id)
-            return (current, interests[topic]?.count == 1)
-        }
-        if let engine {
-            if first { begin(topic, engine: engine) }
-            else if topic.hasPrefix("timeline:") {
-                Task { [weak self] in _ = try? await self?.call("timelineSnapshot", ["topic": topic]) }
-            }
-        }
-        return stream
-    }
-
 
     // MARK: Calls
 
@@ -385,21 +297,29 @@ nonisolated final class EngineClient: @unchecked Sendable {
         return String(decoding: try JSONSerialization.data(withJSONObject: arg, options: [.fragmentsAllowed]), as: UTF8.self)
     }
 
+    /// What was asked for is done, also when whoever asked has gone: a message isn't half sent.
+    private func ask(_ method: String, _ json: String) async throws -> String {
+        let e = try await live()
+        return try await Task { try await translating { try await e.call(method: method, arg: json) } }.value
+    }
+
     /// Any request of the web app's (protocol.ts `Api`): its argument and answer as JSON values.
     @discardableResult
     func call(_ method: String, _ arg: Any? = nil) async throws -> Any? {
-        let json = try Self.json(arg)
-        let e = try await live()
-        let out = try await translating { try await e.call(method: method, arg: json) }
+        let out = try await ask(method, Self.json(arg))
         return out.isEmpty ? nil : try JSONSerialization.jsonObject(with: Data(out.utf8), options: [.fragmentsAllowed])
     }
 
     /// The same, its answer decoded.
     func call<T: Decodable>(_ method: String, _ arg: Any? = nil, as: T.Type) async throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(try await ask(method, Self.json(arg)).utf8))
+    }
+
+    /// A request whose answer is a list. It stops when the task that asks is cancelled.
+    func list(_ method: String, _ arg: Any? = nil) async throws -> [Change] {
         let json = try Self.json(arg)
         let e = try await live()
-        let out = try await translating { try await e.call(method: method, arg: json) }
-        return try JSONDecoder().decode(T.self, from: Data(out.utf8))
+        return try await translating { try await e.list(method: method, arg: json) }.update.changes
     }
 
     /// A client-server API request the engine has no call for, as the session (it refreshes the
@@ -418,7 +338,7 @@ nonisolated final class EngineClient: @unchecked Sendable {
     func media(_ source: String, size: Int? = nil, animated: Bool = false, reload: Bool = false) async throws -> (data: Data, mimetype: String?) {
         let e = try await live()
         let m = try await translating { try await e.media(source: source, width: size.map(UInt32.init), height: size.map(UInt32.init), animated: animated, reload: reload) }
-        return (m.data, m.mimetype)
+        return (m.data.data, m.mimetype)
     }
 
     /// Uploads to the media repository: its `mxc://` address.
@@ -431,7 +351,7 @@ nonisolated final class EngineClient: @unchecked Sendable {
     func sendAttachment(_ args: [String: Any], data: Data, thumbnail: Data?) async throws {
         let json = try Self.json(args)
         let e = try await live()
-        try await translating { try await e.sendAttachment(args: json, data: data, thumbnail: thumbnail) }
+        try await Task { try await translating { try await e.sendAttachment(args: json, data: data, thumbnail: thumbnail) } }.value
     }
 
 }

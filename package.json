@@ -16,7 +16,8 @@
     "url": "https://github.com/plarza/chat.git"
   },
   "scripts": {
-    "sdk": "cd sdk && cargo run --quiet --target-dir target/tools --package xtask -- web",
+    "deps": "./deps.sh",
+    "core": "cd sdk && cargo run --quiet --target-dir target/tools --package xtask -- web",
     "dev": "vite dev",
     "build": "vite build",
     "compress": "bun scripts/precompress.mjs build",

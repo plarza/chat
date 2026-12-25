@@ -57,7 +57,7 @@ pub async fn list(c: &Client, method: &str, a: Value, js: bool) -> Result<Vec<u8
         "searchUsers" => vec![rows::whole(&rooms::users(c, &a).await?, js)],
         _ => return Err(Error::invalid(format!("Unknown list {method}"))),
     };
-    Ok(rows::encode(changes, js))
+    Ok(rows::encode(changes, true, js))
 }
 
 pub(super) fn s<'a>(a: &'a Value, k: &str) -> Result<&'a str> {

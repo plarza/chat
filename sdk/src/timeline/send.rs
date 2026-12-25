@@ -87,6 +87,8 @@ pub struct Queue {
     /// Only the final Matrix PUT can create a message. While it is in flight
     /// neither removing the echo nor aborting a completed upload can undo it.
     submitting: BTreeSet<String>,
+    /// Being sent as it was when its turn came: changing the echo wouldn't change it any more.
+    pub taken: BTreeSet<String>,
     /// Events redacted here, whose redaction the server hasn't sent back yet: one arriving
     /// meanwhile (a reaction taken back before sync brought it) arrives already gone.
     pub taken_back: BTreeSet<String>,
@@ -261,7 +263,7 @@ async fn save_with(c: &Client, mut b: crate::store::Batch) -> Result<()> {
     c.store.commit(b, true).await
 }
 
-async fn save(c: &Client) {
+pub async fn save(c: &Client) {
     if let Err(e) = save_with(c, crate::store::Batch::default()).await {
         aza_rt::warn!("couldn't store the queue of sends", why = aza_rt::kind(&e));
     }
@@ -334,7 +336,9 @@ pub fn drive(c: &Client, room: &str) {
             }
             let next = c.sends.borrow().echoes.iter().find(|e| e.room == room && e.state == State::Sending).cloned();
             let Some(echo) = next else { break };
+            c.sends.borrow_mut().taken.insert(echo.txn.clone());
             let result = send_one(&c, &echo).await;
+            c.sends.borrow_mut().taken.remove(&echo.txn);
             // Sync or a local cancellation may already have retired the echo.
             if !c.sends.borrow().echoes.iter().any(|e| e.txn == echo.txn) {
                 continue;

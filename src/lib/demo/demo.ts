@@ -2,8 +2,7 @@
 // For looking at the UI without an account: run or build with VITE_DEMO=1. Never in a normal
 // build: the bridge only imports this module when the flag is set, so it and its photos stay out.
 
-import type { FromWorker, Member, RoomSummary, Space, TContent, TEvent, TItem, ToWorker } from '#lib/protocol.ts';
-
+import type { Member, RoomSummary, Space, TContent, TEvent, TItem } from '#lib/protocol.ts';
 
 import { DMS, INVITE, ME as ME_KEY, ONLINE as ONLINE_KEYS, PEOPLE, ROOMS, SERVER as HS, SPACES, type Line, type Who } from './data.ts';
 
@@ -191,8 +190,8 @@ if (typeof window !== 'undefined')
 			void import('#lib/client/theme.svelte.ts').then(({ theme }) => theme.setMode(mode));
 	});
 
-export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) {
-	const subs = new Set<string>();
+export const demo = (() => {
+	const watching = new Map<string, (value: unknown) => void>();
 	// Two packs, with an emoji of the same name in each; one image is only a sticker.
 	const faces = Object.values(P).slice(0, 3).map((p) => p.avatar);
 	const accountData = new Map<string, unknown>([
@@ -203,24 +202,11 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	// Some people chose a name colour (MSC4522); most didn't.
 	const tint = (on_light: string, on_dark: string) => ({ 'eu.she-a.color': { on_light, on_dark } });
 	const profiles: Record<string, Record<string, unknown>> = { [P.val.id]: tint('#b4237a', '#f27ab9'), [P.nadia.id]: tint('#1f7a54', '#5fd49b') };
-	/** Each timeline's version (`TimelineEvent`): its snapshot's, then each diff's. */
-	const versions = new Map<string, number>();
-	let version = 1;
-	const stamp = (topic: string, data: unknown) => {
-		const d = data as { kind?: string };
-		if (!topic.startsWith('timeline:') || (d.kind !== 'snapshot' && d.kind !== 'diff')) return data;
-		const base = versions.get(topic) ?? 0;
-		const v = version++;
-		versions.set(topic, v);
-		return d.kind === 'snapshot' ? { ...d, v } : { ...d, base, v };
+	/** Tells whoever watches a topic how it stands. Cloned, as from a worker: the UI must never share the demo's own arrays. */
+	const emit = (topic: string) => {
+		const value = initial(topic);
+		if (value !== undefined) queueMicrotask(() => watching.get(topic)?.(structuredClone(value)));
 	};
-	const emit = (topic: string, raw: unknown) => {
-		const data = stamp(topic, raw);
-		// Cloned, as postMessage would: the UI must never share the demo's own arrays.
-		if (subs.has(topic)) queueMicrotask(() => deliver({ data: { t: 'ev', topic, data: structuredClone(data) } } as MessageEvent<FromWorker>));
-	};
-	const res = (id: number, value: unknown, ok = true) =>
-		setTimeout(() => deliver({ data: ok ? { t: 'res', id, ok: true, value: structuredClone(value) } : { t: 'res', id, ok: false, error: String(value) } } as MessageEvent<FromWorker>), 5);
 
 	function initial(topic: string): unknown {
 		if (topic === 'session') return { status: 'ready', userId: ME, deviceId: 'DEMO', homeserver: `https://${HS}`, displayName: P[ME_KEY as Who].name, avatarUrl: P[ME_KEY as Who].avatar, sync: 'running', syncing: false };
@@ -233,13 +219,16 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 		if (topic === 'crypto') return { verification: 'verified', recovery: 'enabled', backup: 'enabled', hasOtherDevices: true };
 		if (topic === 'verification') return { step: 'idle' };
 		if (topic === 'spaces') return spaces;
-		if (topic === 'rooms') return { kind: 'snapshot', order: [...fixtures.map((f) => f.summary.id), ...spaceSummaries.map((s) => s.id)], rooms: [...fixtures.map((f) => f.summary), ...spaceSummaries], loaded: true };
+		if (topic === 'rooms') {
+			const rooms = [...fixtures.map((f) => f.summary), ...spaceSummaries];
+			return { rooms, changed: rooms, first: true, loaded: true };
+		}
 		if (topic.startsWith('typing:')) return typingIn.has(topic.slice(7)) ? [typingIn.get(topic.slice(7))] : [];
 		if (topic.startsWith('timeline:')) {
 			const [roomId, root] = topic.slice(9).split('|');
 			const pinned = (byId.get(roomId)?.summary.pinned ?? []).map((id) => byId.get(roomId)!.items.find((i) => i.kind === 'event' && i.eventId === id)).filter(Boolean) as TItem[];
 			const items = root === 'pinned' ? pinned : root ? (threads.get(root) ?? [{ kind: 'start', id: 'start' }]) : (byId.get(roomId)?.items ?? []);
-			return { kind: 'snapshot', items, pagination: 'start' };
+			return { items, pagination: 'start' };
 		}
 		return undefined;
 	}
@@ -259,7 +248,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 			replyTo: target && { eventId: target.eventId!, senderId: target.senderId, senderName: target.senderName, preview: target.content.type === 'text' ? target.content.body : 'Photo', state: 'ready' }
 		});
 		list.push(e);
-		emit(root ? `timeline:${roomId}|${root}` : `timeline:${roomId}`, { kind: 'diff', ops: [{ op: 'pushBack', value: e }] });
+		emit(root ? `timeline:${roomId}|${root}` : `timeline:${roomId}`);
 	}
 
 	/** Files you've sent, by source. */
@@ -271,15 +260,15 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	async function handle(method: string, arg: any): Promise<unknown> {
 		switch (method) {
 			case 'media':
-				if (sent.has(arg.source)) return { data: await sent.get(arg.source)!.arrayBuffer() };
+				if (sent.has(arg.source)) return { data: sent.get(arg.source)! };
 				if (typeof arg.source === 'string' && arg.source.startsWith('demo:')) {
 					const r = await fetch(photo(arg.source.slice(5)));
-					return { data: await r.arrayBuffer(), mimetype: 'image/png' };
+					return { data: await r.blob(), mimetype: 'image/png' };
 				}
 				throw new Error('No such media');
 			case 'mxcThumbnail': {
 				const r = await fetch(photo(arg.mxc.replace('mxc://demo/', '')));
-				return { data: await r.arrayBuffer() };
+				return { data: await r.blob() };
 			}
 			case 'api': {
 				const path: string = arg.path;
@@ -354,8 +343,8 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				return;
 			case 'sendAttachment': {
 				const source = `sent:${arg.localId}`;
-				sent.set(source, new Blob([arg.data], { type: arg.mimetype }));
-				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: arg.kind, filename: arg.filename, caption: arg.caption, media: { source, mimetype: arg.mimetype, width: arg.width, height: arg.height, size: arg.data.byteLength, animated: arg.animated || arg.mimetype === 'image/gif' } }, arg.replyTo);
+				sent.set(source, arg.data);
+				pushOwn(arg.roomId, arg.threadRoot, { type: 'media', kind: arg.kind, filename: arg.filename, caption: arg.caption, media: { source, mimetype: arg.mimetype, width: arg.width, height: arg.height, size: arg.data.size, animated: arg.animated || arg.mimetype === 'image/gif' } }, arg.replyTo);
 				return;
 			}
 			case 'edit': {
@@ -366,7 +355,7 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				const content: TContent = e.content.type === 'media' ? { ...e.content, caption: arg.body } : { type: 'text', kind: 'text', body: arg.body, html: emoteHtml(arg) };
 				const copy: TEvent = { ...e, content, edited: true };
 				list[index] = copy;
-				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, value: copy }] });
+				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`);
 				return;
 			}
 			case 'react': {
@@ -387,14 +376,13 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				const index = list.indexOf(e);
 				const copy = { ...e };
 				list[index] = copy;
-				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`, { kind: 'diff', ops: [{ op: 'set', index, value: copy }] });
+				emit(arg.threadRoot ? `timeline:${arg.roomId}|${arg.threadRoot}` : `timeline:${arg.roomId}`);
 				return;
 			}
 			case 'roomPreview': return timelineOf(arg).slice(-12);
-			case 'searchPage':
-			case 'searchMessages': {
+			case 'searchPage': {
 				const words = String(arg.term).toLowerCase().split(/\s+/).filter(Boolean);
-				if (!words.length) return method === 'searchPage' ? { hits: [], pending: false, more: false } : [];
+				if (!words.length) return { hits: [], pending: false, more: false };
 				const matches = [...byId.keys()]
 					.filter((id) => !arg.roomIds || arg.roomIds.includes(id))
 					.flatMap((roomId) =>
@@ -406,21 +394,16 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 				const start = arg.before ? matches.findIndex((h) => h.cursor === arg.before) + 1 : 0;
 				const end = start + (arg.limit ?? 100);
 				const hits = matches.slice(start, end);
-				return method === 'searchPage' ? { hits, more: end < matches.length, pending: false } : hits;
+				return { hits, more: end < matches.length, pending: false };
 			}
 			case 'paginate':
 			case 'paginateForward':
 				return true;
-			case 'timelineSnapshot': {
-				const data = initial(arg.topic);
-				if (data !== undefined) emit(arg.topic, data);
-				return;
-			}
 			case 'getAccountData':
 				return structuredClone(accountData.get(arg));
 			case 'setAccountData':
 				accountData.set(arg.type, structuredClone(arg.content));
-				if (arg.type.startsWith('network.aza.chat.')) emit('settings', initial('settings'));
+				if (arg.type.startsWith('network.aza.chat.')) emit('settings');
 				return undefined;
 			case 'ignoredUsers':
 				return [];
@@ -444,13 +427,14 @@ export function createDemoPort(deliver: (ev: MessageEvent<FromWorker>) => void) 
 	}
 
 	return {
-		postMessage(m: ToWorker) {
-			if (m.t === 'sub') {
-				subs.add(m.topic);
-				const data = initial(m.topic);
-				if (data !== undefined) emit(m.topic, data);
-			} else if (m.t === 'unsub') subs.delete(m.topic);
-			else if (m.t === 'req') handle(m.method, m.arg).then((v) => res(m.id, v), (e) => res(m.id, e?.message ?? e, false));
+		async call(method: string, arg: unknown) {
+			await new Promise((r) => setTimeout(r, 5));
+			return structuredClone(await handle(method, arg));
+		},
+		watch(topic: string, hear: (value: unknown) => void) {
+			watching.set(topic, hear);
+			emit(topic);
+			return () => void watching.delete(topic);
 		}
 	};
-}
+})();

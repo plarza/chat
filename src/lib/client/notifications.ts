@@ -43,7 +43,7 @@ export function playSound(sound: Sound) {
 }
 
 async function show(n: Notice) {
-	if (n.tab && n.tab !== tabId) return;
+	if (n.tab && n.tab !== tabId()) return;
 	playSound(prefs.sound);
 	if (!prefs.notifications || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
 	const icon = n.icon ? await avatarUrl(n.icon, 96).catch(() => undefined) : undefined;

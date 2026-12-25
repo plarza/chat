@@ -24,9 +24,9 @@ final class Verification {
     @ObservationIgnored private var client: EngineClient?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
-    private struct Flow: Decodable {
-        struct Request: Decodable { var deviceId: String; var deviceName: String? }
-        struct Emoji: Decodable { var symbol: String; var description: String }
+    private nonisolated struct Flow: Decodable, Sendable {
+        struct Request: Decodable, Sendable { var deviceId: String; var deviceName: String? }
+        struct Emoji: Decodable, Sendable { var symbol: String; var description: String }
         var step: String
         var request: Request?
         var emojis: [Emoji]?
@@ -41,16 +41,10 @@ final class Verification {
     private func start(_ client: EngineClient) {
         self.client = client
         tasks.append(Task { [weak self] in
-            for await u in client.updates("verification") {
-                guard let f = Wire.decode(Flow.self, u.data) else { continue }
-                self?.handle(f)
-            }
+            for await f in client.states("verification", as: Flow.self) { self?.handle(f) }
         })
         tasks.append(Task { [weak self] in
-            for await u in client.updates("crypto") {
-                guard let c = Wire.decode(Wire.Crypto.self, u.data) else { continue }
-                self?.hasOtherDevices = c.hasOtherDevices
-            }
+            for await c in client.states("crypto", as: Wire.Crypto.self) { self?.hasOtherDevices = c.hasOtherDevices }
         })
     }
 

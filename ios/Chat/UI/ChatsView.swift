@@ -471,7 +471,7 @@ struct RoomRow: View {
 /// A message the search found: who said it, in which chat and when, and the words, with what was
 /// searched for at full strength.
 struct MessageHitRow: View {
-    let hit: Wire.Hit
+    let hit: Hit
     let room: RoomSummary?
     let match: String
     @Environment(\.theme) private var theme
@@ -519,7 +519,7 @@ struct MessageHitRow: View {
                     Text(room.flatMap { $0.isDM ? nil : "\(sender) in \($0.name)" } ?? sender)
                         .font(.ui(size: 16, weight: .medium)).tracking(-0.15).lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(Format.listTime(Wire.date(hit.ts)))
+                    Text(Format.listTime(hit.date))
                         .font(.ui(size: 12.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(theme.subtle)
                 }

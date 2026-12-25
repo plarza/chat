@@ -52,6 +52,8 @@ nonisolated struct MediaRef: Equatable, Hashable, Sendable {
     var height: Int?
     /// It moves (a GIF): the timeline plays it.
     var animated = false
+    /// A blur of it, shown until it's here.
+    var blurhash: String?
 }
 
 /// What's written with a photo or file.

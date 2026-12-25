@@ -13,7 +13,7 @@ final class MessageSearch {
 
     enum State { case loading, more, done, failed }
 
-    private(set) var hits: [Wire.Hit] = []
+    private(set) var hits: [Hit] = []
     private(set) var state = State.done
     @ObservationIgnored private var active: Query?
     @ObservationIgnored private var pending = false
@@ -45,7 +45,7 @@ final class MessageSearch {
                 if let ids = query.roomIds { args["roomIds"] = ids }
                 if let before { args["before"] = before }
                 while !Task.isCancelled {
-                    let page = try await client.call("searchPage", args, as: Wire.SearchPage.self)
+                    let page = try await client.search(args)
                     guard !Task.isCancelled, let self, self.active == query else { return }
                     self.pending = page.pending
                     if before != nil {

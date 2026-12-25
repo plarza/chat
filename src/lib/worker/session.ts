@@ -1,11 +1,14 @@
 // The signed-in account: sign-in (OAuth 2.0 with dynamic client registration, password as a
-// fallback), restoring the session, and signing out. The engine (sdk/) does the rest: it
-// syncs, keeps the store, and tells the UI what changed through `route` below.
+// fallback), restoring the session, and signing out. The engine (sdk/) does the rest: it syncs,
+// keeps the store, and answers what changed to whoever watches.
 
-import { expiredLogin, type LoginDetails, type SessionState, type SyncedSettings } from '#lib/protocol.ts';
-import { broadcast, emit, errorMessage, handle, resetStreams, setSnapshot } from './hub';
+import type { Source } from '#store/serve';
+import init, { Client, deleteStores, discover, finishOAuth, abortOAuth, loginPassword, startOAuth, type Feed } from '#lib/core/core.js';
+import wasm from '#lib/core/core_bg.wasm?url';
+import { expiredLogin, type LoginDetails, type SessionState } from '#lib/protocol.ts';
+import { decode, type Rows } from '#store/rows';
 import { deleteDatabase, kv } from './kv';
-import { Client, deleteStores, discover, finishOAuth, abortOAuth, loadEngine, loginPassword, startOAuth } from './engine';
+import { handle, session } from './topics';
 
 /** What the worker keeps of an account: its store, and the key that opens it. */
 interface Stored {
@@ -15,36 +18,98 @@ interface Stored {
 	key: string;
 }
 
+/** This worker, to tell its answers from those of one before it. */
+export const era = crypto.randomUUID();
+/** Each version's tabs share a worker of their own: its messages are its own version's. */
+export const workerName = `chat:${self.location.pathname}`;
+
 export const ctx: { client?: Client; userId?: string } = {};
 
 let state: SessionState = { status: 'booting', sync: 'idle', syncing: false };
 const onStop: (() => void)[] = [];
-/** Topics the engine speaks on, and who listens: (topic prefix) → handler. */
-const routes = new Map<string, (topic: string, kind: string, data: any) => void>();
+/** Told of each new account's client as it opens. */
+const onStart: ((client: Client) => void)[] = [];
+/** Waiting for an account, or for there to be none. */
+let waiting: (() => void)[] = [];
 
 /** Run when the client stops (sign-out). */
 export function whenStopped(fn: () => void) {
 	onStop.push(fn);
 }
-/** Handle what the engine says on topics starting `prefix:` (or named `prefix`). */
-export function route(prefix: string, fn: (topic: string, kind: string, data: any) => void) {
-	routes.set(prefix, fn);
+export function whenStarted(fn: (client: Client) => void) {
+	onStart.push(fn);
 }
+
+export const errorMessage = (e: unknown) => String((e as Error)?.message ?? e);
 
 function setState(patch: Partial<SessionState>) {
 	state = { ...state, ...patch };
-	emit('session', state);
+	session.say({ ...state, era });
+	const woken = waiting;
+	waiting = [];
+	for (const w of woken) w();
+}
+const changed = () => new Promise<void>((r) => waiting.push(r));
+
+/** Waits for an account to be open; there being none is an error. */
+export async function signedIn() {
+	while (!ctx.client) {
+		if (state.status === 'signedOut' || state.status === 'error') throw new Error('Sign in to continue');
+		await changed();
+	}
 }
 
 export function requireClient(): Client {
-	if (!ctx.client) throw new Error('Not signed in');
+	if (!ctx.client) throw new Error('Sign in to continue');
 	return ctx.client;
 }
 
+const json = (arg: unknown) => (arg === undefined ? '' : JSON.stringify(arg));
+
 /** A request to the engine, by the protocol's name for it. */
 export async function call<T = unknown>(method: string, arg?: unknown): Promise<T> {
-	const out = await requireClient().call(method, arg === undefined ? '' : JSON.stringify(arg));
-	return out ? (JSON.parse(out) as T) : (undefined as T);
+	const out = await requireClient().call(method, json(arg));
+	return out === 'null' ? (undefined as T) : (JSON.parse(out) as T);
+}
+
+/** One whose answer is a list: rows, which the tab reads. */
+export const list = (method: string, arg?: unknown) => requireClient().list(method, json(arg));
+
+/** Watches a topic of the engine's, from account to account: the first update of each says so. */
+export function watch(topic: string): Source {
+	let ended = false;
+	let failed = false;
+	let feed: Feed | undefined;
+	let from: Client | undefined;
+	return {
+		async next() {
+			while (!ended) {
+				// Closed, or not open yet: another client is.
+				while (!ended && (!ctx.client || (ctx.client === from && !feed))) await changed();
+				if (ended || failed) return;
+				if (!feed) feed = (from = ctx.client!).watch(topic);
+				// Said once. Asked again it would only fail again.
+				const update = (await feed.next().catch((e: unknown) => {
+					failed = true;
+					throw e;
+				})) as Uint8Array | undefined;
+				if (update) return update;
+				feed = undefined;
+			}
+			return undefined;
+		},
+		change() {},
+		free() {
+			ended = true;
+			feed?.end();
+			feed = undefined;
+		}
+	};
+}
+
+let loading: Promise<void> | undefined;
+function loadEngine(): Promise<void> {
+	return (loading ??= init({ module_or_path: wasm }).then(() => {}));
 }
 
 let current: Stored | undefined;
@@ -52,18 +117,32 @@ let current: Stored | undefined;
 const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
-/** What the engine says: every topic goes to its module, or straight to the UI. */
-function onEngine(topic: string, kind: string, json: string) {
-	const data = JSON.parse(json);
-	if (topic === 'session') {
-		const { status, error, ...rest } = data as SessionState;
-		return setState({ ...rest, status: status === 'error' ? 'error' : 'ready', error: error ?? undefined });
-	}
-	if (topic === 'signedOut') return void signOut(false, !!data.soft);
-	const prefix = topic.split(':')[0];
-	const r = routes.get(prefix);
-	if (r) return r(topic, kind, data);
-	emit(topic, data, { snapshot: kind === 'snapshot' });
+/** What the engine says of the session, and what ends it. */
+async function follow(client: Client) {
+	const read = async (topic: string, hear: (rows: Rows) => void) => {
+		const feed = client.watch(topic);
+		for (;;) {
+			const update = (await feed.next()) as Uint8Array | undefined;
+			if (!update || ctx.client !== client) return;
+			for (const c of decode(update).changes) hear(c.rows);
+		}
+	};
+	void read('session', (rows) => {
+		const { status, error, ...rest } = JSON.parse(rows.text(0, 0)) as SessionState;
+		setState({ ...rest, status: status === 'error' ? 'error' : 'ready', error: error ?? undefined });
+	});
+	void read('events', (rows) => {
+		for (const r of rows) {
+			const [name, value] = [r.text(0), JSON.parse(r.text(1))];
+			if (name === 'signedOut') void signOut(false, !!value.soft);
+			else for (const fn of onEvent) fn(name, value);
+		}
+	});
+}
+const onEvent: ((name: string, value: any) => void)[] = [];
+/** Events of the engine's, as they come: a watched room's, to-device messages. */
+export function whenHappens(fn: (name: string, value: any) => void) {
+	onEvent.push(fn);
 }
 
 /**
@@ -107,7 +186,7 @@ function holdStore(): Promise<void> {
 					// Its engine stops at once: one left running would refresh with tokens the
 					// other has already replaced, and the server ends the session for that.
 					void stopClient();
-					broadcast({ t: 'reload' });
+					setState({ reload: true });
 					setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
 					setTimeout(() => self.close(), 100);
 				});
@@ -124,7 +203,7 @@ function holdStore(): Promise<void> {
 					if (e.data === self.location.href || handedOver) return;
 					handedOver = true;
 					channel.close();
-					broadcast({ t: 'reload' });
+					setState({ reload: true });
 					// Not for longer than a moment: a stop that hangs mustn't keep the newer one waiting.
 					void Promise.race([stopClient(), new Promise((r) => setTimeout(r, 3000))]).finally(() => {
 						setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });
@@ -136,8 +215,7 @@ function holdStore(): Promise<void> {
 	});
 }
 
-// Only a committed generation can deliver into the current account. Buffer
-// startup emissions until the JS client and its encrypted store are both ready.
+// A client counts once it's open and kept, unless another took its place meanwhile.
 let generation = 0;
 let serial = Promise.resolve();
 function exclusive<T>(action: () => Promise<T>): Promise<T> {
@@ -149,13 +227,7 @@ function exclusive<T>(action: () => Promise<T>): Promise<T> {
 async function activate(store: Stored, fresh: boolean) {
 	if (handedOver) throw new Error('Chat was updated. Reload to continue.');
 	const token = ++generation;
-	const startup: [string, string, string][] = [];
-	let live = false;
-	const client = await Client.open(store.storeName, unb64(store.key), (topic: string, kind: string, json: string) => {
-		if (generation !== token) return;
-		if (live) onEngine(topic, kind, json);
-		else startup.push([topic, kind, json]);
-	});
+	const client = await Client.open(store.storeName, unb64(store.key), self.location.origin);
 	try {
 		if (handedOver || generation !== token) throw new Error('Chat was updated. Reload to continue.');
 		if (fresh) await kv.set('session', store);
@@ -167,12 +239,9 @@ async function activate(store: Stored, fresh: boolean) {
 	current = store;
 	ctx.client = client;
 	ctx.userId = client.userId();
-	live = true;
-	for (const event of startup) onEngine(...event);
-	startup.length = 0;
-	if (state.status !== 'ready') setState({
-		status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined
-	});
+	setState({ status: 'ready', userId: ctx.userId, deviceId: client.deviceId(), homeserver: client.homeserver(), error: undefined });
+	void follow(client);
+	for (const fn of onStart) fn(client);
 }
 
 async function wipe(storeName: string) {
@@ -185,7 +254,6 @@ async function wipe(storeName: string) {
 
 function detach() {
 	generation++;
-	resetStreams();
 	for (const fn of onStop) {
 		try { fn(); } catch (e) { console.warn('[session] cleanup', errorMessage(e)); }
 	}
@@ -198,8 +266,13 @@ function detach() {
 
 async function stopClient() { detach()?.close(); }
 
+/** The page is going away: what waits is written. */
+export async function settle() {
+	await stopClient();
+}
+
 export function boot() {
-	emit('session', state);
+	setState({});
 	const engine = loadEngine();
 	void engine.catch(() => {});
 	return exclusive(async () => {
@@ -243,8 +316,7 @@ function signOut(revoke: boolean, soft = false) {
 		if (handedOver || token !== generation) return;
 		const client = detach();
 		state = { status: 'signedOut', sync: 'idle', syncing: false };
-		if (soft) state.error = 'Your server signed you out. Sign in again.';
-		emit('session', state);
+		setState(soft ? { error: 'Your server signed you out. Sign in again.' } : {});
 		// Soft logout retains the worker store for reauthentication, but
 		// releases all visible account data and actions in every tab.
 		if (soft) return client?.close();
@@ -307,79 +379,15 @@ handle('logout', () => signOut(true));
 
 self.addEventListener('online', () => ctx.client?.wake());
 
-handle('accountUrl', () => call('accountUrl'));
-handle('setDisplayName', (name: string) => call('setDisplayName', name));
-handle('setAvatar', async (a: { data: ArrayBuffer; mimetype: string }) => {
+/** Whether the worker still answers. */
+handle('ping', () => true);
+handle('setAvatar', async (a: { data: Blob; mimetype: string }) => {
 	const client = requireClient();
-	const url = await client.uploadMedia(new Uint8Array(a.data), a.mimetype);
+	const url = await client.uploadMedia(new Uint8Array(await a.data.arrayBuffer()), a.mimetype);
 	if (client !== ctx.client) throw new Error('The active account changed');
 	await call('setAvatarUrl', { url });
 });
 
-// Wait for this device's first account snapshot before announcing presence.
-// A change on another device also takes effect without another click here.
-let sharePresence: boolean | undefined;
-route('settings', (_, _kind, settings: SyncedSettings) => {
-	emit('settings', settings);
-	if (sharePresence === settings.privacy.presence) return;
-	sharePresence = settings.privacy.presence;
-	void applyPresence();
-});
-
-// Your own presence. Any tab you're using says so (at most every half minute); you're online
-// while one has been used in the last five minutes, and away after. Turned off in Privacy: offline.
-const AWAY_AFTER = 5 * 60_000;
-let lastActive = 0;
-let sentPresence: string | undefined;
-let presenceWriting = false;
-/**
- * Not before then: a failed update (servers allow one every ten seconds, and your other devices
- * send theirs too) waits that out, rather than going again with every click and being refused.
- */
-let presenceRetryAt = 0;
-let presenceTimer: ReturnType<typeof setTimeout> | undefined;
-function schedulePresence(ms: number) {
-	clearTimeout(presenceTimer);
-	presenceTimer = setTimeout(() => void applyPresence(), Math.max(1, ms));
-}
-async function applyPresence() {
-	if (!ctx.client || sharePresence === undefined || presenceWriting) return;
-	// A background tab opening the account isn't an activity signal.
-	if (sharePresence && !lastActive && !sentPresence) return;
-	if (Date.now() < presenceRetryAt) return schedulePresence(presenceRetryAt - Date.now());
-	const token = generation;
-	const want = !sharePresence ? 'offline' : Date.now() - lastActive < AWAY_AFTER ? 'online' : 'unavailable';
-	clearTimeout(presenceTimer);
-	if (want === 'online') schedulePresence(lastActive + AWAY_AFTER - Date.now());
-	if (want === sentPresence) return;
-	presenceWriting = true;
-	try {
-		await call('setPresence', want);
-		if (token === generation) sentPresence = want;
-	} catch {
-		if (token !== generation) return;
-		sentPresence = undefined;
-		presenceRetryAt = Date.now() + 10_000;
-	} finally {
-		if (token === generation) {
-			presenceWriting = false;
-			// Activity and privacy may have changed during the write.
-			void applyPresence();
-		}
-	}
-}
-whenStopped(() => {
-	setSnapshot('settings', undefined);
-	sharePresence = undefined;
-	presenceWriting = false;
-	clearTimeout(presenceTimer);
-	sentPresence = undefined;
-	presenceRetryAt = 0;
-	lastActive = 0;
-});
-handle('presenceActive', async () => {
-	lastActive = Date.now();
-	await applyPresence();
-});
-handle('getAccountData', (type: string) => call('getAccountData', type));
-handle('setAccountData', (a: { type: string; content: unknown }) => call('setAccountData', a));
+// Your own presence is the engine's to say: any tab you're using tells it (at most every half
+// minute), and it does the rest.
+handle('presenceActive', () => call('setActive', true));

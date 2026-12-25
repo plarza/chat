@@ -14,6 +14,7 @@ copy on each device. Search works offline for messages the device has already re
 Install Bun 1.5 and Node.js 26. SvelteKit uses Node to talk to TypeScript 7.
 
 ```sh
+./deps.sh                  # our own libraries, at the commits in deps.lock
 bun install
 VITE_DEMO=1 bun run dev    # sample chats, no account
 bun run dev                # http://localhost:5280
@@ -23,21 +24,26 @@ bun run compress           # optional .br and .gz files
 
 For a real account, use a homeserver with simplified sliding sync (MSC4186).
 `VITE_HOMESERVER` sets the server suggested at sign-in. Serve unknown routes from
-`index.html` and cache `_app/immutable/` indefinitely.
+`index.html` and cache `_app/immutable/` indefinitely. Pass `/_matrix/*` on the page's own
+address to the homeserver too: Chat notices, checks that it's the account's own server, and goes
+that way, so the browser stops asking leave (a CORS preflight) before each request.
 
 ## How a message gets to the screen
 
 1. **Send.** Chat shows a pending message immediately. Each chat sends in order. The engine
    saves the server's copy and removes the pending send in the same transaction. Attachments
-   up to 128 MiB can resume after a restart.
+   up to 128 MiB can resume after a restart. A photo goes as AVIF with a small JPEG and a BlurHash,
+   encrypted like it, so a chat full of photos never decodes the originals.
 2. **Read.** The server gives Chat ordered runs of events. A backward page token marks a gap.
    Scrolling and background history use the same code to fill it. The message ID identifies a
    repeat, even when several messages say “ok” at the same time.
-3. **Search.** The encrypted SQLite store indexes the current text of each message. While
-   older messages are arriving, a new match can land between two results already on screen.
+3. **Search.** The encrypted store indexes the current text of each message, inside words too.
+   While older messages are arriving, a new match can land between two results already on screen.
    Chat rechecks those results until history is complete, then continues from the exact last row.
 4. **Display.** A view shows a room, a thread, pins or the messages around a selected result.
-   The engine numbers each version. A client missing a change asks for a fresh snapshot.
+   Whoever watches one asks for what's new and gets the difference to what it was last given, as
+   rows read in place. Between two looks nothing is worked out, so a busy chat gives one update for
+   many messages and a hidden one costs nothing.
 
 ### Web attachments
 
@@ -53,29 +59,33 @@ Uploads update one local timeline row per view. The browser tests cover playback
 
 ### Engine
 
-Both apps use [the Rust engine](sdk/src/). On the web, [one worker](src/lib/worker/) owns
-the store. A SharedWorker connects tabs to the dedicated worker that holds the store lock where available. Each tab keeps one list per
-open view and passes it to [Svelte](src/lib/components/). The [iPhone app](ios/README.md)
-uses the same engine through Swift bindings. Calls use Element Call.
+Both apps use [the Rust engine](sdk/src/): sync, sending, search and what the screens show are its
+own; encryption is matrix-sdk-crypto's, with its own store of keys. Messages are in
+[aza-store](sdk/src/store/) (SQLCipher), where opening a chat doesn't wait for history being
+written. On the web one tab runs [the worker](src/lib/worker/) that holds the store, and the others
+reach it; when that tab closes another takes over. The [iPhone app](ios/README.md) and its
+notification extension share one copy of the engine. Calls use Element Call.
+
+`sdk/src/store/old.rs` brings over the store of version 2. It goes in a later version.
 
 The [engine and client rebuild study](bench/overnight.md) covers interaction latency, memory, search and recovery tests. The [first study](bench/rebuild.md) records the earlier performance refactor.
 
 ## Build and test
 
-The web bindings in `src/lib/engine/` are checked in. Rebuild after changing Rust.
+The web module in `src/lib/core/` is checked in. Rebuild after changing Rust.
 
 ```sh
-(cd sdk && cargo xtask web)            # or bun run sdk
-(cd sdk && cargo xtask ios --dev)      # Swift package and Xcode project
+(cd sdk && cargo xtask web)            # or bun run core
+(cd sdk && cargo xtask apple --dev)    # the Swift package, in ios/Core
 (cd sdk && cargo test --lib)
+tests/remote.sh engine order keys      # the engine against a homeserver of its own, on azalab-1
 (cd bench && bun install)
 bun run check
 bun run test
 ```
 
-The web build needs the Rust `wasm32-unknown-unknown` target, clang and LLVM's `ar`.
-The build tool can fetch `llvm-tools` and uses Binaryen's `wasm-opt` for release builds
-when installed. Pass `--dev` to either engine build for development.
+The builds are aza-build's (`sdk/xtask`). Pass `--dev` to either for development. The
+[push gateway](push/) is a crate of its own.
 
 The [tests](tests/) use Chrome or Playwright Chromium. Server tests start isolated vmhs
 instances on `azalab-1` over SSH. See [test setup](tests/homeserver.ts) for local options

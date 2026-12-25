@@ -1,51 +1,56 @@
 /// <reference lib="webworker" />
-// The engine's host: a dedicated worker, run by the tab holding the engine lock (bridge.ts), as
-// OPFS's sync access handles (the store) are only there. Every tab reaches it through a
-// MessagePort the broker (broker.ts) hands it; the tab running it passes each one on here.
+// The engine's worker: a dedicated one, run by one tab, as OPFS's sync access handles (the store)
+// are only there. Every tab reaches it, and another takes over when that tab closes: @aza/store's
+// `Link` in the tabs (../client/bridge.ts) and `serve` here see to both.
 
-import type { FromEngine, ToEngine } from '#lib/protocol.ts';
-import { broadcast, connect, whenAskedToRestart } from './hub';
-import { boot } from './session';
-import './rooms';
-import './timeline';
-import './social';
-import './crypto';
+import { serve, type Source } from '#store/serve';
+import { isList } from '#lib/client/rows.ts';
+import { local, methods } from './topics';
+import { boot, call, era, list, settle, signedIn, watch, workerName } from './session';
 import './calls';
 import './api';
+import './media';
 import './notify';
 
-declare const self: DedicatedWorkerGlobalScope;
-
-// A wasm trap or a Rust panic leaves the engine unusable: memory may be corrupt, and locks taken at
-// the time stay taken (wasm doesn't unwind). Rather than sit there dead, say so and close: the tab
-// running it starts another, which restores the session.
+// A trap leaves the engine unusable: memory may be damaged, and locks taken at the time stay taken
+// (WebAssembly doesn't unwind). Said as an uncaught error, which has the tab start another worker.
 let dead = false;
-function fatal(reason: string) {
+function fatal(error: unknown) {
 	if (dead) return;
 	dead = true;
-	console.error('[worker] fatal, restarting:', reason);
-	broadcast({ t: 'fatal', reason });
-	self.postMessage({ t: 'fatal', reason } satisfies FromEngine);
-	setTimeout(() => self.close(), 50);
+	setTimeout(() => {
+		throw error;
+	});
 }
-const isTrap = (e: unknown) => e instanceof WebAssembly.RuntimeError || (e instanceof Error && e.name === 'RuntimeError');
-self.addEventListener('error', (e) => {
-	if (isTrap(e.error) || /RuntimeError|unreachable|memory access out of bounds/.test(e.message)) fatal(e.message);
-});
+const isTrap = (e: unknown) => e instanceof WebAssembly.RuntimeError;
 self.addEventListener('unhandledrejection', (e) => {
-	if (isTrap(e.reason)) fatal(String(e.reason));
+	if (isTrap(e.reason)) fatal(e.reason);
 });
-const consoleError = console.error.bind(console);
-console.error = (...args: unknown[]) => {
-	consoleError(...args);
-	const first = typeof args[0] === 'string' ? args[0] : '';
-	if (first.startsWith('panicked at') || args.some(isTrap)) fatal(first.split('\n').slice(0, 2).join(' ') || String(args.find(isTrap)));
-};
 
-whenAskedToRestart((reason) => fatal(`a tab asked: ${reason}`));
+/** Asked for before there's an account, or whoever's it is. */
+const PUBLIC = new Set(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus', 'ping']);
+/** Done again they'd do something else: a reaction would come off, a second chat be made. */
+const ONCE = new Set(['react', 'createRoom', 'forward', 'enableRecovery', 'resetRecoveryKey', 'resetIdentity', 'confirmIdentityReset', 'startSas', 'startCall', 'finishOAuth', 'loginPassword']);
 
-void boot().catch((e) => console.error('[worker] boot failed', e));
-
-self.onmessage = (ev: MessageEvent<ToEngine>) => {
-	if (ev.data.t === 'connect' && ev.ports[0]) connect(ev.ports[0]);
-};
+serve(workerName, async () => {
+	void boot();
+	return {
+		kept: true,
+		async call(method, { arg, era: meant }: { arg: unknown; era?: string }, tab) {
+			// Asked of a worker that's gone, which may have done it.
+			if (meant && meant !== era && ONCE.has(method)) throw new Error('The connection to the client restarted');
+			if (!PUBLIC.has(method)) await signedIn();
+			try {
+				const own = methods.get(method);
+				return own ? await own(arg, tab) : isList(method) ? await list(method, arg) : await call(method, arg);
+			} catch (e) {
+				if (isTrap(e)) fatal(e);
+				throw e;
+			}
+		},
+		live(topic: string): Source {
+			return local(topic) ?? watch(topic);
+		},
+		settle
+	};
+});

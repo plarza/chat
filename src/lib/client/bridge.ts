@@ -1,207 +1,225 @@
-// The browser transport owns workers and ports. Connection owns user requests
-// and feeds, which remain subscribed across a leader change.
-import engineUrl from '../worker/index.ts?worker&url';
-import type { Api, ApiMethod, FromBroker, FromEngine, FromWorker, ToBroker, ToEngine, TopicData, TopicKey } from '#lib/protocol.ts';
-import { Connection } from './connection.ts';
+// The tab's way to the engine: requests, and what the screens watch. @aza/store's `Link` finds the
+// tab that runs the worker, runs it when none does, and carries both over when that changes. Here
+// is what's Chat's own: who's signed in, what may be asked twice, and a worker that hangs.
+import workerUrl from '../worker/index.ts?worker&url';
+import { Link } from '#store';
+import { apply, decode } from '#store/rows';
+import type { Api, ApiMethod, PaginationState, RoomSummary, SessionState, Space, TItem, TopicData, TopicKey } from '#lib/protocol.ts';
+import { isList, item, readList, room, space, timelineState } from './rows.ts';
 
-export const tabId = crypto.randomUUID();
-const link = new Connection();
-type Method<M extends ApiMethod> = (...args: Parameters<Api[M]>) => Promise<Awaited<ReturnType<Api[M]>>>;
-export const sdk = new Proxy({} as { [M in ApiMethod]: Method<M> }, {
-	get: (_, method: ApiMethod) => (arg?: unknown) => link.call(method, arg)
-});
-export function subscribe<K extends TopicKey>(topic: K, listener: (value: TopicData<K>) => void) {
-	return link.watch(topic, listener);
+const demo = import.meta.env.VITE_DEMO === '1';
+
+let running: Worker | undefined;
+let failures: number[] = [];
+
+/** Another worker, in place of one that broke. After five in ten minutes it's no accident. */
+function start() {
+	failures = failures.filter((at) => Date.now() - at < 600_000);
+	if (failures.length >= 5) {
+		deliver('session', { status: 'error', sync: 'terminated', syncing: false, error: 'Chat could not start. Reload to retry.' });
+		return new Worker('data:text/javascript,', { type: 'module' });
+	}
+	failures.push(Date.now());
+	return (running = new Worker(workerUrl, { type: 'module', name: 'chat-engine' }));
 }
 
-class Transport {
-	private channel?: MessagePort;
-	private owner?: Worker;
-	private broker?: MessagePort;
-	private failures: number[] = [];
-	private timer?: ReturnType<typeof setTimeout>;
-	private heard = 0;
-	private confirmed = false;
-	private closing = false;
-	private lock = 'chat-engine:' + engineUrl;
+// Each version's tabs have a worker of their own; the store itself is handed from the older to
+// the newer (worker/session.ts).
+let link: Link | undefined;
+export const tabId = () => link?.tab ?? '';
 
-	private request(msg: ToBroker) { this.broker?.postMessage(msg); }
+let session: SessionState | undefined;
 
-	private receive = ({ data }: MessageEvent<FromWorker>) => {
-		this.heard = Date.now();
-		this.confirmed = true;
-		switch (data.t) {
-			case 'res': case 'ev': link.receive(data); break;
-			case 'log': console[data.level]('[worker]', data.message); break;
-			case 'reload':
-				if (document.hidden) location.reload();
-				else document.addEventListener('visibilitychange', () => location.reload(), { once: true });
-				break;
-		}
-	};
+/** What crosses: plain copies, taken now, and bytes as Blobs, which aren't copied from tab to worker. */
+function pack(value: unknown): unknown {
+	if (value instanceof ArrayBuffer) return new Blob([value]);
+	if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || value instanceof Blob) return value;
+	if (Array.isArray(value)) return value.map(pack);
+	return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, pack(v)]));
+}
 
-	private detach() {
-		clearTimeout(this.timer);
-		const old = this.channel;
-		if (!old) return;
-		this.channel = undefined;
-		old.onmessage = null;
-		old.postMessage({ t: 'bye' });
-		old.close();
-	}
+const PUBLIC = new Set<ApiMethod>(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus', 'ping']);
+const identity = (s?: SessionState) => (s?.status === 'ready' ? `${s.userId} ${s.deviceId} ${s.homeserver}` : undefined);
+/** Rises when the account does: an answer meant for the one before is nobody's. */
+let account = 0;
 
-	private attach(port: MessagePort) {
-		this.detach();
-		this.channel = port;
-		this.confirmed = false;
-		this.heard = Date.now();
-		port.onmessage = (event) => { if (port === this.channel) this.receive(event); };
-		port.postMessage({ t: 'hello', tabId });
-		link.attach((msg, buffers) => port.postMessage(msg, buffers ?? []));
-		port.postMessage({ t: 'ping' });
-		this.schedule();
-	}
+async function request(method: ApiMethod, arg: unknown): Promise<unknown> {
+	const packed = pack(arg);
+	if (demo) return (await demoPort).call(method, packed);
+	await connect();
+	const asked = account;
+	const value = await link!.call(method, { arg: packed, era: session?.era });
+	if (asked !== account && !PUBLIC.has(method)) throw new Error('Sign in to continue');
+	return isList(method) ? readList(method, value as Uint8Array) : value;
+}
 
-	private launch() {
-		if (this.closing) return;
-		this.owner?.terminate();
-		const worker = new Worker(engineUrl, { type: 'module', name: 'chat-engine' });
-		this.owner = worker;
-		worker.onmessage = ({ data }: MessageEvent<FromEngine>) => {
-			if (worker === this.owner && data.t === 'fatal') this.restart(data.reason);
-		};
-		worker.onerror = (event) => {
-			if (worker === this.owner) this.restart(event.message);
-		};
-		if (this.broker) this.request({ t: 'leader', tabId });
-		else {
-			const { port1, port2 } = new MessageChannel();
-			worker.postMessage({ t: 'connect' } satisfies ToEngine, [port2]);
-			this.attach(port1);
-		}
-	}
+type Method<M extends ApiMethod> = (...args: Parameters<Api[M]>) => Promise<Awaited<ReturnType<Api[M]>>>;
+export const sdk = new Proxy({} as { [M in ApiMethod]: Method<M> }, {
+	get: (_, method: ApiMethod) => (arg?: unknown) => request(method, arg)
+});
 
-	private restart(reason: string) {
-		if (!this.owner) return this.request({ t: 'respawn', reason });
-		const now = Date.now();
-		this.failures = this.failures.filter((at) => now - at < 600_000);
-		if (this.failures.length >= 5) {
-			console.error('[bridge] repeated worker failure', reason);
-			this.receive(new MessageEvent('message', { data: { t: 'ev', topic: 'session', data: {
-				status: 'error', sync: 'terminated', syncing: false, error: 'Chat could not start. Reload to retry.'
-			} } }));
-			return;
-		}
-		this.failures.push(now);
-		this.launch();
-	}
+// ---------------------------------------------------------------------------------------------
+// What's watched: once per topic in this tab, however many parts of the page watch it
+// ---------------------------------------------------------------------------------------------
 
-	private schedule() {
-		clearTimeout(this.timer);
-		if (this.closing || document.hidden || !this.channel) return;
-		this.timer = setTimeout(() => {
-			if (document.hidden || !this.channel) return;
-			const now = Date.now();
-			const stalled = link.stalled(now);
-			if (now - this.heard > (this.confirmed ? 30_000 : 120_000)) {
-				this.heard = now;
-				this.restart('No response from worker');
-			} else if (stalled) {
-				link.resume(now);
-				this.channel.postMessage({ t: 'restart', reason: stalled });
-			} else this.channel.postMessage({ t: 'ping' });
-			this.schedule();
-		}, 15_000);
-	}
+interface Feed {
+	listeners: Set<(value: any) => void>;
+	latest?: unknown;
+	stop(): void;
+}
+const feeds = new Map<string, Feed>();
 
-	private resume = () => {
-		if (!document.hidden && this.channel) {
-			this.heard = Date.now();
-			link.resume(this.heard);
-			this.channel.postMessage({ t: 'ping' });
-		}
-		this.schedule();
-	};
-
-	// Some browsers expose SharedWorker even when constructing one or
-	// loading a module worker is blocked. Wait for its script before
-	// entering the leadership queue so fallback cannot start two engines.
-	private async openBroker() {
-		if (typeof SharedWorker === 'undefined') return;
-		let worker: SharedWorker;
-		try {
-			worker = new SharedWorker(new URL('../worker/broker.ts', import.meta.url), { type: 'module', name: 'chat-broker:' + engineUrl });
-		} catch { return; }
-		const port = worker.port;
-		const ready = await new Promise<boolean>((resolve) => {
-			const done = (ok: boolean) => {
-				clearTimeout(timer);
-				worker.removeEventListener('error', failed);
-				port.onmessage = null;
-				resolve(ok);
-			};
-			const failed = () => done(false);
-			const timer = setTimeout(failed, 16_384);
-			worker.addEventListener('error', failed);
-			port.onmessage = (event: MessageEvent<FromBroker>) => done(event.data.t === 'ready');
-		});
-		if (ready) return port;
-		port.close();
-		return undefined;
-	}
-
-	async join(): Promise<boolean> {
-		if (import.meta.env.VITE_DEMO === '1') {
-			const demo = (await import('#lib/demo/demo.ts')).createDemoPort(this.receive);
-			link.attach((message) => demo.postMessage(message));
-			return true;
-		}
-		const lifetime = new Promise<void>(() => {});
-		// Both worker types use this lock to detect a closed tab.
-		await new Promise<void>((resolve, reject) => {
-			void navigator.locks.request('tab:' + tabId, () => { resolve(); return lifetime; }).catch(reject);
-		});
-		document.addEventListener('visibilitychange', this.resume);
-		window.addEventListener('pageshow', this.resume);
-		window.addEventListener('pagehide', (event) => {
-			if (event.persisted) return;
-			this.closing = true;
-			this.detach();
-			this.broker?.close();
-		});
-		const port = await this.openBroker();
-		if (this.closing) { port?.close(); return false; }
-		if (!port) {
-			return new Promise<boolean>((resolve, reject) => {
-				void navigator.locks.request(this.lock, { ifAvailable: true }, (lock) => {
-					if (!lock) { resolve(false); return; }
-					this.launch();
-					resolve(true);
-					return lifetime;
-				}).catch(reject);
-			});
-		}
-		this.broker = port;
-		port.onmessage = ({ data, ports }: MessageEvent<FromBroker>) => {
-			if (this.closing) return;
-			switch (data.t) {
-				case 'port': this.attach(ports[0]); break;
-				case 'connect': this.owner?.postMessage({ t: 'connect' } satisfies ToEngine, [ports[0]]); break;
-				case 'respawn': if (this.owner) this.restart(data.reason); break;
+/** Reads a topic's updates: what it shows after each. */
+function reader(topic: string): (bytes: Uint8Array) => unknown {
+	const name = topic.split(':')[0];
+	if (name === 'session') return json;
+	if (name === 'notify' || name === 'call') return (b) => new Batch(json(b) as unknown[]);
+	if (name === 'timeline') {
+		let state = { items: [] as TItem[], pagination: 'idle' as PaginationState, fullyRead: null as string | null };
+		return (bytes) => {
+			const { version, changes } = decode(bytes);
+			if (version === 1) state = { items: [], pagination: 'idle', fullyRead: null };
+			for (const c of changes) {
+				if (c.view) state = { ...state, ...timelineState(c.rows.row(0)) };
+				else {
+					const items = state.items.slice();
+					apply(items, c, item);
+					state = { ...state, items };
+				}
 			}
+			return state;
 		};
-		this.request({ t: 'join', tabId });
-		return new Promise<boolean>((resolve, reject) => {
-			void navigator.locks.request(this.lock, () => {
-				this.launch();
-				resolve(true);
-				return lifetime;
-			}).catch(reject);
-			// A follower joins through its port while its lock request waits.
-			port.addEventListener('message', () => resolve(true), { once: true });
-		});
 	}
+	if (name === 'rooms') {
+		let rooms: RoomSummary[] = [];
+		let loaded = false;
+		return (bytes) => {
+			const { version, changes } = decode(bytes);
+			const changed: RoomSummary[] = [];
+			if (version === 1) rooms = [];
+			for (const c of changes) {
+				if (c.view) loaded = c.rows.row(0).number(0) === 1;
+				else {
+					rooms = rooms.slice();
+					apply(rooms, c, (r) => (changed.push(room(r)), changed.at(-1)!));
+				}
+			}
+			return { rooms, changed, loaded, first: version === 1 };
+		};
+	}
+	if (name === 'spaces') {
+		let list: Space[] = [];
+		return (bytes) => {
+			const { version, changes } = decode(bytes);
+			list = version === 1 ? [] : list.slice();
+			for (const c of changes) apply(list, c, space);
+			return list;
+		};
+	}
+	return (bytes) => JSON.parse(decode(bytes).changes[0].rows.text(0, 0));
+}
+
+/** Things that happened, each told once: not a state for whoever comes later. */
+class Batch {
+	constructor(readonly each: unknown[]) {}
+}
+
+const decoder = new TextDecoder();
+const json = (bytes: Uint8Array): unknown => JSON.parse(decoder.decode(bytes));
+
+function deliver(topic: string, value: unknown) {
+	const feed = feeds.get(topic);
+	if (topic === 'session') heard(value as SessionState);
+	if (!feed) return;
+	if (value instanceof Batch) return void value.each.forEach((v) => feed.listeners.forEach((fn) => fn(v)));
+	feed.latest = value;
+	for (const fn of feed.listeners) fn(value);
+}
+
+function heard(next: SessionState) {
+	const [was, is] = [identity(session), identity(next)];
+	const gone = next.status === 'signedOut' || next.status === 'error';
+	if ((was && is && was !== is) || (gone && session && session.status !== next.status)) {
+		account++;
+		for (const feed of feeds.values()) feed.latest = undefined;
+	}
+	session = is || gone || !session ? next : { ...next, userId: next.userId ?? session.userId };
+	if (next.reload) reload();
+}
+
+let reloading = false;
+function reload() {
+	if (reloading) return;
+	reloading = true;
+	if (document.hidden) location.reload();
+	else document.addEventListener('visibilitychange', () => location.reload(), { once: true });
+}
+
+export function subscribe<K extends TopicKey>(topic: K, listener: (value: TopicData<K>) => void) {
+	let feed = feeds.get(topic);
+	if (!feed) {
+		feed = { listeners: new Set(), stop: () => {} };
+		feeds.set(topic, feed);
+		const made = feed;
+		const open = async () => {
+			if (demo) return (await demoPort).watch(topic, (v) => feeds.get(topic) === made && deliver(topic, v));
+			await connect();
+			if (feeds.get(topic) !== made) return () => {};
+			const read = reader(topic);
+			const live = link!.live(
+				topic,
+				(bytes) => feeds.get(topic) === made && deliver(topic, read(bytes)),
+				// A window around a message that isn't there: open, with nothing in it.
+				() => topic.includes('|at:') && deliver(topic, { items: [], pagination: 'start' })
+			);
+			return () => live.stop();
+		};
+		void open().then((stop) => (feeds.get(topic) === made ? (made.stop = stop) : stop()));
+	}
+	const mine = feed;
+	const listen = (value: any) => listener(value);
+	mine.listeners.add(listen);
+	const last = mine.latest;
+	if (last !== undefined) queueMicrotask(() => mine.listeners.has(listen) && mine.latest === last && listen(last));
+	return () => {
+		if (!mine.listeners.delete(listen) || mine.listeners.size) return;
+		feeds.delete(topic);
+		mine.stop();
+	};
+}
+
+// ---------------------------------------------------------------------------------------------
+// The worker
+// ---------------------------------------------------------------------------------------------
+
+const demoPort = demo ? import('#lib/demo/demo.ts').then((m) => m.demo) : (undefined as never);
+const PATIENCE = 32_768;
+
+/** A worker that hangs answers nothing, and no error says so: asked now and then while someone looks. */
+function watchOver() {
+	const restart = new BroadcastChannel('chat-restart');
+	const replace = () => running?.dispatchEvent(new ErrorEvent('error', { message: 'No response from the worker' }));
+	restart.onmessage = replace;
+	const look = async () => {
+		if (document.hidden) return;
+		const answered = await Promise.race([link!.call('ping', {}).then(() => true, () => true), new Promise((r) => setTimeout(r, PATIENCE, false))]);
+		// A page asleep all that while says nothing about the worker.
+		if (!answered && !document.hidden) {
+			replace();
+			restart.postMessage(0);
+		}
+	};
+	setInterval(look, PATIENCE * 2);
+	document.addEventListener('visibilitychange', () => void look());
 }
 
 let joining: Promise<boolean> | undefined;
-export function connect() { return joining ??= new Transport().join(); }
+export function connect(): Promise<boolean> {
+	return (joining ??= (async () => {
+		if (demo) return true;
+		link = new Link(`chat:${new URL(workerUrl, location.href).pathname}`, start);
+		watchOver();
+		await link.up;
+		return true;
+	})());
+}

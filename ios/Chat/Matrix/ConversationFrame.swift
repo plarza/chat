@@ -1,68 +1,45 @@
+import AzaStoreRows
 import Foundation
 
-/// Reduce every version in order on a background executor. Only complete
-/// renderable states cross to the main actor. A burst may replace a pending
-/// frame, never a diff on which a later version depends.
+/// A timeline as it stands, kept up to date away from the main thread. Only whole states cross to
+/// it: a newer one can take the place of one it hasn't shown yet.
 nonisolated struct ConversationFrame: Sendable {
     var items: [TItem] = []
-    var revision: UInt64?
+    /// Rises with every change to `items`.
+    var revision: UInt64 = 0
     var pagination = "idle"
-    var initial = false
+    /// The one row that differs from the revision before.
     var replacement: (UInt64, Int)?
 
-    enum Step { case display, ignore, repair }
-
-    mutating func consume(_ change: Wire.TimelineEvent) -> Step {
-        initial = false
+    mutating func apply(_ u: TopicUpdate) {
         replacement = nil
-        switch change.kind {
-        case "snapshot":
-            guard let v = change.v else { return .repair }
-            if let revision, v < revision { return .ignore }
-            items = change.items?.map(\.app) ?? []
-            revision = v
-            pagination = change.pagination ?? "idle"
-            initial = true
-        case "diff":
-            guard let v = change.v, let from = change.base else { return .repair }
-            if let revision, revision >= v { return .ignore }
-            guard revision == from else { return .repair }
-            let ops = change.ops ?? []
-            var count = items.count
-            for op in ops {
-                switch op {
-                case .append(let rows): count += rows.count
-                case .reset(let rows): count = rows.count
-                case .clear: count = 0
-                case .popFront, .popBack:
-                    guard count > 0 else { return .repair }
-                    count -= 1
-                case .pushFront, .pushBack: count += 1
-                case .insert(let i, _):
-                    guard (0...count).contains(i) else { return .repair }
-                    count += 1
-                case .set(let i, _):
-                    guard (0..<count).contains(i) else { return .repair }
-                case .remove(let i):
-                    guard (0..<count).contains(i) else { return .repair }
-                    count -= 1
-                case .truncate(let n):
-                    guard (0...count).contains(n) else { return .repair }
-                    count = n
-                }
-            }
-            if ops.count == 1, case let .set(i, item) = ops[0] {
-                items[i] = item.app
-                replacement = (from, i)
-            } else {
-                Wire.apply(ops.map { $0.map(\.app) }, to: &items)
-            }
-            revision = v
-        case "pagination":
-            guard revision != nil, let status = change.state ?? change.pagination else { return .ignore }
-            pagination = status
-        default: return .ignore
+        if u.first, !items.isEmpty {
+            items = []
+            revision += 1
         }
-        return .display
+        for c in u.changes {
+            guard c.view == 0 else {
+                pagination = ["idle", "loading", "start"][c.rows.first?.int(0) ?? 0]
+                continue
+            }
+            items.apply(c, TItem.init)
+            if !u.first, c.edits.count == 1, case .update(let at, _) = c.edits[0] { replacement = (revision, at) }
+            revision += 1
+        }
+    }
+
+    static func frames(_ client: EngineClient, topic: String) -> AsyncStream<ConversationFrame> {
+        let updates = client.updates(topic)
+        let (stream, output) = AsyncStream<ConversationFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let reader = Task.detached(priority: .userInitiated) {
+            defer { output.finish() }
+            var frame = ConversationFrame()
+            for await u in updates {
+                frame.apply(u)
+                if case .terminated = output.yield(frame) { return }
+            }
+        }
+        output.onTermination = { _ in reader.cancel() }
+        return stream
     }
 }

@@ -5,9 +5,10 @@ options:
     iOS: "27.0"
   createIntermediateGroups: true
 packages:
-  # Chat's engine (sdk/), the same Rust the web app runs as wasm: made by `cargo xtask ios`.
-  ChatEngine:
-    path: build/ChatEngine
+  # Chat's one Rust library (sdk/core): its engine and the reader of aza-store's rows. Made by
+  # `cargo xtask apple`.
+  Core:
+    path: Core/protocol
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
@@ -32,8 +33,11 @@ targets:
       - path: Chat
       - path: Shared
     dependencies:
-      # The engine: a static library, linked in.
-      - package: ChatEngine
+      # The engine: a framework inside the app, which the notification extension uses too.
+      - package: Core
+        product: ChatEngine
+      - package: Core
+        product: AzaStoreRows
       # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.
       - framework: build/SvtAv1Enc.xcframework
         embed: false
@@ -89,8 +93,11 @@ targets:
       - path: Notifications
       - path: Shared
     dependencies:
-      # Its own copy of the engine, static: it opens the app's store while the app is closed.
-      - package: ChatEngine
+      # The app's own copy of the engine: it opens the app's store while the app is closed.
+      - package: Core
+        product: ChatEngine
+      - package: Core
+        product: AzaStoreRows
     info:
       path: Notifications/Info.plist
       properties:

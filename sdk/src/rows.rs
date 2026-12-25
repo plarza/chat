@@ -93,8 +93,9 @@ pub fn about(js: bool, columns: usize, put: impl FnOnce(&mut Cells)) -> Change {
     Change { view: 1, edits: vec![Edit::Reset { row: 0, count: 1 }], rows: c.rows.finish(), ..Default::default() }
 }
 
-pub fn encode(changes: Vec<Change>, js: bool) -> Vec<u8> {
-    Update { version: 0, changes }.encode(js)
+/// `first`: whatever was shown before this goes. An update says so as version 1.
+pub fn encode(changes: Vec<Change>, first: bool, js: bool) -> Vec<u8> {
+    Update { version: first.into(), changes }.encode(js)
 }
 
 /// The steps from one list to the next, and which rows of the new one they need. A list mostly

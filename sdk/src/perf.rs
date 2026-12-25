@@ -436,3 +436,115 @@ fn working_set() {
     }))
     .unwrap();
 }
+
+/// Opening chats while a page of older history is stored again and again, as a new sign-in or a
+/// long absence has it.
+#[test]
+#[ignore = "offline benchmark"]
+fn opening_while_history_arrives() {
+    futures::executor::block_on(rt::on_engine(|| {
+        Box::pin(async {
+            let dir = std::env::temp_dir().join(format!("chat-opening-{}", std::process::id()));
+            let prefix = dir.to_str().unwrap();
+            let c = open_fixture(prefix).await;
+            c.crypto_busy.set(true);
+            let mut n = 0;
+            for group in 0..8 {
+                let mut rooms = serde_json::Map::new();
+                for i in group * 8..group * 8 + 8 {
+                    let timeline: Vec<_> = (0..100).map(|_| { n += 1; serde_json::from_str::<Value>(&event(n).rec.raw).unwrap() }).collect();
+                    rooms.insert(format!("!{i}:example.org"), json!({"name":format!("Room {i}"),"membership":"join","joined_count":2,"timeline":timeline}));
+                }
+                let body = json!({"pos":group.to_string(),"lists":{"all":{"count":64}},"rooms":rooms});
+                sync::apply(&c, &serde_json::to_vec(&body).unwrap()).await.unwrap();
+            }
+            for busy in [false, true] {
+                let stop = Rc::new(Cell::new(!busy));
+                let pages = Rc::new(Cell::new(0));
+                let (c2, stop2, pages2) = (c.clone(), stop.clone(), pages.clone());
+                let writer = tokio::task::spawn_local(async move {
+                    let mut at = 1_000_000 + if busy { 0 } else { 500_000 };
+                    while !stop2.get() {
+                        c2.with_room_mut("!63:example.org", |r| {
+                            r.stage((at..at + 500).map(event).collect());
+                        });
+                        at += 500;
+                        c2.park(["!63:example.org"]);
+                        c2.persist(store::Batch::default(), false).await.unwrap();
+                        pages2.set(pages2.get() + 1);
+                    }
+                });
+                let mut us = Vec::new();
+                for n in 0..512 {
+                    let topic = format!("timeline:!{}:example.org", n % 48);
+                    let t = Instant::now();
+                    let feed = Feed::open(&c, &topic).unwrap();
+                    feed.next(false).await.unwrap();
+                    us.push(t.elapsed().as_micros());
+                    drop(feed);
+                    rt::sleep(1).await;
+                }
+                stop.set(true);
+                writer.await.unwrap();
+                us.sort_unstable();
+                println!("opening, history arriving {busy} ({} pages): p50 {} p95 {} p99 {} max {} µs", pages.get(), us[255], us[486], us[506], us[511]);
+            }
+            close(&c);
+            drop(c);
+            delete_stores(prefix).await.unwrap();
+        })
+    }))
+    .unwrap();
+}
+
+/// What crosses to the screens for the same chat, written to files for the readers' benchmark
+/// (bench/rows): a chat opened, one message arriving, and the chat list.
+#[test]
+#[ignore = "offline benchmark"]
+fn payloads() {
+    let Ok(out) = std::env::var("CHAT_PAYLOADS") else { return };
+    futures::executor::block_on(rt::on_engine(move || {
+        Box::pin(async move {
+            let dir = std::env::temp_dir().join(format!("chat-payloads-{}", std::process::id()));
+            let prefix = dir.to_str().unwrap();
+            let c = open_fixture(prefix).await;
+            let rich = |n: i64| {
+                let content = match n % 8 {
+                    1 => json!({"msgtype":"m.image","body":"holiday.avif","filename":"holiday.avif","file":{"url":format!("mxc://example.org/{n}"),"key":{"k":"aWF6-32FGfp3tSMDPcrU0Q","alg":"A256CTR","ext":true,"key_ops":["encrypt","decrypt"],"kty":"oct"},"iv":"8zVjFRzXhhUAAAAAAAAAAA","hashes":{"sha256":"/NogKqW5bz/m8xHgFiH5haFGjCNVmUIPLzfvOhHdrxY"},"v":"v2"},"info":{"mimetype":"image/avif","size":412345,"w":2560,"h":1920}}),
+                    2 => json!({"msgtype":"m.text","body":"That one is my favourite of the whole trip, honestly","m.relates_to":{"m.in_reply_to":{"event_id":format!("$message-{}", n - 1)}}}),
+                    3 => json!({"m.relates_to":{"rel_type":"m.annotation","event_id":format!("$message-{}", n - 1),"key":"\u{2764}\u{fe0f}"}}),
+                    4 => json!({"msgtype":"m.text","body":"**Friday**: train at 7, lunch at the lake","format":"org.matrix.custom.html","formatted_body":"<strong>Friday</strong>: train at 7, lunch at the <a href=\"https://example.org/lake\">lake</a>"}),
+                    _ => json!({"msgtype":"m.text","body":format!("Message number {n}, about as long as messages usually are")}),
+                };
+                json!({"event_id":format!("$message-{n}"),"sender":if n % 3 == 0 {"@me:example.org"} else {"@visitor:example.org"},"origin_server_ts":1_790_000_000_000_i64+n*60_000,"type":if n % 8 == 3 {"m.reaction"} else {"m.room.message"},"content":content})
+            };
+            let mut rooms = serde_json::Map::new();
+            for i in 0..256 {
+                let timeline: Vec<_> = (0..if i == 0 { 1200 } else { 3 }).map(rich).collect();
+                rooms.insert(format!("!{i}:example.org"), json!({"name":format!("Room {i}"),"membership":"join","joined_count":2,"timeline":timeline}));
+            }
+            c.crypto_busy.set(true);
+            sync::apply(&c, &serde_json::to_vec(&json!({"pos":"1","lists":{"all":{"count":256}},"rooms":rooms})).unwrap()).await.unwrap();
+            let write = |name: &str, bytes: &[u8]| std::fs::write(format!("{out}/{name}"), bytes).unwrap();
+            for js in [false, true] {
+                let to = if js { "js" } else { "swift" };
+                let list = Feed::open(&c, "rooms").unwrap();
+                write(&format!("rooms.{to}"), &list.next(js).await.unwrap().unwrap());
+                let room = Feed::open(&c, TOPIC).unwrap();
+                write(&format!("open.{to}"), &room.next(js).await.unwrap().unwrap());
+                c.views.borrow_mut().get_mut(ROOM).unwrap().window = 1000;
+                c.refresh(&BTreeSet::from([ROOM.to_owned()]));
+                let deep = Feed::open(&c, TOPIC).unwrap();
+                write(&format!("deep.{to}"), &deep.next(js).await.unwrap().unwrap());
+                room.next(js).await.unwrap();
+                let n = 1200 + i64::from(js) * 8;
+                c.with_room_mut(ROOM, |r| drop(r.place(vec![EvRecord { seq: 1 << 40 | n, raw: rich(n).to_string(), clear: None, shield: None, utd: None, txn: None, redacted_by: None }])));
+                c.refresh(&BTreeSet::from([ROOM.to_owned()]));
+                write(&format!("one.{to}"), &room.next(js).await.unwrap().unwrap());
+            }
+            close(&c);
+            drop(c);
+            delete_stores(prefix).await.unwrap();
+        })
+    })).unwrap();
+}

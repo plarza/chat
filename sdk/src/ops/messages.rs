@@ -240,7 +240,10 @@ async fn edit(c: &Client, a: &Value) -> Result<()> {
     let room = s(a, "roomId")?;
     let item = s(a, "itemId")?;
     // Still going out: change what goes.
-    let pending = c.sends.borrow().find(item).filter(|e| e.room == room && e.state == send::State::Sending).map(|e| e.txn.clone());
+    let pending = {
+        let q = c.sends.borrow();
+        q.find(item).filter(|e| e.room == room && e.state == send::State::Sending && !q.taken.contains(&e.txn)).map(|e| e.txn.clone())
+    };
     if let Some(txn) = pending
         && !a["caption"].as_bool().unwrap_or(false)
     {
@@ -255,6 +258,7 @@ async fn edit(c: &Client, a: &Value) -> Result<()> {
             e.content = nc;
         }
         changed(c, room);
+        send::save(c).await;
         return Ok(());
     }
     let target = event_id(c, room, item).await?;

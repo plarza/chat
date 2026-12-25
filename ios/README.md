@@ -18,9 +18,10 @@ The app finishes outstanding work and closes its engine before suspension. iOS c
 a suspended app holding a lock on shared files (`0xdead10cc`). Work that resumes with the app
 waits for `Session.awake()`.
 
-The [push gateway](../push/gateway.ts) receives event IDs. The notification extension opens the
+The [push gateway](../push/src/main.rs) receives event IDs. The notification extension opens the
 account, fetches the message, decrypts it and closes the store before returning the notification.
-It only fetches new keys itself when the app isn't already doing so.
+Only one process at a time may change the encryption keys: the app holds a lock (`engine.lock`)
+while it's open, so the extension fetches new keys itself only when the app isn't there to.
 
 Build the gateway from the project root with `nix build .#push`. Set `APNS_KEY_FILE`,
 `APNS_KEY_ID` and `APNS_TEAM_ID` when running it.
@@ -30,7 +31,7 @@ Build the gateway from the project root with `nix build .#push`. Set `APNS_KEY_F
 | Task | Command |
 |---|---|
 | Build and install on a simulator | `scripts/sim.sh` (`SIM=<udid>`) |
-| The engine, after a change in `sdk/` | `cargo xtask ios --dev` in `sdk/` (the scripts run it) |
+| The engine, after a change in `sdk/` | `cargo xtask apple --dev` in `sdk/` (the scripts run it) |
 | Themes after changing the web app's | `bun scripts/themes.ts` |
 | TestFlight | `scripts/testflight.sh [build]` |
 

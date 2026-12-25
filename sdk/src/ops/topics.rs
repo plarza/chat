@@ -132,14 +132,16 @@ impl Opening {
     }
 }
 
-pub fn watch(c: &Client, key: &str) -> Result<()> {
+/// Answers which opening it is, to close it with.
+pub fn watch(c: &Client, key: &str) -> Result<u64> {
     if let Some(view) = c.views.borrow_mut().get_mut(key).filter(|v| v.failed.is_none()) {
         view.watchers += 1;
-        return Ok(());
+        return Ok(view.subscription);
     }
     #[cfg(target_arch = "wasm32")]
     crate::history::navigating(c);
     let opening = Opening::reserve(c, key)?;
+    let token = opening.token;
     let c = c.clone();
     c.runtime.clone().spawn(async move {
         let output = opening.load(&c).await;
@@ -156,11 +158,11 @@ pub fn watch(c: &Client, key: &str) -> Result<()> {
             }
         }
     });
-    Ok(())
+    Ok(token)
 }
 
-pub fn unwatch(c: &Client, key: &str) {
-    let last = c.views.borrow_mut().get_mut(key).is_some_and(|v| {
+pub fn unwatch(c: &Client, key: &str, opening: u64) {
+    let last = c.views.borrow_mut().get_mut(key).filter(|v| v.subscription == opening).is_some_and(|v| {
         v.watchers = v.watchers.saturating_sub(1);
         v.watchers == 0
     });

@@ -1,3 +1,4 @@
+import AzaStoreRows
 import Foundation
 
 /// A room as the list shows it: plain values.
@@ -203,41 +204,36 @@ final class Mailbox {
         catalog = RoomCatalog(ordered)
     }
 
-    func apply(_ event: Wire.RoomsEvent) {
-        var rebuild = false, changedMembers = false
-        if event.order != nil || event.ops?.isEmpty == false {
-            var ids = event.order ?? order
-            if let ops = event.ops { Wire.apply(ops, to: &ids) }
-            if ids != order {
-                if event.order != nil || event.ops?.contains(where: { op in
-                    switch op {
-                    case .append, .pushBack, .pushFront, .insert: false
-                    default: true
-                    }
-                }) == true {
-                    let retained = Set(ids)
-                    for id in order where !retained.contains(id) {
-                        if let row = entries.removeValue(forKey: id) { account(row.summary, sign: -1); changedMembers = true }
-                        overlays[id] = nil
-                    }
-                }
-                order = ids
-                rebuild = true
+    func apply(_ change: RoomsChange) {
+        var ids = change.first ? [] : order
+        for edit in change.edits {
+            switch edit {
+            case .reset(let rows): ids = change.rooms[rows].map(\.id)
+            case .remove(let at, let count): ids.removeSubrange(at..<at + count)
+            case .move(let from, let to): ids.insert(ids.remove(at: from), at: to)
+            case .insert(let at, let rows): ids.insert(contentsOf: change.rooms[rows].map(\.id), at: at)
+            case .update: break
             }
         }
-        for update in event.rooms {
-            let room = update.app
-            if entries[room.id] == nil { rebuild = true; changedMembers = true }
+        var changedMembers = false
+        for room in change.rooms {
+            if entries[room.id] == nil { changedMembers = true }
             overlays[room.id]?.source = room
             display(room)
         }
-        if rebuild {
-            if changedMembers { membership &+= 1 }
+        if ids != order {
+            let retained = Set(ids)
+            for id in order where !retained.contains(id) {
+                if let row = entries.removeValue(forKey: id) { account(row.summary, sign: -1); changedMembers = true }
+                overlays[id] = nil
+            }
+            order = ids
             ordered = order.compactMap { entries[$0] }
             regroup = true
         }
+        if changedMembers { membership &+= 1 }
         publish()
-        if loaded != event.loaded { loaded = event.loaded }
+        if let now = change.loaded, loaded != now { loaded = now }
     }
 
     func begin(_ id: String, change: @escaping Change) -> UUID? {

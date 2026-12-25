@@ -57,13 +57,10 @@ pub struct Client {
 
 #[wasm_bindgen]
 impl Client {
-    /// Opens an account and starts syncing. `emit(topic, kind, json)` is how everything the UI
-    /// watches arrives.
-    pub async fn open(prefix: String, key: Vec<u8>, emit: js_sys::Function) -> JsResult<Client> {
-        let emitter: crate::rt::Emitter = Box::new(move |topic: &str, kind: &str, payload: &str| {
-            let _ = emit.call3(&JsValue::NULL, &topic.into(), &kind.into(), &payload.into());
-        });
-        let inner = crate::open(&prefix, &key, emitter, true).await?;
+    /// Opens an account and starts syncing. `origin`: the page's own address.
+    pub async fn open(prefix: String, key: Vec<u8>, origin: String) -> JsResult<Client> {
+        let inner = crate::open(&prefix, &key, true).await?;
+        crate::use_origin(&inner, &origin).await;
         Ok(Client { inner })
     }
 
@@ -81,19 +78,19 @@ impl Client {
         self.inner.api.hs.clone()
     }
 
-    /// Any request of the UI's (protocol.ts `Api`), its argument and answer as JSON.
+    /// Any request of the screens', its argument and answer as JSON.
     pub async fn call(&self, method: String, arg: String) -> JsResult<String> {
         Ok(crate::call(&self.inner, &method, &arg).await?)
     }
 
-    /// A topic's first subscriber arrived (`timeline:…`, `typing:…`): start it.
-    pub async fn subscribe(&self, topic: String) -> JsResult<()> {
-        Ok(crate::ops::subscribe(&self.inner, &topic).await?)
+    /// A request whose answer is a list: rows, as an update has them.
+    pub async fn list(&self, method: String, arg: String) -> JsResult<js_sys::Uint8Array> {
+        Ok(js_sys::Uint8Array::from(&crate::list(&self.inner, &method, &arg, true).await?[..]))
     }
 
-    /// A topic's last subscriber left.
-    pub fn unsubscribe(&self, topic: String) {
-        crate::ops::unsubscribe(&self.inner, &topic);
+    /// Watches a topic (`live`).
+    pub fn watch(&self, topic: &str) -> JsResult<Feed> {
+        Ok(Feed(std::rc::Rc::new(crate::live::Feed::open(&self.inner, topic)?)))
     }
 
     /// Media bytes: a thumbnail (with `width`/`height`) or the whole file. Answers
@@ -137,4 +134,39 @@ impl Client {
     pub async fn logout(&self, prefix: String) -> JsResult<()> {
         Ok(crate::logout(&self.inner, &prefix).await?)
     }
+}
+
+/// Something watched.
+#[wasm_bindgen]
+pub struct Feed(std::rc::Rc<crate::live::Feed>);
+
+#[wasm_bindgen]
+impl Feed {
+    /// The next update, once there is one. Undefined once the account is closed.
+    pub fn next(&self) -> js_sys::Promise {
+        let feed = self.0.clone();
+        wasm_bindgen_futures::future_to_promise(async move {
+            Ok(match feed.next(true).await? {
+                Some(b) => js_sys::Uint8Array::from(&b[..]).into(),
+                None => JsValue::UNDEFINED,
+            })
+        })
+    }
+
+    /// Whoever waits for the next update hears that there is none.
+    pub fn end(&self) {
+        self.0.end();
+    }
+}
+
+/// A blur of a small copy of a picture, to send with it.
+#[wasm_bindgen]
+pub fn blurhash(rgba: &[u8], width: usize, height: usize) -> Option<String> {
+    crate::blurhash::encode(rgba, width, height)
+}
+
+/// The first thing the worker does with the engine.
+#[wasm_bindgen(start)]
+pub fn start() {
+    aza_rt::start("network.aza.chat");
 }

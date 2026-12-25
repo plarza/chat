@@ -2,8 +2,8 @@
 // state and the room directory. Requests go out as the session, through the engine (which
 // refreshes its token and waits out rate limits).
 
-import { handle } from './hub';
 import { call, requireClient } from './session';
+import { handle } from './topics';
 
 class ApiError extends Error {
 	constructor(

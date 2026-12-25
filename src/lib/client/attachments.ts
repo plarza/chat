@@ -98,7 +98,8 @@ export function pending(file: File): Pending {
 	};
 }
 
-const THUMB = 800;
+/** The JPEG beside a photo or video: what a chat and a grid show, so neither decodes the photo itself. */
+const THUMB = 1024;
 
 async function thumbnail(source: CanvasImageSource, w: number, h: number) {
 	const scale = Math.min(1, THUMB / Math.max(w, h));
@@ -106,8 +107,18 @@ async function thumbnail(source: CanvasImageSource, w: number, h: number) {
 	const th = Math.max(1, Math.round(h * scale));
 	const canvas = new OffscreenCanvas(tw, th);
 	canvas.getContext('2d')!.drawImage(source, 0, 0, tw, th);
-	const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 });
+	const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.7 });
 	return { data: await blob.arrayBuffer(), mimetype: 'image/jpeg', width: tw, height: th };
+}
+
+/** A blur of a picture, shown until its thumbnail is there. */
+async function blur(source: CanvasImageSource, w: number, h: number): Promise<string | undefined> {
+	const scale = Math.min(1, 32 / Math.max(w, h));
+	const width = Math.max(1, Math.round(w * scale));
+	const height = Math.max(1, Math.round(h * scale));
+	const context = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true })!;
+	context.drawImage(source, 0, 0, width, height);
+	return sdk.blurhash({ rgba: new Uint8Array(context.getImageData(0, 0, width, height).data), width, height }).catch(() => undefined);
 }
 
 /**
@@ -174,11 +185,8 @@ export async function prepare(
 			const bmp = await createImageBitmap(new Blob([base.data], { type: base.mimetype }), { imageOrientation: 'from-image' });
 			base.width = bmp.width;
 			base.height = bmp.height;
-			// Big images get a thumbnail so timelines don't download the original.
-			if (Math.max(bmp.width, bmp.height) > THUMB && file.type !== 'image/gif') {
-				const small = await encode(new Blob([base.data], { type: base.mimetype }), { maxSide: THUMB, type }).catch(() => undefined);
-				base.thumbnail = small ?? (await thumbnail(bmp, bmp.width, bmp.height));
-			}
+			if (Math.max(bmp.width, bmp.height) > THUMB && file.type !== 'image/gif') base.thumbnail = await thumbnail(bmp, bmp.width, bmp.height);
+			base.blurhash = await blur(bmp, bmp.width, bmp.height);
 			bmp.close();
 		} else if (p.kind === 'audio') {
 			Object.assign(base, await measure(file));

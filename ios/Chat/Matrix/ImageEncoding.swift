@@ -1,3 +1,4 @@
+import ChatEngine
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -24,13 +25,15 @@ nonisolated enum ImageEncoding {
 
     /// Photos sent in a message: at most this a side.
     static let photoSide: CGFloat = 2560
+    /// The JPEG beside each: what a chat and a grid show, so neither decodes the photo itself.
+    static let thumbSide: CGFloat = 1024
     /// A profile picture opened full size; a banner across a wide card.
     static let avatarSide: CGFloat = 800
     static let bannerSide: CGFloat = 1600
 
     /// The picture at most `maxSide` a side, upright, with none of its metadata: only its pixels
     /// are drawn again.
-    static func encode(_ data: Data, maxSide: CGFloat, format: Format = .avif) -> Encoded? {
+    static func encode(_ data: Data, maxSide: CGFloat, format: Format = .avif, quality: CGFloat? = nil) -> Encoded? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -41,9 +44,28 @@ nonisolated enum ImageEncoding {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, format.type as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: format.quality] as CFDictionary)
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality ?? format.quality] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return Encoded(data: out as Data, size: CGSize(width: image.width, height: image.height), format: format)
+    }
+
+    /// The small JPEG that goes with a photo, and a blur of it for until that's here. No thumbnail for
+    /// a photo that's hardly larger.
+    static func thumbnail(_ data: Data) -> (jpeg: Encoded?, blurhash: String?) {
+        let side = CGImageSourceCreateWithData(data as CFData, nil).flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            .map { max($0[kCGImagePropertyPixelWidth] as? CGFloat ?? 0, $0[kCGImagePropertyPixelHeight] as? CGFloat ?? 0) } ?? 0
+        let jpeg = side > thumbSide ? encode(data, maxSide: thumbSide, format: .jpeg, quality: 0.7) : nil
+        guard let small = encode(jpeg?.data ?? data, maxSide: 32, format: .jpeg),
+              let source = CGImageSourceCreateWithData(small.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (jpeg, nil) }
+        var pixels = Data(count: image.width * image.height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return (jpeg, drawn ? ChatEngine.blurhash(rgba: pixels, width: UInt32(image.width), height: UInt32(image.height)) : nil)
     }
 
     /// Whether a picture can be made small: one that isn't moving (a GIF keeps moving as it is).

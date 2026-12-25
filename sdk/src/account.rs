@@ -113,6 +113,7 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         account: data.unwrap_or_default().into(),
         account_writes: Default::default(),
         profile: profile.unwrap_or_default().into(),
+        presence: Default::default(),
         rooms: std::cell::RefCell::new(
             records
                 .into_iter()
@@ -154,6 +155,24 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         history::start(&c);
     }
     Ok(c)
+}
+
+/// Goes through the page's own address if this account's server answers there too. Kept, so the
+/// next start does at once; and looked at again each time, so it ends when the server moves.
+pub async fn use_origin(c: &Client, origin: &str) {
+    let origin = origin.trim_end_matches('/').to_owned();
+    if c.store.meta::<String>("via").await.ok().flatten().as_deref() == Some(&origin) {
+        c.api.go_via(Some(origin.clone()));
+    }
+    let c = c.clone();
+    c.runtime.clone().spawn(async move {
+        let Some(there) = c.api.is_at(&origin).await else { return };
+        c.api.go_via(there.then(|| origin.clone()));
+        let mut b = Batch::default();
+        if b.meta("via", &if there { origin } else { String::new() }).is_ok() {
+            let _ = c.store.commit(b, false).await;
+        }
+    });
 }
 
 async fn refresh_profile(c: Client) {

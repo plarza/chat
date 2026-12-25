@@ -47,9 +47,8 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
     private static func text(roomId: String, eventId: String) async -> Text? {
         guard let account = Account.load() else { return nil }
         let client: EngineClient
-        do { client = try await EngineClient.open(account, sync: false, topics: Topics()) } catch { return nil }
-        // The keys sent since sync last ran, unless the app is open and syncing them itself.
-        let found = try? await client.call("notification", ["roomId": roomId, "eventId": eventId, "catchUp": !Foreground.isApp]) as? [String: Any]
+        do { client = try await EngineClient.open(account, sync: false) } catch { return nil }
+        let found = try? await client.call("notification", ["roomId": roomId, "eventId": eventId]) as? [String: Any]
         // iOS suspends the extension once it answers, and kills it if it still holds the store.
         await client.pause()
         return found.map(describe)

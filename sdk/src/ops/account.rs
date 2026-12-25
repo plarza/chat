@@ -37,14 +37,14 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             }
             Value::Null
         }
-        "setPresence" => {
-            let state = a.as_str().unwrap_or("online");
-            c.api.put(&format!("/_matrix/client/v3/presence/{}/status", api::encode(&me)), &json!({ "presence": state })).await?;
+        "setActive" => {
+            crate::presence::active(c, a.as_bool().unwrap_or(true));
             Value::Null
         }
         "getAccountData" => c.account_data(a.as_str().unwrap_or_default()).unwrap_or(Value::Null),
         "setAccountData" => {
             c.put_account_data(s(a, "type")?, a["content"].clone()).await?;
+            crate::presence::follow(c);
             Value::Null
         }
 

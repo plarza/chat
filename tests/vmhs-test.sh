@@ -3,6 +3,7 @@
 # but may not build there: what aza/homelab's `vmhs-test` package does, from what's already built.
 # Used by tests/remote.sh. Arguments: <dir> <port>.
 set -euo pipefail
+umask 077
 store() { find /nix/store -maxdepth 1 -name "$1" ! -name '*.drv' | sort | tail -1; }
 if [ "${1:-}" != inside ]; then
   dir=$(realpath -m "$1") port=$2

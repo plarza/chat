@@ -1,3 +1,4 @@
+import AzaStoreRows
 import Foundation
 
 /// One mailbox per account. Only the currently attached engine can publish
@@ -65,16 +66,19 @@ final class Rooms {
         client = engine
         tasks = [
             Task { [weak self] in
-                for await event in engine.decoded(engine.updates("rooms"), as: Wire.RoomsEvent.self) {
+                for await change in Self.read(engine.updates("rooms"), RoomsChange.init) {
                     guard !Task.isCancelled, let self, client === engine else { return }
-                    mailbox.apply(event)
+                    mailbox.apply(change)
                     publish()
                 }
             },
             Task { [weak self] in
-                for await event in engine.decoded(engine.updates("spaces"), as: [Wire.Space].self) {
+                var spaces = [SpaceSummary]()
+                for await update in engine.updates("spaces") {
                     guard !Task.isCancelled, let self, client === engine else { return }
-                    install(event.map(\.app))
+                    if update.first { spaces = [] }
+                    for change in update.changes { spaces.apply(change, SpaceSummary.init) }
+                    install(spaces)
                     guard let ids = try? await engine.call("editableSpaces") as? [String],
                           !Task.isCancelled, client === engine else { continue }
                     let next = Set(ids)
@@ -82,6 +86,19 @@ final class Rooms {
                 }
             }
         ]
+    }
+
+    /// Reads each update away from the main thread, in order.
+    private nonisolated static func read<T: Sendable>(_ updates: TopicUpdates, _ make: @escaping @Sendable (TopicUpdate) -> T) -> AsyncStream<T> {
+        let (stream, output) = AsyncStream<T>.makeStream()
+        let reader = Task.detached(priority: .userInitiated) {
+            defer { output.finish() }
+            for await u in updates {
+                if case .terminated = output.yield(make(u)) { return }
+            }
+        }
+        output.onTermination = { _ in reader.cancel() }
+        return stream
     }
 
     private func stop() {

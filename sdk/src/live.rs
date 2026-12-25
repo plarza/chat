@@ -101,7 +101,7 @@ impl Feeds {
 enum Shows {
     Rooms(Vec<Rc<Summary>>, Option<bool>),
     Spaces(Option<Vec<Rc<spaces::Space>>>),
-    Timeline { key: String, items: Vec<Item>, about: Option<(Pagination, Option<String>)> },
+    Timeline { key: String, opening: u64, items: Vec<Item>, about: Option<(Pagination, Option<String>)> },
     State(Option<Rc<str>>),
     Events,
 }
@@ -110,6 +110,7 @@ pub struct Feed {
     client: Weak<Inner>,
     topic: String,
     shows: RefCell<Shows>,
+    first: Cell<bool>,
     ended: Cell<bool>,
 }
 
@@ -121,8 +122,8 @@ impl Feed {
             "events" => Shows::Events,
             _ => match topic.strip_prefix("timeline:") {
                 Some(key) => {
-                    topics::watch(c, key)?;
-                    Shows::Timeline { key: key.to_owned(), items: vec![], about: None }
+                    let opening = topics::watch(c, key)?;
+                    Shows::Timeline { key: key.to_owned(), opening, items: vec![], about: None }
                 }
                 None => {
                     if let Some(room) = topic.strip_prefix("typing:") {
@@ -132,7 +133,7 @@ impl Feed {
                 }
             },
         };
-        Ok(Feed { client: Rc::downgrade(c), topic: topic.to_owned(), shows: shows.into(), ended: false.into() })
+        Ok(Feed { client: Rc::downgrade(c), topic: topic.to_owned(), shows: shows.into(), first: true.into(), ended: false.into() })
     }
 
     /// Waits until there's something new, and answers it. Nothing once the account is closed.
@@ -141,7 +142,7 @@ impl Feed {
             let Some(c) = self.client.upgrade().filter(|_| !self.ended.get()) else { return Ok(None) };
             let changes = self.changes(&c, js)?;
             if !changes.is_empty() {
-                return Ok(Some(rows::encode(changes, js)));
+                return Ok(Some(rows::encode(changes, self.first.replace(false), js)));
             }
             if c.runtime.is_closed() {
                 return Ok(None);
@@ -173,7 +174,7 @@ impl Feed {
                 }
                 *shown = Some(now);
             }
-            Shows::Timeline { key, items, about } => {
+            Shows::Timeline { key, items, about, .. } => {
                 timeline::current(c, key);
                 let views = c.views.borrow();
                 let Some(view) = views.get(key.as_str()) else { return Err(Error::Cancelled) };
@@ -221,8 +222,8 @@ impl Feed {
             return;
         }
         if let Some(c) = self.client.upgrade() {
-            if let Shows::Timeline { key, .. } = &*self.shows.borrow() {
-                topics::unwatch(&c, key);
+            if let Shows::Timeline { key, opening, .. } = &*self.shows.borrow() {
+                topics::unwatch(&c, key, *opening);
             }
             c.feeds.wake(&self.topic);
         }

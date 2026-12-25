@@ -227,7 +227,7 @@ struct RoomInfoView: View {
     }
 
     private func loadMembers() async -> [Member] {
-        guard let list = try? await session.client?.call("members", roomId, as: [Wire.Member].self) else { return [] }
+        guard let list = try? await session.client?.members(roomId) else { return [] }
         return list.filter { $0.membership == "join" }
             .map { Member(id: $0.userId, name: $0.displayName ?? $0.userId, avatarURL: $0.avatarUrl, power: Int64($0.powerLevel)) }
             .sorted { (-$0.power, $0.name.lowercased()) < (-$1.power, $1.name.lowercased()) }
