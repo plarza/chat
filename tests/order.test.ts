@@ -6,7 +6,6 @@
 //   bun test tests/order.test.ts      (needs ssh to azalab-1, or CHAT_TEST_HOST=local; and Rust)
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, proxyLink, removeStores } from './engine-driver';
-import { applyTimeline, type TimelineEvent, type TimelineState } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 import { account, type Client, PASSWORD, pool } from '../bench/matrix.ts';
 
@@ -48,22 +47,8 @@ async function serverOrder(c: Client, room: string) {
 	return out.reverse();
 }
 
-function timelineOf(e: Engine, topic: string): TimelineState {
-	let s: TimelineState | undefined;
-	for (const x of e.events) {
-		if (x.ev !== topic) continue;
-		const t = x.data as TimelineEvent;
-		if (t.kind !== 'snapshot' && t.kind !== 'diff') continue;
-		const next = applyTimeline(s, t);
-		if (next === 'stale') throw new Error(`a diff on ${topic} that doesn't follow on from version ${s?.v}`);
-		s = next;
-	}
-	if (!s) throw new Error(`no timeline on ${topic}`);
-	return s;
-}
-
 function synced(e: Engine, topic: string, txn: string) {
-	return e.when(() => timelineOf(e, topic).items.find((i) => i.kind === 'event' && i.txnId === txn && !i.isLocal), 'send back from sync');
+	return e.when(() => e.timeline(topic).items.find((i) => i.kind === 'event' && i.txnId === txn && !i.isLocal), 'send back from sync');
 }
 
 test('closing after sync but before the send response retries only the waiting message', async () => {
@@ -132,7 +117,7 @@ test('a cancelled queued send cannot reappear after the engine closes', async ()
 		const discarded = await e.call('send', { roomId, body: 'discarded' });
 		const last = await e.call('send', { roomId, body: 'last' });
 		await e.call('redact', { roomId, itemId: 'txn:' + discarded });
-		expect(JSON.stringify(timelineOf(e, topic))).not.toContain('discarded');
+		expect(JSON.stringify(e.timeline(topic))).not.toContain('discarded');
 		await e.run('close');
 		release.resolve();
 		e.events.length = 0;
@@ -170,10 +155,10 @@ test('discarding an in-progress file removes the upload before reopening the sto
 			roomId, localId: 'drop', filename: 'discard.txt', mimetype: 'text/plain', kind: 'file'
 		}, Buffer.from('drop me').toString('hex'));
 		await started.promise;
-		const file = timelineOf(e, topic).items.find((i) => i.kind === 'event' && i.isLocal);
+		const file = e.timeline(topic).items.find((i) => i.kind === 'event' && i.isLocal);
 		if (!file) throw new Error('Missing local file');
 		await e.call('redact', { roomId, itemId: file.id });
-		expect(timelineOf(e, topic).items.some((row) => row.id === file.id)).toBe(false);
+		expect(e.timeline(topic).items.some((row) => row.id === file.id)).toBe(false);
 		await e.run('close');
 		release.resolve();
 		e.events.length = 0;
@@ -239,7 +224,7 @@ test('a busy group chat shows in the order the server has it, sent here or anywh
 		// Opening and every scroll back must show the same tail of the server's history.
 		let start = false;
 		for (let page = 0; page < 40; page++) {
-			const shown = timelineOf(e, topic).items.flatMap((i) =>
+			const shown = e.timeline(topic).items.flatMap((i) =>
 				i.kind === 'event' && i.content.type === 'text' ? [{ id: i.eventId, body: i.content.body }] : []
 			);
 			expect(shown).toEqual(start ? server : server.slice(-shown.length));

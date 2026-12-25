@@ -89,11 +89,11 @@ test('Retry requests new movie bytes after the first response cannot be decoded'
 	const play = page.getByRole('button', { name: 'Play video' });
 	await play.waitFor();
 	await page.evaluate(async () => {
-		const { Connection } = await import('/src/lib/client/connection.ts' as string);
-		const call = Connection.prototype.call;
+		const { demo } = await import('/src/lib/demo/demo.ts' as string);
+		const call = demo.call;
 		const loads: boolean[] = [];
 		Object.assign(window, { loads });
-		Connection.prototype.call = function (method: string, arg: { source?: string; reload?: boolean }) {
+		demo.call = function (method: string, arg: { source?: string; reload?: boolean }) {
 			if (method === 'media' && arg?.source?.startsWith('sent:')) {
 				loads.push(!!arg.reload);
 				if (!arg.reload) return Promise.resolve({ data: new ArrayBuffer(8), mimetype: 'video/mp4' });

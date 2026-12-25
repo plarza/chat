@@ -6,8 +6,8 @@
 //
 // sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { buildDriver, Engine, proxyLink, removeStores, type Ev } from './engine-driver';
-import { applyOps, applyTimeline, type RoomsEvent, type TEvent, type TimelineEvent, type TimelineState, type TItem } from '../src/lib/protocol.ts';
+import { buildDriver, Engine, proxyLink, removeStores, type Ev, type RoomList } from './engine-driver';
+import type { TEvent, TimelineState } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-engine-${process.pid}`;
@@ -100,7 +100,7 @@ test('an encrypted sticker quotes the selected message on the other device', asy
 	expect(await ana.call('sendSticker', request)).toBe(request.transactionId);
 	expect(await ana.call('sendSticker', request)).toBe(request.transactionId);
 	await ben.until(topic, 'wave sticker');
-	const sticker = timelineOf(ben, topic).items.find((i) =>
+	const sticker = ben.timeline(topic).items.find((i) =>
 		i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'wave sticker');
 	expect(sticker).toMatchObject({ content: { kind: 'sticker' }, replyTo: { eventId: replyTo } });
 }, 32_768);
@@ -304,7 +304,7 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 		e.ev === `timeline:${roomId}` && JSON.stringify(e.data).includes(`"current":${bytes.length}`)
 	);
 	expect(progress).toBeDefined();
-	expect(timelineOf(ana, `timeline:${roomId}`).items.some((item) =>
+	expect(ana.timeline(`timeline:${roomId}`).items.some((item) =>
 		item.kind === 'event' && item.content.type === 'media' && item.content.filename === 'note.txt'
 	)).toBe(true);
 	const source = JSON.stringify(ev.data).match(/"source":"((?:[^"\\]|\\.)*)"/)?.[1];
@@ -320,19 +320,15 @@ test('a GIF picked as animated WebP goes out as a moving picture', async () => {
 	const bytes = await Bun.file(new URL('./loop.webp', import.meta.url)).bytes();
 	await ana.run('sendAttachment', { roomId, localId: 'gif1', filename: 'Loop.webp', mimetype: 'image/webp', kind: 'image', width: 64, height: 48, animated: true }, Buffer.from(bytes).toString('hex'));
 	const ev = await ben.until(`timeline:${roomId}`, '"filename":"Loop.webp"');
-	const item = timelineOf(ben, `timeline:${roomId}`).items.find((i) => i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'Loop.webp');
+	const item = ben.timeline(`timeline:${roomId}`).items.find((i) => i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'Loop.webp');
 	expect(item?.kind === 'event' && item.content.type === 'media' && item.content.media.animated).toBe(true);
 	expect(ev).toBeTruthy();
 }, 120_000);
 
-/** The room list as the iPhone app keeps it (Rooms.apply): the order it had, with each event since put on it. */
+/** The room list's order after `events`; `from` if they don't say. */
 function roomOrder(events: Ev[], from: string[] = []) {
-	let order = from.slice();
-	for (const e of events.filter((x) => x.ev === 'rooms')) {
-		const ev = e.data as RoomsEvent;
-		order = ev.kind === 'snapshot' ? ev.order.slice() : applyOps(order, ev.ops);
-	}
-	return order;
+	const last = events.findLast((x) => x.ev === 'rooms')?.data as RoomList | undefined;
+	return last?.rooms.map((r) => r.id) ?? from;
 }
 
 /** Closes `e` and opens it again on its store; answers the first room list it sends, and how soon. */
@@ -384,7 +380,7 @@ test('a message sent just before the app closes is there when it opens again, it
 	// And once sync brings the server's copy, there once.
 	await ana.when(() => (latest(ana, roomId)?.text === body && !latest(ana, roomId)?.sending ? true : undefined), 'back through sync', 30_000);
 	await ana.subscribe(`timeline:${roomId}`);
-	const snap = await ana.when(() => [...ana.events].reverse().find((x) => x.ev === `timeline:${roomId}` && (x.data as TimelineEvent).kind === 'snapshot'), 'a timeline');
+	const snap = await ana.when(() => [...ana.events].reverse().find((x) => x.ev === `timeline:${roomId}`), 'a timeline');
 	expect(JSON.stringify(snap.data).split(body).length - 1).toBe(1);
 }, 120_000);
 
@@ -412,21 +408,21 @@ test('a long chat comes back whole and in order, its newest last, across the hol
 	await e.subscribe(topic);
 	await e.until(topic, 'after 149', 60_000);
 	// The newest first: what opens is the latest of the chat, never an older run.
-	const opened = said(timelineOf(e, topic), /^(before|after) /);
+	const opened = said(e.timeline(topic), /^(before|after) /);
 	expect(opened.at(-1)).toBe('after 149');
 	expect(opened).toEqual(sent.slice(sent.length - opened.length));
 	// Back to the start, a page at a time, as scrolling does (the history reader reads it in too).
 	for (let n = 0; n < 60; n++) if (await e.call('paginate', { roomId: long, count: 40 })) break;
-	expect(said(timelineOf(e, topic), /^(before|after) /)).toEqual(sent);
+	expect(said(e.timeline(topic), /^(before|after) /)).toEqual(sent);
 
 	// A second subscriber (the same chat opened again before the first let go) gets the whole list,
 	// as a newer version, and diffs go on from it.
-	const was = timelineOf(e, topic).v;
-	const again = timelineOf(e, topic);
+	const was = e.timeline(topic).v;
+	const again = e.timeline(topic);
 	expect(again.v).toBeGreaterThan(was);
 	await say('last');
 	await e.until(topic, '"last"', 30_000);
-	expect(said(timelineOf(e, topic), /^(before |after |last)/)).toEqual(sent);
+	expect(said(e.timeline(topic), /^(before |after |last)/)).toEqual(sent);
 }, 900_000);
 
 test('new messages unlock scrolling when the beginning of a chat leaves the window', async () => {
@@ -445,7 +441,7 @@ test('new messages unlock scrolling when the beginning of a chat leaves the wind
 		let start = false;
 		for (let i = 0; i < 4 && !start; i++) start = await e.call('paginate', { roomId, count });
 		expect(start).toBe(true);
-		const state = timelineOf(e, topic);
+		const state = e.timeline(topic);
 		expect(state.pagination).toBe('start');
 		expect(state.items[0]?.kind).toBe('start');
 		expect(said(state, /./)[0]).toBe('first');
@@ -454,7 +450,7 @@ test('new messages unlock scrolling when the beginning of a chat leaves the wind
 	const since = e.events.length;
 	for (let i = 1; i <= 90; i++) await say(`live ${i}`);
 	await e.until(topic, '"live 90"');
-	const tail = timelineOf(e, topic);
+	const tail = e.timeline(topic);
 	expect(said(tail, /./)).not.toContain('first');
 	expect(tail.items.some((i) => i.kind === 'start')).toBe(false);
 	expect(tail.pagination).toBe('idle');
@@ -487,7 +483,7 @@ test('leaving a search result cancels its pending window, even when reopened', a
 		await e.subscribe(topic);
 		resume.resolve();
 		await first;
-		expect(said(timelineOf(e, topic), /./)).toEqual(['hit', 'new']);
+		expect(said(e.timeline(topic), /./)).toEqual(['hit', 'new']);
 	} finally {
 		resume.resolve();
 		link.stop();
@@ -531,13 +527,13 @@ test('thread replies follow the server across pages, even when clocks disagree',
 		expect(rootRequests).toBe(1);
 		for (let n = 0; n < 5; n++) if (await e.call('paginate', { roomId, threadRoot })) break;
 		expect(expected).toHaveLength(55);
-		expect(said(timelineOf(e, topic), /./)).toEqual(['root', ...expected]);
+		expect(said(e.timeline(topic), /./)).toEqual(['root', ...expected]);
 		const pins = `timeline:${roomId}|pinned`;
 		await e.subscribe(pins);
 		await reply('live reply');
 		await e.until(topic, '"live reply"');
-		expect(said(timelineOf(e, topic), /./)).toEqual(['root', ...expected, 'live reply']);
-		expect(said(timelineOf(e, pins), /./)).toEqual(['root']);
+		expect(said(e.timeline(topic), /./)).toEqual(['root', ...expected, 'live reply']);
+		expect(said(e.timeline(pins), /./)).toEqual(['root']);
 	} finally {
 		link.stop();
 	}
@@ -581,28 +577,13 @@ test('paging both ways from a search result preserves both ends and skips duplic
 		await e.subscribe(`timeline:${readId}`);
 		await e.call('send', { roomId: readId, body: 'outgoing' });
 		await e.until(`timeline:${readId}`, '"outgoing"');
-		expect(said(timelineOf(e, topic), /./)).toEqual(['first', 'hit', 'last']);
+		expect(said(e.timeline(topic), /./)).toEqual(['first', 'hit', 'last']);
 	} finally {
 		resume.resolve();
 		sent.resolve();
 		link.stop();
 	}
 }, 60_000);
-
-/** The timeline on `topic` as the app holds it after every update the engine sent; a diff that doesn't follow on from the version before it fails the test. */
-function timelineOf(e: Engine, topic: string): TimelineState {
-	let s: TimelineState | undefined;
-	for (const x of e.events) {
-		if (x.ev !== topic) continue;
-		const t = x.data as TimelineEvent;
-		if (!s && t.kind === 'pagination') continue;
-		const next = applyTimeline(s, t);
-		if (next === 'stale') throw new Error(`a diff on ${topic} that doesn't follow on from version ${s?.v}`);
-		s = next;
-	}
-	if (!s) throw new Error(`no timeline on ${topic}`);
-	return s;
-}
 
 /** What the text messages in `s` say, oldest first: those `which` matches. */
 function said(s: TimelineState, which: RegExp) {
@@ -614,14 +595,10 @@ function said(s: TimelineState, which: RegExp) {
 
 /** Whether my reaction with `key` is on the message `id`, after each of the timeline's updates from the `from`th event on. */
 function mineAfterEach(e: Engine, id: string, key: string, from: number) {
-	let items: TItem[] = [];
 	const out: boolean[] = [];
 	e.events.forEach((ev, n) => {
 		if (ev.ev !== `timeline:${roomId}`) return;
-		const t = ev.data as TimelineEvent;
-		if (t.kind === 'snapshot') items = t.items.slice();
-		else if (t.kind === 'diff') items = applyOps(items, t.ops);
-		else return;
+		const { items } = ev.data as TimelineState;
 		if (n < from) return;
 		const m = items.find((i): i is TEvent => i.kind === 'event' && i.eventId === id);
 		out.push(m?.reactions.find((r) => r.key === key)?.mine ?? false);
@@ -639,7 +616,7 @@ test('over a slow link, a reaction shows at once and stays, and taken back, stay
 		await ana.subscribe(`timeline:${roomId}`);
 		await ana.call('send', { roomId, body: 'react to this' });
 		await ana.until(`timeline:${roomId}`, '"state":"sent"');
-		const target = await ana.call('searchMessages', { term: 'react to this', roomIds: [roomId], limit: 1 }).then((h: { eventId: string }[]) => h[0]?.eventId);
+		const target = await ana.search({ term: 'react to this', roomIds: [roomId], limit: 1 }).then((h) => h[0]?.eventId);
 		expect(target).toBeTruthy();
 
 		// Added: there in the next update, and in every one after, through the send and sync's copy.
@@ -688,7 +665,7 @@ test('an encrypted preview and its full-size media need only one download', asyn
 			roomId, localId: 'photo', filename: 'photo.png', mimetype: 'image/png', kind: 'image', width: 180, height: 180
 		}, Buffer.from(data).toString('hex'));
 		const source = await view.when(() => {
-			for (const row of timelineOf(view, topic).items) {
+			for (const row of view.timeline(topic).items) {
 				if (row.kind === 'event' && !row.isLocal && row.content.type === 'media') return row.content.media.source;
 			}
 		}, 'the synced photo');

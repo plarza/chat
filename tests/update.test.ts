@@ -7,8 +7,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildDriver, buildOldDriver, Engine, OldEngine, proxyLink, removeStores } from './engine-driver';
-import type { RoomsEvent, TEvent, TimelineState } from '../src/lib/protocol.ts';
+import { buildDriver, buildOldDriver, Engine, OldEngine, proxyLink, removeStores, type RoomList } from './engine-driver';
+import type { TEvent, TimelineState } from '../src/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-update-${process.pid}`;
@@ -113,7 +113,7 @@ function copy() {
 
 /** Everything the old app had, offline: signed in, each chat whole and in order, the queue as it was. */
 async function check(e: Engine) {
-	const rooms = await e.when(() => (e.events.findLast((x) => x.ev === 'rooms')?.data as Extract<RoomsEvent, { kind: 'snapshot' }> | undefined), 'the chats', 5_000);
+	const rooms = await e.when(() => (e.events.findLast((x) => x.ev === 'rooms')?.data as RoomList | undefined), 'the chats', 5_000);
 	expect(rooms.rooms.map((r) => r.name).sort()).toEqual(['Long', 'Secret']);
 	await e.subscribe(`timeline:${secret}`);
 	const all = bodies(shown(e, `timeline:${secret}`));

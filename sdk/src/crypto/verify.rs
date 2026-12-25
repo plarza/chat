@@ -65,7 +65,16 @@ fn watch(c: &Client, r: VerificationRequest) {
     c.runtime.clone().spawn(async move {
         use futures_util::StreamExt;
         let mut changes = r.changes();
-        while let Some(_s) = changes.next().await {
+        while let Some(s) = changes.next().await {
+            // The other side started comparing emoji: this one goes along, as nobody is asked to.
+            if let VerificationRequestState::Transitioned { verification: Verification::SasV1(sas), .. } = s
+                && let Some(out) = sas.accept()
+            {
+                watch_sas(&c, sas);
+                if let Err(e) = crypto::send_request(&c, &out.into()).await {
+                    aza_rt::warn!("couldn't accept a verification", why = aza_rt::kind(&e), status = e.status());
+                }
+            }
             show(&c);
             crypto::pump(&c);
             if r.is_done() || r.is_cancelled() {
@@ -128,7 +137,8 @@ pub fn show(c: &Client) {
             }
             return emit(c, json!({ "step": "waiting" }));
         }
-        Some(Verification::QrV1(qr)) => {
+        // Ours is made and shown, and nobody has scanned it: still ready for either way.
+        Some(Verification::QrV1(qr)) if !matches!(qr.state(), QrVerificationState::Started) => {
             if qr.is_done() {
                 return emit(c, json!({ "step": "done" }));
             }

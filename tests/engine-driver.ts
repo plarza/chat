@@ -57,6 +57,9 @@ export function proxyLink(hs: string, ms: number, intercept?: (url: URL, forward
 	return { url: `http://localhost:${server.port}`, stop: () => server.stop(true) };
 }
 
+/** The chat list, in order. */
+export type RoomList = Pick<RoomsEvent, 'rooms' | 'loaded'>;
+
 /** Something watched, as it stands after an update: a list whole. */
 export interface Ev {
 	ev: string;
@@ -73,7 +76,7 @@ function reader(topic: string): (update: Uint8Array) => Ev[] {
 		let about: { pagination: PaginationState; fullyRead: string | null } = { pagination: 'idle', fullyRead: null };
 		return (update) => {
 			for (const c of decode(update).changes) c.view ? (about = timelineState(c.rows.row(0))) : apply(items, c, item);
-			return [{ ev: topic, data: { kind: 'snapshot', v: 0, items: items.slice(), ...about } satisfies TimelineState }];
+			return [{ ev: topic, data: { items: items.slice(), ...about } satisfies TimelineState }];
 		};
 	}
 	if (name === 'rooms') {
@@ -81,7 +84,7 @@ function reader(topic: string): (update: Uint8Array) => Ev[] {
 		let loaded = false;
 		return (update) => {
 			for (const c of decode(update).changes) c.view ? (loaded = c.rows.row(0).number(0) === 1) : apply(list, c, room);
-			return [{ ev: topic, data: { kind: 'snapshot', order: list.map((r) => r.id), rooms: list.slice(), loaded } satisfies RoomsEvent }];
+			return [{ ev: topic, data: { rooms: list.slice(), loaded } satisfies RoomList }];
 		};
 	}
 	if (name === 'spaces') {
@@ -219,6 +222,13 @@ export class Engine {
 			this.watchers.add(watch);
 			watch();
 		});
+	}
+
+	/** How a timeline stands after the latest update. */
+	timeline(topic: string): TimelineState {
+		const last = this.events.findLast((x) => x.ev === topic);
+		if (!last) throw new Error(`no timeline on ${topic}`);
+		return last.data as TimelineState;
 	}
 
 	/** Waits until an event on `topic` (or a topic starting `topic:`) carries `text`. */

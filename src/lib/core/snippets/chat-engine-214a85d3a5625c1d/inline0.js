@@ -1,4 +1,3 @@
-// @ts-nocheck
 
 export function now() { return Date.now(); }
 export function monotonic() { return performance.now(); }
@@ -69,4 +68,35 @@ export function idbDelete(name) {
 		r.onerror = () => reject(r.error);
 		r.onblocked = () => resolve();
 	});
+}
+// Folders of the browser's private files.
+async function folder(path) {
+	const parts = path.split('/');
+	const name = parts.pop();
+	let at = await navigator.storage.getDirectory();
+	for (const p of parts) at = await at.getDirectoryHandle(p);
+	return [at, name];
+}
+export async function folderExists(path) {
+	try {
+		const [at, name] = await folder(path);
+		await at.getDirectoryHandle(name);
+		return true;
+	} catch (e) {
+		if (e.name === 'NotFoundError') return false;
+		throw e;
+	}
+}
+export async function folderDelete(path) {
+	for (let tries = 0; ; tries++) {
+		try {
+			const [at, name] = await folder(path);
+			return await at.removeEntry(name, { recursive: true });
+		} catch (e) {
+			if (e.name === 'NotFoundError') return;
+			// A file can stay held for a moment after it's let go.
+			if (tries === 8) throw e;
+			await sleep(128);
+		}
+	}
 }

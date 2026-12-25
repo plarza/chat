@@ -56,7 +56,7 @@ function evict() {
 	}
 }
 
-async function fetchEntry(key: string, fetcher: () => Promise<{ data: ArrayBuffer; mimetype?: string } | Blob>, mimetype?: string): Promise<Entry> {
+async function fetchEntry(key: string, fetcher: () => Promise<{ data: Blob; mimetype?: string } | Blob>, mimetype?: string): Promise<Entry> {
 	const hit = cache.get(key);
 	if (hit) {
 		touch(key, hit);

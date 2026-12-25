@@ -15,7 +15,7 @@ pub mod verify;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use matrix_sdk_crypto::types::requests::{AnyOutgoingRequest, OutgoingRequest, ToDeviceRequest};
+use matrix_sdk_crypto::types::requests::{AnyOutgoingRequest, KeysQueryRequest, OutgoingRequest, ToDeviceRequest};
 use matrix_sdk_crypto::{
     CollectStrategy, DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, RoomEventDecryptionResult, TrustRequirement,
 };
@@ -274,6 +274,19 @@ pub async fn send_to_device(c: &Client, r: &ToDeviceRequest) -> Result<()> {
     Ok(())
 }
 
+async fn query_keys(c: &Client, id: &ruma::TransactionId, req: &KeysQueryRequest) -> Result<()> {
+    let body = json!({ "device_keys": req.device_keys, "timeout": req.timeout.map(|t| t.as_millis() as u64) });
+    let res = c.api.send("POST", "/_matrix/client/v3/keys/query", Some(&serde_json::to_vec(&body)?), Some("application/json"), api::TIMEOUT_MS).await?;
+    let res = get_keys::v3::Response::try_from_http_response(http::Response::builder().status(200).body(res.body.as_slice()).expect("valid response"))
+        .map_err(|e| Error::invalid(e.to_string()))?;
+    c.olm.mark_request_as_sent(id, &res).await?;
+    // Whether this device is verified, and what others there are, may have changed.
+    if req.device_keys.keys().any(|u| u.as_str() == c.me) {
+        c.runtime.keys_changed();
+    }
+    Ok(())
+}
+
 pub async fn send_request(c: &Client, r: &OutgoingRequest) -> Result<()> {
     let id = r.request_id();
     match r.request() {
@@ -281,13 +294,7 @@ pub async fn send_request(c: &Client, r: &OutgoingRequest) -> Result<()> {
             let res: upload_keys::v3::Response = c.api.ruma(req.clone()).await?;
             c.olm.mark_request_as_sent(id, &res).await?;
         }
-        AnyOutgoingRequest::KeysQuery(req) => {
-            let body = json!({ "device_keys": req.device_keys, "timeout": req.timeout.map(|t| t.as_millis() as u64) });
-            let res = c.api.send("POST", "/_matrix/client/v3/keys/query", Some(&serde_json::to_vec(&body)?), Some("application/json"), api::TIMEOUT_MS).await?;
-            let res = get_keys::v3::Response::try_from_http_response(http::Response::builder().status(200).body(res.body.as_slice()).expect("valid response"))
-                .map_err(|e| Error::invalid(e.to_string()))?;
-            c.olm.mark_request_as_sent(id, &res).await?;
-        }
+        AnyOutgoingRequest::KeysQuery(req) => query_keys(c, id, req).await?,
         AnyOutgoingRequest::KeysClaim(req) => {
             let res: claim_keys::v3::Response = c.api.ruma(req.clone()).await?;
             c.olm.mark_request_as_sent(id, &res).await?;
@@ -299,6 +306,9 @@ pub async fn send_request(c: &Client, r: &OutgoingRequest) -> Result<()> {
         AnyOutgoingRequest::SignatureUpload(req) => {
             let res: upload_signatures::v3::Response = c.api.ruma(req.clone()).await?;
             c.olm.mark_request_as_sent(id, &res).await?;
+            // What was signed counts here once it's read back, and no server has to say it changed.
+            let (id, query) = c.olm.query_keys_for_users(req.signed_keys.keys().map(|u| u.as_ref()));
+            query_keys(c, &id, &query).await?;
         }
         AnyOutgoingRequest::RoomMessage(req) => {
             let content = serde_json::to_value(&req.content)?;

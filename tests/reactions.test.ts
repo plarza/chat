@@ -60,11 +60,11 @@ test('sign-out discards reaction choices and late failures cannot roll back the 
 	await page.waitForSelector('text=paradoxes');
 	const result = await page.evaluate(async () => {
 		const { reactions } = await import('/src/lib/client/reactions.svelte.ts' as string);
-		const { Connection } = await import('/src/lib/client/connection.ts' as string);
+		const { demo } = await import('/src/lib/demo/demo.ts' as string);
 		const { forget } = await import('/src/lib/client/cache.ts' as string);
 		const failed = Promise.withResolvers<void>();
-		const call = Connection.prototype.call;
-		Connection.prototype.call = function (method: string, arg: unknown) {
+		const call = demo.call;
+		demo.call = function (method: string, arg: unknown) {
 			if (method === 'setAccountData') return failed.promise;
 			return call.call(this, method, arg);
 		};
@@ -76,7 +76,7 @@ test('sign-out discards reaction choices and late failures cannot roll back the 
 			failed.reject(new Error('No longer signed in'));
 			await failed.promise.catch(() => {});
 			return [first, reactions.first];
-		} finally { Connection.prototype.call = call; }
+		} finally { demo.call = call; }
 	});
 	expect(result).toEqual(['❤️', '🦔']);
 }, 16_384);

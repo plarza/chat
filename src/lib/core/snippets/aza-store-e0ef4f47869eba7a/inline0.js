@@ -1,0 +1,1 @@
+export const after = (ms, f) => setTimeout(f, ms); export const wait = (ms) => new Promise((r) => setTimeout(r, ms));

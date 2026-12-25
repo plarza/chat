@@ -84,7 +84,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		for (let i = 0; i < 6; i++) {
 			if (await e.call('paginate', { roomId: room, count: 100 })) break;
 		}
-		const state = e.events.findLast(ev => ev.ev === topic && ev.kind === 'snapshot')!.data as TimelineState;
+		const state = e.events.findLast(ev => ev.ev === topic)!.data as TimelineState;
 		const item = (id: string) => state.items.find(i => i.kind === 'event' && i.eventId === '$' + id);
 		const result = {
 			authentic: await search('authentic'), impostor: await search('impostor'),
@@ -104,7 +104,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		expect(item('tied')).toMatchObject({ content: { body: 'winner' } });
 		const jump = topic + '|at:$original';
 		await e.subscribe(jump);
-		const context = e.events.findLast(ev => ev.ev === jump && ev.kind === 'snapshot')!.data as TimelineState;
+		const context = e.events.findLast(ev => ev.ev === jump)!.data as TimelineState;
 		expect(context.items.find(i => i.kind === 'event' && i.eventId === '$original')).toMatchObject({ eventId: '$original', content: { body: 'previous' } });
 		const far = topic + '|at:$filler100';
 		const args = { roomId: room, threadRoot: 'at:$filler100', count: 17 };
@@ -113,7 +113,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 			const edges = await Promise.all([e.call('paginate', args), e.call('paginateForward', args)]);
 			if (edges.every(Boolean)) break;
 		}
-		const all = e.events.findLast(ev => ev.ev === far && ev.kind === 'snapshot')!.data as TimelineState;
+		const all = e.events.findLast(ev => ev.ev === far)!.data as TimelineState;
 		const ids = all.items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
 		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 210 }, (_, i) => '$filler' + i));
 		expect(ids.at(-1)).toBe('$synced');
@@ -127,7 +127,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		const remoteArgs = { roomId: room, threadRoot: 'at:$remote' };
 		expect(await e.call('paginateForward', remoteArgs)).toBe(false);
 		expect(await e.call('paginateForward', remoteArgs)).toBe(true);
-		const frame = e.events.findLast(ev => ev.ev === remote && ev.kind === 'snapshot')!.data as TimelineState;
+		const frame = e.events.findLast(ev => ev.ev === remote)!.data as TimelineState;
 		expect(frame.items.flatMap(i => i.kind === 'event' && i.content.type === 'text' ? [i.content.body] : []))
 			.toEqual(['previous', 'first', 'second', 'remote', 'third', 'fourth', 'fifth', 'sixth']);
 	} finally {

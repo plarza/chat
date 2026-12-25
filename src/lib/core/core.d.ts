@@ -6,7 +6,7 @@ export class Client {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * Any request of the UI's (protocol.ts `Api`), its argument and answer as JSON.
+     * Any request of the screens', its argument and answer as JSON.
      */
     call(method: string, arg: string): Promise<string>;
     /**
@@ -15,6 +15,10 @@ export class Client {
     close(): void;
     deviceId(): string;
     homeserver(): string;
+    /**
+     * A request whose answer is a list: rows, as an update has them.
+     */
+    list(method: string, arg: string): Promise<Uint8Array>;
     /**
      * Signs out: tells the server, and deletes this account's stores.
      */
@@ -25,22 +29,13 @@ export class Client {
      */
     media(source: string, width?: number | null, height?: number | null, animated?: boolean | null, reload?: boolean | null): Promise<Array<any>>;
     /**
-     * Opens an account and starts syncing. `emit(topic, kind, json)` is how everything the UI
-     * watches arrives.
+     * Opens an account and starts syncing. `origin`: the page's own address.
      */
-    static open(prefix: string, key: Uint8Array | number[], emit: Function): Promise<Client>;
+    static open(prefix: string, key: Uint8Array | number[], origin: string): Promise<Client>;
     /**
      * Sends a file (`args` as `OutgoingAttachment` without its bytes).
      */
     sendAttachment(args: string, data: Uint8Array | number[], thumbnail?: Uint8Array | number[] | null): Promise<void>;
-    /**
-     * A topic's first subscriber arrived (`timeline:…`, `typing:…`): start it.
-     */
-    subscribe(topic: string): Promise<void>;
-    /**
-     * A topic's last subscriber left.
-     */
-    unsubscribe(topic: string): void;
     /**
      * Uploads bytes to the media repository: the `mxc://` URI.
      */
@@ -50,6 +45,27 @@ export class Client {
      * Wakes sync: the network came back, or the machine woke.
      */
     wake(): void;
+    /**
+     * Watches a topic (`live`).
+     */
+    watch(topic: string): Feed;
+}
+
+/**
+ * Something watched.
+ */
+export class Feed {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Whoever waits for the next update hears that there is none.
+     */
+    end(): void;
+    /**
+     * The next update, once there is one. Undefined once the account is closed.
+     */
+    next(): Promise<any>;
 }
 
 /**
@@ -86,6 +102,11 @@ export enum ShieldStateCode {
 export function abortOAuth(): void;
 
 /**
+ * A blur of a small copy of a picture, to send with it.
+ */
+export function blurhash(rgba: Uint8Array | number[], width: number, height: number): string | undefined;
+
+/**
  * Deletes an account's stores (its own and the crypto store).
  */
 export function deleteStores(prefix: string): Promise<void>;
@@ -109,6 +130,11 @@ export function loginPassword(username: string, password: string, device_name: s
  */
 export function newSessionUser(): string | undefined;
 
+/**
+ * The first thing the worker does with the engine.
+ */
+export function start(): void;
+
 export function startOAuth(redirect_uri: string, client_uri: string, client_name: string, logo_uri?: string | null): Promise<string>;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -116,57 +142,61 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_client_free: (a: number, b: number) => void;
+    readonly __wbg_feed_free: (a: number, b: number) => void;
     readonly abortOAuth: () => void;
+    readonly blurhash: (a: number, b: number, c: number, d: number) => [number, number];
     readonly client_call: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly client_close: (a: number) => void;
     readonly client_deviceId: (a: number) => [number, number];
     readonly client_homeserver: (a: number) => [number, number];
+    readonly client_list: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly client_logout: (a: number, b: number, c: number) => any;
     readonly client_media: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
-    readonly client_open: (a: number, b: number, c: number, d: number, e: any) => any;
+    readonly client_open: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly client_sendAttachment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
-    readonly client_subscribe: (a: number, b: number, c: number) => any;
-    readonly client_unsubscribe: (a: number, b: number, c: number) => void;
     readonly client_uploadMedia: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly client_userId: (a: number) => [number, number];
     readonly client_wake: (a: number) => void;
+    readonly client_watch: (a: number, b: number, c: number) => [number, number, number];
     readonly deleteStores: (a: number, b: number) => any;
     readonly discover: (a: number, b: number) => any;
+    readonly feed_end: (a: number) => void;
+    readonly feed_next: (a: number) => any;
     readonly finishOAuth: (a: number, b: number) => any;
     readonly hasNewSession: () => number;
     readonly loginPassword: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly newSessionUser: () => [number, number];
+    readonly start: () => void;
     readonly startOAuth: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => any;
+    readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
+    readonly rust_sqlite_wasm_host_random: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_host_epoch_timestamp_in_ms: (a: number) => number;
+    readonly rust_sqlite_wasm_abort: () => void;
+    readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
+    readonly rust_sqlite_wasm_calloc: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_malloc: (a: number) => number;
+    readonly rust_sqlite_wasm_free: (a: number) => void;
+    readonly rust_sqlite_wasm_getentropy: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_host_fill_entropy: (a: number, b: number) => number;
+    readonly rust_sqlite_wasm_host_localtime: (a: bigint, b: number) => number;
+    readonly rust_sqlite_wasm_localtime: (a: number) => number;
+    readonly rust_sqlite_wasm_realloc: (a: number, b: number) => number;
+    readonly sqlite3_os_end: () => number;
+    readonly sqlite3_os_init: () => number;
     readonly rust_zstd_wasm_shim_calloc: (a: number, b: number) => number;
     readonly rust_zstd_wasm_shim_free: (a: number) => void;
     readonly rust_zstd_wasm_shim_malloc: (a: number) => number;
     readonly rust_zstd_wasm_shim_memcmp: (a: number, b: number, c: number) => number;
     readonly rust_zstd_wasm_shim_memcpy: (a: number, b: number, c: number) => number;
+    readonly rust_zstd_wasm_shim_memmove: (a: number, b: number, c: number) => number;
     readonly rust_zstd_wasm_shim_memset: (a: number, b: number, c: number) => number;
     readonly rust_zstd_wasm_shim_qsort: (a: number, b: number, c: number, d: number) => void;
-    readonly rust_zstd_wasm_shim_memmove: (a: number, b: number, c: number) => number;
-    readonly rust_sqlite_wasm_abort: () => void;
-    readonly rust_sqlite_wasm_assert_fail: (a: number, b: number, c: number, d: number) => void;
-    readonly rust_sqlite_wasm_calloc: (a: number, b: number) => number;
-    readonly rust_sqlite_wasm_free: (a: number) => void;
-    readonly rust_sqlite_wasm_getentropy: (a: number, b: number) => number;
-    readonly rust_sqlite_wasm_host_epoch_timestamp_in_ms: (a: number) => number;
-    readonly rust_sqlite_wasm_host_fill_entropy: (a: number, b: number) => number;
-    readonly rust_sqlite_wasm_host_localtime: (a: bigint, b: number) => number;
-    readonly rust_sqlite_wasm_host_random: (a: number, b: number) => number;
-    readonly rust_sqlite_wasm_host_sleep: (a: bigint, b: number) => void;
-    readonly rust_sqlite_wasm_localtime: (a: number) => number;
-    readonly rust_sqlite_wasm_malloc: (a: number) => number;
-    readonly rust_sqlite_wasm_realloc: (a: number, b: number) => number;
-    readonly sqlite3_os_end: () => number;
-    readonly sqlite3_os_init: () => number;
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___f64__f64______true_: (a: number, b: number, c: number, d: number) => void;
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___js_sys_b6092469c642a3a7___Function_fn_wasm_bindgen_f84212c6fb6d96b3___JsValue_____wasm_bindgen_f84212c6fb6d96b3___sys__Undefined___js_sys_b6092469c642a3a7___Function_fn_wasm_bindgen_f84212c6fb6d96b3___JsValue_____wasm_bindgen_f84212c6fb6d96b3___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___wasm_bindgen_f84212c6fb6d96b3___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_f84212c6fb6d96b3___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___web_sys_3fdf93bac259e17a___features__gen_IdbVersionChangeEvent__IdbVersionChangeEvent__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_f84212c6fb6d96b3___JsValue___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke___web_sys_3fdf93bac259e17a___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke_______true_: (a: number, b: number) => void;
-    readonly wasm_bindgen_f84212c6fb6d96b3___convert__closures_____invoke_______true__1_: (a: number, b: number) => void;
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___f64__f64______true_: (a: number, b: number, c: number, d: number) => void;
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___js_sys_d49361d8f5e023b9___Function_fn_wasm_bindgen_c399b674afdd54f0___JsValue_____wasm_bindgen_c399b674afdd54f0___sys__Undefined___js_sys_d49361d8f5e023b9___Function_fn_wasm_bindgen_c399b674afdd54f0___JsValue_____wasm_bindgen_c399b674afdd54f0___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__29: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___web_sys_63753bb7589d3176___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;

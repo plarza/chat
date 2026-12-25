@@ -150,7 +150,12 @@ test('two devices of one person send at once: every message arrives once, in one
 	await twin.subscribe(`timeline:${room}`);
 	await Promise.all([ben, twin].flatMap((e, d) => Array.from({ length: 24 }, (_, i) => e.call('send', { roomId: room, body: `twin ${d} ${i}` }))));
 	const texts = (e: Engine) => shown(e).filter((m) => !m.isLocal).flatMap((m) => (m.content.type === 'text' && m.content.body.startsWith('twin ') ? [m.content.body] : []));
-	for (const e of [ana, ben, twin]) await e.when(() => (texts(e).length >= 48 ? true : undefined), 'all of them', 90_000);
+	for (const [who, e] of Object.entries({ ana, ben, twin })) {
+		await e.when(() => (texts(e).length >= 48 ? true : undefined), 'all of them', 90_000).catch((error) => {
+			const all = shown(e);
+			throw new Error(`${who} has ${texts(e).length}, ${all.filter((m) => m.isLocal).length} on their way, ${all.filter((m) => m.content.type === 'utd').length} unread: ${error.message}`);
+		});
+	}
 	expect(new Set(texts(ana)).size).toBe(48);
 	expect(texts(ana)).toHaveLength(48);
 	expect(texts(ben)).toEqual(texts(ana));

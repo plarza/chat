@@ -150,14 +150,14 @@ test('a photo covering the conversation defers read receipts until dismissal', a
 	await page.locator('section textarea').waitFor();
 	await page.clock.install();
 	await page.evaluate(async () => {
-		const { Connection } = await import('/src/lib/client/connection.ts' as string);
+		const { demo } = await import('/src/lib/demo/demo.ts' as string);
 		const { rooms, ui } = await import('/src/lib/client/state.svelte.ts' as string);
 		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
-		const call = Connection.prototype.call;
+		const call = demo.call;
 		(document.activeElement as HTMLElement)?.blur();
 		document.body.dataset.receipts = '0';
 		document.body.dataset.fully = '0';
-		Connection.prototype.call = function (method: string, arg: unknown) {
+		demo.call = function (method: string, arg: unknown) {
 			if (method === 'markRead') {
 				if ((arg as { fully?: boolean }).fully) document.body.dataset.fully = '1';
 				document.body.dataset.receipts = String(Number(document.body.dataset.receipts) + 1);
@@ -167,7 +167,7 @@ test('a photo covering the conversation defers read receipts until dismissal', a
 		};
 		lightbox.open = { source: 'demo:mandelbrot.png', filename: 'photo.png' };
 		const room = rooms.get(ui.roomId);
-		rooms.apply({ kind: 'diff', loaded: true, ops: [], rooms: [{ ...room, unread: { ...room.unread, messages: 1 } }] });
+		rooms.apply({ rooms: rooms.order.map((id: string) => rooms.get(id)), changed: [{ ...room, unread: { ...room.unread, messages: 1 } }], loaded: true, first: false });
 	});
 	await page.clock.runFor(1024);
 	expect(await page.locator('body').getAttribute('data-receipts')).toBe('0');
