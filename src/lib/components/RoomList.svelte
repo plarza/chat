@@ -263,7 +263,7 @@
 		</div>
 	{/snippet}
 	<div class="min-h-0 flex-1" data-room-count={inbox.filter((l) => 'room' in l).length}>
-		<List bind:this={list} {model} label={title} estimate={(l) => ('head' in l ? 40 : 'hit' in l ? 80 : 62)} inset={{ end: footerH + 12 }} onvisible={(r) => (shown = r)} empty={nothing} class="h-full">
+		<List bind:this={list} {model} label={title} estimate={(l) => ('head' in l ? 40 : 'hit' in l ? 80 : 62)} inset={{ end: footerH + 12 }} onvisible={(r) => (shown = r)} empty={nothing} reuse class="h-full">
 			{#snippet row(line: Line)}
 				<div class="px-[12px]">
 				{#if 'head' in line}

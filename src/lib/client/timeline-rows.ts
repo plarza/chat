@@ -1,6 +1,6 @@
 import type { TEvent, TItem } from '#lib/protocol.ts';
 
-type MessageRow = { item: TItem; grouped: boolean; tail: boolean; gap?: boolean; at?: number };
+type MessageRow = { item: TItem; grouped: boolean; tail: boolean; gap?: boolean; at?: number; /** Photos and videos sent together, this one first: one grid. */ photos?: TEvent[] };
 export type Row = MessageRow | { run: TEvent[]; id: string };
 export const keyOf = (row: Row) => ('run' in row ? row.id : row.item.id);
 type Options = { reveal?: string; fullyRead?: string; threadRoot?: string; showDeleted: boolean; showUpdates: boolean };
@@ -8,14 +8,30 @@ type Options = { reveal?: string; fullyRead?: string; threadRoot?: string; showD
 const isMessage = (e: TEvent) => e.content.type !== 'notice' && e.content.type !== 'call';
 const marker: MessageRow = { item: { kind: 'readMarker', id: 'read-marker' }, grouped: false, tail: true };
 
+const isPicture = (e: TEvent) => e.content.type === 'media' && (e.content.kind === 'image' || e.content.kind === 'video');
+const plain = (e: TEvent) => isPicture(e) && !e.thread && !e.edited && e.send?.state !== 'failed';
+/** Whether `next` was sent right after `e`, as part of the same handful of photos. */
+const together = (e: TEvent, next: TEvent) => plain(e) && plain(next) && !next.replyTo && next.content.type === 'media' && !next.content.caption && next.ts - e.ts < 64_000;
+
+/** Photos sent together, as one message: what was said with the first, and all the reactions and readers. */
+export function joined(photos: TEvent[]): TEvent {
+	const last = photos.at(-1)!, reactions: TEvent['reactions'] = [];
+	for (const r of photos.flatMap((p) => p.reactions)) {
+		const i = reactions.findIndex((x) => x.key === r.key);
+		if (i < 0) reactions.push(r);
+		else reactions[i] = { ...reactions[i], count: reactions[i].count + r.count, mine: reactions[i].mine || r.mine, senders: [...new Set([...reactions[i].senders, ...r.senders])] };
+	}
+	return { ...photos[0], ts: last.ts, reactions, readBy: photos.flatMap((p) => p.readBy), send: undefined };
+}
+
 /** A view keeps row identity across diffs. A changed neighbour only invalidates the row if
  * grouping, time or the position of its avatar changes. Old pages can be garbage collected. */
 export function timelineRows() {
 	const cache = new WeakMap<TItem, MessageRow>();
-	function row(item: TItem, grouped = false, tail = true, gap?: boolean, at?: number) {
+	function row(item: TItem, grouped = false, tail = true, gap?: boolean, at?: number, photos?: TEvent[]) {
 		const old = cache.get(item);
-		if (old && old.grouped === grouped && old.tail === tail && old.gap === gap && old.at === at) return old;
-		const next = { item, grouped, tail, gap, at };
+		if (old && old.grouped === grouped && old.tail === tail && old.gap === gap && old.at === at && old.photos?.length === photos?.length && (photos?.every((p, i) => p === old.photos![i]) ?? true)) return old;
+		const next = { item, grouped, tail, gap, at, photos };
 		cache.set(item, next);
 		return next;
 	}
@@ -80,8 +96,10 @@ export function timelineRows() {
 					continue;
 				}
 			}
-			out.push(row(item, grouped(i), !grouped(i + 1), items[i - 1]?.kind !== 'day' && item.ts - lastTs >= 15 * 60_000));
-			lastTs = item.ts;
+			const first = i, photos = [item];
+			while (grouped(i + 1) && together(items[i] as TEvent, items[i + 1] as TEvent)) photos.push(items[++i] as TEvent);
+			out.push(row(item, grouped(first), !grouped(i + 1), items[first - 1]?.kind !== 'day' && item.ts - lastTs >= 15 * 60_000, undefined, photos.length > 1 ? photos : undefined));
+			lastTs = photos.at(-1)!.ts;
 		}
 		return out;
 	};

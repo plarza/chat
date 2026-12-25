@@ -114,7 +114,7 @@
 	$effect(() => () => clearTimeout(flashTimer));
 	$effect(() => {
 		if (!focus || requested === focus.n || !list) return;
-		const hit = rows.find((row) => 'item' in row && row.item.kind === 'event' && row.item.eventId === focus.id);
+		const hit = rows.find((row) => 'item' in row && row.item.kind === 'event' && (row.item.eventId === focus.id || row.photos?.some((p) => p.eventId === focus.id)));
 		if (!hit) return;
 		requested = focus.n;
 		const key = keyOf(hit);
@@ -347,7 +347,7 @@
 			{:else if row.item.kind === 'event'}
 				{const item = $derived(row.item)}
 				{const grouped = $derived(row.grouped)}
-				<Message {item} {grouped} tail={row.tail} gap={row.gap} {roomId} {threadRoot} />
+				<Message {item} {grouped} photos={row.photos} tail={row.tail} gap={row.gap} {roomId} {threadRoot} />
 				{#if threadRoot && item.eventId === threadRoot}
 					{const n = $derived(view.items.filter((i) => i.kind === 'event' && i.eventId !== threadRoot).length)}
 					<div class="mx-4 mt-3 mb-1 flex items-center gap-3 select-none" role="separator">

@@ -64,6 +64,8 @@ struct MessageList: View {
     @MainActor final class Handle {
         /// The row you left off after. Its line stays for this visit, though all of it is read by then.
         var left: String?
+        /// Of a photo shown in a grid, the row it's in.
+        var within: [String: String] = [:]
         var controller: ListController<MessageLine, MessageLook>?
         var press: HoldRecognizer?
         var ahead: Prefetcher?
@@ -114,7 +116,10 @@ struct MessageList: View {
             switch item.kind {
             case .event(let e):
                 if e.content.isEvent { out.append(MessageLine(id: row.id, kind: .notice(Convert.preview(e.content), call: { if case .call = e.content { true } else { false } }()))) }
-                else { out.append(message(e, id: row.id, grouped: row.grouped, tail: row.tail)) }
+                else {
+                    let line = message(e, id: row.id, grouped: row.grouped, tail: row.tail)
+                    if let last = out.indices.last, out[last].join(line) { handle.within[row.id] = out[last].id } else { out.append(line); handle.within[row.id] = nil }
+                }
             case .day(let d): out.append(MessageLine(id: row.id, kind: .day(Format.day(d))))
             // What comes while you're here, at the end, is read as it comes: no line for it.
             case .readMarker: if handle.left == nil, !opened || !atEnd || !readable { out.append(MessageLine(id: "new", kind: .unread)) }
@@ -204,7 +209,7 @@ struct MessageList: View {
         guard !Task.isCancelled, jump == id else { return }
         revealed = id
         list.set(lines())
-        let row = root?.eventId == id ? id : item.id
+        let row = root?.eventId == id ? id : handle.within[item.id] ?? item.id
         list.scroll(to: row, .center, animated: opened && !reduceMotion && list.index(of: row).map { abs($0 - list.visible.lowerBound) < 64 } == true)
         jump = nil
         flash(id)
@@ -345,13 +350,15 @@ struct MessageList: View {
     }
 
     @ViewBuilder private func island(_ line: MessageLine, _ name: String) -> some View {
-        switch name {
-        case MessageLayout.Name.video: PlayMark(size: 52).allowsHitTesting(false)
+        // In a grid it says which of the photos.
+        let part = name.split(separator: ":"), of = part.count > 1 ? Int(part[1]) : nil
+        switch String(part[0]) {
+        case MessageLayout.Name.video: PlayMark(size: of == nil ? 52 : 40).allowsHitTesting(false)
         case MessageLayout.Name.moving:
             if case .image(let media, _, _, _) = line.event?.content { AnimatedMedia(json: media.json).clipShape(.rect(cornerRadius: 19)).allowsHitTesting(false) }
             else if case .sticker(let media, _) = line.event?.content { AnimatedMedia(json: media.json).allowsHitTesting(false) }
         case MessageLayout.Name.upload:
-            ProgressView(value: line.event?.progress ?? 0).progressViewStyle(.circular).tint(.white).padding(8).background(.black.opacity(0.45), in: .circle).allowsHitTesting(false)
+            ProgressView(value: (of.flatMap { line.photos.indices.contains($0) ? line.photos[$0] : nil } ?? line.event)?.progress ?? 0).progressViewStyle(.circular).tint(.white).padding(8).background(.black.opacity(0.45), in: .circle).allowsHitTesting(false)
         default: EmptyView()
         }
     }
@@ -369,8 +376,13 @@ struct MessageList: View {
             guard let pipeline = Pictures.pipeline else { return }
             if handle.ahead == nil { handle.ahead = pipeline.prefetcher() }
             let scale = UIScreen.main.scale
-            handle.ahead?.want(rows.compactMap { line in
-                guard let e = line.event, let still = e.content.still, case let size = MessageLayout.mediaSize(still.media, nil, width: 280),
+            handle.ahead?.want(rows.flatMap { line -> [(AzaMedia.MediaItem, Target)] in
+                zip(line.photos, MessageLayout.cells(max(line.photos.count, 1), width: 280)).compactMap { e, cell in
+                    guard let still = e.content.still, let item = Pictures.item("media:\(still.media.json)", CGSize(width: cell.width * scale, height: cell.height * scale)) else { return nil }
+                    return (item, Target(cell.size, scale: scale, .fill))
+                }
+            } + rows.compactMap { line in
+                guard line.photos.isEmpty, let e = line.event, let still = e.content.still, case let size = MessageLayout.mediaSize(still.media, nil, width: 280),
                       let item = Pictures.item("media:\(still.media.json)", CGSize(width: size.width * scale, height: size.height * scale)) else { return nil }
                 return (item, Target(size, scale: scale, .fill))
             })
@@ -410,10 +422,21 @@ struct MessageList: View {
             }
             Haptics.snap()
             var quiet = Transaction(); quiet.disablesAnimations = true
+            // One photo of several: the one under the finger.
+            let inside = CGPoint(x: p.x - row.minX, y: p.y - row.minY)
+            if !line.photos.isEmpty, let (i, r) = Self.photo(in: layout, at: inside), line.photos.indices.contains(i), let f = onScreen(r, of: line) {
+                withTransaction(quiet) { held = Held(line: line.only(i), layout: layout, lift: r, corners: .init(line.event?.content.caption == nil ? 19 : 16), frame: f, press: press) }
+                return true
+            }
             withTransaction(quiet) { held = Held(line: line, layout: layout, lift: lift.rect, corners: lift.corners, frame: frame, press: press) }
             return true
         }
         return false
+    }
+
+    private static func photo(in layout: RowLayout, at p: CGPoint) -> (Int, CGRect)? {
+        for case .button(let name, let r, _) in layout.parts where name.hasPrefix(MessageLayout.Name.media + ":") && r.contains(p) { return Int(name.dropFirst(MessageLayout.Name.media.count + 1)).map { ($0, r) } }
+        return nil
     }
 
     // MARK: Doing things
@@ -445,6 +468,7 @@ struct MessageList: View {
             Haptics.selection()
         case .button(let name):
             guard let e = line.event else { return }
+            if let i = Int(name.dropFirst(MessageLayout.Name.media.count + 1)), name.hasPrefix(MessageLayout.Name.media + ":"), line.photos.indices.contains(i) { return view(line.photos[i], line, name) }
             switch name {
             case MessageLayout.Name.quote: if let id = e.replyTo?.eventId { jump = id }
             case MessageLayout.Name.media: view(e, line)
@@ -453,7 +477,11 @@ struct MessageList: View {
             case MessageLayout.Name.retry: timeline.retry(e); Haptics.tap()
             case MessageLayout.Name.readers: readers = .init(id: line.id, who: line.latestOwn ? seenBy(line.id) : e.readBy)
             case MessageLayout.Name.file: open(e)
-            default: if name.hasPrefix(MessageLayout.Name.reaction) { timeline.react(e, String(name.dropFirst(MessageLayout.Name.reaction.count))); Haptics.tap() }
+            default:
+                guard name.hasPrefix(MessageLayout.Name.reaction) else { return }
+                let key = String(name.dropFirst(MessageLayout.Name.reaction.count))
+                // Of photos sent together, the one that has it.
+                timeline.react(line.photos.first { $0.reactions.contains { $0.key == key && $0.mine } } ?? line.photos.first { $0.reactions.contains { $0.key == key } } ?? e, key); Haptics.tap()
             }
         case .row, .image: break
         }
@@ -471,9 +499,9 @@ struct MessageList: View {
         return out.values.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
     }
 
-    private func view(_ e: TEvent, _ line: MessageLine) {
+    private func view(_ e: TEvent, _ line: MessageLine, _ part: String = MessageLayout.Name.media) {
         guard let item = ViewerItem.from(e, id: e.eventId ?? e.txnId ?? line.id) else { return }
-        if let part = layout(line)?.parts.lazy.compactMap({ p in if case .button(MessageLayout.Name.media, let r, _) = p { r } else { nil } }).first, let f = onScreen(part, of: line) { opening = (item.id, f) }
+        if let place = layout(line)?.parts.lazy.compactMap({ p in if case .button(let name, let r, _) = p, name == part { r } else { nil } }).first, let f = onScreen(place, of: line) { opening = (item.id, f) }
         // The place it grows from is laid out first.
         Task { onView(item) }
     }

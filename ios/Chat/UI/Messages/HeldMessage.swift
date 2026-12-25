@@ -360,6 +360,10 @@ struct LayerImage: UIViewRepresentable {
 }
 
 nonisolated extension TContent {
+    var isPicture: Bool {
+        switch self { case .image, .video: true; default: false }
+    }
+
     /// What can be said again elsewhere. (A poll's votes and a call stay where they are.)
     var canForward: Bool {
         switch self {

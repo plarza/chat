@@ -190,6 +190,38 @@ nonisolated enum MessageLayout {
         }
     }
 
+    /// Where photos sent together go: rows of two, or of three when there are many; what's over is the wider first row.
+    static func cells(_ count: Int, width: CGFloat) -> [CGRect] {
+        let columns = count > 6 ? 3 : 2, gap: CGFloat = 3, side = (width - gap * CGFloat(columns - 1)) / CGFloat(columns), over = count % columns
+        var out: [CGRect] = [], y: CGFloat = 0
+        if over > 0 {
+            let w = (width - gap * CGFloat(over - 1)) / CGFloat(over), h = over == 1 ? (width * 9 / 16).rounded() : side
+            for i in 0..<over { out.append(CGRect(x: CGFloat(i) * (w + gap), y: 0, width: w, height: h)) }
+            y = h + gap
+        }
+        for i in 0..<count - over { out.append(CGRect(x: CGFloat(i % columns) * (side + gap), y: y + CGFloat(i / columns) * (side + gap), width: side, height: side)) }
+        return out
+    }
+
+    private static func grid(_ photos: [TEvent], radius: CGFloat, _ look: MessageLook, _ width: CGFloat) -> Piece {
+        let cells = cells(photos.count, width: width)
+        return Piece(size: CGSize(width: width, height: cells.last?.maxY ?? 0), bleeds: true) { r, parts in
+            for (i, e) in photos.enumerated() {
+                let media: MediaRef, thumb: MediaRef?, video: Bool
+                switch e.content {
+                case .image(let m, let t, _, _): (media, thumb, video) = (m, t, false)
+                case .video(let m, let t, _, _): (media, thumb, video) = (m, t, true)
+                default: continue
+                }
+                let c = cells[i].offsetBy(dx: r.minX, dy: r.minY)
+                if let source = video ? thumb : thumb ?? media { parts.append(.image("media:\(source.json)", c, radius: radius, placeholder: look.raised)) }
+                if video { parts.append(.island("\(Name.video):\(i)", CGRect(x: c.midX - 20, y: c.midY - 20, width: 40, height: 40))) }
+                if e.sending, let p = e.progress, p < 1 { parts.append(.island("\(Name.upload):\(i)", CGRect(x: c.midX - 22, y: c.midY - 22, width: 44, height: 44))) }
+                parts.append(.button("\(Name.media):\(i)", c, label: "Open \(video ? "video" : "photo") \(i + 1) of \(photos.count)"))
+            }
+        }
+    }
+
     private static func pieces(_ e: TEvent, _ line: MessageLine, _ ink: Ink, _ look: MessageLook, _ width: CGFloat) -> [Piece] {
         var out: [Piece] = []
         if let q = e.replyTo { out.append(quote(q, line.quoteInk, ink, look, width)) }
@@ -201,6 +233,12 @@ nonisolated enum MessageLayout {
             let size = mediaSize(media, thumb, width: width + 24), video = if case .video = e.content { true } else { false }
             // The quote and caption wrap to the picture: the three make one bubble, the picture set into it.
             let alone = e.replyTo == nil && c == nil
+            if line.photos.count > 1 {
+                let wide = min(width + 24, 280)
+                if let q = e.replyTo { out = [quote(q, line.quoteInk, ink, look, wide - 20)] }
+                out.append(grid(line.photos, radius: alone ? 19 : 16, look, wide)); caption(c, wide - 20)
+                break
+            }
             if let q = e.replyTo { out = [quote(q, line.quoteInk, ink, look, size.width - 20)] }
             out.append(picture(e, media, thumb, video: video, radius: alone ? 19 : 16, look, size))
             caption(c, size.width - 20)
@@ -438,6 +476,7 @@ nonisolated enum MessageLayout {
     private static func spoken(_ e: TEvent, _ line: MessageLine) -> RowLayout.Spoken {
         let who = e.isOwn ? "You" : e.displayName
         let what = switch e.content {
+        case .image where line.photos.count > 1, .video where line.photos.count > 1: "\(line.photos.count) photos\(e.content.caption.map { ": \($0.body)" } ?? "")"
         case .image: "Photo\(e.content.caption.map { ": \($0.body)" } ?? "")"
         case .video: "Video\(e.content.caption.map { ": \($0.body)" } ?? "")"
         case .sticker(_, let body): "Sticker: \(body)"

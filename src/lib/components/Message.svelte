@@ -10,6 +10,7 @@
 	import { rooms, shortName, ui, session } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Media from './Media.svelte';
+	import { joined } from '#lib/client/timeline-rows.ts';
 	import MessageBody from './MessageBody.svelte';
 	import { pickEmoji } from './EmojiPicker.svelte';
 	import { openMessageDialog } from './MessageDialogs.svelte';
@@ -24,14 +25,19 @@
 	import { reactions } from '#lib/client/reactions.svelte.ts';
 
 	let {
-		item,
+		item: given,
+		photos,
 		grouped,
 		roomId,
 		threadRoot,
 		highlight = false,
 		tail = true,
 		gap = false
-	}: { item: TEvent; grouped: boolean; roomId: string; threadRoot?: string; highlight?: boolean; tail?: boolean; gap?: boolean } = $props();
+	}: { item: TEvent; /** Sent together, `item` first: shown as one. */ photos?: TEvent[]; grouped: boolean; roomId: string; threadRoot?: string; highlight?: boolean; tail?: boolean; gap?: boolean } = $props();
+	const item = $derived(photos ? joined(photos) : given);
+	/** Of photos sent together, the one under the pointer: what's done is done to it. */
+	let over = $state(0);
+	const at = $derived(photos?.[over] ?? item);
 	/** It names you: tinted, so it's found again. */
 	const forYou = $derived(!item.isOwn && item.content.type === 'text' && !!session.value.userId && !!item.content.mentions?.includes(session.value.userId));
 
@@ -46,56 +52,57 @@
 	const canReact = $derived(!!item.eventId && c.type !== 'redacted' && !isNotice && !pinnedView);
 
 	// A message you've just sent rises into place; one already there when the room opens doesn't.
-	const sent = untrack(() => item.isOwn && item.isLocal && (!item.send || item.send.state === 'sending'));
+	const sent = untrack(() => given.isOwn && given.isLocal && (!given.send || given.send.state === 'sending'));
 	// Someone else's message arriving while you watch fades up; history, loaded or paged in, doesn't.
-	const arrived = untrack(() => !item.isOwn && Date.now() - item.ts < 4000);
+	const arrived = untrack(() => !given.isOwn && Date.now() - given.ts < 4000);
 	/** The reaction you just pressed, which pops. */
 	let popped = $state<string>();
 
-	function react(key: string) {
+	function react(key: string, to = at) {
 		popped = key;
 		setTimeout(() => popped === key && (popped = undefined), 400);
-		sdk.react({ roomId, threadRoot, itemId: item.id, key }).catch((e) => toast(e.message, { tone: 'danger' }));
+		sdk.react({ roomId, threadRoot, itemId: to.id, key }).catch((e) => toast(e.message, { tone: 'danger' }));
 	}
 
 	/** Everything you can do to this message. `instant`: Delete doesn't ask first (Shift held). */
 	function actions(instant = false): MenuItem[] {
+		const c = at.content;
 		// In groups: answering it, doing something with it, copying it.
 		const answer: MenuItem[] = [];
 		const act: MenuItem[] = [];
 		const copy: MenuItem[] = [];
-		if (item.canReply) answer.push({ label: 'Reply', icon: 'icon-[lucide--reply]', run: () => composer.reply(item) });
-		if (!threadRoot && item.eventId && !isNotice) answer.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', run: () => ui.openThread(item.eventId) });
-		if (canEdit(item)) act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', run: () => composer.edit(item) });
-		if (item.eventId && !isNotice && c.type !== 'redacted') {
-			const pinned = rooms.get(roomId)?.pinned.includes(item.eventId) ?? false;
-			const eventId = item.eventId;
+		if (at.canReply) answer.push({ label: 'Reply', icon: 'icon-[lucide--reply]', run: () => composer.reply(at) });
+		if (!threadRoot && at.eventId && !isNotice) answer.push({ label: 'Reply in thread', icon: 'icon-[lucide--messages-square]', run: () => ui.openThread(at.eventId) });
+		if (canEdit(at)) act.push({ label: 'Edit', icon: 'icon-[lucide--pencil]', run: () => composer.edit(at) });
+		if (at.eventId && !isNotice && c.type !== 'redacted') {
+			const pinned = rooms.get(roomId)?.pinned.includes(at.eventId) ?? false;
+			const eventId = at.eventId;
 			act.push({
 				label: pinned ? 'Unpin' : 'Pin',
 				icon: pinned ? 'icon-[lucide--pin-off]' : 'icon-[lucide--pin]',
 				run: () => sdk.pin({ roomId, eventId, pinned: !pinned }).catch((e) => toast(e.message, { tone: 'danger' }))
 			});
 		}
-		const target = item.eventId ? { roomId, threadRoot, eventId: item.eventId } : undefined;
+		const target = at.eventId ? { roomId, threadRoot, eventId: at.eventId } : undefined;
 		if (target && (c.type === 'text' || c.type === 'media' || c.type === 'location')) act.push({ label: 'Forward', icon: 'icon-[lucide--forward]', run: () => openMessageDialog('forward', target) });
 		if (c.type === 'media') act.push({ label: 'Download', icon: 'icon-[lucide--download]', run: () => download(c.media.source, c.filename, c.media.mimetype) });
 		const words = wordsOf(c);
 		if (words !== undefined) copy.push({ label: 'Copy text', icon: 'icon-[lucide--copy]', run: () => navigator.clipboard.writeText(words) });
-		if (item.eventId) copy.push({ label: 'Copy link', icon: 'icon-[lucide--link]', run: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: item.eventId })) });
+		if (at.eventId) copy.push({ label: 'Copy link', icon: 'icon-[lucide--link]', run: async () => navigator.clipboard.writeText(await sdk.permalink({ roomId, eventId: at.eventId })) });
 		if (target) copy.push({ label: 'View source', icon: 'icon-[lucide--code-xml]', run: () => openMessageDialog('source', target) });
 		const items: MenuItem[] = [answer, act, copy].filter((g) => g.length).flatMap((g, i) => g.map((it, j) => (i > 0 && j === 0 ? { ...it, divided: true } : it)));
-		if (target && !item.isOwn && c.type !== 'redacted') items.push({ label: 'Report', icon: 'icon-[lucide--flag]', danger: true, divided: true, run: () => openMessageDialog('report', target) });
-		if (item.send?.state === 'failed') items.push({ label: 'Retry sending', icon: 'icon-[lucide--rotate-cw]', run: () => sdk.retrySend({ roomId, threadRoot, itemId: item.id }) });
-		if (c.type !== 'redacted' && (item.isOwn || canRedactOther)) {
+		if (target && !at.isOwn && c.type !== 'redacted') items.push({ label: 'Report', icon: 'icon-[lucide--flag]', danger: true, divided: true, run: () => openMessageDialog('report', target) });
+		if (at.send?.state === 'failed') items.push({ label: 'Retry sending', icon: 'icon-[lucide--rotate-cw]', run: () => sdk.retrySend({ roomId, threadRoot, itemId: at.id }) });
+		if (c.type !== 'redacted' && (at.isOwn || canRedactOther)) {
 			items.push({
-				label: item.isLocal && item.send?.state !== 'sent' ? 'Cancel sending' : 'Delete',
+				label: at.isLocal && at.send?.state !== 'sent' ? 'Cancel sending' : 'Delete',
 				icon: 'icon-[lucide--trash-2]',
 				danger: true,
 				divided: !items.some((i) => i.danger),
 				run: () =>
-					item.isLocal && item.send?.state !== 'sent' || instant
-						? sdk.redact({ roomId, threadRoot, itemId: item.id }).catch((e) => toast(e.message, { tone: 'danger' }))
-						: deleteMessage({ roomId, threadRoot, itemId: item.id })
+					at.isLocal && at.send?.state !== 'sent' || instant
+						? sdk.redact({ roomId, threadRoot, itemId: at.id }).catch((e) => toast(e.message, { tone: 'danger' }))
+						: deleteMessage({ roomId, threadRoot, itemId: at.id })
 			});
 		}
 		return items;
@@ -107,15 +114,15 @@
 	function more(e: MouseEvent) {
 		const items = actions();
 		// Where it was: the toolbar holding it may be gone by the time a picker opens from the menu.
-		const at = (e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement)).getBoundingClientRect();
-		const anchor = { getBoundingClientRect: () => at } as HTMLElement;
-		const mine = new Set(item.reactions.filter((r) => r.mine).map((r) => r.key));
+		const place = (e.currentTarget instanceof HTMLElement ? e.currentTarget : (e.target as HTMLElement)).getBoundingClientRect();
+		const anchor = { getBoundingClientRect: () => place } as HTMLElement;
+		const mine = new Set(at.reactions.filter((r) => r.mine).map((r) => r.key));
 		const quick = canReact && [
 			...reactions.list.map((key) => ({ label: `React ${key}`, glyph: key.startsWith('mxc://') ? emote(key) : key, checked: mine.has(key), run: () => (haptic(), react(key)) })),
-			{ label: 'More reactions', glyph: 'icon-[lucide--smile-plus]', quiet: true, run: () => pickEmoji(anchor, react, { roomId }) }
+			{ label: 'More reactions', glyph: 'icon-[lucide--smile-plus]', quiet: true, run: () => pickEmoji(anchor, (key) => react(key), { roomId }) }
 		];
 		// From the toolbar's button too it goes by place: the button leaves with the pointer.
-		openMenu(e.type === 'contextmenu' ? e : new MouseEvent('contextmenu', { clientX: at.left, clientY: at.bottom + 4 }), items, { quick: quick || undefined, label: 'Message' });
+		openMenu(e.type === 'contextmenu' ? e : new MouseEvent('contextmenu', { clientX: place.left, clientY: place.bottom + 4 }), items, { quick: quick || undefined, label: 'Message' });
 	}
 
 	// The hover toolbar is only built while it can be seen: a long history is hundreds of
@@ -167,6 +174,22 @@
 	const replyColor = $derived(item.replyTo?.state === 'ready' && item.replyTo.senderId ? nameColor(people.extended(item.replyTo.senderId)) : undefined);
 </script>
 
+{#snippet grid(photos: TEvent[])}
+	{const columns = $derived(photos.length > 6 ? 3 : 2)}
+	{const lead = $derived(photos.length % columns)}
+	<div class="grid w-[min(420px,70vw)] max-w-full grid-cols-6 gap-[3px]" role="group" aria-label="{photos.length} photos">
+		{#each photos as p, i (p.id)}
+			{#if p.content.type === 'media'}
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<div class="relative overflow-hidden rounded-[18px] {i < lead ? (lead === 1 ? 'aspect-video' : 'aspect-[3/2]') : 'aspect-square'} {over === i && hovered ? 'brightness-95' : ''}" style="grid-column: span {6 / (i < lead ? lead : columns)}"
+					onpointerenter={() => (over = i)} onfocusin={() => (over = i)} ontouchstartcapture={() => (over = i)}>
+					<Media cell content={p.content} progress={p.send?.state === 'sending' ? p.send.progress : undefined} from={{ id: p.senderId, name, avatar: p.senderAvatar, ts: p.ts }} />
+				</div>
+			{/if}
+		{/each}
+	</div>
+{/snippet}
+
 {#snippet content()}
 	<div class={item.send && item.send.state !== 'sent' ? (item.send.state === 'failed' ? 'text-danger' : 'opacity-55') : ''}>
 		{#if c.type === 'text'}
@@ -176,9 +199,9 @@
 			{/if}
 		{:else if c.type === 'media'}
 			{#if c.caption}<MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} />{/if}
-			{#key c.media.source}
+			{#if photos}<div class="mt-1">{@render grid(photos)}</div>{:else}{#key c.media.source}
 				<Media content={c} progress={item.send?.state === 'sending' ? item.send.progress : undefined} from={{ id: item.senderId, name, avatar: item.senderAvatar, ts: item.ts }} />
-			{/key}
+			{/key}{/if}
 		{:else if c.type === 'redacted'}
 			<p class="flex items-center gap-1.5 text-[14px] text-subtle italic"><span class="icon-[lucide--ban] size-3.5"></span>Deleted</p>
 		{:else if c.type === 'utd'}
@@ -236,7 +259,7 @@
 					aria-label="{r.key.startsWith('mxc://') ? 'Custom emoji' : r.key} {r.count}: {r.senders.map(nameOf).join(', ')}"
 					aria-pressed={r.mine}
 					oncontextmenu={(e) => (e.preventDefault(), e.stopPropagation(), showTip(e.currentTarget, r.senders.map(nameOf).join(', ')))}
-					onclick={() => react(r.key)}
+					onclick={() => react(r.key, photos?.find((p) => p.reactions.some((x) => x.key === r.key && x.mine)) ?? photos?.find((p) => p.reactions.some((x) => x.key === r.key)) ?? item)}
 				>
 					{#if r.key.startsWith('mxc://')}
 						<MxcImage mxc={r.key} size={32} class="size-5 object-contain {popped === r.key ? 'animate-react' : ''}" />
@@ -247,7 +270,7 @@
 				</button>
 			{/each}
 			{#if canReact}
-			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" {@attach tip('Add reaction')} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}>
+			<button class="grid h-7 w-9 place-items-center rounded-full text-subtle opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-hover hover:text-fg pointer-coarse:hidden" {@attach tip('Add reaction')} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, (key) => react(key), { roomId })}>
 					<span class="icon-[lucide--smile-plus] size-4"></span>
 				</button>
 			{/if}
@@ -271,24 +294,24 @@
 {#snippet toolbar(cls: string, withTime = false)}
 	{#if c.type !== 'redacted' && hovered}
 		<div class="floating animate-toolbar z-10 flex items-center gap-px rounded-full p-1 {cls}" role="toolbar">
-			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(item.ts)}>{time(item.ts)}</time>{/if}
+			{#if withTime}<time class="px-2 text-[11px] whitespace-nowrap text-subtle tabular-nums select-none" title={fullTime(at.ts)}>{time(at.ts)}</time>{/if}
 			{#if canReact}
 				{#each reactions.list as q (q)}
 					<button class="grid size-8 place-items-center rounded-full text-[17px] hover:bg-hover" {@attach tip(`React ${q.startsWith('mxc://') ? '' : q}`)} aria-label={`React ${q}`} onclick={() => react(q)}>
 						{#if q.startsWith('mxc://')}<MxcImage mxc={q} size={48} class="size-5 object-contain" />{:else}{q}{/if}
 					</button>
 				{/each}
-				<button class="icon-btn size-8 rounded-full" {@attach tip('Add reaction')} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, react, { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Add reaction')} aria-label="Add reaction" onclick={(e) => pickEmoji(e.currentTarget, (key) => react(key), { roomId })}><span class="icon-[lucide--smile-plus] size-[18px]"></span></button>
 				<span class="mx-0.5 h-5 w-px bg-line"></span>
 			{/if}
-			{#if item.canReply}
-				<button class="icon-btn size-8 rounded-full" {@attach tip('Reply')} aria-label="Reply" onclick={() => composer.reply(item)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
+			{#if at.canReply}
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Reply')} aria-label="Reply" onclick={() => composer.reply(at)}><span class="icon-[lucide--reply] size-[18px]"></span></button>
 			{/if}
-			{#if !threadRoot && item.eventId}
-				<button class="icon-btn size-8 rounded-full" {@attach tip('Thread')} aria-label="Thread" onclick={() => ui.openThread(item.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
+			{#if !threadRoot && at.eventId}
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Thread')} aria-label="Thread" onclick={() => ui.openThread(at.eventId)}><span class="icon-[lucide--messages-square] size-[18px]"></span></button>
 			{/if}
-			{#if canEdit(item)}
-				<button class="icon-btn size-8 rounded-full" {@attach tip('Edit')} aria-label="Edit" onclick={() => composer.edit(item)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
+			{#if canEdit(at)}
+				<button class="icon-btn size-8 rounded-full" {@attach tip('Edit')} aria-label="Edit" onclick={() => composer.edit(at)}><span class="icon-[lucide--pencil] size-[18px]"></span></button>
 			{/if}
 			{#if held.shift}
 				<!-- Shift held: everything from the menu, laid out; Delete doesn't ask. -->
@@ -354,7 +377,10 @@
 						{/if}
 					</button>
 				{/if}
-				{#if c.type === 'media'}
+				{#if photos && c.type === 'media'}
+					{@render grid(photos)}
+					{#if c.caption}<div class="bubble relative {item.isOwn ? 'mine' : ''}"><MessageBody body={c.caption} html={c.captionHtml} edited={item.edited} /></div>{/if}
+				{:else if c.type === 'media'}
 					<div class="relative max-w-full">
 						<!-- Pictures fill a rounded frame; a file or a recording keeps its own pill (the frame clipped its ends). -->
 						<div class={c.kind === 'image' || c.kind === 'video' || c.kind === 'sticker' ? 'overflow-hidden rounded-[18px] [&>*]:mt-0! [&>*]:rounded-none' : '[&>*]:mt-0!'}>

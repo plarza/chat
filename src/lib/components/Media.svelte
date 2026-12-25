@@ -8,7 +8,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { lightbox } from './Lightbox.svelte';
 
-	let { content, progress, from }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number }; from?: { id: string; name: string; avatar?: string; ts?: number } } = $props();
+	let { content, progress, from, cell = false }: { content: Extract<TContent, { type: 'media' }>; progress?: { current: number; total: number }; from?: { id: string; name: string; avatar?: string; ts?: number }; /** Fills a tile of a grid, cropped to it. */ cell?: boolean } = $props();
 
 	// Shown whole, scaled down to fit: wide screenshots stay wide and tall ones tall, never cropped.
 	const MAX_W = 480;
@@ -146,13 +146,13 @@
 {#if content.kind === 'image' || content.kind === 'sticker'}
 	<button
 		{@attach fromAction(lazy)}
-		class="relative mt-1 block overflow-hidden rounded-[18px] {content.kind === 'sticker' ? '' : 'bg-raised'}"
-		style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%"
+		class={cell ? 'block size-full bg-raised' : ['relative mt-1 block overflow-hidden rounded-[18px]', { 'bg-raised': content.kind !== 'sticker' }]}
+		style={cell ? undefined : `width:${box.w}px;aspect-ratio:${box.w}/${box.h};max-width:100%`}
 		onclick={() => failed ? attempt++ : open()}
 		aria-label="{failed ? 'Retry' : 'Open'} {content.filename}"
 	>
 		{#if src}
-			<img {src} alt={content.caption ?? content.filename} class="{src === cached ? '' : 'animate-fade'} size-full object-contain" draggable="false" decoding="async" />
+			<img {src} alt={content.caption ?? content.filename} class="{src === cached ? '' : 'animate-fade'} size-full {cell ? 'object-cover' : 'object-contain'}" draggable="false" decoding="async" />
 		{:else if failed}
 			<span class="flex size-full items-center justify-center gap-2 text-sm text-subtle"><span class="icon-[lucide--refresh-cw] size-4"></span>Retry image</span>
 		{:else}
@@ -161,7 +161,7 @@
 		{@render uploading()}
 	</button>
 {:else if content.kind === 'video'}
-	<div {@attach fromAction(lazy)} class="relative mt-1 overflow-hidden rounded-[18px] bg-black" style="width:{box.w}px;aspect-ratio:{box.w}/{box.h};max-width:100%">
+	<div {@attach fromAction(lazy)} class={cell ? 'relative size-full bg-black' : 'relative mt-1 overflow-hidden rounded-[18px] bg-black'} style={cell ? undefined : `width:${box.w}px;aspect-ratio:${box.w}/${box.h};max-width:100%`}>
 		{#if playing}
 			<!-- svelte-ignore a11y_media_has_caption -->
 			<video src={playing} poster={src} controls {@attach startPlayback} class="size-full" playsinline onerror={playbackFailed}></video>

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { keyOf, timelineRows } from '../src/lib/client/timeline-rows';
+import { joined, keyOf, timelineRows } from '../src/lib/client/timeline-rows';
 import type { TEvent } from '../src/lib/protocol';
 
 const event = (id: string, type = 'text') => ({
@@ -32,4 +32,15 @@ test('a synced marker on a folded reaction survives filtering and pagination', (
 		event('old'), event('read'), { kind: 'readMarker', id: 'read' }, event('new')
 	], { ...options, fullyRead: 'reaction' });
 	expect(rows.map(keyOf)).toEqual(['old', 'read', 'read-marker', 'new']);
+});
+
+test('photos sent together are one row, and a caption, a reply or a minute between starts another', () => {
+	const photo = (id: string, ts: number, more: object = {}) => ({ ...event(id), ts, reactions: [], readBy: [], content: { type: 'media', kind: 'image', filename: id, media: { source: id } }, ...more }) as unknown as TEvent;
+	const project = timelineRows();
+	const items = [photo('a', 0), photo('b', 1000), photo('c', 2000), photo('d', 90_000), photo('e', 91_000, { replyTo: { eventId: 'a' } })];
+	const rows = project(items, options);
+	expect(rows.map((r) => ('photos' in r ? (r.photos?.map((p) => p.id) ?? [keyOf(r)]) : []))).toEqual([['a', 'b', 'c'], ['d'], ['e']]);
+	expect(project([...items], options)[0]).toBe(rows[0]);
+	const like = (mine: boolean) => ({ key: '👍', count: 1, mine, senders: [mine ? 'me' : 'a'] });
+	expect(joined([photo('a', 0, { reactions: [like(false)] }), photo('b', 1, { reactions: [like(true)] })]).reactions).toEqual([{ key: '👍', count: 2, mine: true, senders: ['a', 'me'] }]);
 });
