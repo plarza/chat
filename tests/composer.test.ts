@@ -18,7 +18,7 @@ const openRoom = async (name: RegExp) => {
 	await page.getByRole('button', { name }).first().click();
 	await page.waitForTimeout(500);
 };
-const current = () => page.locator('aside li button.row[aria-current="page"]').first().innerText();
+const current = () => page.locator('aside [data-room-key] button.row[aria-current="page"]').first().innerText();
 
 test('a draft stays with its room through Alt+↑/↓, and no old message comes back', async () => {
 	await openRoom(/^general/);

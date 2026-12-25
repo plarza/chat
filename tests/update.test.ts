@@ -113,6 +113,14 @@ function copy() {
 	return dir;
 }
 
+/** What a search finds once it no longer says that history is still coming in. */
+async function found(e: Engine, term: string, roomId: string) {
+	for (let advance = false; ; advance = true) {
+		const page = await e.call('searchPage', { term, roomIds: [roomId], limit: LONG + 9, advance });
+		if (!page.pending) return page.hits.map((h) => h.text);
+	}
+}
+
 /** Everything the old app had, offline: signed in, each chat whole and in order, the queue as it was. */
 async function check(e: Engine) {
 	const rooms = await e.when(() => (e.events.findLast((x) => x.ev === 'rooms')?.data as RoomList | undefined), 'the chats', 5_000);
@@ -120,9 +128,8 @@ async function check(e: Engine) {
 	await e.subscribe(`timeline:${secret}`);
 	const all = bodies(shown(e, `timeline:${secret}`));
 	expect(all.slice(-24)).toEqual([...Array.from({ length: 20 }, (_, i) => [`ana ${i}`, `ben ${i}`]).flat(), 'waiting 0', 'waiting 1', 'waiting 2', 'after the file'].slice(-24));
-	const hits = await e.search({ term: 'long', roomIds: [long], limit: LONG + 9 });
-	expect(hits.map((h) => h.text)).toEqual(Array.from({ length: LONG }, (_, i) => `long ${LONG - 1 - i}`));
-	expect((await e.search({ term: 'en 1', roomIds: [secret] })).map((h) => h.text)).toContain('ben 1');
+	expect(await found(e, 'long', long)).toEqual(Array.from({ length: LONG }, (_, i) => `long ${LONG - 1 - i}`));
+	expect(await found(e, 'en 1', secret)).toContain('ben 1');
 }
 
 test('killed at any moment, it carries on where it was and has everything', async () => {
@@ -199,5 +206,5 @@ test('the same device goes on: keys, backup and the queue, each message once', a
 	await fresh.signIn(HS, 'ana', PASSWORD);
 	await fresh.until('rooms', '"Secret"');
 	await fresh.call('recover', recovery);
-	expect((await fresh.search({ term: 'ben 0', roomIds: [secret] }))[0]?.text).toBe('ben 0');
+	expect(await found(fresh, 'ben 0', secret)).toContain('ben 0');
 }, 300_000);

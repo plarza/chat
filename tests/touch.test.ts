@@ -18,7 +18,7 @@ beforeAll(async () => {
 	phone.on('pageerror', (e) => errors.push(e.message));
 	await phone.goto(APP);
 	await phone.waitForSelector('text=paradoxes', { timeout: 60_000 });
-	await phone.locator('aside li button.row', { hasText: 'general' }).first().click();
+	await phone.locator('aside [data-room-key] button.row', { hasText: 'general' }).first().click();
 	await phone.locator('article[data-can-react]').last().waitFor();
 	await phone.waitForTimeout(800);
 }, 90_000);

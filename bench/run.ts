@@ -147,7 +147,7 @@ async function until(page: Page, cond: string, timeout = 60_000): Promise<number
 }
 
 // A virtual list exposes its logical size. Still require painted row controls.
-const ROWS = `(document.querySelector('aside ul li button.row') ? Number(document.querySelector('aside [data-room-count]')?.dataset.roomCount ?? document.querySelectorAll('aside ul li').length) : 0)`;
+const ROWS = `(document.querySelector('aside [data-room-key] button.row') ? Number(document.querySelector('aside [data-room-count]')?.dataset.roomCount ?? document.querySelectorAll('aside [data-room-key]').length) : 0)`;
 const MESSAGES = `document.querySelectorAll('section [data-item-id]').length`;
 const SIGNIN = `!!document.querySelector('input[autocomplete=url]')`;
 const settle = (page: Page, ms = 1500) => page.waitForTimeout(ms);
@@ -209,9 +209,9 @@ await phase('firstVisit', async () => {
 /** Opens the big room from the list, as a person would. */
 async function openBig() {
 	await until(page, `${ROWS} >= 20`, 60_000);
-	const current = await page.evaluate(() => document.querySelector('aside ul li button[aria-current=page]')?.textContent ?? '');
-	if (!current.includes('General')) await page.click('aside ul li button:has-text("General")', { timeout: 20_000 });
-	if (Number.isNaN(await until(page, `${MESSAGES} >= 10 && !!document.querySelector('aside ul li button[aria-current=page]')?.textContent?.includes('General')`)))
+	const current = await page.evaluate(() => document.querySelector('aside [data-room-key] button[aria-current=page]')?.textContent ?? '');
+	if (!current.includes('General')) await page.click('aside [data-room-key] button:has-text("General")', { timeout: 20_000 });
+	if (Number.isNaN(await until(page, `${MESSAGES} >= 10 && !!document.querySelector('aside [data-room-key] button[aria-current=page]')?.textContent?.includes('General')`)))
 		throw new Error('the big room never showed its messages');
 	await settle(page, 1000);
 }
@@ -257,7 +257,7 @@ async function switchTo(index: number) {
 			new Promise<{ ms: number; live: number; shell: number; long: number }>((resolve, reject) => {
 				const section = () => document.querySelector('section');
 				section()?.querySelectorAll('[data-item-id]').forEach((e) => e.setAttribute('data-bench-old', ''));
-				const target = document.querySelectorAll<HTMLButtonElement>('aside ul li button')[i];
+				const target = document.querySelectorAll<HTMLButtonElement>('aside [data-room-key] button')[i];
 				if (!target) return reject(new Error(`no room ${i}`));
 				if (target.getAttribute('aria-current') === 'page') return resolve({ ms: -1, live: -1, shell: -1, long: 0 });
 				let long = 0;

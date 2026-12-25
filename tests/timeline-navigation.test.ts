@@ -7,7 +7,7 @@ const app = serve();
 // is too short to center the hit. Both subsequent pages arrive in one commit.
 async function openHistory(update = false) {
 	await page.goto(app);
-	await page.locator('aside li button.row', { hasText: 'paradoxes' }).first().click();
+	await page.locator('aside [data-room-key] button.row', { hasText: 'paradoxes' }).first().click();
 	await page.waitForSelector('article[data-event-id]');
 	await page.evaluate(async (update) => {
 		const { TimelineView } = await import('/src/lib/client/timeline.svelte.ts' as string);
@@ -39,7 +39,7 @@ async function openHistory(update = false) {
 test('a decade-old hit stays centered as history and row heights change, until the reader moves', async () => {
 	await openHistory();
 	const result = await page.evaluate(async () => {
-		const box = document.querySelector<HTMLElement>('[data-timeline]')!;
+		const box = document.querySelector<HTMLElement>('[data-timeline] .aza-scroller')!;
 		const settle = async () => {
 			for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
 		};
@@ -63,7 +63,7 @@ test('a decade-old hit stays centered as history and row heights change, until t
 test('rapid scrollbar reversals paint messages on every frame and prepending preserves the reading position', async () => {
 	await openHistory();
 	const result = await page.evaluate(async () => {
-		const box = document.querySelector<HTMLElement>('[data-timeline]')!;
+		const box = document.querySelector<HTMLElement>('[data-timeline] .aza-scroller')!;
 		const frame = () => new Promise(requestAnimationFrame);
 		(window as any).grow();
 		for (let i = 0; i < 6; i++) await frame();
@@ -99,7 +99,7 @@ test('the newest jump wins across a resize, a manual scroll and a return to live
 	await openHistory();
 	const ids = await page.evaluate(async () => {
 		const { ui } = await import('/src/lib/client/state.svelte.ts' as string);
-		const box = document.querySelector<HTMLElement>('[data-timeline]')!;
+		const box = document.querySelector<HTMLElement>('[data-timeline] .aza-scroller')!;
 		const settle = async () => {
 			for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
 		};

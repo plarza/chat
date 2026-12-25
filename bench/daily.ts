@@ -86,7 +86,7 @@ try {
 		await page.fill('input[autocomplete=username]', 'bench');
 		await page.fill('input[autocomplete=current-password]', PASSWORD);
 		await page.press('input[autocomplete=current-password]', 'Enter');
-		const rooms = page.locator('aside ul li button.row');
+		const rooms = page.locator('aside [data-room-key] button.row');
 		await rooms.nth(24).waitFor();
 		const general = rooms.filter({ hasText: 'General' }).first();
 		await general.click();
@@ -213,7 +213,7 @@ try {
 			await page.locator('aside [aria-current=page]').last().waitFor();
 			await page.keyboard.press('Alt+ArrowUp');
 			await page.waitForFunction(
-				(n) => document.querySelector('aside li[aria-posinset="' + (n - 1) + '"] [aria-current=page]') !== null,
+				(n) => document.querySelector('aside [aria-posinset="' + (n - 1) + '"] [aria-current=page]') !== null,
 				total
 			);
 		}

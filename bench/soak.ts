@@ -23,7 +23,7 @@ const errors: string[] = [];
 let phase = 'setup';
 
 async function open(p: Page) {
-	await p.locator('aside li', { hasText: 'Soak' }).first().click();
+	await p.locator('aside [data-room-key]', { hasText: 'Soak' }).first().click();
 	await p.locator('section textarea').waitFor();
 }
 

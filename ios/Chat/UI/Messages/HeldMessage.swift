@@ -135,11 +135,11 @@ struct HeldMessage: View {
                     .offset(x: held.frame.minX, y: shown ? place.bubble.minY : held.frame.minY)
                 if canReact {
                     faces.onGeometryChange(for: CGSize.self) { $0.size } action: { sizes.faces = $0 }
-                        .scaleEffect(shown ? 1 : 0.5, anchor: mine ? .bottomTrailing : .bottomLeading)
+                        .modifier(Unfold(shown: shown, still: reduceMotion, from: mine ? .bottomTrailing : .bottomLeading))
                         .offset(x: place.faces.x, y: place.faces.y)
                 }
                 menu.onGeometryChange(for: CGSize.self) { $0.size } action: { sizes.menu = $0 }
-                    .scaleEffect(shown ? 1 : 0.5, anchor: mine ? .topTrailing : .topLeading)
+                    .modifier(Unfold(shown: shown, still: reduceMotion, from: mine ? .topTrailing : .topLeading))
                     .offset(x: place.menu.x, y: place.menu.y)
             }
             .ignoresSafeArea()
@@ -303,6 +303,17 @@ struct HeldMessage: View {
         .padding(.vertical, 6)
         .frame(width: 256)
         .modifier(Raised(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
+    }
+}
+
+/// Grows out of the message's corner and goes back into it. It's there and gone within the first
+/// part of the movement, as one piece, so it's never a small solid card lying on the words behind.
+private struct Unfold: ViewModifier {
+    let shown: Bool, still: Bool, from: UnitPoint
+    func body(content: Content) -> some View {
+        content.compositingGroup()
+            .scaleEffect(shown || still ? 1 : 0.5, anchor: from)
+            .animation(.easeOut(duration: 0.1)) { $0.opacity(shown ? 1 : 0) }
     }
 }
 

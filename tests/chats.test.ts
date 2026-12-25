@@ -23,7 +23,7 @@ const load = async (showUpdates: boolean) => {
 	await page.reload();
 	await page.waitForSelector('text=paradoxes', { timeout: 60_000 });
 };
-const row = (name: string) => page.locator('aside li button.row', { hasText: name }).first();
+const row = (name: string) => page.locator('aside [data-room-key] button.row', { hasText: name }).first();
 
 test('a malformed room link still opens Chat and the next room has a working link', async () => {
 	await page.goto(APP + '#!%xy');
@@ -59,7 +59,7 @@ test('Return in the search opens the best match, and clears the search', async (
 	const search = page.locator('aside [data-search] input');
 	await search.fill('para');
 	await search.press('Enter');
-	await page.locator('aside li button.row[aria-current="page"]', { hasText: 'paradoxes' }).waitFor({ timeout: 5000 });
+	await page.locator('aside [data-room-key] button.row[aria-current="page"]', { hasText: 'paradoxes' }).waitFor({ timeout: 5000 });
 	expect(await search.inputValue()).toBe('');
 }, 30_000);
 
@@ -109,7 +109,7 @@ test('a phone or tablet reveals the selected message under the search pane', asy
 		const p = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
 		try {
 			await p.goto(APP);
-			await p.locator('aside li button.row', { hasText: 'paradoxes' }).first().tap();
+			await p.locator('aside [data-room-key] button.row', { hasText: 'paradoxes' }).first().tap();
 			await p.getByRole('button', { name: 'Search', exact: true }).tap();
 			const pane = p.locator('aside[aria-label="Search"]');
 			await pane.getByPlaceholder('Search messages').fill('box');
@@ -126,7 +126,7 @@ test('on a phone, going back from a chat with its settings open leaves the list 
 	const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 	await phone.goto(APP);
 	await phone.waitForSelector('text=paradoxes', { timeout: 60_000 });
-	await phone.locator('aside li button.row', { hasText: 'paradoxes' }).first().click();
+	await phone.locator('aside [data-room-key] button.row', { hasText: 'paradoxes' }).first().click();
 	await phone.locator('header').getByRole('button', { name: 'More' }).click();
 	await phone.getByRole('menuitem', { name: 'Settings' }).click();
 	await phone.getByRole('heading', { name: 'Chat settings' }).waitFor({ timeout: 5000 });
@@ -135,7 +135,7 @@ test('on a phone, going back from a chat with its settings open leaves the list 
 	await phone.locator('section[aria-label="paradoxes"] header').getByRole('button', { name: 'Back', exact: true }).click();
 	await phone.waitForTimeout(800);
 	expect(await phone.getByRole('heading', { name: 'Chat settings' }).count()).toBe(0);
-	expect(await phone.locator('aside li button.row', { hasText: 'quantum' }).first().isVisible()).toBe(true);
+	expect(await phone.locator('aside [data-room-key] button.row', { hasText: 'quantum' }).first().isVisible()).toBe(true);
 	await phone.close();
 }, 60_000);
 

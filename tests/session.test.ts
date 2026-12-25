@@ -32,7 +32,7 @@ const APP = serve(() => ({ VITE_HOMESERVER: HS }));
 
 afterAll(() => removeHomeservers([name]));
 
-const hello = (p = page) => p.locator('aside ul li', { hasText: 'Hello' }).waitFor({ timeout: 60_000 });
+const hello = (p = page) => p.locator('aside [data-room-key]', { hasText: 'Hello' }).waitFor({ timeout: 60_000 });
 
 test('signs in, and a reload restores the session', async () => {
 	await page.goto(APP);
@@ -83,7 +83,7 @@ test('reloading a tab restores its unsent draft without sharing it with a differ
 	const draft = 'Still writing 🌱';
 	const open = async () => {
 		await hello(second);
-		await second.click('aside ul li:has-text("Hello")');
+		await second.click('aside [data-room-key]:has-text("Hello")');
 		await second.locator('section textarea').waitFor();
 	};
 	try {
@@ -156,7 +156,7 @@ test('a session whose store is gone opens on sign-in, holding none of the store\
 	await p.fill('input[autocomplete=username]', 'tester');
 	await p.fill('input[autocomplete=current-password]', 'bench-password');
 	await p.press('input[autocomplete=current-password]', 'Enter');
-	await p.locator('aside ul li', { hasText: 'Hello' }).waitFor({ timeout: 90_000 });
+	await p.locator('aside [data-room-key]', { hasText: 'Hello' }).waitFor({ timeout: 90_000 });
 	expect(await p.locator('body').innerText()).not.toContain('OPFS');
 	await ctx.close();
 }, 240_000);
@@ -168,7 +168,7 @@ test('closing the tab that runs the engine, another tab takes it over and carrie
 	await hello(second);
 	await page.close();
 	await tester.send(roomId, { msgtype: 'm.text', body: 'after the first tab closed' });
-	await second.click('aside ul li:has-text("Hello")');
+	await second.click('aside [data-room-key]:has-text("Hello")');
 	await second.getByText('after the first tab closed').first().waitFor({ timeout: 60_000 });
 	setPage(second);
 }, 120_000);
@@ -212,7 +212,7 @@ test('a resize cannot pull a newer thumb drag back to the previous row', async (
 
 /** Opens search in the open chat and looks for `term`. */
 async function searchFor(p: typeof page, term: string) {
-	await p.click('aside ul li:has-text("Hello")');
+	await p.click('aside [data-room-key]:has-text("Hello")');
 	if (!(await p.locator('aside[aria-label="Search"]').isVisible())) await p.click('button[aria-label="Search"]');
 	await p.fill('aside[aria-label="Search"] input', term);
 	await p.press('aside[aria-label="Search"] input', 'Enter');
@@ -339,7 +339,7 @@ test('an engine that stops answering is started over, and the app carries on', a
 	const app = await page.context().newPage();
 	await app.goto(APP);
 	await hello(app);
-	await app.click('aside ul li:has-text("Hello")');
+	await app.click('aside [data-room-key]:has-text("Hello")');
 	await tester.send(roomId, { msgtype: 'm.text', body: 'before' });
 	await app.getByText('before').first().waitFor({ timeout: 30_000 });
 
@@ -404,7 +404,7 @@ test('sign-out removes local access in every tab while the server is still revok
 		await Promise.race([started.promise, Bun.sleep(10_000).then(() => { throw new Error('No logout request'); })]);
 		for (const tab of [a, b]) {
 			await tab.getByText('Sign in to Chat').waitFor({ timeout: 5000 });
-			expect(await tab.locator('aside ul li').count()).toBe(0);
+			expect(await tab.locator('aside [data-room-key]').count()).toBe(0);
 		}
 		expect(await b.evaluate(async () => {
 			const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);

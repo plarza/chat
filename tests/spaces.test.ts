@@ -75,7 +75,7 @@ const noDialog = () => page.locator('dialog').first().waitFor({ state: 'detached
 /** A space in the rail. */
 const space = (label: string) => page.locator(`button.tile[aria-label="${label}"]`);
 /** A room in the list. */
-const room = (text: string) => page.locator('aside li button.row', { hasText: text }).first();
+const room = (text: string) => page.locator('aside [data-room-key] button.row', { hasText: text }).first();
 /** A row in the open dialog. */
 const choice = (text: string) => page.locator('dialog[open] button', { hasText: text }).first();
 

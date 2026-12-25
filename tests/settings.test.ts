@@ -47,7 +47,7 @@ test('your avatar is in the sidebar, over the +, and nowhere else', async () => 
 test('it opens your settings in the sidebar, in place of the chats', async () => {
 	await open();
 	await sidebar().getByRole('button', { name: 'Appearance' }).waitFor({ timeout: 5000 });
-	expect(await sidebar().locator('li button.row').count()).toBe(0);
+	expect(await sidebar().locator('[data-room-key] button.row').count()).toBe(0);
 	// The room stays open beside them.
 	expect(await page.locator('section[aria-label]').count()).toBeGreaterThan(0);
 	// The search is ready to type in.
@@ -125,7 +125,7 @@ test('Escape clears the search, then puts settings away', async () => {
 	await emptied();
 	await search().press('Escape');
 	await placeholder(page, 'Search');
-	expect(await sidebar().locator('li button.row').count()).toBeGreaterThan(0);
+	expect(await sidebar().locator('[data-room-key] button.row').count()).toBeGreaterThan(0);
 }, 30_000);
 
 test('⌘, opens them, and again closes them', async () => {

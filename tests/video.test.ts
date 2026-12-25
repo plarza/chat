@@ -21,7 +21,7 @@ test('a captioned portrait video survives upload, an immediate second send and p
 	await page.fill('input[autocomplete=username]', 'sender');
 	await page.fill('input[autocomplete=current-password]', 'bench-password');
 	await page.press('input[autocomplete=current-password]', 'Enter');
-	await page.click('aside ul li:has-text("Video test")');
+	await page.click('aside [data-room-key]:has-text("Video test")');
 	const box = page.locator('section textarea');
 	await page.locator('section .composer input[type=file]').setInputFiles('tests/portrait.mp4');
 	await box.fill('portrait clip');
@@ -44,7 +44,7 @@ test('a captioned portrait video survives upload, an immediate second send and p
 	expect(video.info.duration).toBeGreaterThanOrEqual(1900);
 	expect(video.info.thumbnail_url).toStartWith('mxc://');
 	await page.reload();
-	await page.click('aside ul li:has-text("Video test")');
+	await page.click('aside [data-room-key]:has-text("Video test")');
 	await page.getByRole('button', { name: 'Play video' }).click();
 	await page.waitForFunction(() => {
 		const v = document.querySelector('article video');
@@ -57,7 +57,7 @@ test('an encrypted AVIF and video are readable after the local echo is replaced 
 		name: 'Private media',
 		initial_state: [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }]
 	});
-	const open = () => page.click('aside ul li:has-text("Private media")');
+	const open = () => page.click('aside [data-room-key]:has-text("Private media")');
 	await open();
 	await page.locator('section .composer input[type=file]').setInputFiles(['tests/wide.avif', 'tests/portrait.mp4']);
 	await page.locator('section textarea').press('Enter');

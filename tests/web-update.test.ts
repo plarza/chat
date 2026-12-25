@@ -21,7 +21,7 @@ let server: Awaited<ReturnType<typeof dev>>;
 let ben: Awaited<ReturnType<typeof import('../bench/matrix.ts').account>>;
 let long = '';
 
-const row = (text: string) => page.locator('aside ul li', { hasText: text });
+const row = (text: string) => page.locator('aside ul li, aside [data-room-key]', { hasText: text });
 async function serve(dir: string) {
 	server?.kill();
 	await server?.exited;

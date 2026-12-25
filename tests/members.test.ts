@@ -96,7 +96,7 @@ afterAll(() => {
 	return removeHomeservers([name]);
 }, 30_000);
 
-const row = (text: string) => page.locator('aside li button.row', { hasText: text }).first();
+const row = (text: string) => page.locator('aside [data-room-key] button.row', { hasText: text }).first();
 const pane = () => page.getByRole('complementary', { name: 'Members' });
 const membersButton = () => page.getByRole('button', { name: 'Members' }).first();
 
