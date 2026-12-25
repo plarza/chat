@@ -40,7 +40,8 @@ test('a reaction picked from the menu is added', async () => {
 	await page.keyboard.press('Escape');
 	const before = await message().locator('button[aria-pressed="true"]').count();
 	await message().click({ button: 'right' });
-	const menu = page.getByRole('menu');
+	// The one before it can still be on its way out.
+	const menu = page.getByRole('menu').last();
 	await menu.waitFor();
 	const quick = menu.getByRole('menuitemcheckbox', { name: /^React / });
 	// One not already yours: picking it adds it.

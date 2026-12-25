@@ -234,6 +234,7 @@ pub async fn run(c: Client) {
     let mut ends = 0;
     let mut ended = crate::rt::now_ms();
     let mut failed = 0u32;
+    let mut left = history::pictures::Left::default();
     loop {
         let open = c.views.borrow().values().find(|v| matches!(v.kind, ViewKind::Room | ViewKind::Opening)).map(|v| v.room.clone());
         #[cfg(target_arch = "wasm32")]
@@ -261,7 +262,7 @@ pub async fn run(c: Client) {
                 continue;
             }
             ends = 2;
-            match history::pictures::some(&c, open).await {
+            match history::pictures::some(&c, open, &mut left).await {
                 Ok(true) => {
                     failed = 0;
                     continue;
@@ -274,12 +275,14 @@ pub async fn run(c: Client) {
                 }
             }
         }
+        let connection = history::pictures::changed();
         let (tx, rx) = oneshot::channel();
         *c.pages.wake.borrow_mut() = Some(tx);
         match wait {
             Some(ms) => drop(futures_util::future::select(rx, Box::pin(crate::rt::sleep(ms))).await),
             None => {
-                if rx.await.is_err() {
+                // The engine is gone; or there's something new, or another connection.
+                if let futures_util::future::Either::Left((Err(_), _)) = futures_util::future::select(rx, connection).await {
                     return;
                 }
                 // What woke this may be the first of many.

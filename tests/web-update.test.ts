@@ -1,7 +1,7 @@
 // The update on the web: what the app before this one left in the browser (its store on OPFS, its
 // encryption keys in IndexedDB) opens in this one, at the same address.
 //
-//   tests/remote.sh web-update
+//   tests/remote.sh web-update      (CHAT_OLD=<commit>: the version it updates from)
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { existsSync, symlinkSync } from 'node:fs';
 import type { Browser, BrowserContext, Page } from '../bench/node_modules/playwright-core';
@@ -84,7 +84,7 @@ test('an account of the app before this one is still signed in, with its keys an
 	await page.getByText(`long ${LONG - 1}`).first().waitFor({ timeout: 60_000 });
 	// Its history comes in behind.
 	await Bun.sleep(8_000);
-	expect(await folders()).toContain('.chat');
+	if (!process.env.CHAT_OLD) expect(await folders()).toContain('.chat');
 	await page.goto('about:blank');
 
 	await serve(root);

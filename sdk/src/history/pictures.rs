@@ -3,13 +3,16 @@
 //! across all chats and the open one before the others; what's shown large is fetched when it's
 //! looked at, as ever.
 
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
+use futures_channel::oneshot;
 use futures_util::StreamExt;
 
 use crate::client::Client;
 use crate::error::{Error, Result};
 use crate::media;
+use crate::store::Store;
+use crate::store::previews::PageId;
 
 /// The longest side asked of the server, and kept. A photo of that size is some 9 KB.
 pub const SIDE: u32 = 256;
@@ -32,50 +35,93 @@ pub fn shrink_with(s: Arc<dyn Shrink>) {
 }
 
 /// What may be fetched now: on a connection that costs money, nothing that's only there whole.
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub enum Allowed {
     Nothing,
     Small,
-    #[default]
     All,
 }
 
-static ALLOWED: RwLock<Allowed> = RwLock::new(Allowed::All);
+/// A browser has nothing that makes a picture small, so only those the server does.
+static ALLOWED: RwLock<Allowed> = RwLock::new(if cfg!(target_arch = "wasm32") { Allowed::Small } else { Allowed::All });
 
+/// Those who wait for another connection.
+static WAITING: Mutex<Vec<oneshot::Sender<()>>> = Mutex::new(Vec::new());
+
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn allow(a: Allowed) {
-    if let Ok(mut now) = ALLOWED.write() {
-        *now = a;
+    let Ok(mut now) = ALLOWED.write() else { return };
+    if std::mem::replace(&mut *now, a) != a {
+        drop(now);
+        for w in WAITING.lock().map(|mut w| std::mem::take(&mut *w)).unwrap_or_default() {
+            let _ = w.send(());
+        }
     }
 }
 
 fn allowed() -> Allowed {
-    ALLOWED.read().map(|a| *a).unwrap_or_default()
+    ALLOWED.read().map(|a| *a).unwrap_or(Allowed::Nothing)
+}
+
+/// Resolves when something else may be fetched than now.
+pub fn changed() -> oneshot::Receiver<()> {
+    let (tx, rx) = oneshot::channel();
+    if let Ok(mut w) = WAITING.lock() {
+        w.retain(|w| !w.is_canceled());
+        w.push(tx);
+    }
+    rx
+}
+
+/// Pages that have pictures which can't be fetched on this connection, or that the server fails
+/// at. They're left alone until there's another connection.
+#[derive(Default)]
+pub struct Left {
+    on: Option<Allowed>,
+    pages: Vec<PageId>,
 }
 
 /// Goes through some of the pages that have pictures without a small one. Answers whether there
-/// are more.
-pub async fn some(c: &Client, open: Option<String>) -> Result<bool> {
-    if allowed() == Allowed::Nothing {
+/// are more that can be had now.
+pub async fn some(c: &Client, open: Option<String>, left: &mut Left) -> Result<bool> {
+    some_of(&c.store, open, left, allowed(), || c.stopped.get(), async |source| one(c, &source).await).await
+}
+
+async fn some_of(store: &Store, open: Option<String>, left: &mut Left, on: Allowed, stopped: impl Fn() -> bool, fetch: impl AsyncFn(String) -> Result<Vec<u8>>) -> Result<bool> {
+    if left.on != Some(on) {
+        *left = Left { on: Some(on), pages: vec![] };
+    }
+    if on == Allowed::Nothing {
         return Ok(false);
     }
-    let pages = c.store.unpictured(open, PAGES).await?;
+    let pages = store.unpictured(open, left.pages.clone(), PAGES).await?;
     let more = pages.len() == PAGES;
     for page in pages {
-        let whole = page.missing.iter().any(|source| is_whole(source));
-        if whole && allowed() != Allowed::All {
-            continue;
-        }
-        let mut got = Vec::with_capacity(page.missing.len());
-        let mut all = futures_util::stream::iter(page.missing.clone())
-            .map(|source| async move { (one(c, &source).await, source) })
+        let now: Vec<String> = page.missing.iter().filter(|source| on == Allowed::All || !is_whole(source)).cloned().collect();
+        let mut done = now.len() == page.missing.len();
+        let mut got = Vec::with_capacity(now.len());
+        let mut all = futures_util::stream::iter(now)
+            .map(|source| async { (fetch(source.clone()).await, source) })
             .buffer_unordered(AT_ONCE);
         while let Some((bytes, source)) = all.next().await {
-            got.push((source, bytes?));
-            if c.stopped.get() {
+            match bytes {
+                Ok(bytes) => got.push((source, bytes)),
+                // It fails at this one: the others don't wait for it. (502 to 504 is a server that's away.)
+                Err(e) if e.status() == Some(500) => done = false,
+                Err(e) => return Err(e),
+            }
+            if stopped() {
                 return Ok(false);
             }
         }
-        c.store.pictured(page, got).await?;
+        drop(all);
+        if !done {
+            left.pages.push(page.id.clone());
+        }
+        if done || !got.is_empty() {
+            store.pictured(page, got, done).await?;
+        }
         #[cfg(target_arch = "wasm32")]
         crate::rt::background().await;
     }
@@ -102,4 +148,101 @@ async fn one(c: &Client, source: &str) -> Result<Vec<u8>> {
     #[cfg(target_arch = "wasm32")]
     let small = shrink.shrink(&bytes);
     Ok(small.unwrap_or_default())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::model::EvRecord;
+    use crate::store::Batch;
+    use serde_json::json;
+    use std::cell::RefCell;
+
+    /// A chat of 32 pages, each with a picture the server can make small and one that's encrypted.
+    async fn chat(name: &str) -> (Store, String) {
+        let dir = std::env::temp_dir().join(format!("chat-pictures-{name}-{}", std::process::id())).to_str().unwrap().to_owned();
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::open(&dir, &[0; 32]).await.unwrap();
+        let mut b = Batch::default();
+        for seq in 0..32 * 256_i64 {
+            let info = json!({ "w": 10, "h": 10 });
+            let content = match seq % 256 {
+                7 => json!({ "msgtype": "m.image", "body": "a.jpg", "url": format!("mxc://x/open{seq}"), "info": info }),
+                9 => json!({ "msgtype": "m.image", "body": "b.jpg", "file": { "url": format!("mxc://x/secret{seq}"), "iv": "x", "hashes": {}, "key": {}, "v": "v2" }, "info": info }),
+                _ => json!({ "msgtype": "m.text", "body": "hi" }),
+            };
+            let raw = json!({ "event_id": format!("${seq}"), "type": "m.room.message", "sender": "@a:x", "origin_server_ts": 1_700_000_000_000_i64 + seq * 1000, "content": content }).to_string();
+            b.event("!a:x", &EvRecord { seq, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None }).unwrap();
+        }
+        s.commit(b, false).await.unwrap();
+        while !s.index("@a:x", None, 8, true).await.unwrap().is_empty() {}
+        (s, dir)
+    }
+
+    /// Goes on until it says there's no more, and answers what it asked for; `None` when it wouldn't stop.
+    async fn all(s: &Store, left: &mut Left, on: Allowed, fails: &str) -> Option<Vec<String>> {
+        let asked = RefCell::new(vec![]);
+        for _ in 0..256 {
+            let more = some_of(s, None, left, on, || false, async |source: String| {
+                asked.borrow_mut().push(source.clone());
+                if !fails.is_empty() && source.contains(fails) {
+                    return Err(Error::Server { status: 500, errcode: String::new(), message: String::new(), retry_after_ms: None, body: serde_json::Value::Null });
+                }
+                Ok(vec![7])
+            }).await.unwrap();
+            if !more {
+                return Some(asked.into_inner());
+            }
+        }
+        None
+    }
+
+    fn run(f: impl AsyncFnOnce()) {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f());
+    }
+
+    #[test]
+    fn what_only_wifi_may_fetch_is_left_alone_until_there_is_some() {
+        run(async || {
+            let (s, dir) = chat("wifi").await;
+            let mut left = Left::default();
+            let small = all(&s, &mut left, Allowed::Small, "").await.expect("it rests");
+            assert_eq!(small.len(), 32);
+            assert!(small.iter().all(|x| x.contains("open")));
+            // Woken by a message, it asks for nothing, and stops at once.
+            for _ in 0..4 {
+                assert_eq!(all(&s, &mut left, Allowed::Small, "").await.unwrap(), Vec::<String>::new());
+            }
+            assert_eq!(all(&s, &mut left, Allowed::Nothing, "").await.unwrap(), Vec::<String>::new());
+            let rest = all(&s, &mut left, Allowed::All, "").await.expect("it rests");
+            assert_eq!(rest.len(), 32);
+            assert!(rest.iter().all(|x| x.contains("secret")));
+            assert!(all(&s, &mut Left::default(), Allowed::All, "").await.unwrap().is_empty());
+            s.close();
+            std::fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    #[test]
+    fn one_the_server_fails_at_keeps_no_other_waiting() {
+        run(async || {
+            let (s, dir) = chat("fails").await;
+            let mut left = Left::default();
+            assert_eq!(all(&s, &mut left, Allowed::All, "secret").await.expect("it rests").len(), 64);
+            assert!(all(&s, &mut left, Allowed::All, "secret").await.unwrap().is_empty());
+            s.close();
+            std::fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    #[test]
+    fn another_connection_wakes_it() {
+        allow(Allowed::All);
+        let mut same = changed();
+        allow(Allowed::All);
+        assert_eq!(same.try_recv(), Ok(None));
+        allow(Allowed::Small);
+        assert_eq!(same.try_recv(), Ok(Some(())));
+        allow(Allowed::All);
+    }
 }

@@ -203,7 +203,9 @@ impl Feed {
                 items.clone_from(&view.items);
                 // Said even when its message is outside the window shown.
                 let read = c.with_room(&view.room, |r| r.rec.account_data.get("m.fully_read").and_then(|x| x["event_id"].as_str()).map(str::to_owned)).flatten();
-                let whole = c.with_room(&view.room, |r| timeline::chunks::complete(&r.rec)).unwrap_or(true);
+                // Said once it's stored: pages are read from there, and the last of them may still be on its way in.
+                let first = crate::store::pages::page_of(view.from) << 8;
+                let whole = c.with_room(&view.room, |r| timeline::chunks::complete(&r.rec) && !r.pending().any(|e| e.rec.seq < first)).unwrap_or(true);
                 let now = Some((view.pagination, read, crate::store::pages::page_of(view.from), whole));
                 if *about != now {
                     let (pagination, read, live, whole) = now.as_ref().expect("just made");

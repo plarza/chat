@@ -579,7 +579,7 @@ mod lookup;
 pub mod pages;
 mod old;
 mod packs;
-mod previews;
+pub mod previews;
 mod writer;
 
 fn clear_events(tx: &Connection, room: &str) -> rusqlite::Result<usize> {

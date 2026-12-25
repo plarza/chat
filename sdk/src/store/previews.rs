@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use aza_store::rusqlite::{OptionalExtension, Result as Sql, params};
+use aza_store::rusqlite::{OptionalExtension, params};
 
 use super::pages::Reader;
 use super::{Store, hash, room_n_of, store_err};
@@ -15,55 +15,71 @@ pub const SCHEMA: &str = "
     CREATE TABLE previews (k INTEGER PRIMARY KEY, v BLOB NOT NULL) STRICT;
     CREATE TABLE previewed (room INTEGER NOT NULL, at INTEGER NOT NULL, shape BLOB NOT NULL, PRIMARY KEY (room, at)) STRICT, WITHOUT ROWID;";
 
+/// A page as it is now: its chat, its place and its shape, which is another once what it says is.
+pub type PageId = (i64, i64, Vec<u8>);
+
 /// A page with pictures there's no small one of.
 #[derive(Clone, Debug)]
 pub struct Unpictured {
-    room: i64,
-    at: i64,
-    shape: Vec<u8>,
+    pub id: PageId,
     /// Their sources, as messages name them.
     pub missing: Vec<String>,
 }
 
 impl Store {
     /// The next pages to have small pictures made for: those of `open`, then the newest.
-    pub async fn unpictured(&self, open: Option<String>, most: usize) -> Result<Vec<Unpictured>> {
+    pub async fn unpictured(&self, open: Option<String>, but: Vec<PageId>, most: usize) -> Result<Vec<Unpictured>> {
         self.call(move |c| {
             let open = open.map(|id| room_n_of(c, &id)).transpose()?.flatten();
             // Bytes 14 and 15 of a shape say how many pictures there are.
             let mut st = c.prepare_cached(
-                "SELECT p.room, p.at, p.shape, r.v FROM pages p JOIN page_rows r USING (room, at)
+                "SELECT p.room, p.at, p.shape FROM pages p
                  LEFT JOIN previewed d ON d.room = p.room AND d.at = p.at AND d.shape = p.shape
                  WHERE p.fresh = 1 AND substr(p.shape, 15, 2) <> x'0000' AND d.at IS NULL
-                 ORDER BY p.room IS ?1 DESC, p.ts DESC LIMIT ?2",
+                 ORDER BY p.room IS ?1 DESC, p.ts DESC",
             )?;
-            let found = st.query_map(params![open, most as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Vec<u8>>(3)?)))?.collect::<Sql<Vec<_>>>()?;
+            let but: std::collections::HashSet<PageId> = but.into_iter().collect();
+            let mut found = Vec::with_capacity(most);
+            let mut all = st.query([open])?;
+            while let Some(r) = all.next()? {
+                let id: PageId = (r.get(0)?, r.get(1)?, r.get(2)?);
+                if !but.contains(&id) {
+                    found.push(id);
+                    if found.len() == most {
+                        break;
+                    }
+                }
+            }
+            let mut rows = c.prepare_cached("SELECT v FROM page_rows WHERE room = ?1 AND at = ?2")?;
             let mut known = c.prepare_cached("SELECT 1 FROM previews WHERE k = ?1")?;
             let mut out = Vec::with_capacity(found.len());
-            for (room, at, shape, rows) in found {
+            for id in found {
                 let mut missing = BTreeSet::new();
-                for row in super::pages::unpack::<Vec<Row>>(&rows).unwrap_or_default() {
+                let v: Vec<u8> = rows.query_row(params![id.0, id.1], |r| r.get(0)).optional()?.unwrap_or_default();
+                for row in super::pages::unpack::<Vec<Row>>(&v).unwrap_or_default() {
                     if let Some(source) = row.message().and_then(|m| m.content.thumbnail())
                         && !known.exists([hash(source)])?
                     {
                         missing.insert(source.to_owned());
                     }
                 }
-                out.push(Unpictured { room, at, shape, missing: missing.into_iter().collect() });
+                out.push(Unpictured { id, missing: missing.into_iter().collect() });
             }
             Ok(out)
         })
         .await
     }
 
-    /// Keeps a page's small pictures: that's all of them.
-    pub async fn pictured(&self, page: Unpictured, pictures: Vec<(String, Vec<u8>)>) -> Result<()> {
+    /// Keeps small pictures of a page. `all`: those are the last it was missing, and it isn't looked at again.
+    pub async fn pictured(&self, page: Unpictured, pictures: Vec<(String, Vec<u8>)>, all: bool) -> Result<()> {
         let kept = self.db.write(move |tx| {
             let c = tx.raw();
             for (source, v) in &pictures {
                 c.prepare_cached("INSERT OR REPLACE INTO previews (k, v) VALUES (?1, ?2)")?.execute(params![hash(source), v])?;
             }
-            c.prepare_cached("INSERT OR REPLACE INTO previewed (room, at, shape) VALUES (?1, ?2, ?3)")?.execute(params![page.room, page.at, page.shape])?;
+            if all {
+                c.prepare_cached("INSERT OR REPLACE INTO previewed (room, at, shape) VALUES (?1, ?2, ?3)")?.execute(params![page.id.0, page.id.1, page.id.2])?;
+            }
             Ok(())
         });
         kept.await.map_err(store_err)
@@ -113,16 +129,16 @@ mod tests {
             }
             s.commit(b, false).await.unwrap();
             while !s.index("@a:x", None, 8, true).await.unwrap().is_empty() {}
-            let all = s.unpictured(None, 16).await.unwrap();
+            let all = s.unpictured(None, vec![], 16).await.unwrap();
             assert!(all.iter().all(|p| p.missing.len() == 1));
             let first = |all: &[Unpictured]| all[0].missing[0].contains("!new");
             assert!(first(&all));
-            assert!(!first(&s.unpictured(Some("!old:x".into()), 16).await.unwrap()));
+            assert!(!first(&s.unpictured(Some("!old:x".into()), vec![], 16).await.unwrap()));
             let mut asked = 0;
-            while let Some(p) = s.unpictured(None, 1).await.unwrap().pop() {
+            while let Some(p) = s.unpictured(None, vec![], 1).await.unwrap().pop() {
                 asked += p.missing.len();
                 let got = p.missing.iter().map(|m| (m.clone(), vec![7])).collect();
-                s.pictured(p, got).await.unwrap();
+                s.pictured(p, got, true).await.unwrap();
             }
             // Eight photos, of which some are the same one sent again.
             let sources: BTreeSet<_> = all.iter().flat_map(|p| &p.missing).cloned().collect();

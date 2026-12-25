@@ -14,4 +14,5 @@ fi
 git archive "$rev" package.json vite.config.ts tsconfig.json src static | tar x -C sdk/.old/web
 # Its packages are the ones above it.
 sed -i.bak 's/server: { port: 5280, strictPort: true }/server: { fs: { strict: false } }/; s/^export default defineConfig({/&\n\tcacheDir: ".vite",/' sdk/.old/web/vite.config.ts
+[ ! -d sdk/.old/.deps ] || ln -s ../.deps sdk/.old/web/.deps
 echo "$rev" > sdk/.old/.rev
