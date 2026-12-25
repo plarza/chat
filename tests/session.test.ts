@@ -134,11 +134,13 @@ test('a session whose store is gone opens on sign-in, holding none of the store\
 	const held = await p.evaluate(async () => {
 		const src = `onmessage = async () => {
 			const held = [];
-			const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('.chat', { create: true });
-			for await (const [name, h] of dir.entries()) {
-				if (h.kind !== 'file') continue;
-				try { (await h.createSyncAccessHandle()).close(); } catch { held.push(name); }
-			}
+			const look = async (dir) => {
+				for await (const [name, h] of dir.entries()) {
+					if (h.kind === 'directory') await look(h);
+					else try { (await h.createSyncAccessHandle()).close(); } catch { held.push(name); }
+				}
+			};
+			await look(await navigator.storage.getDirectory());
 			postMessage(held);
 		};`;
 		const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));

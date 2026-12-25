@@ -10,6 +10,28 @@ export function setPage(p: Page) {
 	page = p;
 }
 
+/** The app in `dir` on a dev server of its own. */
+export async function dev(dir: string, port: number, env: Record<string, string>) {
+	const url = `http://localhost:${port}/`;
+	const server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
+		cwd: dir,
+		env: { ...process.env, ...env },
+		stdout: 'pipe',
+		stderr: 'inherit'
+	});
+	// Up once it says where; what it says after that is read and dropped.
+	const lines = server.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
+	for (let out = ''; !out.includes(url); ) {
+		const next = await lines.next();
+		if (next.done) throw new Error(`Vite exited: ${out}`);
+		out += next.value;
+	}
+	void (async () => {
+		while (!(await lines.next()).done);
+	})();
+	return server;
+}
+
 /**
  * Serve this file's app at its own URL. By default it opens the demo.
  * `env` can be a function, for what's only known once an earlier `beforeAll` has run.
@@ -20,26 +42,11 @@ export function serve(env: Record<string, string> | (() => Record<string, string
 		: undefined;
 	const port = freePort();
 	const url = `http://localhost:${port}/`;
-	let server: Bun.Subprocess<'ignore', 'pipe', 'inherit'>;
+	let server: Awaited<ReturnType<typeof dev>>;
 	beforeAll(async () => {
-		server = Bun.spawn(['bunx', 'vite', 'dev', '--port', String(port), '--strictPort', '--bypass-lock'], {
-			cwd: new URL('..', import.meta.url).pathname,
-			env: { ...process.env, ...(typeof env === 'function' ? env() : env) },
-			stdout: 'pipe',
-			stderr: 'inherit'
-		});
-		// Up once it says where; what it says after that is read and dropped.
-		const lines = server.stdout.pipeThrough(new TextDecoderStream())[Symbol.asyncIterator]();
-		for (let out = ''; !out.includes(url); ) {
-			const next = await lines.next();
-			if (next.done) throw new Error(`Vite exited: ${out}`);
-			out += next.value;
-		}
-		void (async () => {
-			while (!(await lines.next()).done);
-		})();
+		server = await dev(new URL('..', import.meta.url).pathname, port, typeof env === 'function' ? env() : env);
 		// Chrome where it's installed, else Playwright's own Chromium.
-		browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
+		browser = process.env.CHAT_CHROME ? await chromium.launch({ executablePath: process.env.CHAT_CHROME }) : await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch());
 		if (suite) {
 			const { observeInteractions } = await import('../bench/interaction-probe');
 			browser = observeInteractions(browser, suite);
