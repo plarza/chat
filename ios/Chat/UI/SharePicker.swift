@@ -38,6 +38,7 @@ struct SharePicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
         }
+        .tint(theme.fg)
         .presentationDragIndicator(.visible)
     }
 }

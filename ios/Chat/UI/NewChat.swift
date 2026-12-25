@@ -33,7 +33,7 @@ struct NewChat: View {
                 if !people.isEmpty { SettingsGroup { ForEach(people) { p in row(p, on: false) } } }
                 else if looking { SettingsCard(surface: false) { ProgressView().frame(maxWidth: .infinity) } }
                 else if chosen.isEmpty || !query.isEmpty {
-                    SettingsCard(surface: false) { EmptyState(icon: query.isEmpty ? "users" : "search", title: query.isEmpty ? "Who with?" : "Nobody found", detail: query.isEmpty ? "Search by name or @address." : nil).frame(maxWidth: .infinity) }
+                    SettingsCard(surface: false) { EmptyState(icon: query.isEmpty ? "users" : "search", title: !query.isEmpty ? "Nobody found" : room == nil ? "Who with?" : "Who to add?", detail: query.isEmpty ? "Search by name or @address." : nil).frame(maxWidth: .infinity) }
                 }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or @address")
@@ -41,10 +41,11 @@ struct NewChat: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else { Button(room == nil ? "Start" : "Add", action: start).disabled(chosen.isEmpty) }
+                    if busy { ProgressView() } else { Button(action: start) { Text(room == nil ? "Start" : "Add").foregroundStyle(chosen.isEmpty ? theme.subtle : theme.fg) }.disabled(chosen.isEmpty) }
                 }
             }
         }
+        .tint(theme.fg)
         .toasts()
         .task(id: query) {
             let term = query.trimmingCharacters(in: .whitespaces)
