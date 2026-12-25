@@ -1,7 +1,16 @@
 <script lang="ts" module>
-	export const lightbox = $state<{
-		open?: { source: string; mimetype?: string; filename: string; preview?: string; width?: number; height?: number; from?: { id: string; name: string; avatar?: string; ts?: number } };
-	}>({});
+	import type { TItem } from '#lib/protocol.ts';
+
+	interface Picture { source: string; mimetype?: string; filename: string; caption?: string; preview?: string; width?: number; height?: number; from?: { id: string; name: string; avatar?: string; ts?: number } }
+	export const lightbox = $state<{ open?: Picture }>({});
+
+	/** The conversations on screen: the viewer goes on through the pictures of the one its picture is from. */
+	export const galleries = new Set<() => readonly TItem[]>();
+	const picturesIn = (items: readonly TItem[]): Picture[] => items.flatMap((e) => {
+		if (e.kind !== 'event' || e.content.type !== 'media' || e.content.kind !== 'image') return [];
+		const { media: m, filename, caption } = e.content;
+		return [{ source: m.source, mimetype: m.mimetype, filename, caption, width: m.width, height: m.height, from: { id: e.senderId, name: e.senderName ?? shortName(e.senderId), avatar: e.senderAvatar, ts: e.ts } }];
+	});
 </script>
 
 <script lang="ts">
@@ -9,6 +18,7 @@
 	import { download } from '#lib/client/media.ts';
 	import { loadPicture, type LoadedPicture } from '#lib/client/picture.ts';
 	import { fullTime, stamp } from '#lib/client/format.ts';
+	import { shortName } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 
 	let full = $state<string>();
@@ -40,12 +50,31 @@
 
 	const close = () => { lightbox.open = undefined; };
 
+	const beside = $derived.by(() => {
+		const source = lightbox.open?.source;
+		for (const items of source ? galleries : []) {
+			const all = picturesIn(items()), at = all.findIndex((p) => p.source === source);
+			if (at >= 0) return { before: all[at - 1], after: all[at + 1] };
+		}
+		return {};
+	});
+	/** The next picture comes in from the side it's on. */
+	let side = $state(0);
+	function step(to: 1 | -1) {
+		const next = to > 0 ? beside.after : beside.before;
+		if (!next) return;
+		side = to;
+		lightbox.open = next;
+	}
+
 	type Point = { x: number; y: number };
 	type Pan = { kind: 'pan'; start: Point; origin: Point; tap?: number };
 	type Pinch = { kind: 'pinch'; start: Point; origin: Point; distance: number; scale: number };
 	let zoom = $state(1);
 	let pan = $state({ x: 0, y: 0 });
 	let drag = $state(0);
+	/** Sideways, towards the next picture. */
+	let slide = $state(0);
 	let moving = $state(false);
 	let gesture: Pinch | Pan | undefined;
 	let lastTap: (Point & { time: number }) | undefined;
@@ -60,7 +89,7 @@
 		grab = gesture = lastTap = undefined;
 		zoom = 1;
 		pan = { x: 0, y: 0 };
-		drag = 0;
+		drag = slide = 0;
 	}
 
 	// Measure the untransformed image on resize, never in the move handler.
@@ -111,13 +140,14 @@
 			const dy = e.touches[0].clientY - gesture.start.y;
 			if (Math.hypot(dx, dy) > 8) gesture.tap = undefined;
 			if (zoom > 1.01) pan = constrain(gesture.origin.x + dx, gesture.origin.y + dy);
+			else if (slide || (!drag && Math.abs(dx) > Math.abs(dy))) slide = (dx > 0 ? beside.before : beside.after) ? dx : dx / 4;
 			else drag = dy;
 		}
 	}
 	function ontouchcancel() {
 		moving = false;
 		gesture = lastTap = undefined;
-		drag = 0;
+		drag = slide = 0;
 	}
 	function ontouchend(e: TouchEvent) {
 		// A remaining finger may pan, but lifting it cannot complete a tap.
@@ -126,7 +156,8 @@
 		gesture = undefined;
 		moving = false;
 		if (Math.abs(drag) > 110) return close();
-		drag = 0;
+		if (Math.abs(slide) > 64) step(slide < 0 ? 1 : -1);
+		drag = slide = 0;
 		const t = e.changedTouches[0];
 		if (g?.kind !== 'pan' || g.tap === undefined || e.timeStamp - g.tap > 300 || !t ||
 			Math.hypot(t.clientX - g.start.x, t.clientY - g.start.y) > 8) {
@@ -171,6 +202,8 @@
 	function viewerKey(e: KeyboardEvent) {
 		if (!lightbox.open || e.metaKey || e.ctrlKey || e.altKey) return;
 		if (e.key === 'Escape') close();
+		else if (e.key === 'ArrowLeft') step(-1);
+		else if (e.key === 'ArrowRight') step(1);
 		else if (e.key === '+' || e.key === '=') zoomAt(zoom * 1.25, innerWidth / 2, innerHeight / 2);
 		else if (e.key === '-') zoomAt(zoom / 1.25, innerWidth / 2, innerHeight / 2);
 		else if (e.key === '0') {
@@ -182,7 +215,7 @@
 		if (zoom === 1) pan = { x: 0, y: 0 };
 	}
 	$effect(() => {
-		if (!lightbox.open) return;
+		if (!lightbox.open) return void (side = 0);
 		window.addEventListener('keydown', viewerKey, true);
 		return () => window.removeEventListener('keydown', viewerKey, true);
 	});
@@ -217,14 +250,16 @@
 			<button class="icon-btn rounded-full text-white/80 hover:bg-white/10 hover:text-white" aria-label="Close" title="Close" onclick={close}><span class="icon-[lucide--x] size-5"></span></button>
 		</header>
 		<div class="relative grid min-h-0 flex-1 place-items-center p-4 pt-0" {onwheel}>
+			{#key o.source}
+			<div class="contents">
 			<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 			<img
 				bind:clientWidth={width}
 				bind:clientHeight={height}
 				src={full ?? o.preview}
 				alt={o.filename}
-				class="animate-pop max-h-[calc(100dvh-72px)] max-w-[calc(100vw-32px)] rounded object-contain select-none {full || failed ? '' : 'blur-sm'} {moving ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'} {zoom > 1.01 ? (grab ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'}"
-				style="{o.width && o.height ? `aspect-ratio:${o.width}/${o.height};` : ''}transform:translate3d({pan.x}px,{pan.y + drag}px,0) scale({zoom})"
+				class="{side > 0 ? 'animate-from-right' : side < 0 ? 'animate-from-left' : 'animate-pop'} max-h-[calc(100dvh-72px)] max-w-[calc(100vw-32px)] rounded object-contain select-none {full || failed ? '' : 'blur-sm'} {moving ? '' : 'transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'} {zoom > 1.01 ? (grab ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'}"
+				style="{o.width && o.height ? `aspect-ratio:${o.width}/${o.height};` : ''}transform:translate3d({pan.x + slide}px,{pan.y + drag}px,0) scale({zoom})"
 				draggable="false"
 				onclick={(e) => e.stopPropagation()}
 				ondblclick={(e) => zoomAt(zoom > 1.01 ? 1 : 2.5, e.clientX, e.clientY)}
@@ -233,6 +268,16 @@
 				{onpointerup}
 				onpointercancel={onpointerup}
 			/>
+			</div>
+			{/key}
+			{#each [[-1, beside.before, 'Previous photo', 'left-4', 'icon-[lucide--chevron-left]'], [1, beside.after, 'Next photo', 'right-4', 'icon-[lucide--chevron-right]']] as const as [to, there, label, place, icon] (to)}
+				{#if there && zoom <= 1.01}
+					<button class="absolute top-1/2 {place} grid size-11 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20 pointer-coarse:hidden" aria-label={label} onclick={(e) => (e.stopPropagation(), step(to))}><span class="{icon} size-6"></span></button>
+				{/if}
+			{/each}
+			{#if o.caption && zoom <= 1.01 && !drag}
+				<p class="pointer-events-none absolute inset-x-0 bottom-0 mx-auto line-clamp-4 max-w-2xl bg-linear-to-t from-black/70 px-6 pt-8 pb-[max(20px,env(safe-area-inset-bottom))] text-center text-[15px] text-white">{o.caption}</p>
+			{/if}
 			{#if failed}
 				<p class="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm text-white"><span class="icon-[lucide--image-off] size-4"></span>Couldn’t load the full picture</p>
 			{:else if !full}

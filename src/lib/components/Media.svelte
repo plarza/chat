@@ -117,7 +117,7 @@
 	});
 
 	function open() {
-		lightbox.open = { source: m.source, mimetype: m.mimetype, filename: content.filename, preview: src, width: m.width, height: m.height, from };
+		lightbox.open = { source: m.source, mimetype: m.mimetype, filename: content.filename, caption: content.caption, preview: src, width: m.width, height: m.height, from };
 	}
 
 	const pct = $derived(progress && progress.total > 0 && progress.current < progress.total

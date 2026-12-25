@@ -8,7 +8,7 @@
 	import type { TEvent } from '#lib/protocol.ts';
 	import { sdk, subscribe } from '#lib/client/bridge.ts';
 	import { day, time } from '#lib/client/format.ts';
-	import { lightbox } from './Lightbox.svelte';
+	import { galleries, lightbox } from './Lightbox.svelte';
 	import { rooms, session, ui, shortName, type TimelineView } from '#lib/client/state.svelte.ts';
 	import Message from './Message.svelte';
 	import { people } from '#lib/client/people.svelte.ts';
@@ -136,6 +136,12 @@
 		if (side === 'start' && view.pagination === 'idle') void view.paginate();
 		if (side === 'end' && view.forward === 'idle') void view.paginateForward();
 	}
+
+	$effect(() => {
+		const mine = () => view.items;
+		galleries.add(mine);
+		return () => { galleries.delete(mine); };
+	});
 
 	const forYou = (e: TEvent) => !e.isOwn && e.content.type === 'text' && !!session.value.userId && !!e.content.mentions?.includes(session.value.userId);
 	let lastId: string | undefined;
