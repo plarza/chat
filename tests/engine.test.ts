@@ -807,8 +807,8 @@ test('a message the server refuses is said to be unsent in the chat list, and se
 		await view.when(() => latest()?.failed || undefined, 'unsent in the list');
 		expect(latest()).toMatchObject({ text: 'let me in', sending: false, failed: true });
 		refuse = false;
-		const items = (view.events.findLast((e) => e.ev === `timeline:${roomId}`)?.data as { items: { id: string; send?: { state: string } }[] }).items;
-		await view.call('retrySend', { roomId, itemId: items.find((i) => i.send?.state === 'failed')!.id });
+		const items = () => (view.events.findLast((e) => e.ev === `timeline:${roomId}`)?.data as { items: { id: string; send?: { state: string } }[] } | undefined)?.items;
+		await view.call('retrySend', { roomId, itemId: await view.when(() => items()?.find((i) => i.send?.state === 'failed')?.id, 'unsent in the chat') });
 		await view.when(() => (latest()?.text === 'let me in' && !latest()?.failed && !latest()?.sending) || undefined, 'sent');
 	} finally {
 		view.stop();

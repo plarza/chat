@@ -127,6 +127,8 @@ test('the newest jump wins across a resize, a manual scroll and a return to live
 		box.style.width = '80%';
 		await settle();
 		const landed = center();
+		// As a wheel does: until there's input, a jump is still being held to.
+		box.dispatchEvent(new WheelEvent('wheel', { deltaY: -1400 }));
 		box.scrollTop -= 1400;
 		await settle();
 		const reading = center();

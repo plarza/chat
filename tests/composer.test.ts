@@ -110,7 +110,9 @@ test('editing a caption leaves a waiting picture alone, and several pictures cap
 	await box().fill('a pair');
 	await box().press('Enter');
 	await page.waitForTimeout(800);
-	expect(await messages().count()).toBe(before + 2);
+	// Sent together, they're one message: a grid of both, with the caption once.
+	expect(await messages().count()).toBe(before + 1);
+	expect(await messages().last().getByRole('group', { name: '2 photos' }).count()).toBe(1);
 	expect(await page.locator('section article').getByText('a pair', { exact: true }).count()).toBe(1);
 }, 30_000);
 

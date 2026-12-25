@@ -176,11 +176,13 @@
 			jump(id);
 		}
 	});
+	/** Where a section begins. Its heading sticks, and then says where it sticks: what's under it doesn't. */
+	const startOf = (h: HTMLElement) => ((h.nextElementSibling as HTMLElement | null)?.offsetTop ?? h.offsetTop + h.offsetHeight) - h.offsetHeight;
 	function jump(id: string) {
 		requested = !all.length && id.startsWith('g:') ? id : undefined;
 		const el = grid?.querySelector<HTMLElement>(`[data-section="${CSS.escape(id)}"]`);
-		// The grid is the headers' offset parent: their offsetTop is already within it.
-		if (el && grid) grid.scrollTo({ top: el.offsetTop });
+		// The grid is the sections' offset parent: offsetTop is already within it.
+		if (el && grid) grid.scrollTo({ top: startOf(el) });
 		current = id;
 	}
 	// Which section the top of the grid is in.
@@ -193,7 +195,7 @@
 			const top = grid.scrollTop + 4;
 			let id: string | undefined = sections[0]?.id;
 			for (const h of grid.querySelectorAll<HTMLElement>('[data-section]')) {
-				if (h.offsetTop <= top) id = h.dataset.section;
+				if (startOf(h) <= top) id = h.dataset.section;
 				else break;
 			}
 			current = id;
