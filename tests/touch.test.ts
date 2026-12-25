@@ -81,7 +81,7 @@ test('holding a message opens its menu, and a reaction in it is added', async ()
 	await menu.waitFor({ timeout: 2000 });
 	// Once it has slid up: a finger lands where it can see it.
 	await phone.waitForTimeout(400);
-	const quick = menu.getByRole('menuitemcheckbox', { name: /^React / }).nth(1);
+	const quick = phone.getByRole('menuitemcheckbox', { name: /^React / }).nth(1);
 	const at = await centre(quick);
 	await touch(at.x, at.y);
 	expect(await settled(() => mine(text).count(), before + 1)).toBe(before + 1);
