@@ -34,6 +34,7 @@ struct MessageList: View {
     @State private var list = ListModel<MessageLine>(anchor: .end, estimate: 56)
     @State private var handle = Handle()
     @State private var atEnd = true
+    @State private var latestRow: String?
     @State private var opened = false
     @State private var highlighted: String?
     @State private var revealed: String?
@@ -114,13 +115,18 @@ struct MessageList: View {
             case .start: break
             }
         }
+        // Under the latest message, where their words will come.
+        if !timeline.typing.isEmpty, onPresent == nil, !inThread, timeline.ready {
+            out.append(MessageLine(id: "typing", kind: .typing(timeline.typing.map { TEvent.Face(id: $0, name: Self.name(of: $0, in: timeline), avatar: faces[$0]) })))
+        }
         return out
     }
 
     /// Puts the conversation as it now is in the list; what's on screen stays where it is.
     private func refresh(_ now: [MessageLine]) {
-        let last = list.count > 0 ? list[list.count - 1].id : nil
-        let sent = now.last?.event.map { $0.isOwn && $0.sending } == true && now.last?.id != last
+        let last = latestRow, newest = now.last { $0.kind.isSaid }
+        latestRow = newest?.id
+        let sent = newest?.event.map { $0.isOwn && $0.sending } == true && newest?.id != last
         list.set(now, animated: opened && !reduceMotion && (atEnd || sent))
         guard !now.isEmpty else { return }
         if !opened, timeline.ready {

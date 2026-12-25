@@ -86,7 +86,7 @@ nonisolated extension RoomSummary {
             isInvite: r.int(6) == 1, inviterName: r.optionalString(8) ?? r.optionalString(7), dmUserId: hero?.id, memberCount: r.int(10),
             unreadMessages: r.int(11), unreadNotifications: r.int(12), unreadMentions: r.int(13), markedUnread: r.has(5, bit: 7),
             mode: ["all": .all, "mentions": .mentions, "mute": .mute][r.string(14)],
-            latest: r.list(18, Preview.init).first, pinned: r.names(16), hasCall: r.has(5, bit: 8), lastMessage: r.list(19, Preview.init).first)
+            latest: r.list(18, Preview.init).first, pinned: r.names(16), hasCall: r.has(5, bit: 8), lastMessage: r.list(19, Preview.init).first, typing: r.names(20))
     }
 }
 

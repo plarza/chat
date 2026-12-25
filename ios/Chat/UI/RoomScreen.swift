@@ -31,6 +31,8 @@ struct RoomScreen: View {
     /// A window of history around a message too far back to be loaded, shown in place of the chat
     /// until you go back to the present (as the web app does).
     @State private var around: TimelineModel?
+    /// Who else is in a small chat, to say how many are here now.
+    @State private var people: [String] = []
     @Namespace private var media
 
     struct Viewing: Identifiable { let items: [ViewerItem]; let start: String; var id: String { start } }
@@ -121,6 +123,16 @@ struct RoomScreen: View {
         .onChange(of: phase) { _, current in
             if current != .active { buffer.flush() }
         }
+        .task(id: roomId) {
+            guard threadRoot == nil, let room = rooms.summary(roomId), !room.isDM, room.memberCount <= 32, let client = model.session.client,
+                  let all = try? await client.members(roomId), !Task.isCancelled else { return }
+            let others = all.filter { $0.membership == "join" && $0.userId != client.userId }.map(\.userId)
+            others.forEach(presences.watch)
+            people = others
+            // Until the chat is left, however that happens.
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(4096)) }
+            others.forEach(presences.unwatch)
+        }
         .onDisappear {
             jump = nil
             around?.close()
@@ -174,7 +186,7 @@ struct RoomScreen: View {
             Button { dismiss() } label: {
                 HStack(spacing: 5) {
                     Image(icon: "chevron-left").font(.system(size: 19, weight: .semibold))
-                    if waiting > 0 { Text(waiting > 99 ? "99+" : "\(waiting)").font(.ui(size: 15, weight: .semibold).monospacedDigit()).contentTransition(.numericText(value: Double(waiting))) }
+                    if waiting > 0 { Text(waiting > 99 ? "99+" : "\(waiting)").font(.ui(size: 15, weight: .semibold).monospacedDigit()).foregroundStyle(theme.accent).contentTransition(.numericText(value: Double(waiting))) }
                 }
                 .padding(.leading, waiting > 0 ? 12 : 0).padding(.trailing, waiting > 0 ? 14 : 0)
                 .frame(minWidth: 44, minHeight: 44).contentShape(.capsule)
@@ -224,7 +236,7 @@ struct RoomScreen: View {
         .padding(.horizontal, Spacing.margin)
         .padding(.bottom, 6)
         // Solid: messages go under it cleanly, none is half-readable behind the name.
-        .background { theme.main.overlay(alignment: .bottom) { theme.line.frame(height: 0.5) }.ignoresSafeArea(edges: .top) }
+        .background { Fade(color: theme.main, toward: .top, tail: 16).ignoresSafeArea(edges: .top).padding(.bottom, -16) }
     }
 
     /// The chat's picture, name and what's happening in it, as the header's pill shows them.
@@ -243,23 +255,13 @@ struct RoomScreen: View {
                     }
                 }
                 if let sub = subtitle(room) {
-                    let typing = timeline?.typing.isEmpty == false
-                    HStack(spacing: 5) {
-                        if typing { TypingDots(color: theme.accent).transition(.opacity) }
-                        Text(sub).font(.ui(size: 12.5)).foregroundStyle(typing ? theme.accent : theme.subtle).lineLimit(1)
-                            .contentTransition(.opacity)
-                    }
-                    .animation(.easeOut(duration: 0.2), value: typing)
+                    Text(sub).font(.ui(size: 12.5)).foregroundStyle(theme.subtle).lineLimit(1).contentTransition(.opacity)
                 }
             }
         }
     }
 
     private func subtitle(_ room: RoomSummary?) -> String? {
-        if let t = timeline, !t.typing.isEmpty {
-            let names = t.typing.prefix(2).map { id in MessageList.name(of: id, in: t) }
-            return t.typing.count > 2 ? "Several people are typing…" : names.joined(separator: " and ") + (t.typing.count == 1 ? " is typing…" : " are typing…")
-        }
         guard threadRoot == nil, let room else { return room?.name }
         if room.isDM {
             // In a conversation, whether they're around (the header's avatar keeps it fresh).
@@ -269,25 +271,8 @@ struct RoomScreen: View {
             default: return nil
             }
         }
-        return room.memberCount == 1 ? "1 member" : "\(room.memberCount) members"
-    }
-}
-
-/// Three small dots breathing in a wave, beside "… is typing" in the header.
-struct TypingDots: View {
-    var color: Color
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            HStack(spacing: 2.5) {
-                ForEach(0..<3) { i in
-                    let wave = reduceMotion ? 0.6 : max(0, sin((t * 5) - Double(i) * 0.8))
-                    Circle().fill(color).frame(width: 4, height: 4).opacity(0.35 + 0.65 * wave)
-                }
-            }
-        }
-        .accessibilityHidden(true)
+        let here = people.count { presences.kind($0) == .online }
+        return room.memberCount == 1 ? "1 member" : here > 0 ? "\(here) of \(room.memberCount) here now" : "\(room.memberCount) members"
     }
 }
 
@@ -391,6 +376,8 @@ struct Composer: View {
                     pickingEmoji = true
                 } label: {
                     Image(icon: "smile").font(.system(size: 18.5)).foregroundStyle(muted)
+                        // The system swaps in a filled face on dark: the same one in both.
+                        .environment(\.colorScheme, .light)
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
@@ -757,10 +744,11 @@ struct Fade: View {
     let color: Color
     let toward: VerticalEdge
     static let tail: CGFloat = 24
+    var tail = Fade.tail
 
     var body: some View {
         let edge = LinearGradient(colors: [color, color.opacity(0)], startPoint: toward == .top ? .top : .bottom, endPoint: toward == .top ? .bottom : .top)
-            .frame(height: Self.tail)
+            .frame(height: tail)
         VStack(spacing: 0) {
             if toward == .bottom { edge }
             color

@@ -188,6 +188,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Summary {
         call: Call { active: !participants.is_empty(), participants },
         successor: rec.state_str("m.room.tombstone", "", "replacement_room"),
         pinned: rec.state_content("m.room.pinned_events", "").and_then(|c| serde_json::from_value(c["pinned"].clone()).ok()).unwrap_or_default(),
+        typing: r.typing.iter().take(3).map(|u| timeline::profile(rec, u).0.unwrap_or_else(|| u.trim_start_matches('@').split(':').next().unwrap_or(u).to_owned())).collect(),
     }
 }
 

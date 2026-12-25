@@ -27,8 +27,15 @@ struct ChatsView: View {
         ]
         let scope = model.place == nil || query.isEmpty ? nil : feed.chats.map(\.id).sorted()
         let search = MessageSearch.Query(term: term, roomIds: scope)
+        // Two lists, so the field keeps the keyboard when one takes the other's place.
+        ZStack {
+        if !term.isEmpty {
+            ScrollView { found(matches, search) }
+                // What's found grows up from the field, the best of it nearest.
+                .defaultScrollAnchor(.bottom)
+                .scrollDismissesKeyboard(.interactively)
+        } else {
         ScrollView {
-            if !term.isEmpty { found(matches, search) } else {
             LazyVStack(spacing: 2) {
                 ForEach(sections) { section in
                     if let title = section.title { label(title) }
@@ -57,17 +64,20 @@ struct ChatsView: View {
             }
             .padding(.horizontal, Self.rowInset)
             .padding(.bottom, 8)
-            }
         }
-        // What's found grows up from the field, the best of it nearest.
-        .defaultScrollAnchor(term.isEmpty ? .top : .bottom)
-        .id(term.isEmpty)
         .scrollDismissesKeyboard(.interactively)
+        }
+        }
         #if CHAT_BENCHMARK && targetEnvironment(simulator)
         .onAppear { TouchClock.shared.mark("inbox") }
         #endif
         .onChange(of: search, initial: true) { _, q in messages.search(q, client: session.client) }
-        .safeAreaBar(edge: .top, spacing: 0) { if !searching && term.isEmpty { SpaceStrip().padding(.top, 4).padding(.bottom, 6).transition(.opacity) } }
+        .safeAreaBar(edge: .top, spacing: 0) { 
+            Group { if !searching && term.isEmpty { SpaceStrip().padding(.top, 4).padding(.bottom, 6).transition(.opacity) } else { Color.clear.frame(height: 1) } }
+                .frame(maxWidth: .infinity)
+                // Nothing runs behind the clock or the spaces.
+                .background { theme.main.ignoresSafeArea(edges: .top) }
+        }
         .safeAreaBar(edge: .bottom, spacing: 0) { bar(matches) }
         .sheet(isPresented: $starting) { NewChat().themedSheet() }
         .background(theme.main)
@@ -111,13 +121,13 @@ struct ChatsView: View {
                 }
                 .padding(.bottom, 80)
             }
+            if !messages.hits.isEmpty { label("Messages") }
             ForEach(messages.hits.reversed()) { h in
                 Button { model.open(h.roomId, at: h.id) } label: { MessageHitRow(hit: h, room: rooms.summary(h.roomId), match: term) }
                     .buttonStyle(RowStyle())
             }
-            if !messages.hits.isEmpty { label("Messages") }
-            ForEach(chats.reversed()) { ChatEntryView(entry: $0, query: term, leaving: $leaving) }
             if !chats.isEmpty { label("Chats") }
+            ForEach(chats.reversed()) { ChatEntryView(entry: $0, query: term, leaving: $leaving) }
         }
         .padding(.horizontal, Self.rowInset)
         .padding(.top, 8)
@@ -423,7 +433,9 @@ struct RoomRow: View {
                     }
                 }
                 HStack(spacing: 6) {
-                    if let draft, !draft.isEmpty {
+                    if !room.typing.isEmpty {
+                        Text(room.typing.count > 2 ? "Several people are typing…" : "\(room.typing.joined(separator: ", ")) \(room.typing.count == 1 && room.isDM ? "typing…" : room.typing.count == 1 ? "is typing…" : "are typing…")").foregroundStyle(theme.accent)
+                    } else if let draft, !draft.isEmpty {
                         Text("\(Text("Draft: ").foregroundStyle(theme.danger))\(draft.replacingOccurrences(of: "\n", with: " "))")
                     } else {
                         // Yours says where it stands: on its way, or there.
@@ -452,19 +464,15 @@ struct RoomRow: View {
         if room.mode == .mute {
             Image(icon: "bell-off").font(.system(size: 12)).foregroundStyle(theme.subtle).accessibilityLabel("Muted")
         } else if badge.count > 0 {
-            HStack(spacing: 4) {
-            if badge.mention && !room.isDM {
-                Text("@").font(.ui(size: 12, weight: .bold)).frame(width: 20, height: 20).background(theme.accent, in: .circle).foregroundStyle(theme.accentFg).accessibilityHidden(true)
-            }
-            Text("\(badge.count)")
+            let named = badge.mention && !room.isDM
+            Text(named ? "@ \(badge.count)" : "\(badge.count)")
                 .font(.ui(size: 12, weight: .semibold).monospacedDigit())
                 .contentTransition(.numericText(value: Double(badge.count)))
-                .padding(.horizontal, 6)
+                .padding(.horizontal, named ? 8 : 6)
                 .frame(minWidth: 20, minHeight: 20)
                 .background(badge.mention ? theme.accent : theme.raised, in: .capsule)
                 .foregroundStyle(badge.mention ? theme.accentFg : theme.muted)
                 .accessibilityLabel(badge.mention ? "\(badge.count) mentions" : "\(badge.count) unread")
-            }
         } else if badge.dot {
             Circle().fill(theme.accent).frame(width: 9, height: 9).accessibilityLabel("Unread")
         }
@@ -472,7 +480,7 @@ struct RoomRow: View {
 
     private var previewText: String {
         guard let l = latest else { return room.topic ?? "" }
-        if l.isUpdate { return l.text }
+        if l.isUpdate || l.isOwn { return l.text }
         if !room.isDM, let n = l.senderName { return "\(n): \(l.text)" }
         return l.text
     }

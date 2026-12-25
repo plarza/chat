@@ -252,7 +252,7 @@ struct HeldMessage: View {
                 .accessibilityLabel(on ? "Remove \(key)" : "React \(key)")
             }
             placed(.more, Button { leave(.more) } label: {
-                Image(icon: "smile-plus").font(.system(size: 18, weight: .medium)).foregroundStyle(over == .more ? theme.accentFg : theme.muted)
+                Image(icon: "smile-plus").font(.system(size: 18, weight: .medium)).foregroundStyle(over == .more ? theme.accentFg : theme.muted).environment(\.colorScheme, .light)
                     .frame(width: 40, height: 40).background(over == .more ? theme.accent : theme.fg.opacity(0.08), in: .circle).frame(width: 50, height: 50).contentShape(.rect)
             })
             .accessibilityLabel("More reactions")
@@ -311,7 +311,7 @@ private struct Raised<S: InsettableShape>: ViewModifier {
     let shape: S
     @Environment(\.theme) private var theme
     func body(content: Content) -> some View {
-        content.background(theme.float, in: shape).overlay(shape.strokeBorder(theme.line, lineWidth: 0.5)).shadow(color: .black.opacity(theme.dark ? 0.5 : 0.14), radius: 24, y: 8)
+        content.background(theme.float, in: shape).overlay(shape.strokeBorder(theme.dark ? theme.line : theme.lineStrong, lineWidth: 1)).shadow(color: .black.opacity(theme.dark ? 0.5 : 0.14), radius: 24, y: 8)
     }
 }
 

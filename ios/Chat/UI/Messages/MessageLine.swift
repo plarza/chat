@@ -12,6 +12,10 @@ nonisolated struct MessageLine: Identifiable, Equatable, @unchecked Sendable {
         case unread
         /// Under a thread's first message.
         case replies(Int)
+        /// Who's writing now, under the last message.
+        case typing([TEvent.Face])
+
+        var isSaid: Bool { if case .typing = self { false } else { true } }
     }
 
     let id: String

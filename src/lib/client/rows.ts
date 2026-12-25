@@ -199,7 +199,8 @@ export function room(r: Row): RoomSummary {
 		pinned: names(r, 16),
 		call: { active: is(8), participants: names(r, 17) },
 		latest: list(r, 18, preview)[0],
-		lastMessage: list(r, 19, preview)[0]
+		lastMessage: list(r, 19, preview)[0],
+		typing: names(r, 20)
 	};
 }
 

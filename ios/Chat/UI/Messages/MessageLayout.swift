@@ -21,6 +21,7 @@ nonisolated enum MessageLayout {
         case .run(let text, let each): run(text, each, look, t.width)
         case .day(let text): day(text, look, t.width)
         case .unread: unread(look, t.width)
+        case .typing(let who): typing(who, look, t.width)
         case .replies(let n): divider(n == 0 ? "No replies yet" : n == 1 ? "1 reply" : "\(n) replies", ink: look.line, look, t.width)
         }
         return t.rightToLeft ? row.mirrored(width: t.width) : row
@@ -52,6 +53,16 @@ nonisolated enum MessageLayout {
         return RowLayout(height: l.size.height + 20, parts: [.box(CGRect(x: margin, y: y, width: width / 2 - gap - margin, height: 1), fill: ink),
                                                              .box(CGRect(x: width / 2 + gap, y: y, width: width / 2 - gap - margin, height: 1), fill: ink),
                                                              .text(l, at: CGPoint(x: (width - l.size.width) / 2, y: 14))], spoken: .init(text, header: true))
+    }
+
+    private static func typing(_ who: [TEvent.Face], _ look: MessageLook, _ width: CGFloat) -> RowLayout {
+        let text = who.count == 1 ? "\(who[0].name) is typing" : who.count == 2 ? "\(who[0].name) and \(who[1].name) are typing" : "Several people are typing"
+        let faces = Array(who.prefix(3)), start = look.rows ? 16 + 9 : margin + 5, wide = 20 + CGFloat(faces.count - 1) * 14
+        let x = max(look.rows ? rowsText : margin + face + 8 + 13, start + wide + 8)
+        let l = TextLayout(AzaList.RichText(text), style: look.notice, width: width - x - 16, lines: 1), h = max(20, l.size.height)
+        var parts: [RowLayout.Part] = [.text(l, at: CGPoint(x: x, y: 10 + (h - l.size.height) / 2))]
+        for (i, f) in faces.enumerated() { parts.append(.image("avatar:\(f.avatar ?? "")|\(f.id)|\(f.name)", CGRect(x: start + CGFloat(i) * 14, y: 10 + (h - 20) / 2, width: 20, height: 20), radius: 10)) }
+        return RowLayout(height: h + 14, parts: parts, spoken: .init(text))
     }
 
     private static func notice(_ text: String, call: Bool, _ look: MessageLook, _ width: CGFloat) -> RowLayout {
@@ -279,7 +290,7 @@ nonisolated enum MessageLayout {
         var h: CGFloat = 0
         for (i, p) in all.enumerated() { h += p.size.height + (p.bleeds ? edge * (i == 0 || i == all.count - 1 ? 1 : 0) : (i == 0 ? 8 : gap) + (i == all.count - 1 ? 8 : all[i + 1].bleeds ? 8 : 0)) }
         let r = CGRect(x: x(w), y: top, width: w, height: h), c = alone && all[0].bleeds ? RowLayout.Corners(19) : corners(mine: mine, line)
-        parts.append(.box(r, corners: c, fill: line.forYou && !mine ? mix(look.accent, 0.16, look.main) : mine ? look.mine : look.theirs))
+        parts.append(.box(r, corners: c, fill: line.forYou && !mine ? (look.dark ? mix(look.accent, 0.3, look.theirs) : mix(look.accent, 0.16, look.main)) : mine ? look.mine : look.theirs))
         var y = top
         for (i, p) in all.enumerated() {
             if p.bleeds {

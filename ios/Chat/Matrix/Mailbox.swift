@@ -41,6 +41,8 @@ nonisolated struct RoomSummary: Identifiable, Equatable, Sendable {
     var hasCall: Bool
     /// When `latest` is a chat update, the latest message before it, for Show chat updates off.
     var lastMessage: Preview? = nil
+    /// Who's writing there now, by name.
+    var typing: [String] = []
 
     /// What the list's badge shows: a count to look at, a dot for unread, or nothing.
     var badge: (count: Int, mention: Bool, dot: Bool) {

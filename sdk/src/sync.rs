@@ -375,7 +375,7 @@ impl Frame {
         Ok(())
     }
 
-    fn typing(c: &Client, events: RoomEvents) -> Result<()> {
+    fn typing(&mut self, c: &Client, events: RoomEvents) -> Result<()> {
         for (id, ev) in events.rooms {
             let users: Vec<_> = ev["content"]["user_ids"]
                 .as_array()
@@ -394,6 +394,8 @@ impl Frame {
             });
             if changed == Some(true) {
                 crate::ops::topics::typing(c, &id);
+                // The chat list says it too.
+                self.changed.insert(id);
             }
         }
         Ok(())
@@ -505,7 +507,7 @@ pub(crate) async fn apply(c: &Client, body: &[u8]) -> Result<()> {
         frame.receipts(c, events).await?;
     }
     if let Some(events) = typing {
-        Frame::typing(c, events)?;
+        frame.typing(c, events)?;
     }
     frame.publish(c, next, empty).await?;
     crypto::after_sync(c, device, keys).await;

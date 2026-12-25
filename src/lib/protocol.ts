@@ -159,6 +159,8 @@ export interface RoomSummary {
 	empty?: boolean;
 	/** When `latest` is a chat update, the latest message before it, for Show chat updates off. */
 	lastMessage?: MessagePreview;
+	/** Who's writing there now, by name; the first few. */
+	typing?: string[];
 	call: { active: boolean; participants: string[] };
 	successor?: string;
 	/** Pinned event ids, oldest pin first. */

@@ -86,6 +86,9 @@ pub struct Summary {
     pub successor: Option<String>,
     /// Pinned events, the oldest pin first.
     pub pinned: Vec<String>,
+    /// Who's writing there now, by name; the first few.
+    #[serde(skip)]
+    pub typing: Vec<String>,
 }
 
 mod membership {
@@ -107,7 +110,7 @@ impl Listed for Summary {
 }
 
 impl Shown for Summary {
-    const COLUMNS: usize = 20;
+    const COLUMNS: usize = 21;
 
     fn put(&self, r: &mut Cells) {
         r.text(&self.id);
@@ -141,6 +144,7 @@ impl Shown for Summary {
         r.names(&self.call.participants);
         r.one(self.latest.as_ref());
         r.one(self.last_message.as_ref());
+        r.names(&self.typing);
     }
 }
 
