@@ -564,7 +564,7 @@ struct InviteRow: View {
     var body: some View {
         HStack(spacing: 12) {
             // Its name says what it is: the picture is the name's, not something to read.
-            Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 48, square: room.isSpace).accessibilityHidden(true)
+            Avatar(url: room.avatarURL, name: room.name, id: room.id, size: 40, square: room.isSpace).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(room.name).font(.ui(size: 16, weight: .semibold)).lineLimit(2)
                 Text(room.isSpace
@@ -606,7 +606,7 @@ struct InviteRow: View {
                     if busy { ProgressView().controlSize(.small).tint(theme.accentFg) }
                 }
                 .font(.ui(size: 14, weight: .semibold))
-                .padding(.horizontal, 16).frame(minHeight: 34)
+                .padding(.horizontal, 14).frame(minHeight: 34)
                 .foregroundStyle(theme.accentFg)
                 .glassEffect(.regular.tint(theme.accent).interactive(), in: .capsule)
                 .padding(.vertical, 5).contentShape(.rect)

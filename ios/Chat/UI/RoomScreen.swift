@@ -343,10 +343,10 @@ struct Composer: View {
                 .padding(.leading, Self.iconColumn - 1.5).padding(.top, 2)
                 // As the system's separators: from the words to the edge.
                 .overlay(alignment: .bottom) { theme.line.frame(height: 0.5).padding(.leading, Self.textColumn) }
-                // Slides up out of the field, as if the message behind it were lifted in.
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                // Comes up as the card grows: sliding, it ran through the words in the field.
+                .transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.08)), removal: .opacity.animation(.easeOut(duration: 0.08))))
             }
-            if editing == nil, !attachments.isEmpty || loading > 0 { tray.transition(.move(edge: .bottom).combined(with: .opacity)) }
+            if editing == nil, !attachments.isEmpty || loading > 0 { tray.transition(.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.08)), removal: .opacity.animation(.easeOut(duration: 0.08)))) }
             HStack(alignment: .bottom, spacing: Self.textColumn - 44) {
                 let muted = theme.muted
                 Menu {

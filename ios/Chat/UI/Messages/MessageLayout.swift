@@ -61,7 +61,7 @@ nonisolated enum MessageLayout {
         let x = max(look.rows ? rowsText : margin + face + 8 + 13, start + wide + 8)
         let l = TextLayout(AzaList.RichText(text), style: look.notice, width: width - x - 16, lines: 1), h = max(20, l.size.height)
         var parts: [RowLayout.Part] = [.text(l, at: CGPoint(x: x, y: 10 + (h - l.size.height) / 2))]
-        for (i, f) in faces.enumerated() { parts.append(.image("avatar:\(f.avatar ?? "")|\(f.id)|\(f.name)", CGRect(x: start + CGFloat(i) * 14, y: 10 + (h - 20) / 2, width: 20, height: 20), radius: 10)) }
+        for (i, f) in faces.enumerated() { parts.append(.image("avatar:\(f.avatar ?? "")|\(f.id)|\(f.name)", CGRect(x: start + CGFloat(i) * 14, y: 10 + (h - 20) / 2, width: 20, height: 20), radius: 10, placeholder: look.sunken)) }
         return RowLayout(height: h + 14, parts: parts, spoken: .init(text))
     }
 
@@ -250,7 +250,7 @@ nonisolated enum MessageLayout {
 
         if faces, line.tail {
             let r = CGRect(x: margin, y: box.maxY - face, width: face, height: face)
-            parts.append(.image(avatar(e), r, radius: face / 2))
+            parts.append(.image(avatar(e), r, radius: face / 2, placeholder: look.sunken))
         }
         y = under(e, line, look, y: y, left: left, most: most, trailing: mine ? width - margin : nil, parts: &parts)
         if line.highlighted { parts[0] = .box(CGRect(x: 0, y: 0, width: width, height: y), fill: look.accent.copy(alpha: 0.14)) }
@@ -318,7 +318,7 @@ nonisolated enum MessageLayout {
         parts.append(.box(.zero, fill: nil))
         if !line.grouped {
             let r = CGRect(x: 16, y: y, width: 38, height: 38)
-            parts.append(.image(avatar(e), r, radius: 19))
+            parts.append(.image(avatar(e), r, radius: 19, placeholder: look.sunken))
             var s = look.file; s.font = s.bold; s.ink = line.ink ?? look.fg
             let name = TextLayout(AzaList.RichText(e.displayName), style: s, width: most - 60, lines: 1), time = TextLayout(AzaList.RichText(Format.time(e.date)), style: look.foot, width: 80)
             parts.append(.text(name, at: CGPoint(x: left, y: y))); parts.append(.text(time, at: CGPoint(x: left + name.size.width + 8, y: y + name.firstBaseline - time.firstBaseline)))
@@ -380,7 +380,7 @@ nonisolated enum MessageLayout {
             let faces: CGFloat = e.threadFace == nil ? 0 : 26, w = faces + count.size.width + (latest.map { $0.size.width + 6 } ?? 0) + 14, h: CGFloat = 30
             var x = trailing.map { $0 - 8 - w } ?? left + 13
             let box = CGRect(x: x, y: y, width: w, height: h)
-            if let f = e.threadFace { parts.append(.image("avatar:\(f.avatar ?? "")|\(f.id)|\(f.name)", CGRect(x: x, y: y + 5, width: 20, height: 20), radius: 10)); x += faces }
+            if let f = e.threadFace { parts.append(.image("avatar:\(f.avatar ?? "")|\(f.id)|\(f.name)", CGRect(x: x, y: y + 5, width: 20, height: 20), radius: 10, placeholder: look.sunken)); x += faces }
             parts.append(.text(count, at: CGPoint(x: x, y: y + (h - count.size.height) / 2))); x += count.size.width + 6
             if let latest { parts.append(.text(latest, at: CGPoint(x: x, y: y + (h - latest.size.height) / 2))); x += latest.size.width + 5 }
             symbol("chevron-right", CGRect(x: x, y: y + h / 2 - 4, width: 8, height: 8), look.subtle, look, &parts)
@@ -411,7 +411,7 @@ nonisolated enum MessageLayout {
         if line.pinned, !look.rows { symbol("pin", CGRect(x: x, y: y + h / 2 - 5, width: 10, height: 10), look.subtle, look, &parts); x += 13 }
         if let state { symbol(state, CGRect(x: x, y: y + h / 2 - 4.5, width: 10, height: 10), look.subtle, look, &parts); x += 13 }
         parts.append(.text(l, at: CGPoint(x: x, y: y + (h - l.size.height) / 2 + 1))); x += l.size.width + (words.isEmpty ? 0 : 5)
-        for r in readers { parts.append(.image("avatar:\(r.avatar ?? "")|\(r.userId)|\(r.displayName)", CGRect(x: x, y: y + h / 2 - 6, width: 14, height: 14), radius: 7)); x += 17 }
+        for r in readers { parts.append(.image("avatar:\(r.avatar ?? "")|\(r.userId)|\(r.displayName)", CGRect(x: x, y: y + h / 2 - 6, width: 14, height: 14), radius: 7, placeholder: look.sunken)); x += 17 }
         if !e.readBy.isEmpty || (line.latestOwn && line.seen > 0) { parts.append(.button(Name.readers, whole, label: "Seen by \(max(line.seen, e.readBy.count))")) }
         return y + h
     }
