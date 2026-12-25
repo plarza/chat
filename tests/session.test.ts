@@ -277,23 +277,26 @@ test('a rejected context request leaves the previous search result open', async 
  */
 function otherVersion(p: typeof page, v: number, until: 'ready' | 'error') {
 	return p.evaluate(
-		([v, until]) =>
-			new Promise<string>((resolve) => {
-				const w = new Worker(`/src/lib/worker/index.ts?v=${v}`, { type: 'module', name: 'chat-engine' });
-				const { port1, port2 } = new MessageChannel();
-				w.postMessage({ t: 'connect' }, [port2]);
-				const seen = ((globalThis as unknown as { seen?: Record<string, string> }).seen ??= {});
-				port1.onmessage = (e) => {
-					if (e.data.t !== 'ev' || e.data.topic !== 'session') return;
-					seen[`${v}:${e.data.data.status}`] = String(e.data.data.error ?? '');
-					if (e.data.data.status === until) resolve(String(e.data.data.error ?? ''));
+		async ([v, until]) => {
+			// As a tab of that version does (@aza/store's Link): its worker has a name of its own.
+			const { alive } = await import('/.deps/store/web/src/protocol.ts' as string);
+			const w = new Worker(`/src/lib/worker/index.ts?v=${v}`, { type: 'module', name: 'chat-engine' }), from = `v${v}`;
+			const seen = ((globalThis as unknown as { seen?: Record<string, string> }).seen ??= {});
+			// The engine drops a tab once it can take the tab's own lock.
+			void navigator.locks.request(alive(`chat:/src/lib/worker/index.ts?v=${v}`, from), () => new Promise(() => {}));
+			w.postMessage({ t: 'setup' });
+			return new Promise<string>((resolve) => {
+				let era = '';
+				w.onmessage = ({ data: m }) => {
+					if (m.t === 'up') { era = m.era; w.postMessage({ t: 'live', id: 1, spec: 'session', from, era }); }
+					if (m.t !== 'update') return;
+					const state = JSON.parse(new TextDecoder().decode(m.bytes));
+					seen[`${v}:${state.status}`] = String(state.error ?? '');
+					if (state.status === until) resolve(String(state.error ?? ''));
+					w.postMessage({ t: 'next', id: 1, from, era });
 				};
-				port1.start();
-				// The engine drops a tab once it can take the tab's own lock.
-				navigator.locks.request(`tab:v${v}`, () => new Promise(() => {}));
-				port1.postMessage({ t: 'hello', tabId: `v${v}` });
-				port1.postMessage({ t: 'sub', topic: 'session' });
-			}),
+			});
+		},
 		[v, until] as const
 	);
 }

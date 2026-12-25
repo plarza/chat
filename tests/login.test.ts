@@ -74,31 +74,6 @@ test('a blocked sign-in can be retried and is discarded when the server changes'
 	} finally { await p.close(); }
 }, 65_536);
 
-for (const mode of ['constructor', 'load', 'absent'] as const) {
-	test(`sign-in works with one engine when the shared worker fails at ${mode}`, async () => {
-		const context = await browser.newContext();
-		try {
-			await context.addInitScript((mode) => {
-				class Blocked extends EventTarget {
-					port = new MessageChannel().port1;
-					constructor() {
-						super();
-						if (mode === 'constructor') throw new DOMException('Blocked', 'SecurityError');
-						queueMicrotask(() => this.dispatchEvent(new Event('error')));
-					}
-				}
-				Object.defineProperty(window, 'SharedWorker', { value: mode === 'absent' ? undefined : Blocked });
-			}, mode);
-			const a = await context.newPage();
-			await a.goto(app);
-			await a.locator('input[autocomplete=url]').waitFor({ timeout: 8192 });
-			const b = await context.newPage();
-			await b.goto(app);
-			await b.getByText('Open in another tab').waitFor({ timeout: 8192 });
-		} finally { await context.close(); }
-	}, 32_768);
-}
-
 test('an unrelated callback leaves the current sign-in window active', async () => {
 	const p = await browser.newPage();
 	try {

@@ -193,7 +193,7 @@ export function subscribe<K extends TopicKey>(topic: K, listener: (value: TopicD
 // ---------------------------------------------------------------------------------------------
 
 const demoPort = demo ? import('#lib/demo/demo.ts').then((m) => m.demo) : (undefined as never);
-const PATIENCE = 32_768;
+const PATIENCE = 16_384;
 
 /** A worker that hangs answers nothing, and no error says so: asked now and then while someone looks. */
 function watchOver() {
@@ -217,7 +217,8 @@ let joining: Promise<boolean> | undefined;
 export function connect(): Promise<boolean> {
 	return (joining ??= (async () => {
 		if (demo) return true;
-		link = new Link(`chat:${new URL(workerUrl, location.href).pathname}`, start);
+		const { pathname, search } = new URL(workerUrl, location.href);
+		link = new Link(`chat:${pathname}${search}`, start);
 		watchOver();
 		await link.up;
 		return true;

@@ -18,7 +18,7 @@ use aza_server::axum::response::{IntoResponse, Response};
 use aza_server::axum::routing::{any, post};
 use aza_server::axum::{Json, Router};
 use aza_server::push::{Apns, Key, Outcome, Push};
-use aza_server::{Error, Service, limit};
+use aza_server::{Error, Routes, Service, limit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -186,6 +186,8 @@ fn main() -> ExitCode {
             (Ok(production), Ok(sandbox)) => Apns::at(key, &production, &sandbox)?,
             _ => Apns::new(key)?,
         };
-        Ok(routes(Gateway { apns, topic: var("APNS_TOPIC").unwrap_or_else(|_| "network.aza.chat".into()) }))
+        // Its one route is the homeserver's, which has no account to show: nobody signs in here, and
+        // nothing is kept or handed out.
+        Ok(Routes::public(routes(Gateway { apns, topic: var("APNS_TOPIC").unwrap_or_else(|_| "network.aza.chat".into()) })))
     })
 }

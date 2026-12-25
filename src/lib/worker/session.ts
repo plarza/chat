@@ -21,7 +21,7 @@ interface Stored {
 /** This worker, to tell its answers from those of one before it. */
 export const era = crypto.randomUUID();
 /** Each version's tabs share a worker of their own: its messages are its own version's. */
-export const workerName = `chat:${self.location.pathname}`;
+export const workerName = `chat:${self.location.pathname}${self.location.search}`;
 
 export const ctx: { client?: Client; userId?: string } = {};
 
