@@ -170,7 +170,7 @@ pub fn hash(id: &str) -> i64 {
     i64::from_le_bytes(d[..8].try_into().expect("8 bytes"))
 }
 
-/// An event's row number: when it was sent, in eighths of a second. The next free one, when
+/// An event's row number: when it was sent, in eighths of a second. The nearest free one, when
 /// something else was sent then (`writer`).
 fn order_key(ts: u64) -> i64 {
     (ts.min(1 << 52) / 125) as i64
@@ -392,6 +392,10 @@ impl Store {
     /// All searches page by the same unique, time-ordered row number. Room and sender
     /// restrictions apply before LIMIT, even if a whole page would have been filtered out.
     pub async fn search(&self, term: String, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32) -> Result<Vec<Hit>> {
+        // What's on screen is found, though its write may still be on its way.
+        if before.is_none() {
+            self.db.write(|_| Ok(())).await?;
+        }
         let request = lookup::Request { term, rooms, ignored, before, limit };
         let codec = self.codec();
         self.call(move |c| request.run(c, codec.as_deref())).await
@@ -671,6 +675,21 @@ fn search_pages_do_not_skip_messages_sent_in_the_same_millisecond() {
             batch.event("!a:x", &EvRecord { seq, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None }).unwrap();
         }
         store.commit(batch, false).await.unwrap();
+        // Read back page by page, newest first, faster than eight a second: still in order.
+        for page in (0..4).rev() {
+            let mut batch = Batch::default();
+            for seq in (page * 100..page * 100 + 100).rev() {
+                let raw = serde_json::json!({
+                    "event_id": format!("$b{seq}"), "type": "m.room.message", "sender": "@b:x",
+                    "origin_server_ts": 1796999200000_u64 + seq as u64 * 20, "content": { "msgtype": "m.text", "body": "burst" }
+                }).to_string();
+                batch.event("!b:x", &EvRecord { seq, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None }).unwrap();
+            }
+            store.commit(batch, false).await.unwrap();
+        }
+        let burst = store.search("burst".into(), None, Default::default(), None, 1000).await.unwrap();
+        assert_eq!(burst.len(), 400);
+        assert!(burst.is_sorted_by_key(|h| std::cmp::Reverse(h.ts)));
         for scope in [None, Some(vec!["!a:x".to_owned()]), Some(vec!["!a:x".to_owned(), "!b:x".to_owned()])] {
             for term in ["o", "ok", "OKAY", "kay"] {
                 let mut rows = store.search(term.into(), scope.clone(), Default::default(), None, 100).await.unwrap();

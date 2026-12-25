@@ -140,7 +140,7 @@ test('the store compresses what it holds, and reopened, answers searches at once
 	const ben = engines[0];
 	// A dictionary trained once the history is in, and every row before it compressed again.
 	const { statSync } = await import('node:fs');
-	const size = () => statSync(`${ben.dir}/store.sqlite3`).size + (statSync(`${ben.dir}/store.sqlite3-wal`, { throwIfNoEntry: false })?.size ?? 0);
+	const size = () => statSync(`${ben.dir}/chat.db`).size + (statSync(`${ben.dir}/chat.db-wal`, { throwIfNoEntry: false })?.size ?? 0);
 	// Every event of every chat, its search index too, in a few hundred bytes an event (once
 	// closed, its write-ahead log folded in).
 	const events = LONG + 60;

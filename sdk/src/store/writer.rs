@@ -4,7 +4,7 @@
 use super::{
     Batch, Codec, Text, Write, clear_events, encode, hash, link, order_key, refresh_message, room_n,
 };
-use aza_store::rusqlite::{Connection, OptionalExtension, Result, params};
+use aza_store::rusqlite::{Connection, Result, params};
 use std::collections::HashSet;
 
 const PUT: &str = "
@@ -76,6 +76,12 @@ fn events(tx: &Connection, room: i64, run: &mut Vec<Write>, codec: Option<&Codec
     let mut relations = tx
         .prepare_cached("SELECT 1 FROM message_links WHERE room=?1 LIMIT 1")?
         .exists([room])?;
+    // Many can be sent in one eighth of a second, a bridge's history above all. What's older than
+    // what is here goes below it then, and what's newer above: in the order it was said.
+    let newest = run.iter().filter_map(|op| match op { Write::Event { seq, .. } => Some(*seq), _ => None }).max();
+    let older = tx
+        .prepare_cached("SELECT 1 FROM events WHERE room=?1 AND seq>?2 LIMIT 1")?
+        .exists(params![room, newest])?;
     let mut positions = HashSet::new();
     // FTS accepts ascending rowids into the same segment. A history response
     // is newest first. Preserve its logical order in seq, sorting only the
@@ -119,10 +125,16 @@ fn events(tx: &Connection, room: i64, run: &mut Vec<Write>, codec: Option<&Codec
         rows.sort_by_key(|row| row.0);
     }
     let mut put = tx.prepare_cached(PUT)?;
-    // Many can be sent in one eighth of a second, a bridge's history above all.
+    let mut keys: Vec<i64> = rows.iter().map(|row| order_key(row.0)).collect();
+    if reorder && older {
+        let mut above = i64::MAX;
+        for key in keys.iter_mut().rev() {
+            *key = free(tx, (*key).min(above - 1), true)?;
+            above = *key;
+        }
+    }
     let mut last = i64::MIN;
-    for (sent, fingerprint, seq, id, utd, v, text) in rows {
-        let mut key = order_key(sent);
+    for ((_, fingerprint, seq, id, utd, v, text), mut key) in rows.into_iter().zip(keys) {
         let (body, sender, ts, emotes) = match &text {
             Some(Text::Put {
                 sender,
@@ -136,7 +148,7 @@ fn events(tx: &Connection, room: i64, run: &mut Vec<Write>, codec: Option<&Codec
         if reorder {
             key = key.max(last.saturating_add(1));
         }
-        // Taken: the end of the run it's in. Replacements keep their row number.
+        // Replacements keep their row number.
         while put.execute(params![
             key,
             room,
@@ -150,11 +162,7 @@ fn events(tx: &Connection, room: i64, run: &mut Vec<Write>, codec: Option<&Codec
             blob
         ])? == 0
         {
-            key = tx
-                .prepare_cached("SELECT e.n+1 FROM events e WHERE e.n>=?1 AND NOT EXISTS (SELECT 1 FROM events x WHERE x.n=e.n+1) ORDER BY e.n LIMIT 1")?
-                .query_row([key], |r| r.get(0))
-                .optional()?
-                .unwrap_or(key + 1);
+            key = free(tx, key, older)?;
         }
         last = key;
         if relations {
@@ -166,4 +174,17 @@ fn events(tx: &Connection, room: i64, run: &mut Vec<Write>, codec: Option<&Codec
         }
     }
     Ok(())
+}
+
+/// The nearest row number nobody has, from this one on.
+fn free(tx: &Connection, key: i64, down: bool) -> Result<i64> {
+    if !tx.prepare_cached("SELECT 1 FROM events WHERE n=?1")?.exists([key])? {
+        return Ok(key);
+    }
+    let end = if down {
+        "SELECT e.n-1 FROM events e WHERE e.n<=?1 AND NOT EXISTS (SELECT 1 FROM events x WHERE x.n=e.n-1) ORDER BY e.n DESC LIMIT 1"
+    } else {
+        "SELECT e.n+1 FROM events e WHERE e.n>=?1 AND NOT EXISTS (SELECT 1 FROM events x WHERE x.n=e.n+1) ORDER BY e.n LIMIT 1"
+    };
+    tx.prepare_cached(end)?.query_row([key], |r| r.get(0))
 }

@@ -76,7 +76,8 @@ test('a new device verified by emoji reads what was said before it, and is trust
 	// The first device tells it the backup's key: what it couldn't read, it can.
 	await second.until(`timeline:${room}`, 'before 0', 120_000);
 	expect(shown(second).filter((m) => m.content.type === 'utd')).toEqual([]);
-	expect(shown(second).some((m) => m.shield)).toBe(false);
+	// Keys from a backup don't prove who sent it: said quietly, never as a warning.
+	expect(shown(second).some((m) => m.shield?.level === 'red')).toBe(false);
 }, 240_000);
 
 test('emoji that differ end it, and nothing is trusted', async () => {
@@ -156,8 +157,10 @@ test('two devices of one person send at once: every message arrives once, in one
 			await Bun.sleep(512);
 			await e.call('paginate', { roomId: room, count: 60 });
 		}
+		// The new device can't read what was said before it.
 		const all = shown(e);
-		expect([who, texts(e).length, all.filter((m) => m.isLocal).length, all.filter((m) => m.content.type === 'utd').length]).toEqual([who, 48, 0, 0]);
+		const since = all.slice(all.findIndex((m) => m.content.type === 'text' && m.content.body.startsWith('twin ')));
+		expect([who, texts(e).length, all.filter((m) => m.isLocal).length, since.filter((m) => m.content.type === 'utd').length]).toEqual([who, 48, 0, 0]);
 	}
 	expect(new Set(texts(ana)).size).toBe(48);
 	expect(texts(ana)).toHaveLength(48);

@@ -265,9 +265,10 @@ test("a closed app's notification reads a message whose key came while it was cl
 		}
 	}
 	await ana.call('send', { roomId: away, body: 'While you were away' });
-	const sent = await ana.until(`timeline:${away}`, '"state":"sent"');
-	const eventId = JSON.stringify(sent.data).match(/"eventId":"(\$[^"]+)"/)?.[1];
-	expect(eventId).toBeTruthy();
+	const eventId = await ana.when(() => {
+		const id = itemWith(ana.timeline(`timeline:${away}`), 'While you were away')?.eventId;
+		return id?.startsWith('$') ? id : undefined;
+	}, 'sent');
 
 	// The notification extension: the same store, opened to look, not to sync.
 	const look = new Engine({ dir: ben.dir, key: ben.key });
@@ -299,9 +300,8 @@ test('a file goes up encrypted, and the other account downloads and decrypts it'
 	expect(ana.timeline(`timeline:${roomId}`).items.some((item) =>
 		item.kind === 'event' && item.content.type === 'media' && item.content.filename === 'note.txt'
 	)).toBe(true);
-	const source = JSON.stringify(ev.data).match(/"source":"((?:[^"\\]|\\.)*)"/)?.[1];
-	expect(source).toBeTruthy();
-	const media = await ben.run('media', JSON.parse(`"${source}"`));
+	const file = (ev.data as TimelineState).items.find((i) => i.kind === 'event' && i.content.type === 'media' && i.content.filename === 'note.txt') as TEvent;
+	const media = await ben.run('media', file.content.type === 'media' ? file.content.media.source : '');
 	expect(media.bytes).toBe(bytes.length);
 	// Back through sync, so nothing of this test is still going out when the next begins.
 	await ana.when(() => (latest(ana, roomId)?.text === 'note.txt' && !latest(ana, roomId)?.sending ? true : undefined), 'note.txt sent and back');
