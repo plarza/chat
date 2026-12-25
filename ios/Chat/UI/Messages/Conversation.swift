@@ -62,6 +62,8 @@ struct MessageList: View {
 
     /// What outlives a redraw of this view without being drawn itself.
     @MainActor final class Handle {
+        /// The row you left off after. Its line stays for this visit, though all of it is read by then.
+        var left: String?
         var controller: ListController<MessageLine, MessageLook>?
         var press: HoldRecognizer?
         var ahead: Prefetcher?
@@ -102,6 +104,7 @@ struct MessageList: View {
             out.append(MessageLine(id: "replies", kind: .replies(root.threadCount)))
         }
         for row in rows {
+            defer { if row.id == handle.left { out.append(MessageLine(id: "new", kind: .unread)) } }
             if let run = row.run {
                 let each = run.compactMap { items[$0].event.map { Convert.preview($0.content) } }, open = expanded.contains(row.id)
                 out.append(MessageLine(id: row.id, kind: .run(open ? "\(each.count) changes" : each.prefix(2).joined(separator: ", ") + " and \(each.count - 2) more", open ? each : nil)))
@@ -113,7 +116,8 @@ struct MessageList: View {
                 if e.content.isEvent { out.append(MessageLine(id: row.id, kind: .notice(Convert.preview(e.content), call: { if case .call = e.content { true } else { false } }()))) }
                 else { out.append(message(e, id: row.id, grouped: row.grouped, tail: row.tail)) }
             case .day(let d): out.append(MessageLine(id: row.id, kind: .day(Format.day(d))))
-            case .readMarker: out.append(MessageLine(id: row.id, kind: .unread))
+            // What comes while you're here, at the end, is read as it comes: no line for it.
+            case .readMarker: if handle.left == nil, !opened || !atEnd || !readable { out.append(MessageLine(id: "new", kind: .unread)) }
             case .start: break
             }
         }
@@ -128,6 +132,7 @@ struct MessageList: View {
     private func refresh(_ now: [MessageLine]) {
         let last = latestRow, newest = now.last { $0.kind.isSaid }
         latestRow = newest?.id
+        if handle.left == nil, let i = now.firstIndex(where: { $0.kind == .unread }), i > 0 { handle.left = now[i - 1].id }
         let sent = newest?.event.map { $0.isOwn && $0.sending } == true && newest?.id != last
         list.set(now, animated: opened && !reduceMotion && (atEnd || sent))
         guard !now.isEmpty else { return }
