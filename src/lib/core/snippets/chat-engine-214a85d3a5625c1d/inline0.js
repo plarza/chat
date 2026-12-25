@@ -60,6 +60,12 @@ export function upload(url, headers, body, onProgress, timeoutMs, abortKey) {
 	}).finally(() => aborts.delete(abortKey));
 }
 
+// An answer whose body comes piece by piece: its status, and what reads the next piece.
+export async function stream(url, headers, body) {
+	const res = await fetch(url, { method: 'POST', headers, body, priority: 'low', cache: 'no-store' });
+	const reader = res.body.getReader();
+	return [res.status, async () => (await reader.read()).value];
+}
 // Deletes an IndexedDB database (the crypto store's, on sign-out).
 export function idbDelete(name) {
 	return new Promise((resolve, reject) => {
