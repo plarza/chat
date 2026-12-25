@@ -7,6 +7,10 @@
       url = "github:nix-community/bun2nix/2.1.2";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -14,6 +18,7 @@
       self,
       nixpkgs,
       bun2nix,
+      rust-overlay,
     }:
     {
       packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
@@ -21,6 +26,12 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           inherit (pkgs) lib;
+          # The gateway's toolchain (push/rust-toolchain.toml): newer than nixpkgs' own.
+          toolchain = (rust-overlay.lib.mkRustBin { } pkgs).stable."1.100.1".minimal;
+          platform = pkgs.makeRustPlatform {
+            cargo = toolchain;
+            rustc = toolchain;
+          };
           bun = pkgs.callPackage ./nix/bun.nix { };
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
           # The large files' compressed copies, made ahead of the site: the SDK's wasm and
@@ -125,7 +136,7 @@
           # say what bun.lock says: `bun run nix:lock` after changing them.
           default = lib.makeOverridable site { };
           # The push gateway (push/): the homeserver's notifications, on to Apple.
-          push = pkgs.rustPlatform.buildRustPackage {
+          push = platform.buildRustPackage {
             pname = "chat-push";
             version = self.shortRev or self.dirtyShortRev or "dev";
             src = ./push;
