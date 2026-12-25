@@ -280,6 +280,8 @@ final class AppModel {
         showSettings = false
         showRecovery = false
         jumps = event.map { [room: $0] } ?? [:]
+        // Read while the screen slides in, not once it's there.
+        if let t = timeline(room: room) { Task { await t.open() } }
         path = [.room(room)]
     }
 }

@@ -101,6 +101,7 @@ struct RoomScreen: View {
         .onChange(of: model.sharedText[draftKey]) { takeSharedText() }
         // A picture shared here is for a new message, not the one being edited.
         .onChange(of: model.attachments[draftKey]?.count ?? 0) { old, new in if new > old { stopEditing() } }
+        .onAppear { if timeline == nil, threadRoot == nil { timeline = model.openTimeline(room: roomId) } }
         // Opened by a notification, this can be up before the chats have loaded: again once this one has.
         .task(id: room != nil) {
             await model.session.awake()
