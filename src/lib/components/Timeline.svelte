@@ -53,11 +53,22 @@
 
 	const model = new ListModel<Row>({ key: keyOf });
 	const visible = () => pane?.querySelector<HTMLElement>('.aza-scroller') ?? undefined;
+	/** What the header and the composer cover. */
+	let inset = $state({ start: 0, end: 0 });
 	/** The message a window opened at, held in the middle until the reader moves. */
 	let centred: string | undefined;
+	/** Whether it's still there, or as near as the rows leave room for. However the reader moved, it isn't. */
+	function inMiddle() {
+		const box = visible(), hit = centred && box?.querySelector(`[data-row="${CSS.escape(centred)}"]`);
+		if (!box || !hit) return false;
+		const view = box.getBoundingClientRect(), row = hit.getBoundingClientRect();
+		const off = row.top + row.height / 2 - (view.top + inset.start + (view.height - inset.start - inset.end) / 2);
+		return Math.abs(off) < 8 || (off < 0 ? box.scrollTop <= 1 : box.scrollTop + box.clientHeight >= box.scrollHeight - 1);
+	}
 	$effect.pre(() => {
 		const next = rows;
 		untrack(() => {
+			if (centred && !inMiddle()) centred = undefined;
 			// At its very top a list stays at the top, whatever comes in above: around a message, it stays on what's read.
 			const at = around && !centred && !visible()?.scrollTop ? list?.place() : undefined;
 			model.set(next);
@@ -66,8 +77,6 @@
 		});
 	});
 	let selectedId = $state<string>();
-	/** What the header and the composer cover. */
-	let inset = $state({ start: 0, end: 0 });
 	$effect(() => {
 		const el = pane;
 		if (!el) return;
@@ -230,9 +239,7 @@
 		const field = document.activeElement?.matches('textarea, input');
 		dragStart = touch && field ? e.touches[0]?.clientY : undefined;
 	}
-	const moved = () => (centred = undefined);
 	function ontouchmove(e: TouchEvent) {
-		moved();
 		if (dragStart === undefined) return;
 		if ((e.touches[0]?.clientY ?? 0) - dragStart > 24) {
 			dragStart = undefined;
@@ -330,9 +337,7 @@
 		data-messages={rows.length}
 		{ontouchstart}
 		{ontouchmove}
-		onwheel={moved}
-		onpointerdown={moved}
-		onkeydown={(e) => (moved(), onselectkeydown(e))}
+		onkeydown={onselectkeydown}
 		onfocusout={(e) => !pane?.contains(e.relatedTarget as Node) && !document.querySelector('dialog[open]') && (selectedId = undefined)}
 		{@attach fromAction(messageGestures, () => ({ reply, like }))}
 	>

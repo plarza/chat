@@ -7,6 +7,7 @@
 //   POST /demo/say {room, who, text}    someone writes; {typing: true} types; {read: true} reads
 //   POST /demo/refuse {on}              messages sent are refused, or taken again
 //   POST /demo/offline {seconds}        nobody answers for so long
+//   POST /demo/slow {seconds}           uploads take that much longer
 //   DEMO_EMPTY=1                        an account with no chats
 import { readFileSync } from 'node:fs';
 import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SERVER, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
@@ -137,7 +138,7 @@ function sync(pos: number, body: any) {
 }
 let accountChanged = clock;
 
-let refuse = false;
+let refuse = false, slow = 0;
 const options = {
 	port: Number(process.argv[2] ?? 8118), idleTimeout: 0,
 	async fetch(req: Request): Promise<Response> {
@@ -152,6 +153,7 @@ const options = {
 			return J({ event_id: put(r, 'm.room.message', id(b.who), said({ who: b.who, at: '', text: b.text, mentions: b.mentions })).event_id });
 		}
 		if (p === '/demo/refuse') { refuse = (await json()).on; return J({ refuse }); }
+		if (p === '/demo/slow') { slow = (await json()).seconds; setTimeout(() => (slow = 0), 10_000); return J({}); }
 		if (p === '/demo/offline') { const { seconds } = await json(); setTimeout(() => { void server.stop(true); setTimeout(() => { server = Bun.serve(options); }, seconds * 1000); }, 50); return J({}); }
 		if (p.startsWith('/.well-known')) return J({}, 404);
 		const c = p.replace(/^\/_matrix\/(client|media)\/(v1|v3|r0|unstable)/, '');
@@ -182,7 +184,7 @@ const options = {
 		if ((m = c.match(/^\/user\/[^/]+\/account_data\/(.+)$/))) { if (req.method === 'PUT') { account[m[1]] = await json(); accountChanged = ++clock; changed(); return J({}); } return account[m[1]] ? J(account[m[1]]) : J({ errcode: 'M_NOT_FOUND', error: 'none' }, 404); }
 		if ((m = c.match(/^\/user\/[^/]+\/rooms\/([^/]+)\/account_data\/(.+)$/))) { const r = rooms.get(m[1])!; r.data[m[2]] = await json(); r.changed = ++clock; changed(); return J({}); }
 		if (c === '/media/config' || c === '/config') return J({ 'm.upload.size': 100_000_000 });
-		if (c === '/upload') { const key = `up${++n}`; media.set(key, { bytes: new Uint8Array(await req.arrayBuffer()), type: req.headers.get('content-type') ?? 'application/octet-stream' }); return J({ content_uri: `mxc://${SERVER}/${key}` }); }
+		if (c === '/upload') { if (slow) await Bun.sleep(slow * 1000); const key = `up${++n}`; media.set(key, { bytes: new Uint8Array(await req.arrayBuffer()), type: req.headers.get('content-type') ?? 'application/octet-stream' }); return J({ content_uri: `mxc://${SERVER}/${key}` }); }
 		if ((m = c.match(/^\/(?:media\/)?(?:download|thumbnail)\/[^/]+\/([^/]+)/))) { const f = media.get(m[1]); return f ? new Response(f.bytes as any, { headers: { ...cors, 'content-type': f.type } }) : J({ errcode: 'M_NOT_FOUND', error: 'No such file' }, 404); }
 		if ((m = c.match(/^\/rooms\/([^/]+)\/(.+)$/))) {
 			const r = rooms.get(m[1]), rest = m[2];
