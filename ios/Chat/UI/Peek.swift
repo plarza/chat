@@ -25,7 +25,8 @@ struct Peek: View {
                 Color.clear
             }
         }
-        .frame(width: 370, height: 480)
+        // Short enough for the whole menu under it.
+        .frame(width: 370, height: 300)
         .background(theme.main)
         .task {
             let t = TimelineModel(roomId: room.id, client: client)

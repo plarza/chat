@@ -294,7 +294,7 @@ struct MessageList: View {
                     .glassEffect(.regular.interactive(), in: .capsule)
             }
             .buttonStyle(.plain).padding(Spacing.margin)
-        } else if !atEnd {
+        } else if !atEnd, readable {
             Button(action: down) {
                 Image(icon: "chevron-down").font(.system(size: 16, weight: .semibold)).frame(width: 44, height: 44)
                     .glassEffect(.regular.interactive(), in: .circle)
