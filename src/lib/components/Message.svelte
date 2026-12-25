@@ -6,7 +6,7 @@
 	import { sdk } from '#lib/client/bridge.ts';
 	import { canEdit, composerFor, wordsOf } from '#lib/client/compose.svelte.ts';
 	import { fullTime, stamp, time } from '#lib/client/format.ts';
-	import { rooms, shortName, ui } from '#lib/client/state.svelte.ts';
+	import { rooms, shortName, ui, session } from '#lib/client/state.svelte.ts';
 	import Avatar from './Avatar.svelte';
 	import Media from './Media.svelte';
 	import MessageBody from './MessageBody.svelte';
@@ -34,6 +34,8 @@
 		tail = true,
 		gap = false
 	}: { item: TEvent; grouped: boolean; roomId: string; threadRoot?: string; highlight?: boolean; tail?: boolean; gap?: boolean } = $props();
+	/** It names you: tinted, so it's found again. */
+	const forYou = $derived(!item.isOwn && item.content.type === 'text' && !!session.value.userId && !!item.content.mentions?.includes(session.value.userId));
 
 	const c = $derived(item.content);
 	const name = $derived(item.senderName ?? shortName(item.senderId));
@@ -371,7 +373,7 @@
 				{:else if c.type === 'text' && item.jumbo}
 					<div class="relative">{@render content()}</div>
 				{:else}
-					<div class="bubble relative {item.isOwn ? 'mine' : ''} {c.type === 'redacted' || c.type === 'utd' ? 'quiet' : ''}">{@render content()}</div>
+					<div class="bubble relative {item.isOwn ? 'mine' : ''} {forYou ? 'for-you' : ''} {c.type === 'redacted' || c.type === 'utd' ? 'quiet' : ''}">{@render content()}</div>
 				{/if}
 				{@render toolbar(`absolute ${low ? 'top-[calc(100%-8px)]' : 'bottom-[calc(100%-8px)]'} ${item.isOwn ? 'right-1' : 'left-1'}`, true)}
 			</div>
@@ -390,7 +392,7 @@
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<article
-		class="group relative rounded-[10px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {sent ? 'animate-send' : arrived ? 'animate-arrive' : ''} {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
+		class="group relative rounded-[10px] pr-4 pl-[72px] max-sm:pl-[60px] sm:pr-14 {sent ? 'animate-send' : arrived ? 'animate-arrive' : ''} {grouped ? 'py-px' : 'mt-4 pt-0.5 pb-px'} {highlight || acting || forYou ? 'bg-accent-soft' : 'hover:bg-hover/60'}"
 		data-event-id={item.eventId}
 		data-item-id={item.id}
 		data-can-reply={item.canReply && c.type !== 'redacted' ? '' : undefined}

@@ -1554,6 +1554,9 @@ input:active:not(:disabled) + .switch::after {
 .bubble.mine .prose-msg .pill {
 	color: inherit;
 }
+.bubble.for-you {
+	background: light-dark(color-mix(in oklab, var(--color-accent) 16%, var(--color-main)), color-mix(in oklab, var(--color-accent) 30%, var(--color-raised)));
+}
 .bubble.quiet {
 	background: none;
 	box-shadow: inset 0 0 0 1px var(--color-line-strong);

@@ -62,16 +62,17 @@
 	});
 </script>
 
-{#snippet marks(mentions: number, unread: boolean)}
-	{#if mentions > 0}
-		<span class="count">{mentions > 99 ? '99+' : mentions}</span>
-	{:else if unread}
-		<span class="dot"></span>
-	{/if}
+{#snippet marks(mentions: number, chats: number)}
+	{const n = $derived(mentions || chats)}
+	{#if n}<span class={['count', { quiet: !mentions }]}>{n > 99 ? '99+' : n}</span>{/if}
 {/snippet}
 
-<div class="flex shrink-0 items-center gap-2 pt-[calc(env(safe-area-inset-top)+4px)] pr-[12px]">
-	<nav bind:this={strip} class={['strip flex min-w-0 flex-1 items-center overflow-x-auto', { 'more-left': more.left, 'more-right': more.right }]} aria-label="Spaces" onscroll={measure}>
+<div class="flex shrink-0 items-start gap-2 pt-[calc(env(safe-area-inset-top)+4px)] pr-[12px]">
+	<nav bind:this={strip} class={['strip flex min-w-0 flex-1 items-start overflow-x-auto', { 'more-left': more.left, 'more-right': more.right }]} aria-label="Spaces" onscroll={measure}>
+		<button class={['named', { on: ui.place === 'chats' }]} aria-label="All chats" aria-current={ui.place === 'chats' ? 'page' : undefined} onclick={() => ui.go('chats')}>
+			<span class="tile all"><span class="icon-[lucide--messages-square] size-[18px]"></span></span>
+			<span class="name">All</span>
+		</button>
 		{#each rooms.topSpaces as space (space.id)}
 			{const active = $derived(ui.place === space.id)}
 			{const badge = $derived(rooms.spaceBadge(space.id))}
@@ -90,30 +91,33 @@
 			>
 				{#if dragging && drop?.before === space.id}<span class="drop-mark -left-[5px]"></span>{/if}
 				<button
-					class="tile {active ? 'current' : ''}"
+					class={['named', { on: active }]}
 					{@attach fromAction(tip, () => ({ text: active ? `${space.name} · again for all chats` : space.name, side: 'bottom' as const }))}
 					aria-label={space.name}
 					aria-current={active ? 'page' : undefined}
 					onclick={() => ui.go(active ? 'chats' : space.id)}
 					oncontextmenu={(e) => (e.preventDefault(), onspacemenu?.(e, space.id))}
 				>
-					<Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={40} shape="squircle" />
-					{@render marks(badge.mentions, badge.unread)}
+					<span class={['tile', { current: active }]}>
+						<Avatar mxc={space.avatarUrl} name={space.name} id={space.id} size={40} shape="squircle" />
+						{@render marks(badge.mentions, badge.unread)}
+					</span>
+					<span class="name">{space.name}</span>
 				</button>
 				{#if dragging && drop && drop.before === undefined && space.id === rooms.topSpaces.at(-1)?.id}<span class="drop-mark -right-[5px]"></span>{/if}
 			</span>
 		{/each}
 	</nav>
 
-	<AccountButton size={40} class="ml-0.5" />
+	<AccountButton size={40} class="mt-1.5 ml-0.5" />
 </div>
 
 
 <style>
 	/* Every tile is the same 40px rounded square; the strip leaves room around them for the ring and marks. */
 	.strip {
-		gap: 8px;
-		padding: 6px 8px 6px 12px;
+		gap: 2px;
+		padding: 6px 8px 6px 8px;
 		scrollbar-width: none;
 	}
 	.strip.more-right {
@@ -142,7 +146,40 @@
 			box-shadow 120ms,
 			transform 120ms;
 	}
-	.tile:active {
+	/* A tile and its name under it. */
+	.named {
+		display: flex;
+		flex: none;
+		flex-direction: column;
+		align-items: center;
+		gap: 6px;
+		width: 58px;
+	}
+	.name {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 11px;
+		font-weight: 500;
+		line-height: 14px;
+		color: var(--color-muted);
+	}
+	.named.on .name {
+		font-weight: 700;
+		color: var(--color-fg);
+	}
+	.tile.all {
+		display: grid;
+		place-items: center;
+		background: var(--color-sunken);
+		color: var(--color-muted);
+	}
+	.named.on .tile.all {
+		background: var(--color-fg);
+		color: var(--color-main);
+	}
+	.named:active .tile {
 		transform: scale(0.95);
 	}
 	/* The open space: a ring set off from the tile. */
@@ -154,8 +191,8 @@
 	/* A count sits on the corner, inside the gap to the next tile; a dot is unread without a count. */
 	.count {
 		position: absolute;
-		bottom: -3px;
-		right: -4px;
+		top: -4px;
+		right: -5px;
 		min-width: 15px;
 		height: 15px;
 		padding: 0 4px;
@@ -170,15 +207,9 @@
 		color: var(--color-accent-fg);
 		box-shadow: 0 0 0 2px var(--color-sidebar);
 	}
-	.dot {
-		position: absolute;
-		bottom: -2px;
-		right: -2px;
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		background: var(--color-subtle);
-		box-shadow: 0 0 0 2px var(--color-sidebar);
+	.count.quiet {
+		background: var(--color-raised);
+		color: var(--color-fg);
 	}
 	.drop-mark {
 		position: absolute;

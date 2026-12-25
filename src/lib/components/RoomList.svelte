@@ -203,7 +203,8 @@
 <aside class="relative flex min-w-0 flex-1 flex-col bg-sidebar md:w-[344px] md:flex-none">
 	<SpaceRail onspacemenu={spaceMenu} />
 
-	<div class="flex items-center gap-2 px-[12px] pt-[2px] pb-2">
+	<!-- Under the thumb on a phone. -->
+	<div class="flex items-center gap-2 px-[12px] pt-[2px] pb-2 max-md:order-last max-md:border-t max-md:border-line max-md:pt-2 max-md:pb-[max(10px,env(safe-area-inset-bottom))]">
 		<label class="search min-w-0 flex-1" data-search>
 			<span class="icon-[lucide--search] size-[16px] shrink-0"></span>
 			<input
@@ -279,7 +280,7 @@
 						{/if}
 					</div>
 				{:else if 'room' in line}
-					<div class="pb-0.5" data-room-key={line.room.id}><InboxRow room={line.room} menu={roomMenu} /></div>
+					<div class={line.room.membership === 'invited' ? 'pb-1.5' : 'pb-0.5'} data-room-key={line.room.id}><InboxRow room={line.room} menu={roomMenu} /></div>
 				{:else}
 					{const h = $derived(line.hit)}
 					{const room = $derived(rooms.get(h.roomId))}
@@ -307,7 +308,7 @@
 	{/if}
 
 	<!-- Floats over the bottom of the list, which scrolls on beneath it. -->
-	<div class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
+	<div class="pointer-events-none absolute inset-x-0 bottom-0 max-md:bottom-[58px] flex flex-col gap-2 px-[12px] pb-[max(12px,env(safe-area-inset-bottom))] *:pointer-events-auto in-data-keyboard:pb-3" bind:clientHeight={footerH}>
 		{#if crypto.value.verification === 'unverified' && !inSettings}
 			<button class="floating flex h-11 items-center gap-2.5 rounded-full px-4 text-left text-[14px] font-medium text-warning" onclick={() => ui.openSettings('security')}>
 				<span class="icon-[lucide--shield-alert] size-[18px] shrink-0"></span>

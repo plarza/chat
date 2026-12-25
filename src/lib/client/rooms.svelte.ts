@@ -127,11 +127,12 @@ class Directory {
 
 	badge(rows: RoomSummary[]) {
 		let mentions = 0;
-		let unread = false;
+		/** How many chats have something new. */
+		let unread = 0;
 		for (const r of rows) {
 			if (r.notificationMode === 'mute') continue;
 			mentions += r.isDm ? r.unread.notifications : r.unread.mentions;
-			unread ||= r.unread.marked || r.unread.notifications > 0 || (r.notificationMode !== 'mentions' && r.unread.messages > 0);
+			if (r.unread.marked || r.unread.notifications > 0 || (r.notificationMode !== 'mentions' && r.unread.messages > 0)) unread++;
 		}
 		return { mentions, unread };
 	}

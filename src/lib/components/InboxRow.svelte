@@ -21,6 +21,8 @@
 	const muted = $derived(room.notificationMode === 'mute');
 	const hero = $derived(room.isDm ? room.heroes[0]?.userId : undefined);
 	const latest = $derived(!prefs.showUpdates && room.latest?.update ? room.lastMessage : room.latest);
+	/** Who said it, in a chat of several. */
+	const by = $derived(!invited && latest && !latest.isOwn && !latest.update && !latest.isEvent && !room.isDm && latest.text ? latest.senderName : undefined);
 	const draft = $derived(active || invited ? '' : composerFor(room.id).draft.trim());
 	const text = $derived.by(() => {
 		if (!invited) return latest?.text || room.topic || (room.empty ? 'No messages yet' : '');
@@ -37,7 +39,7 @@
 	onDestroy(cancel);
 </script>
 
-<button class={['row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px]', { 'dim': muted && !active }]}
+<button class={['row h-[60px] w-full gap-3 rounded-full pr-4 pl-[9px]', { 'bg-accent-soft': invited && !active, 'dim': muted && !active }]}
 	aria-current={active ? 'page' : undefined} data-unread={unread}
 	onpointerenter={anticipate} onpointerleave={cancel}
 	onpointerdown={() => { cancel(); prefetchRoom(room.id); }}
@@ -64,13 +66,13 @@
 							{#each pieces(text, '', latest.emotes, false) as piece, i (i)}
 								{#if piece.mxc}<MxcImage mxc={piece.mxc} alt={piece.text} size={32} class="inline-block size-[16px] object-contain align-[-3px]" />{:else}{piece.text}{/if}
 							{/each}
-						{:else}{text}{/if}
+						{:else}{#if by}<span class="mr-1 text-fg/80">{by}:</span>{/if}{text}{/if}
 					</span>
 				</span>
 			{/if}
 			{#if room.call.active}<span class="icon-[lucide--audio-lines] size-4 shrink-0 text-accent"></span>{/if}
 			{#if invited}
-				<span class="pill h-7 bg-fg px-3.5 text-[13px] font-semibold text-main">Join</span>
+				<span class="pill h-7 bg-accent px-3.5 text-[13px] font-semibold text-accent-fg">Join</span>
 			{:else if unread === 'mention'}
 				<span class="badge">{room.isDm ? room.unread.notifications || '!' : room.unread.mentions ? '@ ' + room.unread.mentions : '!'}</span>
 			{:else if unread && room.unread.notifications}

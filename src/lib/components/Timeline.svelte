@@ -331,7 +331,7 @@
 				</div>
 			{/snippet}
 			{#snippet row(row: Row)}
-				<div class="read-col flow-root" class:flash={flashing === keyOf(row)} data-row={keyOf(row)} data-selected={selectedId && 'item' in row && row.item.id === selectedId ? '' : undefined}>
+				<div class={['read-col flow-root', { flash: flashing === keyOf(row) }]} data-row={keyOf(row)} data-selected={selectedId && 'item' in row && row.item.id === selectedId ? '' : undefined}>
 			{#if 'run' in row}
 				<div data-event="1">
 					<button
