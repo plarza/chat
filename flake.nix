@@ -142,6 +142,8 @@
             src = ./push;
             cargoLock.lockFile = ./push/Cargo.lock;
             postUnpack = "ln -s ${deps} .deps";
+            # nixpkgs asks for the system's AWS-LC, which isn't there: the one in the lock file is built.
+            preBuild = "unset AWS_LC_SYS_USE_SYSTEM";
             meta.mainProgram = "chat-push";
           };
         }
