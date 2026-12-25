@@ -33,7 +33,7 @@ struct RoomScreen: View {
     @State private var around: TimelineModel?
     @Namespace private var media
 
-    struct Viewing: Identifiable { let items: [MediaItem]; let start: String; var id: String { start } }
+    struct Viewing: Identifiable { let items: [ViewerItem]; let start: String; var id: String { start } }
 
     private var draftKey: String { buffer.key }
 
@@ -52,7 +52,7 @@ struct RoomScreen: View {
                             media: media, jump: $jump,
                             buffer: buffer,
                             onFar: { await open(around: $0) }, onPresent: around == nil ? nil : { present() }) { item in
-                    viewing = Viewing(items: shown.items.compactMap { i in i.event.flatMap { MediaItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
+                    viewing = Viewing(items: shown.items.compactMap { i in i.event.flatMap { ViewerItem.from($0, id: $0.eventId ?? $0.txnId ?? i.id) } }, start: item.id)
                 }
                 // A fresh list for the window, and again for the present: each opens on its own place.
                 .id(around.map { "around:\($0.focus ?? "")" } ?? "live")

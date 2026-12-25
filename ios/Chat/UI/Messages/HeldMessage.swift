@@ -245,7 +245,8 @@ struct HeldMessage: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 6)
-        .glassEffect(.regular, in: .capsule)
+        // Solid: what's behind must not read through what's on it.
+        .modifier(Raised(shape: Capsule()))
         .fixedSize()
     }
 
@@ -260,7 +261,7 @@ struct HeldMessage: View {
                                 Text(a.title).font(.ui(size: 12.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
                             }
                             .frame(maxWidth: .infinity).frame(height: 62)
-                            .background(over == .action(a) ? theme.fg.opacity(0.1) : .clear, in: .rect(cornerRadius: 18))
+                            .background(over == .action(a) ? theme.fg.opacity(0.1) : .clear, in: .rect(cornerRadius: 18, style: .continuous))
                             .contentShape(.rect)
                         })
                     }
@@ -277,7 +278,7 @@ struct HeldMessage: View {
                     }
                     .padding(.horizontal, 14).frame(minHeight: 44)
                     .foregroundStyle(a == .delete ? theme.danger : theme.fg)
-                    .background(over == .action(a) ? theme.fg.opacity(0.1) : .clear, in: .rect(cornerRadius: 16))
+                    .background(over == .action(a) ? theme.fg.opacity(0.1) : .clear, in: .rect(cornerRadius: 18, style: .continuous))
                     .contentShape(.rect)
                 })
                 .padding(.horizontal, 6)
@@ -287,7 +288,16 @@ struct HeldMessage: View {
         .foregroundStyle(theme.fg)
         .padding(.vertical, 6)
         .frame(width: 256)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .modifier(Raised(shape: RoundedRectangle(cornerRadius: 24, style: .continuous)))
+    }
+}
+
+/// A solid piece lying over the page: the theme's own colour, a hairline and a soft shadow.
+private struct Raised<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.theme) private var theme
+    func body(content: Content) -> some View {
+        content.background(theme.float, in: shape).overlay(shape.strokeBorder(theme.line, lineWidth: 0.5)).shadow(color: .black.opacity(theme.dark ? 0.5 : 0.14), radius: 24, y: 8)
     }
 }
 

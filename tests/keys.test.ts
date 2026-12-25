@@ -149,6 +149,12 @@ test('a message whose key is late is read when it comes; the wait says why', asy
 test('two devices of one person send at once: every message arrives once, in one order for all', async () => {
 	const twin = await device('ben');
 	await twin.subscribe(`timeline:${room}`);
+	// A device that has just signed in misses what's sent before the others hear of it: once it
+	// reads the other's, they know each other, and nothing may be missed any more.
+	const reads = () => shown(twin).some((m) => m.content.type === 'text' && m.content.body.startsWith('hello '));
+	for (let i = 0; i < 32 && !reads(); i++) { await ben.call('send', { roomId: room, body: `hello ${i}` }); await Bun.sleep(1024); }
+	expect(reads()).toBe(true);
+	const before = shown(twin).filter((m) => m.content.type === 'utd').length;
 	await Promise.all([ben, twin].flatMap((e, d) => Array.from({ length: 24 }, (_, i) => e.call('send', { roomId: room, body: `twin ${d} ${i}` }))));
 	const texts = (e: Engine) => shown(e).filter((m) => !m.isLocal).flatMap((m) => (m.content.type === 'text' && m.content.body.startsWith('twin ') ? [m.content.body] : []));
 	for (const [who, e] of Object.entries({ ana, ben, twin })) {
@@ -157,10 +163,9 @@ test('two devices of one person send at once: every message arrives once, in one
 			await Bun.sleep(512);
 			await e.call('paginate', { roomId: room, count: 60 });
 		}
-		// The new device can't read what was said before it.
-		const all = shown(e);
-		const since = all.slice(all.findIndex((m) => m.content.type === 'text' && m.content.body.startsWith('twin ')));
-		expect([who, texts(e).length, all.filter((m) => m.isLocal).length, since.filter((m) => m.content.type === 'utd').length]).toEqual([who, 48, 0, 0]);
+		// The new device can't read what was said before it: nothing since may join those.
+		const all = shown(e), unread = all.filter((m) => m.content.type === 'utd').length - (e === twin ? before : 0);
+		expect([who, texts(e).length, all.filter((m) => m.isLocal).length, unread > 0]).toEqual([who, 48, 0, false]);
 	}
 	expect(new Set(texts(ana)).size).toBe(48);
 	expect(texts(ana)).toHaveLength(48);

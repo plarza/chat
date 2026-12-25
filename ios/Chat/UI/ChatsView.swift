@@ -650,7 +650,7 @@ func shortName(_ userId: String) -> String {
     String(userId.drop { $0 == "@" }.prefix { $0 != ":" })
 }
 
-enum Format {
+nonisolated enum Format {
     static func listTime(_ d: Date) -> String {
         let cal = Calendar.current
         if cal.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }

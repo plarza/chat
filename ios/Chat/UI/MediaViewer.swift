@@ -3,7 +3,7 @@ import Photos
 import SwiftUI
 
 /// A photo or video from a message, as the viewer shows it.
-nonisolated struct MediaItem: Identifiable, Hashable, Sendable {
+nonisolated struct ViewerItem: Identifiable, Hashable, Sendable {
     let id: String
     let media: MediaRef
     let thumb: MediaRef?
@@ -15,11 +15,11 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable {
     /// What the bubble shows, so the viewer opens on it at once.
     let still: MediaRef?
 
-    static func from(_ e: TEvent, id: String) -> MediaItem? {
+    static func from(_ e: TEvent, id: String) -> ViewerItem? {
         switch e.content {
         case .image(let media, let thumb, let caption, let filename), .video(let media, let thumb, let caption, let filename):
             let video = if case .video = e.content { true } else { false }
-            return MediaItem(id: id, media: media, thumb: thumb, video: video, caption: caption?.body, filename: filename,
+            return ViewerItem(id: id, media: media, thumb: thumb, video: video, caption: caption?.body, filename: filename,
                              sender: e.displayName, date: e.date, still: thumb ?? (video ? nil : media))
         default: return nil
         }
@@ -37,7 +37,7 @@ private enum ViewerContent {
 /// Photos and videos full screen, swiping between every one in the chat: pinch or double-tap to
 /// zoom, tap for the controls, drag down to close.
 struct MediaViewer: View {
-    let items: [MediaItem]
+    let items: [ViewerItem]
     @State var current: String
     @Environment(\.dismiss) private var dismiss
     @State private var chrome = true
@@ -114,7 +114,7 @@ struct MediaViewer: View {
         reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 12 * edge))
     }
 
-    private func topBar(_ item: MediaItem) -> some View {
+    private func topBar(_ item: ViewerItem) -> some View {
         HStack(spacing: 12) {
             Button { dismiss() } label: {
                 Image(icon: "chevron-down").font(.system(size: 17, weight: .semibold))
@@ -144,7 +144,7 @@ struct MediaViewer: View {
 
 /// Share, save and copy, once the full file is here.
 private struct MediaActions: View {
-    let item: MediaItem
+    let item: ViewerItem
     let content: ViewerContent?
 
     var body: some View {
@@ -232,7 +232,7 @@ enum PhotoLibrary {
 
 /// One photo (zoomable) or video in the viewer.
 private struct MediaPage: View {
-    let item: MediaItem
+    let item: ViewerItem
     let content: ViewerContent?
     @Binding var chrome: Bool
     @Binding var zoomed: Bool

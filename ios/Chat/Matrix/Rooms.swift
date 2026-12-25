@@ -54,7 +54,7 @@ final class Rooms {
 
     /// Chats other than this one with something for you.
     func waiting(besides id: String) -> Int {
-        mailbox.catalog.chats.count { $0.id != id && $0.badge.count > 0 && $0.summary.mode != .mute }
+        mailbox.catalog.chats.count { $0.id != id && $0.summary.badge.count > 0 && $0.summary.mode != .mute }
     }
 
     private func publish() {

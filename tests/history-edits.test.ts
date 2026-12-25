@@ -113,7 +113,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 			const edges = await Promise.all([e.call('paginate', args), e.call('paginateForward', args)]);
 			if (edges.every(Boolean)) break;
 		}
-		const all = e.events.findLast(ev => ev.ev === far)!.data as TimelineState;
+		const all = await e.when(() => { const now = e.timeline(far); return now.items.some(i => i.kind === 'event' && i.eventId === '$synced') ? now : undefined; }, 'both ends');
 		const ids = all.items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
 		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 210 }, (_, i) => '$filler' + i));
 		expect(ids.at(-1)).toBe('$synced');

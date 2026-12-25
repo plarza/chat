@@ -29,7 +29,7 @@ nonisolated struct MessageLook: Hashable, @unchecked Sendable {
         self.rows = rows
         scale = TextScale.scaled(100) / 100
         let (fg, mineFg, accent, muted, subtle, danger) = (fg, mineFg, accent, muted, subtle, danger), mention = mention
-        func style(_ size: CGFloat, _ weight: UIFont.Weight = .regular, _ ink: CGColor, link: CGColor? = nil, digits: Bool = false, italic: Bool = false) -> TextStyle {
+        func style(_ size: CGFloat, _ ink: CGColor, weight: UIFont.Weight = .regular, link: CGColor? = nil, digits: Bool = false, italic: Bool = false) -> TextStyle {
             let size = TextScale.scaled(size)
             var font = digits ? UIFont.monospacedDigitSystemFont(ofSize: size, weight: weight) : UIFont.systemFont(ofSize: size, weight: weight)
             if italic, let d = font.fontDescriptor.withSymbolicTraits(.traitItalic) { font = UIFont(descriptor: d, size: size) }
@@ -42,14 +42,14 @@ nonisolated struct MessageLook: Hashable, @unchecked Sendable {
         }
         body = style(16.5, fg); bodyMine = style(16.5, mineFg, link: mineFg)
         small = style(15, fg); smallMine = style(15, mineFg, link: mineFg)
-        caption = style(13, fg); captionStrong = style(13, .semibold, fg); captionMine = style(13, mineFg, link: mineFg)
-        foot = style(11, .medium, subtle, digits: true)
-        name = style(12.5, .semibold, fg)
-        count = style(13, .semibold, muted, digits: true); countMine = style(13, .semibold, accent, digits: true)
-        notice = style(12.5, subtle); day = style(12, .semibold, subtle)
+        caption = style(13, fg); captionStrong = style(13, fg, weight: .semibold); captionMine = style(13, mineFg, link: mineFg)
+        foot = style(11, subtle, weight: .medium, digits: true)
+        name = style(12.5, fg, weight: .semibold)
+        count = style(13, muted, weight: .semibold, digits: true); countMine = style(13, accent, weight: .semibold, digits: true)
+        notice = style(12.5, subtle); day = style(12, subtle, weight: .semibold)
         jumbo = style(44, fg)
         deleted = style(15, muted, italic: true); deletedMine = style(15, mineFg.copy(alpha: 0.7) ?? mineFg, link: mineFg, italic: true)
-        file = style(15, .medium, fg); fileMine = style(15, .medium, mineFg, link: mineFg)
+        file = style(15, fg, weight: .medium); fileMine = style(15, mineFg, weight: .medium, link: mineFg)
         icons = Self.drawn
     }
 
@@ -65,7 +65,7 @@ nonisolated struct MessageLook: Hashable, @unchecked Sendable {
     }()
 }
 
-nonisolated extension Color {
+extension Color {
     /// A person's own colour, or the one their picture has, dark or light enough to read.
     @MainActor static func name(_ id: String, chosen: Color?, dark: Bool) -> CGColor {
         if let chosen { return UIColor(chosen).cgColor }
