@@ -219,14 +219,14 @@ final class Session {
         do {
             client = try await EngineClient.open(account, sync: true)
         } catch {
-            // A store with no session in it never will have one: signed out, and it goes.
-            let none = (error as? ChatError)?.message == "Not signed in"
-            if fresh || none { try? await translating { try await deleteStores(dir: account.dir) } }
-            if none, !fresh {
-                do { try Account.delete(); status = .signedOut } catch { fail(error) }
-                return
-            }
-            if fresh { status = .signedOut; Toasts.shared.error(error) } else { fail(error) }
+            if fresh {
+                try? await translating { try await deleteStores(dir: account.dir) }
+                status = .signedOut
+                Toasts.shared.error(error)
+            } else if (error as? ChatError)?.message == "Not signed in" {
+                // Its encryption keys may still be there: nothing is deleted.
+                status = .signedOut
+            } else { fail(error) }
             return
         }
         if fresh {

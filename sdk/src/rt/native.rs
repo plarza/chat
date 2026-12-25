@@ -254,7 +254,8 @@ pub fn store_paths(prefix: &str) -> Result<(String, String), Error> {
 /// The store of the app before this one, if there is one (`store::old`).
 pub async fn old_store(prefix: &str, key: &[u8; 32]) -> Result<Option<rusqlite::Connection>, Error> {
     let path = Path::new(prefix).join("store.sqlite3");
-    if !path.exists() {
+    // Not being able to tell is an error: taken for "no", the account would look signed out.
+    if !path.try_exists().map_err(|e| Error::Store(e.to_string()))? {
         return Ok(None);
     }
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;

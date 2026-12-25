@@ -260,7 +260,8 @@ async fn old_pool() -> Result<Option<std::rc::Rc<Pool>>, Error> {
         }
         return Ok(Some(p));
     }
-    if !JsFuture::from(folder_exists_js(OLD_FOLDER)).await.is_ok_and(|v| v.is_truthy()) {
+    // Not being able to tell is an error: taken for "no", the account would look signed out.
+    if !JsFuture::from(folder_exists_js(OLD_FOLDER)).await.map_err(|e| Error::Store(js_error(&e)))?.is_truthy() {
         return Ok(None);
     }
     let cfg = sqlite_wasm_vfs::sahpool::OpfsSAHPoolCfgBuilder::new().vfs_name(OLD_VFS).directory(OLD_FOLDER).initial_capacity(4).build();
@@ -282,9 +283,10 @@ async fn old_pool() -> Result<Option<std::rc::Rc<Pool>>, Error> {
 
 /// The store of the app before this one, if there is one (`store::old`).
 pub async fn old_store(prefix: &str, key: &[u8; 32]) -> Result<Option<rusqlite::Connection>, Error> {
+    use rsqlite_vfs::VfsFilesManager as _;
     let Some(pool) = old_pool().await? else { return Ok(None) };
     let name = format!("/{prefix}.sqlite3");
-    if !pool.exists(&name).map_err(|e| Error::Store(format!("OPFS: {e}")))? {
+    if !pool.contains(&name).map_err(|e| Error::Store(format!("OPFS: {e}")))? {
         let _ = pool.pause();
         return Ok(None);
     }

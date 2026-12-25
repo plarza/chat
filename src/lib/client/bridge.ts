@@ -48,7 +48,7 @@ async function request(method: ApiMethod, arg: unknown): Promise<unknown> {
 	if (demo) return (await demoPort).call(method, packed);
 	await connect();
 	const asked = account;
-	const value = await link!.call(method, { arg: packed, era: session?.era });
+	const value = await link!.call(method, { arg: packed, era: session?.era, device: session?.status === 'ready' ? `${session.userId} ${session.deviceId}` : undefined });
 	if (asked !== account && !PUBLIC.has(method)) throw new Error('Sign in to continue');
 	return isList(method) ? readList(method, value as Uint8Array) : value;
 }

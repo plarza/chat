@@ -285,8 +285,7 @@ export function boot() {
 			try { await activate(stored, false); }
 			catch (error) {
 				if (errorMessage(error) !== 'Not signed in' || handedOver) throw error;
-				await kv.del('session');
-				await wipe(stored.storeName);
+				// Its encryption keys may still be there: they stay until another sign-in has opened.
 				setState({ status: 'signedOut' });
 			}
 		} catch (error) {
@@ -295,7 +294,8 @@ export function boot() {
 	});
 }
 
-async function signedIn() {
+/** A sign-in just finished: its account's store, in place of the one before. */
+async function openNew() {
 	await storeHeld();
 	const previous = await kv.get<Stored>('session');
 	const next: Stored = { v: 2, storeName: 'chat-' + crypto.randomUUID(), key: b64(crypto.getRandomValues(new Uint8Array(32))) };
@@ -366,7 +366,7 @@ function completeLogin(flowId: string, authenticate: () => Promise<void>) {
 		try {
 			await authenticate();
 			loginFlow = undefined;
-			await signedIn();
+			await openNew();
 		} finally {
 			accepting = false;
 		}
