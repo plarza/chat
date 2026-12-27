@@ -1,8 +1,2 @@
-store store 7e85ff8f9fa48e2a5e0cbaf1c2b35af73f157aca
-core core 9c9773ba3747a836afce6f3738f31a01fda5b7b6
-server server d3cda0d8a0ec50ba4af14de5ee75c266e5227cca
-server/.deps/store store c2416feda1447215fc072e902de4d5159bdb5868
-server/.deps/protocol protocol 4798a21cb6e2af49b4a757f4ee0339218ab6eb0e
-list list 14488485f1340eb00499963bf6d81c56e79ea510
-media media 44602073cb61211c93ff51e16a9e48c5dd6839c2
-ui-web ui-web d1c9d868c23412ea6ad53aa3629677aeb422e9ad
+protocol a7035cb0dfbc7996e6b7a0893ef3399181484cbb
+ui 1a4abd299a4e35ad62e7c52baeef65cd90b74dc2

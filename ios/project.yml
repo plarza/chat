@@ -11,9 +11,9 @@ packages:
     path: Core/protocol
   # The conversation's list, and its pictures (deps.sh unpacks both).
   AzaList:
-    path: ../.deps/list
+    path: ../.deps/ui/list
   AzaMedia:
-    path: ../.deps/media
+    path: ../.deps/ui/media
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8

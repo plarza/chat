@@ -281,7 +281,7 @@ function otherVersion(p: typeof page, v: number, until: 'ready' | 'error') {
 	return p.evaluate(
 		async ([v, until]) => {
 			// As a tab of that version does (@aza/store's Link): its worker has a name of its own.
-			const { alive } = await import('/.deps/store/web/src/protocol.ts' as string);
+			const { alive } = await import('/.deps/protocol/store/web/src/protocol.ts' as string);
 			const w = new Worker(`/src/lib/worker/index.ts?v=${v}`, { type: 'module', name: 'chat-engine' }), from = `v${v}`;
 			const seen = ((globalThis as unknown as { seen?: Record<string, string> }).seen ??= {});
 			// The engine drops a tab once it can take the tab's own lock.
@@ -384,7 +384,7 @@ test('sign-out removes local access in every tab while the server is still revok
 	await hello(b);
 	await b.evaluate(async () => {
 		const { lightbox } = await import('/src/lib/components/Lightbox.svelte' as string);
-		const { confirm, toast } = await import('/.deps/ui-web/src/index.ts' as string);
+		const { confirm, toast } = await import('/.deps/ui/ui-web/src/index.ts' as string);
 		lightbox.open = { source: '{"local":"left"}', filename: 'Previous account.png' };
 		toast('Previous account', { undo: () => {} });
 		Object.assign(window, { decision: confirm({ title: 'Remove previous file?', action: 'Remove' }) });

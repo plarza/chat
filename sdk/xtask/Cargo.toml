@@ -5,4 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-aza-build = { path = "../../.deps/core/crates/build" }
+aza-build = { path = "../../.deps/protocol/kit/crates/build" }

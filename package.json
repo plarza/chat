@@ -6,11 +6,11 @@
   "imports": {
     "#lib": "./src/lib",
     "#lib/*": "./src/lib/*",
-    "#store": "./.deps/store/web/src/index.ts",
-    "#store/rows": "./.deps/store/web/src/rows.ts",
-    "#store/serve": "./.deps/store/web/src/serve.ts",
-    "#ui": "./.deps/ui-web/src/index.ts",
-    "#ui/*": "./.deps/ui-web/src/*"
+    "#store": "./.deps/protocol/store/web/src/index.ts",
+    "#store/rows": "./.deps/protocol/store/web/src/rows.ts",
+    "#store/serve": "./.deps/protocol/store/web/src/serve.ts",
+    "#ui": "./.deps/ui/ui-web/src/index.ts",
+    "#ui/*": "./.deps/ui/ui-web/src/*"
   },
   "packageManager": "bun@1.5.0",
   "repository": {

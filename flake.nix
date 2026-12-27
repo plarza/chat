@@ -68,8 +68,8 @@
               let
                 p = lib.splitString " " line;
                 from = builtins.fetchGit {
-                  url = "https://git.aza.network/aza/${builtins.elemAt p 1}";
-                  rev = builtins.elemAt p 2;
+                  url = "https://git.aza.network/aza/${builtins.head p}";
+                  rev = builtins.elemAt p 1;
                   allRefs = true;
                 };
               in

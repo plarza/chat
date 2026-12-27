@@ -31,9 +31,9 @@ thiserror = "2"
 rmp-serde = "1"
 serde_bytes = "0.11"
 # The store: SQLite, the whole file encrypted (SQLCipher), one writer and readers beside it.
-aza-store = { path = "../.deps/store/crates/store", default-features = false, features = ["cipher"] }
+aza-store = { path = "../.deps/protocol/store/crates/store", default-features = false, features = ["cipher"] }
 # A log that can't hold anyone's messages.
-aza-rt = { path = "../.deps/core/crates/rt" }
+aza-rt = { path = "../.deps/protocol/kit/crates/rt" }
 # Events compressed in the store, with a dictionary trained on the account's own.
 zstd = { version = "0.14", default-features = false, features = ["zdict_builder"] }
 unicode-normalization = "0.1"

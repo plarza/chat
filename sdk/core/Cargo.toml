@@ -12,4 +12,4 @@ crate-type = ["staticlib", "cdylib"]
 chat-engine = { path = ".." }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-aza-store-swift = { path = "../../.deps/store/crates/swift", default-features = false, features = ["cipher"] }
+aza-store-swift = { path = "../../.deps/protocol/store/crates/swift", default-features = false, features = ["cipher"] }
