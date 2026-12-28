@@ -649,6 +649,30 @@
     url = "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz";
     hash = "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==";
   };
+  "svelte-check-native-darwin-arm64@2.2.1" = fetchurl {
+    url = "https://registry.npmjs.org/svelte-check-native-darwin-arm64/-/svelte-check-native-darwin-arm64-2.2.1.tgz";
+    hash = "sha512-1eZPajhYQI23+50tddgsZHbSoI0dasYMtDM+w7nR5MILV/rO3CQ10nWSP1Ck3j9FRvKjkhVTiDeMvIq6rDEs8A==";
+  };
+  "svelte-check-native-darwin-x64@2.2.1" = fetchurl {
+    url = "https://registry.npmjs.org/svelte-check-native-darwin-x64/-/svelte-check-native-darwin-x64-2.2.1.tgz";
+    hash = "sha512-7lyF7KkgxUmdlB5ibk9EVD1uSZOSqxYNSWhSc0wsvjVGB00txSnKK5MQ20smDRfhRcPaWbx+ChyFR8hEX3LVHA==";
+  };
+  "svelte-check-native-linux-arm64@2.2.1" = fetchurl {
+    url = "https://registry.npmjs.org/svelte-check-native-linux-arm64/-/svelte-check-native-linux-arm64-2.2.1.tgz";
+    hash = "sha512-oGcnMBXlMQtUg1RJe0B5zil6+h6JT85shMEI6lATLDCjsCkck/NynTMdcz5GVfX14TSUw+KaHo4q0h6In/e60Q==";
+  };
+  "svelte-check-native-linux-x64@2.2.1" = fetchurl {
+    url = "https://registry.npmjs.org/svelte-check-native-linux-x64/-/svelte-check-native-linux-x64-2.2.1.tgz";
+    hash = "sha512-zrJzkJA2/NVY2LDAWi52qNjatyTBJtUreFmP5byPC4O8OV6ps9yvAwv5QRPdGQV25f6vTqh+gg/nd20HLKjn3w==";
+  };
+  "svelte-check-native-win32-x64@2.2.1" = fetchurl {
+    url = "https://registry.npmjs.org/svelte-check-native-win32-x64/-/svelte-check-native-win32-x64-2.2.1.tgz";
+    hash = "sha512-pdBHCMh/3yiEb6AfRvemgmGugRsQF1eODx2rEEDgmWZuu9y9iDu+9COG/GKhmaHOawJZgA/vIEqKNq8JDvzEbA==";
+  };
+  "svelte-check-native@2.2.1" = fetchurl {
+    url = "https://registry.npmjs.org/svelte-check-native/-/svelte-check-native-2.2.1.tgz";
+    hash = "sha512-nFxCPzyTYwPiPhzIvt5BO6RkheZfpxDv/YnBsrQTLiAw1P5z5lT6FbZYVQ2cOrT9vR6houxT6LLOqMQbiaSp5g==";
+  };
   "svelte-check@4.8.1" = fetchurl {
     url = "https://registry.npmjs.org/svelte-check/-/svelte-check-4.8.1.tgz";
     hash = "sha512-+EYF9/vsTxIbJypB+1mFz1BU7hCPWphsk+Nl9Ox/x98I6lHvwIdeK6D0mNCUXl2U42BKIpycqvgLWVaMS7zOOg==";
