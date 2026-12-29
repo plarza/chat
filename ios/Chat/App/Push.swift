@@ -9,7 +9,7 @@ final class Push {
 
     /// Chat's push gateway (aza/chat's push/gateway.ts), whichever homeserver you're on.
     private static let gateway = "https://matrix.aza.network/_matrix/push/v1/notify"
-    /// Xcode's builds get their tokens from Apple's sandbox; TestFlight and App Store builds from production.
+    /// Xcode's builds get their tokens from Apple's sandbox; App Store builds from production.
     #if DEBUG
     private static let appId = "network.aza.chat.ios.dev"
     #else

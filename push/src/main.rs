@@ -96,7 +96,7 @@ enum Told {
 
 impl Gateway {
     async fn tell(&self, n: &Notification, d: &Device) -> Told {
-        // TestFlight's and the App Store's builds have tokens for Apple's production service, those
+        // The App Store's builds have tokens for Apple's production service, those
         // run from Xcode for its sandbox.
         let sandbox = match d.app_id.as_str() {
             "network.aza.chat.ios" => false,

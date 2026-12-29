@@ -33,6 +33,6 @@ Build the gateway from the project root with `nix build .#push`. Set `APNS_KEY_F
 | Build and install on a simulator | `scripts/sim.sh` (`SIM=<udid>`) |
 | The engine, after a change in `sdk/` | `cargo xtask apple --dev` in `sdk/` (the scripts run it) |
 | Themes after changing the web app's | `bun scripts/themes.ts` |
-| TestFlight | `scripts/testflight.sh [build]` |
+| Build for release and install on the iPhone | `scripts/deploy.sh` |
 
 The engine's simulator library is Apple silicon only: build simulators with `ARCHS=arm64`.
