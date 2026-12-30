@@ -120,7 +120,10 @@ static void scaled(int begun, float x, float y, float size, float scale) {
 }
 void emoji_draw_scaled(const char *text, float x, float y, float size, float scale, float a) {
   int begun = az_card_begin();
+  typeof(az_text_seen) told = az_text_seen;
+  az_text_seen = NULL;                                        // tests are told of words where they stand before they are made smaller
   emoji_draw(text, x, y, size, a);
+  az_text_seen = told;
   scaled(begun, x, y, size, scale);
 }
 static const char *sheet_key(int i) {

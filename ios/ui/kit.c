@@ -177,6 +177,7 @@ void kit_fade(Rect r, Color c, bool up) {
   enum { STEPS = 4 };
   float soft = minf(LONG, r.h), solid = r.h - soft;
   if (c.a <= 0 || r.w <= 0 || r.h <= 0) return;
+  if (az_text_seen && c.a > .9f) az_text_seen(NULL, r, (TextStyle){});   // for tests: what lies under it isn't read any more
   if (solid > 0) az_fill((Rect){r.x, up ? r.y + soft : r.y, r.w, solid}, 0, c);
   for (int i = 0; i < STEPS; i++) {
     float a = i / (float)STEPS, b = (i + 1.f) / STEPS, high = soft / STEPS;

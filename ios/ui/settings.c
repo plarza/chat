@@ -780,7 +780,7 @@ static void draw_account(Rect r, float a, bool live) {
   } else w = az_text(x, base, name, t);
   float m = base - sized(10);
   if (naming) kit_pill((Rect){minf(x + w + 12, r.x + r.w - save), m - 22, save, 44}, AZ_NONE, "Save", PILL_FIRST, p->busy == PROFILE_NOTHING, a, live ? SET_SAVE : 0, 0);
-  else if (!typing) az_icon(AZ_PENCIL, x + w + 22, m, 15, fade(theme.subtle, a));
+  else if (!typing) az_icon(AZ_PENCIL, x + w + 22, m, 15 * (1 - .16f * az_sprung(SET_NAME, 0)), fade(mix(theme.fg, az_press(SET_NAME, 0), theme.subtle), a));
   if (live) az_hot((Rect){r.x, m - 22, (naming ? minf(x + w + 8, r.x + r.w - save - 4) : r.x + r.w) - r.x, 44}, SET_NAME, 0, "Edit name");
 
   float foot = base + sized(28);

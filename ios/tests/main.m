@@ -44,13 +44,13 @@ static id<MTLTexture> target(MTLStorageMode mode) {
 static bool frame(float dt, bool show, id<MTLTexture> to, double *cpu, double *gpu_ms) {
   @autoreleasepool {
     now += dt;
-    double t = CACurrentMediaTime();
+    double t = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e9;                // ours alone: not what others do on this Mac
     az_lock();
     bool more = app.step(dt, now);
     az_begin(W, H, K, now);
     app.draw(W, H, K, now, safe());
     AzOut o = az_end();
-    if (cpu) *cpu = (CACurrentMediaTime() - t) * 1e3;
+    if (cpu) *cpu = (clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1e9 - t) * 1e3;
     if ((show || o.tile_count || o.atlas_dirty_to > o.atlas_dirty_from) && gpu) {   // new letters are told of once: a frame that has some is never thrown away
       id<MTLCommandBuffer> cb = [queue commandBuffer];
       while (!az_gpu_free(gpu, 1)) {}
@@ -334,10 +334,11 @@ static void fresh(void) { az_lock(); for (int i = 0; i < 32 && az_back(); i++) {
 static bool plays(void) { return false; }
 static bool wanders(int what) { return false; }
 static bool leaves(const char *label) { return false; }
-static int robot(int steps) {
+static int robot(int steps, int only) {                       // only: one of the three sizes, so that they can go side by side
   int bad = 0;
   begin();
   for (int i = 0; i < 3; i++) {
+    if (only >= 0 && i != only) continue;
     W = (float[]){402, 320, 440}[i], H = (float[]){874, 568, 956}[i];
     bad += az_robot(&(AzRobot){.app = app, .w = W, .h = H, .run = run, .look = look, .now = what_time, .fresh = fresh, .plays = plays, .wanders = wanders, .leaves = leaves}, steps, 7);
   }
@@ -385,7 +386,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(how, "shots") && argc > 2) out = @(argv[2]), begin(), script([NSString stringWithContentsOfFile:@"ios/tests/shots.txt" encoding:NSUTF8StringEncoding error:NULL]);
     else if (!strcmp(how, "bench") && argc > 2 && !strcmp(argv[2], "viewer")) viewer_bench();
     else if (!strcmp(how, "bench")) argc > 2 && !strcmp(argv[2], "emoji") ? bench_emoji() : benches();
-    else if (!strcmp(how, "robot")) return robot(argc > 2 ? atoi(argv[2]) : 256);
+    else if (!strcmp(how, "robot")) return robot(argc > 2 ? atoi(argv[2]) : 256, argc > 3 ? atoi(argv[3]) : -1);
     else if (!strcmp(how, "play") && argc > 2) play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7);
     else printf("%s\n", commands);
   }

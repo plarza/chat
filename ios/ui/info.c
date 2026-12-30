@@ -224,8 +224,9 @@ static float draw_card(Info *i, const Chat *r, float x, float y, float w) {
   float high = maxf(60, name + about) + 32;
   y = kit_group(x, y, w, NULL, high, 1);
   float lit = az_press(CARD, 0);
-  if (lit > .004f && can) az_fill((Rect){x, y, w, high}, CORNER, fade(theme.active, lit));
-  az_hot((Rect){x, y, w, high}, CARD, 0, can ? say("%s. Edit", r->name) : r->name);
+  bool does = can || about > 0;                               // without the right to change it, a touch shows all of what it is about
+  if (lit > .004f && does) az_fill((Rect){x, y, w, high}, CORNER, fade(theme.active, lit));
+  if (does) az_hot((Rect){x, y, w, high}, CARD, 0, can ? say("%s. Edit", r->name) : r->name);
   Rect face = {x + 16, y + 16, 60, 60};
   if (r->space) avatar_space(face, r->face, r->name, r->id, 1);
   else avatar(face, r->face, r->name, r->dm && r->with ? r->with : r->id, 1);
