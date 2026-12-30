@@ -21,15 +21,27 @@ void ask_quietly(const char *method, const char *json);
 void ask_loudly(const char *method, const char *json);                          // what goes wrong is said (say_problem)
 void ask_server(const char *verb, const char *path, const char *json, Answered done, void *of);   // the client-server API itself, as the session
 typedef void (*Listed)(void *of, const char *problem, const ChatBytes *rows);   // without the lock
-ChatTicket ask_list(const char *method, const char *json, Listed done, void *of);
+ChatTicket ask_list(const char *method, const char *json, Listed done, void *of);   // for ask_cancel (engine.h), which knows it also while it waits
 // JSON for these: json_of("{s:s,s:b,s:i,s:j}", "roomId", room, "on", true, "count", n, "content", raw), to be freed. s text or null, b, i int64, d double, j JSON as it is, a a NULL-ended list of texts.
 char *json_of(const char *shape, ...);
+// Every whole number goes in as an int64_t, whatever it is written as: an `int` where `i` is would be read with whatever lies beside it.
+#define JSON_ONE(x) _Generic((x), bool: (int64_t)(x), int: (int64_t)(x), unsigned: (int64_t)(x), long: (int64_t)(x), unsigned long: (int64_t)(x), long long: (int64_t)(x), \
+  unsigned long long: (int64_t)(x), default: (x))
+#define JSON_NEXT() JSON_REST
+#define JSON_REST(x, ...) , JSON_ONE(x) __VA_OPT__(JSON_NEXT JSON_NOW (__VA_ARGS__))
+#define JSON_NOW ()
+#define JSON_1(...) JSON_2(JSON_2(JSON_2(JSON_2(__VA_ARGS__))))
+#define JSON_2(...) JSON_3(JSON_3(JSON_3(JSON_3(__VA_ARGS__))))
+#define JSON_3(...) __VA_ARGS__
+#define json_of(shape, ...) json_of(shape __VA_OPT__(JSON_1(JSON_REST(__VA_ARGS__))))
 
 // A topic from now until `unfollow`, over any number of openings; first: what was shown before goes. Without the lock, in order, never two at once.
 typedef struct Follow Follow;
 Follow *follow(const char *topic, void (*changed)(void *of, RowsUpdate update, bool first), void *of);
 Follow *follow_state(const char *topic, void (*changed)(void *of, const AzaJson *state), void *of);   // one that is a single row of JSON; with the lock
-void unfollow(Follow *f);                                     // nothing is called any more once this returns; not from its own callback
+// Nothing is called any more once this returns; not from its own callback. One of `follow` is let go of without the lock: its callback may be waiting for just that
+// (session.h: unfollow_soon). One of `follow_state` with it or without.
+void unfollow(Follow *f);
 ChatEngine *engine_now(void);                                 // for what is read at once, with the lock; NULL while it is closed
 
 // ==== you (session.c) ==============================================================================
@@ -92,7 +104,7 @@ typedef struct {
   const char *const *pinned, *const *typing;
   int pinned_count, typing_count;
 } Chat;
-typedef struct { int count; bool mention, dot; } Badge;
+typedef struct { int count; bool mention, dot, named; } Badge;   // named: a mention in a chat of more than two: "@ 3"
 Badge room_badge(const Chat *r);
 const Chat *room(const char *id);                             // or NULL. Until the lock is let go of; aza_snap_hold for longer
 bool rooms_loaded(void);
@@ -117,6 +129,7 @@ void room_from_space(const char *id, const char *space);
 void space_move(const char *id, const char *before);          // NULL: last
 void room_join(const char *id, Answered done, void *of);
 void room_leave(const char *id, Answered done, void *of);
+void room_wrote(const char *id);                              // something of yours went there: the share sheet and Siri know who you write to
 
 // ---- people (people.c)
 typedef struct { const char *id, *name, *face, *membership; int power; } Member;
@@ -260,14 +273,46 @@ void draft_send_gif(Draft *d, Talk *t, const char *url, const char *name, int w,
 void drafts_flush(void);
 
 // ==== finding (search.c) ===========================================================================
-typedef struct { const char *event, *room, *who, *name, *face, *text; int64_t at; } Hit;
-typedef struct { const Hit *const *hits; int count; bool more, looking; uint64_t turn; } Found;
+typedef struct {
+  const char *event, *room, *who, *name, *face, *text;
+  int64_t at;
+  const char *const (*emotes)[2];                             // custom emoji in its text: ":box:", address
+  int emote_count;
+  const char *still;                                          // of a photo or a video that was looked for as such: its picture; or NULL
+} Hit;                                                        // counted; the same one for as long as it is found
+// looking: an answer is on its way, and these are the last one's until then. arriving: history is still coming to this phone, so there may be more. failed: search_more tries again.
+typedef struct { const Hit *const *hits; int count; bool more, looking; uint64_t turn; bool arriving, failed; } Found;
 typedef struct Search Search;
 Search *search_new(void);
 void search_free(Search *s);
 void search_for(Search *s, const char *words, const char *const *in, int in_count);   // in NULL: everywhere
 void search_more(Search *s);
 const Found *search_found(const Search *s);
+// The same, and only what one person said, from one moment and before another, and of some kinds. Any of them is enough without words. NULL, 0: all.
+typedef enum { FIND_PHOTOS = 1, FIND_LINKS = 2, FIND_FILES = 4, FIND_VOICE = 8 } FindKind;   // photos: videos too
+typedef struct { const char *who; int64_t from, to; unsigned kinds; } Sift;
+void search_sift(Search *s, const char *words, const char *const *in, int in_count, const Sift *sift);
+
+// ---- who and what there is to write to (directory.c)
+// What somebody types or pastes: "@mira:aza.network", "#cats:aza.network", "!id:server", or a link to one of them (matrix.to, matrix:).
+typedef enum { ADDRESS_NONE, ADDRESS_USER, ADDRESS_ROOM } AddressKind;
+typedef struct { AddressKind kind; char is[256], event[256], via[4][64]; int vias; } Address;
+bool address_in(const char *typed, Address *out);
+typedef struct {
+  const char *id, *name, *face, *topic, *alias;
+  int members;                                                // of a chat; below 0: not known
+  bool person, space, knock;                                  // knock: one asks to be let in
+} Listing;                                                    // counted
+typedef struct { const Listing *const *all; int count; bool looking; uint64_t turn; } Listings;
+typedef struct Directory Directory;
+Directory *directory_new(void);
+void directory_free(Directory *d);
+// People you know at once, from the chats you have; then those the server knows; and the chat an address or a link leads to. "" is those you wrote with last.
+void directory_for(Directory *d, const char *typed);
+const Listings *directory_found(const Directory *d);
+void directory_join(const Address *a, Answered done, void *of);   // the answer: a text, the chat's id
+// Where the words somebody looks for stand in a text, in bytes, in order and none over another: case, accents and width aside, inside words too. Below 0: one of them isn't there.
+int words_in(const char *text, const char *words, int (*out)[2], int most);
 
 // ==== words (format.c) =============================================================================
 // All of them until the next frame, in the phone's language and its 12 or 24 hours.
@@ -281,9 +326,32 @@ const char *say(const char *format, ...) __attribute__((format(printf, 1, 2))); 
 bool same_day(int64_t a, int64_t b);
 int64_t day_starts(int64_t at);
 void say_problem(const char *what);                           // az_say, as something that went wrong; it is felt too
+const char *when_of(int64_t at);                              // a moment: 14:05, Yesterday 21:55, 3 Mar 21:55
+const char *moment_of(int64_t at);                            // its day too, always: 3 Mar, 21:55
+void format_start(void);                                      // makes ready for all of these, on a thread of its own
+extern int64_t format_now;                                    // for tests and pictures: what time it is; 0: what the clock says
 
 // ---- several messages chosen at once, to be sent on, copied, saved or deleted (ui/talk_page.c)
 void talk_forward_many(const char *from, const Item *const *items, int n, const char *to);   // in their order
 void talk_delete_many(Talk *t, const Item *const *items, int n);
 // The days of a month that have messages, a bit for each, 1 << 0 is the first; from the pages' times, at once. `month`: any moment in it
 uint32_t talk_days(Talk *t, int64_t month);
+
+// ---- asked for by ui/head.c and ui/write.c
+const char *talk_root(const Talk *t);                         // a thread's first message, as talk_open was given it; NULL: the chat itself, or its pins
+
+// ---- for the host (keep.m)
+void prefs_load(void);                                        // `prefs` as they were kept: before anything is drawn. Until then they are what is usual
+
+// ---- a conversation, more of it (talk.c, pages.c)
+// The engine for whoever is without the lock: it isn't closed until it was given back. NULL while it is closed. Not for long: a page or a few (engine.c)
+ChatEngine *engine_hold(void);
+void engine_let_go(ChatEngine *e);                            // NULL is fine
+// Whether the end of it is on the screen and the app is looked at, each time that is another: only then is what comes read as it comes, with no line "New" before it.
+// talk_mark_read says true by itself; what stood there for 256 ms is read, and `false` takes back what wasn't yet.
+void talk_look(Talk *t, bool at_end);
+bool talk_new(Talk *t, int64_t *page, uint64_t *key);         // where the line "New" stands: where you left off
+int talk_coming(const Talk *t);                               // pages from before the first that aren't on this phone yet
+// line_same says that two look the same, not that they are: the ids and what may be done with a message are in the newest one, so take `item` from there.
+// What is still being made ready here has "attach:<id>" as its Media.source, or a GIF's https address, and no `event`: the keys of media.h with it are that picture's.
+void you_work(int by);                                        // +1, -1: the account is open for as long, though the app is away: a notification is answered (session.c)

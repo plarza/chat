@@ -1,30 +1,38 @@
 #!/bin/sh
-# Chat's C on this Mac, without a phone or Xcode: ios/build/mac/$WHO/chat, everything but what only iOS has, on a made-up account (fake.c).
-#   tests/build.sh           builds what changed; SAN=address,undefined or thread: under that
+# Chat's C on this Mac, without a phone or Xcode: everything but what only iOS has, on a made-up account (fake.c).
+#   tests/build.sh           builds what changed; SAN=address,undefined or thread: under that. Prints the program's path
 #   tests/build.sh try F…    only compiles these files, with every warning
-# WHO: a folder of its own for whoever builds, so that several can at once. A file that doesn't compile leaves its last good object where it was, and what nobody has
-# written yet is only missed when it is called.
+#   tests/build.sh with CMD… runs anything else that is heavy, in its turn: a compile or a test of your own
+# One set of objects for everybody, and one build at a time on this Mac, six files side by side, with three other things beside it: whoever comes second finds most of it done. What a file includes
+# is known, so a changed header compiles only what reads it. A file that doesn't compile leaves its last good object, and what nobody has written yet is only
+# missed when it is called.
 set -u
+from=$PWD; case "$0" in /*) ;; *) exec "$PWD/$0" "$@";; esac
 cd "$(dirname "$0")/.."
 ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"
-O=build/mac/${WHO:-all}${SAN:+-$(echo "$SAN" | tr , -)}; mkdir -p "$O"
-F="-std=gnu23 -g -O${SAN:+1}${SAN:-2} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../sdk/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts -I$ENGINE/tests"
-[ -n "${SAN:-}" ] && F="$(echo "$F" | sed "s/-O1$SAN/-O1/") -fsanitize=$SAN -fno-omit-frame-pointer"
-one() { case "$1" in *.m) clang $F -fobjc-arc -c "$1" -o "$2";; *) clang $F -c "$1" -o "$2";; esac; }
-if [ "${1:-}" = try ]; then shift; bad=0; for f; do one "$f" "$O/try.o" || bad=1; done; exit $bad; fi
-[ -x "$ENGINE/build/ui.metallib" ] || [ -f "$ENGINE/build/ui.metallib" ] || "$ENGINE/build.sh"
-all=; run=0
-for f in core/*.c core/*.m ui/*.c tests/*.c tests/*.m "$ENGINE"/src/*.c "$ENGINE"/hosts/metal.m "$ENGINE"/hosts/view.m "$ENGINE"/hosts/pictures.m "$ENGINE"/hosts/photo.m "$ENGINE"/hosts/film.m "$ENGINE"/hosts/editor.m "$ENGINE"/tests/robot.c "$BASE"/*.c "$BASE"/*.m; do
+mkdir -p build/mac
+if [ "${1:-}" != inside ]; then turn=turn; [ "${1:-}" = with ] && turn=turn-with-$(($$ % 3)); FROM=$from exec /usr/bin/lockf -k build/mac/$turn "$0" inside "$@"; fi
+shift
+S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O=build/mac/objects$S; mkdir -p "$O"
+F="-std=gnu23 -g $([ "$S" ] && echo "-O1 -fsanitize=$SAN -fno-omit-frame-pointer" || echo -O1) -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../sdk/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts -I$ENGINE/tests"
+[ "${1:-}" = with ] && { shift; cd "$FROM"; exec nice "$@"; }   # where it was asked for
+if [ "${1:-}" = try ]; then shift; bad=0; for f; do case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac; clang $F $A -fsyntax-only "$f" || bad=1; done; exit $bad; fi
+[ -f "$ENGINE/build/ui.metallib" ] && [ -z "$(find "$ENGINE/shaders" -newer "$ENGINE/build/ui.metallib" -name '*.wgsl' | head -1)" ] || "$ENGINE/build.sh" >/dev/null 2>&1
+M="$O/Makefile"; : > "$M.new"; all=
+for f in core/*.c core/*.m ui/*.c tests/main.m tests/fake.c tests/host.m "$ENGINE"/src/*.c "$ENGINE"/hosts/*.m "$ENGINE"/tests/robot.c "$BASE"/*.c "$BASE"/*.m; do
   [ -f "$f" ] || continue
   case "$f" in "$ENGINE"/*) n=engine;; "$BASE"/*) n=base;; *) n=$(dirname "$f");; esac
-  o="$O/$(echo "$n-$(basename "$f")" | tr / -).o"; all="$all $o"
-  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ -n "$(find core ui host tests ../sdk/include "$ENGINE/src" "$ENGINE/hosts" "$BASE" -maxdepth 1 \( -name '*.h' -o -name '*.inc' \) -newer "$o" -print -quit)" ]; then
-    { one "$f" "$o.new" 2>"$o.log" && mv "$o.new" "$o" || { echo "doesn't compile: $f"; grep -m3 error: "$o.log"; }; } &
-    run=$((run + 1)); [ $((run % 6)) = 0 ] && wait
-  fi
-done
-wait
+  case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac
+  o="$O/$n-$(basename "$f").o"; all="$all $o"
+  printf '%s: %s\n\t@touch %s.at; clang %s %s -MMD -MP -MF %s.d -c %s -o %s.new 2>%s.log && touch -r %s.at %s.new && mv %s.new %s || { echo "doesn'"'"'t compile: %s"; grep -m3 error: %s.log; touch %s.bad; }\n' "$o" "$f" "$o" "$F" "$A" "$o" "$f" "$o" "$o" "$o" "$o" "$o" "$o" "$f" "$o" "$o" >> "$M.new"
+done   # an object is as old as when its compile began: what was saved meanwhile is compiled again
+printf 'all: %s\n-include %s/*.d\n' "$all" "$O" >> "$M.new"; mv "$M.new" "$M"
+nice make -k -s -j6 -f "$M" all
 ready=; for o in $all; do [ -f "$o" ] && ready="$ready $o"; done
-clang ${SAN:+-fsanitize=$SAN} -o "$O/chat" $ready -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore \
-  $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage; do printf ' -framework %s' $f; done) 2>&1 | grep -v 'ld: warning' | head -20
-[ -x "$O/chat" ] && echo "$PWD/$O/chat"
+P="build/mac/chat$S"
+if [ ! -x "$P" ] || [ -n "$(find $ready -newer "$P" | head -1)" ]; then
+  clang ${SAN:+-fsanitize=$SAN} -o "$P.$$" $ready -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore \
+    $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done) 2>&1 | grep -v 'ld: warning' | head -20
+  [ -x "$P.$$" ] && mv "$P.$$" "$P"
+fi
+[ -x "$P" ] && echo "$PWD/$P"

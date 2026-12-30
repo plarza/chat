@@ -23,6 +23,7 @@ struct Attachment {
   bool placed;
   const uint8_t *wave;                                        // ATTACH_VOICE
   int wave_count;
+  const char *mentions;                                       // whom its caption names, as the engine's `mentions`: JSON, or NULL for null. Set just before attach_send, which copies it
 };
 // From a file, which is copied or mapped, never read whole. `done` with the lock; NULL: it can't be read. `movable`: take the file itself.
 void attach_file(const char *path, const char *name, bool movable, void (*done)(void *of, Attachment *a), void *of);
@@ -31,3 +32,9 @@ void attach_free(Attachment *a);
 // Made ready and handed to the engine; `gone`: with the lock, once it waits its turn there, or why not.
 void attach_send(Attachment *a, const char *room, const char *root, const char *reply, const char *caption, const char *const (*emotes)[2], int emote_count, bool bridged, int64_t limit,
                  void (*gone)(void *of, const char *problem), void *of);
+// How it would go made small is only found out when it is asked for: nothing is made for a draft that is thrown away. small_bytes is 0 until then, small_w and small_h are
+// known at once; of a video they stay 0, whether it gets smaller shows once it is sent.
+void attach_make_small(Attachment *a);
+double attach_made(const char *id);                           // 0 to 1: how far one is made ready while attach_send works on it; below 0: it isn't. Its id is the message's localId
+int attach_all(const Attachment *a, const Fact **out);        // every tag of an original as it is written: "Exif FNumber", "1.78"
+const char *attach_place(Attachment *a);                      // where it was taken, by name: "Sydney, NSW". Asked of Apple's Maps the first time; NULL until it says, or if it doesn't
