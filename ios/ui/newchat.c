@@ -77,7 +77,7 @@ static void typed(const char *text, bool done) {
   at.chosen[at.chosen_count++] = aza_snap_hold(first);
   az_felt(AZ_TICK);
   looks_for("");
-  az_type(FIELD, "", false);
+  az_type_as(FIELD, "", false, AZ_FIELD_ADDRESS);
 }
 static void named(const char *text, bool done) {
   if (at.turn) az_copy_text(at.name, sizeof at.name, text), az_wake();
@@ -313,7 +313,7 @@ static void draw(void *of, float w, float h, Rect safe) {
     float foot = y + tall / 2 + t.size * .352f;
     if (!*at.name) put_text(x + 14, foot, "Optional", (TextStyle){.size = t.size, .weight = t.weight, .color = theme.subtle, .max = t.max});
     else if (!az_typing_is(NAMED)) put_text(x + 14, foot, at.name, t);
-    if (az_typing_is(NAMED)) az_field(text_right ? mirror_wide - x - 14 - t.max : x + 14, foot, az_typed(), t);
+    if (az_typing_is(NAMED)) t.flags = text_right ? TEXT_RIGHT : 0, az_field(text_right ? mirror_wide - x - 14 : x + 14, foot, az_typed(), t);
     put_hot((Rect){x, y, wide, tall}, NC_NAME, 0, "Name, Optional");
     y += tall + 20;
   }
@@ -359,12 +359,12 @@ void newchat_act(AzHot h) {
   switch (h.what) {
   case NC_BAR: az_sheet_close(); break;
   case NC_BAR + 2: start(); break;
-  case NC_FIELD: az_type(FIELD, at.query, false); break;
+  case NC_FIELD: az_type_as(FIELD, at.query, false, AZ_FIELD_ADDRESS); break;
   case NC_CLEAR:
     looks_for("");
-    if (az_typing_is(FIELD)) az_type(FIELD, "", false);
+    if (az_typing_is(FIELD)) az_type_as(FIELD, "", false, AZ_FIELD_ADDRESS);
     break;
-  case NC_NAME: az_type(NAMED, at.name, false); break;
+  case NC_NAME: az_type_as(NAMED, at.name, false, AZ_FIELD_NAME); break;
   case NC_PERSON:
     if (!(l = found_at(true, h.n)) || at.chosen_count == MOST || at.busy) break;
     at.chosen[at.chosen_count++] = aza_snap_hold(l);

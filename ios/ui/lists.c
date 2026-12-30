@@ -36,6 +36,7 @@ static void people_draw(void *of, float w, float h, Rect safe) {
   float x = MARGIN;
   if (p->key) kit_emoji(p->key, x + 14, 38, 28, 1), x += 36;
   kit_text(x, 38 + sized(17) * .355f, p->title, 17, 600, theme.fg, w - x - MARGIN);
+  az_head((Rect){x, 16, w - x - MARGIN, BAR}, p->title);
   az_scroll_area(&p->scroll, (Rect){0, top, w, h - top}, p->count * row + 24 + bottom - (h - top));
 }
 static People *shown_people;
@@ -327,6 +328,7 @@ static void days_draw(void *of, float w, float h, Rect safe) {
     if (y + m->high < LETTERS || y > h) continue;
     if (!m->known) m->known = true, m->has = talk_days(d->talk, m->at);
     kit_text(MARGIN + 8, y + 32, month_of(m->at), 17, 600, theme.fg, w - 2 * MARGIN);
+    az_head((Rect){0, y + 4, w, NAMED - 4}, month_of(m->at));
     for (int k = 0; k < m->days; k++) {
       int place = m->first + k, n = i << 5 | k;
       float x = MARGIN + (w - 2 * MARGIN) / 7 * (place % 7 + .5f), cy = y + NAMED + (place / 7 + .5f) * row, disc = 40 * (1 - .06f * az_press(HIT_CALENDAR, n));
@@ -342,6 +344,7 @@ static void days_draw(void *of, float w, float h, Rect safe) {
   az_unclip();
   const char *title = "Go to a day";
   kit_text((w - az_text_width(title, (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f, title, 17, 600, theme.fg, w);
+  az_head((Rect){0, 16, w, BAR}, title);
   for (int i = 0; i < 7; i++)
     az_text(MARGIN + (w - 2 * MARGIN) / 7 * (i + .5f), 84, d->letters[i], (TextStyle){.size = sized(12), .weight = 600, .color = theme.subtle, .flags = TEXT_CENTER});
   az_fill((Rect){0, LETTERS - .5f, w, .5f}, 0, theme.line);

@@ -98,7 +98,7 @@ void look_field(Rect r, const char *id, const char *text, const char *hint, floa
     h.color = fade(theme.subtle, alpha);
     put_text(tx, foot, hint, h);
   } else if (!typing) put_text(tx, foot, text, t);
-  if (typing) az_field(text_right ? mirror_wide - tx - minf(az_text_width(az_typed(), (TextStyle){.size = t.size, .weight = t.weight}) + 2, t.max) : tx, foot, az_typed(), t);
+  if (typing) t.flags = text_right ? TEXT_RIGHT : 0, az_field(text_right ? mirror_wide - tx : tx, foot, az_typed(), t);
   if (alpha <= .5f) return;
   put_hot(r, what, 0, hint);
   if (!ends || !*text) return;

@@ -276,7 +276,7 @@ static void ask_for(void) {
 static void sifted(bool typed) {
   if (typed) {
     *at.query = 0;
-    if (az_typing_is(FIELD)) az_type(FIELD, "", false);
+    if (az_typing_is(FIELD)) az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
   }
   ask_for();
 }
@@ -354,15 +354,15 @@ void open_room_search(const char *id) {
   at.sifter.room = at.room;
   at.sifter.changed = sifted;
   az_sheet_open((AzSheetPage){.name = "Search", .draw = draw, .gone = gone, .back = leaves, .of = (void *)(uintptr_t)at.is});
-  az_type(FIELD, "", false);
+  az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
 }
 void roomsearch_act(AzHot h) {
   if (!at.room) return;
   switch (h.what) {
-  case RS_FIELD: az_type(FIELD, at.query, false); break;
+  case RS_FIELD: az_type_as(FIELD, at.query, false, AZ_FIELD_SEARCH); break;
   case RS_CLEAR:
     *at.query = 0;
-    if (az_typing_is(FIELD)) az_type(FIELD, "", false);
+    if (az_typing_is(FIELD)) az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
     ask_for();
     break;
   case RS_CLOSE: az_sheet_close(); break;

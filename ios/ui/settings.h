@@ -13,6 +13,7 @@ typedef struct {
   void (*rows)(const char *page);                             // az_menu_rows, please: it was opened, or something it shows changed
   void (*did)(const char *page, const char *row, bool on, const char *text);
   void (*drawn)(const char *page, const char *row, Rect r, float alpha, bool live);
+  bool (*holds)(const char *page, bool tried);                // az_menu_holds
 } MenuPages;
 void menu_pages(const MenuPages *m);                          // copied
 void menu_again(void);                                        // what is open is made anew with the next frame

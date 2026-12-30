@@ -195,6 +195,53 @@ static void keys(void) {
   fake_did_clear();
 }
 
+static void pull(float by) {                                  // down, from the middle of the page
+  az_lock(), app.touch(AZ_TOUCH, 200, 420, now), az_unlock();
+  for (int i = 1; i <= 16; i++) frame(), az_lock(), app.touch(AZ_MOVE, 200, 420 + by * (float)i / 16, now), az_unlock();
+  run(.2);                                                    // it rests there: this isn't thrown
+  az_lock(), app.touch(AZ_UP, 200, 420 + by, now), az_unlock();
+  run(1);
+}
+static void front(bool on) { az_lock(), you_front(on), az_unlock(), run(.6); }
+static void sessions_again(void) {
+  static const char LIST[] = "\"path\":\"/_matrix/client/v3/devices\"";
+  opens("sessions");
+  pull(40);
+  CHECK(!asked(LIST) && az_menu_has("sessions"));             // not far enough
+  pull(240);
+  CHECK(asked(LIST) == 1 && az_menu_has("sessions"));         // read anew, and still there
+  fake_did_clear();
+  front(false), front(true);
+  UNTIL(asked(LIST) == 1);
+  closes();
+  front(false), front(true);
+  CHECK(!asked(LIST));                                        // nobody looks at it
+  opens("security");
+  pull(500);
+  CHECK(!az_menu_is_open());                                  // any other page is put away by that
+  closes();
+}
+// Your four reactions as VoiceOver has them: each says its name, where it stands and what can be done, and goes to another place.
+static void reactions_by_voice(void) {
+  enum { SLOT = IN_EMOJI + 256 };
+  opens("emoji");
+  char first[64], second[64];
+  az_copy_text(first, sizeof first, reactions[0]), az_copy_text(second, sizeof second, reactions[1]);
+  CHECK(is_there(first) && is_there(second));                 // the name alone: VoiceOver goes along with it
+  AzValue v = app.value(SLOT, 0), w = app.value(SLOT, 1);
+  CHECK(v.kind == AZ_SLIDER && !strcmp(v.text, "First: a double tap adds it. Double-tap to change it."));
+  CHECK(w.kind == AZ_SLIDER && !strcmp(w.text, "2 of 4. Double-tap to change it."));
+  az_lock(), app.nudge(SLOT, 0, 1), az_unlock(), run(.5);
+  CHECK(!strcmp(reactions[0], second) && !strcmp(reactions[1], first) && asked("network.aza.chat.reactions") == 1);
+  az_lock(), app.nudge(SLOT, 0, -1), app.nudge(SLOT, 3, 1), az_unlock(), run(.5);   // past its ends there is nothing
+  CHECK(!strcmp(reactions[0], second) && asked("network.aza.chat.reactions") == 1);
+  az_lock(), app.nudge(SLOT, 1, -1), az_unlock(), run(.5);
+  CHECK(!strcmp(reactions[0], first) && !strcmp(reactions[1], second));
+  az_lock(), app.press(SLOT, 2), az_unlock(), run(.8);
+  CHECK(az_sheets() == 1);                                    // a double tap changes it: the picker
+  az_lock(), az_sheet_close_all(true), az_unlock();
+  closes();
+}
 static void sessions(void) {
   static const char ASKS[] = "401 {\"session\":\"s1\",\"flows\":[{\"stages\":[\"m.login.password\"]}]}";
   opens("sessions");
@@ -203,8 +250,27 @@ static void sessions(void) {
   tap("Chat on the web"), run(.4);
   tap("Name");
   type("Desk", true);
-  CHECK(asked("\"display_name\":\"Desk\"") == 1);
+  CHECK(asked("\"display_name\":\"Desk\"") == 1 && !is_there("Save"));
   run(.5);
+  // Return saves a name, or its button. Leaving the field, or the page, never does.
+  fake_did_clear();
+  tap("Name"), type("Sofa", false);
+  CHECK(is_there("Save") && is_there("Cancel"));
+  az_lock(), az_type_end(), az_unlock(), run(.3);
+  CHECK(!asked("display_name") && is_there("Save"));
+  tap("Cancel");
+  CHECK(!asked("display_name") && !is_there("Save") && !strcmp(device("OTHER")->name, "Desk"));
+  tap("Name"), type("Attic", false);
+  az_lock(), az_back(), az_unlock(), run(.8);                 // the keyboard, then the page
+  CHECK(is_there("Save"));
+  az_lock(), az_back(), az_unlock(), run(.8);
+  CHECK(!asked("display_name") && is_there("Desk"));
+  tap("Desk"), run(.4);
+  CHECK(!is_there("Save"));
+  tap("Name"), type("", false);
+  CHECK(!is_there("Save") && is_there("Cancel"));             // no name is none
+  type("Kitchen", false), tap("Save");
+  CHECK(asked("\"display_name\":\"Kitchen\"") == 1 && !is_there("Save") && !strcmp(device("OTHER")->name, "Kitchen"));
   fake_did_clear();
   tap("Sign out");
   CHECK(!asked("delete_devices"));
@@ -347,7 +413,7 @@ int main(int argc, char **argv) {
   run(.3);
   UNTIL(you()->are == YOU_READY && you()->name);
   if (you()->are != YOU_READY) printf("it is %d: %s\n", you()->are, you()->why ? you()->why : "");
-  const struct { const char *name; void (*f)(void); } all[] = {{"colors", color_sums}, {"looks", looks_and_gestures}, {"cost", cost}, {"notifies", notifies}, {"sessions", sessions}, {"keys", keys}, {"verifying", verifying}, {"signing", signing_out_and_in}};
+  const struct { const char *name; void (*f)(void); } all[] = {{"colors", color_sums}, {"looks", looks_and_gestures}, {"cost", cost}, {"notifies", notifies}, {"sessions", sessions}, {"again", sessions_again}, {"voice", reactions_by_voice}, {"keys", keys}, {"verifying", verifying}, {"signing", signing_out_and_in}};
   for (size_t i = 0; i < sizeof all / sizeof *all; i++)
     if (argc < 3 || !strcmp(argv[2], all[i].name)) all[i].f();
   printf(bad ? "settings: %d wrong\n" : "settings: as it should be\n", bad);

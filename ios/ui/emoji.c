@@ -472,7 +472,7 @@ static void grid(Rect view, float foot) {
     const Shelf *s = e.sections.items + i;
     float y = view.y + s->top - at;
     if (y > view.y + view.h + 8 * e.row || y + s->high < view.y - 8 * e.row) continue;
-    if (s->name && y + HEAD > view.y && y < view.y + view.h) kit_text(MARGIN + indent, y + HEAD - 6 - sized(13) * .3f, s->name, 13, 600, theme.subtle, e.w - 2 * MARGIN - indent);
+    if (s->name && y + HEAD > view.y && y < view.y + view.h) kit_text(MARGIN + indent, y + HEAD - 6 - sized(13) * .3f, s->name, 13, 600, theme.subtle, e.w - 2 * MARGIN - indent), az_head((Rect){0, y, e.w, HEAD}, s->name);
     if (s->name) y += HEAD;
     int from = (int)maxf(0, floorf((view.y - y) / e.row)), rows = (s->count + e.columns - 1) / e.columns, to = (int)clampf(ceilf((view.y + view.h - y) / e.row), 0, (float)rows);
     for (int k = from * e.columns; k < to * e.columns && k < s->count; k++) {
@@ -756,9 +756,9 @@ static void act(AzHot h, float x, float y) {
   case EM_FIELD:
     az_type_end();
     e.typing_at = az_time();
-    return az_type(FIND, e.query, false);
+    return az_type_as(FIND, e.query, false, AZ_FIELD_SEARCH);
   case EM_CLEAR:
-    if (az_typing_is(FIND)) az_type(FIND, "", false);
+    if (az_typing_is(FIND)) az_type_as(FIND, "", false, AZ_FIELD_SEARCH);
     return look_for("", false);
   case EM_BACK:
     e.trending = false;
@@ -800,7 +800,10 @@ static uint64_t which(int what, int n) {                      // a list that cha
   return 0;
 }
 static AzGrab grab(const AzHand *h) { return emoji_settings_grab(h); }
-static AzValue value(int what, int n) { return (AzValue){.kind = AZ_BUTTON, .on = (what == EM_TAB && n == (int)e.tab) || (what == EM_SECTION && n == e.at)}; }
+static AzValue value(int what, int n) {
+  if (what >= EM_SET) return emoji_settings_value(what, n);
+  return (AzValue){.kind = AZ_BUTTON, .on = (what == EM_TAB && n == (int)e.tab) || (what == EM_SECTION && n == e.at)};
+}
 static void nudge(int what, int n, int by) { emoji_settings_nudge(what, n, by); }
 
 void emoji_start(void) {

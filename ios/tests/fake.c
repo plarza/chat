@@ -952,6 +952,9 @@ static ChatTicket say_later(const char *what, const char *json, ChatDone done, v
 const char *fake_ways;
 ChatTicket chat_discover(const char *server, ChatDone done, void *of) { return say_later("discover", fake_ways ? fake_ways : getenv("FAKE_WAYS") ? getenv("FAKE_WAYS") : "{\"homeserver\":\"https://example.org\",\"slidingSync\":true,\"supportsOAuth\":true,\"supportsPassword\":true}", done, of); }
 ChatTicket chat_oauth_start(const char *r, const char *c, const char *n, ChatDone done, void *of) { return say_later("oauth_start", "https://example.org/authorize", done, of); }
+// On the device it was before, as a session that ended is gone on with: the made-up one is always the same.
+ChatTicket chat_oauth_start_on(const char *r, const char *c, const char *n, const char *on, ChatDone done, void *of) { return chat_oauth_start(r, c, n, done, of); }
+ChatTicket chat_password_on(const char *u, const char *p, const char *d, const char *on, ChatDone done, void *of) { return chat_password(u, p, d, done, of); }
 ChatTicket chat_oauth_finish(const char *callback, ChatDone done, void *of) { fake_signed_in = true; return say_later("oauth_finish", NULL, done, of); }
 void chat_oauth_abort(void) {}
 ChatTicket chat_password(const char *u, const char *p, const char *d, ChatDone done, void *of) { fake_signed_in = true; return say_later("password", NULL, done, of); }

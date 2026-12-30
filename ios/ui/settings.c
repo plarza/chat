@@ -5,6 +5,7 @@
 #include "color.h"
 #include "editor.h"
 #include "emoji.h"
+#include "session.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -19,6 +20,7 @@ static int other_count;
 
 static char name[256], word[128], session_name[128];          // what is being typed
 static bool naming;                                           // `name` is another than yours, until it is saved or given up
+static bool renaming;                                         // so is `session_name` than the one of the session whose page is open
 static char secret[1024];                                     // a recovery key or a password: written over as soon as it was used, or left
 static bool trying, wrong;                                    // the recovery key is being tried; the last one wasn't it
 static bool kept;                                             // the new key was copied or put somewhere
@@ -205,6 +207,7 @@ static void recovery(void) {
   lead("Enter your recovery key to read your encrypted messages here.");
   AzRow *r = row(AZ_ROW_SECRET, "recovery.key", "Recovery key");
   r->value = secret;
+  r->field = AZ_FIELD_CODE;
   r->off = trying;
   if (wrong) note("That key didn’t work");
   head("");
@@ -243,7 +246,8 @@ static void reset(void) {
   switch (reset_step()) {
   case RESET_PASSWORD:
     lead("Confirm with your password");
-    row(AZ_ROW_SECRET, "reset.password", "Password")->value = secret;
+    AzRow *field = row(AZ_ROW_SECRET, "reset.password", "Password");
+    field->value = secret, field->field = AZ_FIELD_PASSWORD;
     head("");
     {
       AzRow *r = action("reset.confirm", "Reset", AZ_ROTATE_CCW);
@@ -304,7 +308,13 @@ static void session(const char *p) {
     return;
   }
   head("");
-  row(AZ_ROW_TEXT, "session.name", "Name")->value = d->name ? d->name : "";
+  AzRow *named = row(AZ_ROW_TEXT, "session.name", "Name");
+  named->value = renaming ? session_name : d->name ? d->name : "", named->field = AZ_FIELD_NAME;
+  if (renaming) {                                             // return saves it too; leaving never does
+    action("session.save", "Save", AZ_CHECK)->off = !aza_trim(aza_str(session_name)).length;
+    action("session.keep", "Cancel", AZ_X);
+    head("");
+  }
   if (d->seen) value("Last used", d->here ? "Now" : aza_find(aza_str(device_detail(d)), AZA_STR(" · ")) < 0 ? device_detail(d) : say("%.*s", (int)aza_find(aza_str(device_detail(d)), AZA_STR(" · ")), device_detail(d)), 0);
   if (d->ip) value("Address", d->ip, 0);
   action("session.id", "ID", 0)->value = d->id;
@@ -326,7 +336,8 @@ static void others_out(void) {
 }
 static void password(void) {
   lead("Confirm with your password");
-  row(AZ_ROW_SECRET, "out.password", "Password")->value = secret;
+  AzRow *field = row(AZ_ROW_SECRET, "out.password", "Password");
+  field->value = secret, field->field = AZ_FIELD_PASSWORD;
   head("");
   AzRow *r = action("out.confirm", devices_busy() ? "Signing out" : "Sign out", AZ_LOG_OUT);
   r->busy = devices_busy();
@@ -359,6 +370,10 @@ static const MenuPages *whose(const char *p) {
 }
 void menu_pages(const MenuPages *m) {
   if (other_count < 8) others[other_count++] = *m;
+}
+static bool held_open(const char *p, bool tried) {            // something is under way on it: no hand takes it away
+  const MenuPages *m = whose(p);
+  return m && m->holds && m->holds(p, tried);
 }
 void menu_again(void) {
   again = true;
@@ -396,11 +411,12 @@ static void opened(const char *p) {
     forget_secret();
     trying = wrong = false;
   }
-  if (IS("recovery")) az_type("recovery.key", "", true);      // it is what one came for
-  if (IS("password")) az_type("out.password", "", true);
+  if (IS("recovery")) az_type_as("recovery.key", "", true, AZ_FIELD_CODE);      // it is what one came for
+  if (IS("password")) az_type_as("out.password", "", true, AZ_FIELD_PASSWORD);
   if (!strncmp(p, "session ", 8)) {
     const Device *d = device_of(p);
     az_copy_text(session_name, sizeof session_name, d && d->name ? d->name : "");
+    renaming = false;
   }
 #undef IS
   make(p);
@@ -424,6 +440,10 @@ static void looks_change(void (*how)(Looks *l, const char *to), const char *to) 
   again = true;
 }
 
+static void session_renames(const Device *d) {               // one that is empty stays what it was
+  renaming = false;
+  device_rename(d->id, session_name);
+}
 // ---- signing others out
 static void forget_leaving(void) {
   while (leaving_count) free(leaving[--leaving_count]);
@@ -526,6 +546,12 @@ static void did(const char *p, const char *id, bool on, const char *text) {
 
   const Device *d = !strncmp(p, "session ", 8) ? device_of(p) : NULL;
   if (IS("session.id") && d) return copied(d->id);
+  if (IS("session.save") && d) return session_renames(d);
+  if (IS("session.keep") && d) {
+    az_copy_text(session_name, sizeof session_name, d->name ? d->name : "");
+    renaming = false;
+    return;
+  }
   if (IS("session.out") && d && !d->here && !devices_busy()) {
     forget_leaving();
     leaves(d);
@@ -571,11 +597,12 @@ static void typed_word(const char *text, bool done) {
   again = true;
 }
 static void typed_session(const char *text, bool done) {
-  az_copy_text(session_name, sizeof session_name, text);
-  if (!done) return;
   for (int i = 0; i < open_count; i++) {
     const Device *d = !strncmp(open_pages[i], "session ", 8) && az_menu_has(open_pages[i]) ? device_of(open_pages[i]) : NULL;
-    if (d) device_rename(d->id, session_name);
+    if (!d) continue;
+    az_copy_text(session_name, sizeof session_name, text);
+    renaming = strcmp(session_name, d->name ? d->name : "");
+    if (done && az_returned) session_renames(d);
   }
   again = true;
 }
@@ -670,7 +697,7 @@ static void act(AzHot h, float x, float y) {
   case SET_FACE: photo_choices(false); break;
   case SET_ADD: host_pick_picture(photo_picked, &of_banner); break;
   case SET_NAME:
-    if (!az_typing_is("settings.name")) az_type("settings.name", name, false);
+    if (!az_typing_is("settings.name")) az_type_as("settings.name", name, false, AZ_FIELD_NAME);
     break;
   case SET_SAVE: profile_name(name); break;
   case SET_ID: copied(you()->id ? you()->id : ""); break;
@@ -700,7 +727,7 @@ static void act(AzHot h, float x, float y) {
     break;
   }
   case SET_COPY:
-    if (key_made()->key) copied(key_made()->key), kept = true;
+    if (key_made()->key) host_copy_secret(key_made()->key), az_felt(AZ_TICK), az_say("Copied", NULL, NULL), kept = true;
     break;
   case SET_SHARE:
     if (key_made()->key) host_share(key_made()->key), kept = true;
@@ -911,7 +938,7 @@ static bool step(float dt, double now) {
     if (open) {
       open_count = 0;
       open = false;
-      naming = false;
+      naming = renaming = false;
       forget_secret();
       forget_leaving();
       looks_forget();
@@ -926,6 +953,11 @@ static bool step(float dt, double now) {
   for (int i = 0; i < open_count; i++)
     if (az_menu_has(open_pages[i])) memmove(open_pages[n++], open_pages[i], sizeof *open_pages);
   open_count = n;
+  if (renaming) {                                             // its page was left: it was given up
+    bool there = false;
+    for (int i = 0; i < n; i++) there |= !strncmp(open_pages[i], "session ", 8);
+    renaming = there;
+  }
   if (naming && profile()->busy != PROFILE_NAME && you()->name && !strcmp(name, you()->name)) naming = false;
   uint64_t h = shows();
   if (h == made_of && !again) return moves;
@@ -937,19 +969,31 @@ static bool step(float dt, double now) {
 
 static void ended(void) {
   if (az_menu_is_open()) az_menu_close();
-  naming = trying = wrong = false;
+  naming = renaming = trying = wrong = false;
   *name = *word = 0;
   forget_secret();
   forget_leaving();
+}
+// Where you are signed in may be another list by the time the app is seen again, or somebody pulls it down to be sure.
+static void came_back(bool on) {
+  if (on && (az_menu_has("sessions") || az_menu_has("others"))) devices_again();
+}
+static bool pulled(const char *p, bool now) {
+  if (strcmp(p, "sessions")) return false;
+  if (now) devices_load();
+  return true;
 }
 void settings_start(void) {
   trust_begin();
   devices_begin();
   tells_begin();
   when_ended(ended);
+  az_menu_holds = held_open;
   az_menu_ask = opened;
   az_menu_did = did;
   az_menu_drawn = draw_row;
+  az_menu_pulls = pulled;
+  when_front(came_back);
   ui_part(&(Part){.from = IN_SETTINGS, .act = act, .value = looks_value, .step = step});
   ui_typed("settings.name", typed_name);
   ui_typed("settings.word", typed_word);

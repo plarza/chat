@@ -62,6 +62,11 @@ AzGrab emoji_settings_grab(const AzHand *h) { return h->on.what == SE_SLOT && (h
 void emoji_settings_nudge(int what, int n, int by) {
   if (what == SE_SLOT && n + by >= 0 && n + by < SLOTS) reactions_move(n, n + by);
 }
+AzValue emoji_settings_value(int what, int n) {               // adjusted by VoiceOver it goes to another place
+  AzValue v = {.kind = what == SE_SLOT ? AZ_SLIDER : AZ_BUTTON};
+  if (what == SE_SLOT) az_copy_text(v.text, sizeof v.text, n ? say("%d of %d. Double-tap to change it.", n + 1, SLOTS) : "First: a double tap adds it. Double-tap to change it.");
+  return v;
+}
 static void slot_picked(void *of, const Picked *p) {
   const char *key = p->kind == PICKED_EMOJI ? p->text : p->address;
   if (key) reactions_set((int)(intptr_t)of, key);
@@ -88,7 +93,7 @@ static void slots(Rect r, float a, bool live) {
     if (strncmp(reactions[i], "mxc://", 6)) emoji_draw_scaled(reactions[i], x, y, 28, size / CIRCLE, a);
     else kit_emoji(reactions[i], x, y, 28 * size / CIRCLE, a);
     const char *name = !strncmp(reactions[i], "mxc://", 6) ? "Custom emoji" : reactions[i];
-    if (live) az_hot((Rect){x - slot_step / 2, r.y, slot_step, r.h}, SE_SLOT, i, i ? name : say("%s, a double tap adds it", name));
+    if (live) az_hot((Rect){x - slot_step / 2, r.y, slot_step, r.h}, SE_SLOT, i, name);   // its name alone: by that VoiceOver goes along with one that it moves
   }
 }
 
@@ -207,7 +212,7 @@ static void typed_name(const char *text, bool done) {
   char clean[256];
   emotes_clean(text, clean, sizeof clean);
   if (!done) {
-    if (strcmp(clean, text)) az_type(NAME, clean, false);
+    if (strcmp(clean, text)) az_type_as(NAME, clean, false, AZ_FIELD_CODE);
     return;
   }
   if (*naming && *clean) emotes_rename(naming, clean);        // one that is taken stays what it was, and that is said
@@ -287,7 +292,7 @@ static void typed_new(const char *text, bool done) {
   emotes_clean(text, clean, sizeof clean);
   if (!fresh.path) return;
   az_copy_text(fresh.name, sizeof fresh.name, clean);
-  if (!done && strcmp(clean, text)) az_type(NEW, clean, false);
+  if (!done && strcmp(clean, text)) az_type_as(NEW, clean, false, AZ_FIELD_CODE);
   if (done && az_returned) new_adds();
 }
 
@@ -344,7 +349,7 @@ static void reads(void *of) {
     if (fresh.path) unlink(fresh.path), free(fresh.path);
     fresh = (typeof(fresh)){.path = path, .mime = mime, .w = w, .h = h};
     az_sheet_open((AzSheetPage){.name = "New emoji", .draw = new_draw, .high = new_high, .gone = new_gone, .of = path});
-    az_type(NEW, "", false);
+    az_type_as(NEW, "", false, AZ_FIELD_CODE);
   }
   az_wake();
   az_unlock();
@@ -431,21 +436,21 @@ void emoji_settings_act(AzHot h) {
     return host_pick_picture(got, NULL);
   case SE_FIELD:
     az_type_end();                                            // a name that was being written is done
-    return az_type(FIND, query, false);
+    return az_type_as(FIND, query, false, AZ_FIELD_SEARCH);
   case SE_CLEAR:
-    if (az_typing_is(FIND)) az_type(FIND, "", false);
+    if (az_typing_is(FIND)) az_type_as(FIND, "", false, AZ_FIELD_SEARCH);
     return typed_find("", false);
   case SE_NAME:
     if (az_typing_is(NAME) && !strcmp(naming, asked)) return;
     az_type_end();
     az_copy_text(naming, sizeof naming, asked);
-    return az_type(NAME, naming, false);
+    return az_type_as(NAME, naming, false, AZ_FIELD_CODE);
   case SE_KIND: return open_choices(&(AzChoices){.title = say(":%s:", asked), .detail = "Use as", .count = 3, .at = use_at, .did = use_did});
   case SE_DELETE: return az_ask(&(AzAsk){.title = say("Delete :%s:?", asked), .text = "It stops showing in messages that use it.", .yes = "Delete", .no = "Cancel", .red = true, .did = deletes});
   case SE_LEAVE:
     if (h.n >= m.room_count) return;
     return emotes_drop_room(m.rooms[h.n].room, m.rooms[h.n].key);
-  case SE_NEW: return az_type(NEW, fresh.name, false);
+  case SE_NEW: return az_type_as(NEW, fresh.name, false, AZ_FIELD_CODE);
   case SE_NEW_ADD: return new_adds();
   case SE_NEW_CANCEL:
     az_type_end();

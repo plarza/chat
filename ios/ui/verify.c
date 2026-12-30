@@ -142,6 +142,19 @@ static void drawn(const char *page, const char *id, Rect r, float a, bool live) 
 
 // ==== what is done =================================================================================
 
+static void stops(void *of, bool yes) {
+  if (yes) az_menu_leave("verify");
+}
+// Leaving it ends it on the other device too: that is asked, once a hand wants to while it is still going on.
+static bool holds(const char *page, bool tried) {
+  switch (trust()->step) {
+  case TRUST_NONE: case TRUST_DONE: case TRUST_CANCELLED: case TRUST_LATE: case TRUST_DIFFERS: case TRUST_FAILED: return false;
+  default: break;
+  }
+  if (tried) az_ask(&(AzAsk){.title = "Stop verifying?", .text = "The other device is told, and nothing is verified.", .yes = "Stop", .no = "Go on", .red = true, .did = stops});
+  return true;
+}
+
 static void scanned(void *of, const void *bytes, size_t length) {
   if (bytes) trust_scan(bytes, length);
 }
@@ -197,6 +210,6 @@ void open_verification(void) {
 }
 void verify_start(void) {
   trust_shows = shows;
-  menu_pages(&(MenuPages){.page = "verify", .rows = rows, .drawn = drawn});
+  menu_pages(&(MenuPages){.page = "verify", .rows = rows, .drawn = drawn, .holds = holds});
   ui_part(&(Part){.from = IN_VERIFY, .act = act, .step = step});
 }

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Settings, signing in and verifying gone through as by hand on the made-up account (settings_test.c), and the QR code read again by the system's own reader (qr_test.m).
-# After tests/build.sh:   tests/build.sh with tests/settings_test.sh [colors|looks|cost|notifies|sessions|keys|verifying|signing|qr]     SAN=address,undefined: under that
+# After tests/build.sh:   tests/build.sh with tests/settings_test.sh [colors|looks|cost|notifies|sessions|again|voice|keys|verifying|signing|qr]     SAN=address,undefined: under that
 set -eu
 cd "$(dirname "$0")/.."
 ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"

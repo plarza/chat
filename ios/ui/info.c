@@ -500,12 +500,13 @@ static void face_done(Pictured *p, const char *problem) {
   az_wake();
 }
 static void face_set(void *of, const char *problem, const AzaJson *answer) { face_done(of, problem); }
-static void face_sent(void *of, const char *problem, const char *address) {
+static void face_sent(void *of, const char *problem, const PictureSent *is) {
   Pictured *p = of;
-  if (problem || !address || p->account != account) return face_done(p, problem);
-  char *json = json_of("{s:s}", "url", address), *path = state_path(p->room, "m.room.avatar");
+  if (problem || p->account != account) return face_done(p, problem);
+  char *info = json_of("{s:i,s:i,s:s,s:i}", "w", (int64_t)is->w, "h", (int64_t)is->h, "mimetype", is->mime, "size", is->bytes);
+  char *json = json_of("{s:s,s:j}", "url", is->address, "info", info), *path = state_path(p->room, "m.room.avatar");
   ask_server("PUT", path, json, face_set, p);
-  free(json), free(path);
+  free(info), free(json), free(path);
 }
 static void face_picked(void *of, const char *path) {
   Pictured *p = of;
@@ -521,7 +522,7 @@ static void face_picked(void *of, const char *path) {
       else free(mine);
     }
   }
-  picture_send(path, 800, face_sent, p);
+  picture_send_told(path, 800, face_sent, p);
   az_wake();
 }
 
@@ -710,7 +711,7 @@ static void act(AzHot h, float x, float y) {
       i->kind = h.n, i->media = media_search(i->media, i->room, KIND[h.n]);
       az_felt(AZ_TICK), az_scroll_reset(&i->media_list);
       break;
-    case FIND: az_type(FIND_FIELD, i->find, false); break;
+    case FIND: az_type_as(FIND_FIELD, i->find, false, AZ_FIELD_SEARCH); break;
     case FIND_ENDS: az_type_end(), *i->find = 0; break;
     case ADD: open_add_people(i->room), i->adds = az_sheets() > i->sheets; break;
     case PERSON:
@@ -731,7 +732,7 @@ static void act(AzHot h, float x, float y) {
       host_pick_picture(face_picked, p);
       break;
     }
-    case NAME: az_type(NAME_FIELD, i->name, false); break;
+    case NAME: az_type_as(NAME_FIELD, i->name, false, AZ_FIELD_NAME); break;
     case TOPIC: az_editor_focus(TOPIC_FIELD, true); break;
     case JOIN:
       az_felt(AZ_TICK);

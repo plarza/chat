@@ -247,6 +247,7 @@ float kit_bar(float w, const KitBar *b, float a) {
   // In the middle of the sheet, or of what the buttons leave where that is too narrow.
   float room = right - left, wide = az_text_width(b->title, style(17, 600, theme.fg, 0)), x = w / 2;
   if (x - wide / 2 < left || x + wide / 2 > right) x = clampf(x, left + minf(wide, room) / 2, maxf(right - minf(wide, room) / 2, left + minf(wide, room) / 2));
+  if (a > .5f) az_head((Rect){side(0, w, x - minf(wide, room) / 2, minf(wide, room)), m - BAR / 2, minf(wide, room), BAR}, b->title);
   az_text(side(0, w, x, 0), m + under(17), b->title, middle(style(17, 600, fade(theme.fg, a), room)));
   return high;
 }
@@ -303,6 +304,7 @@ float kit_row(float x, float y, float w, const KitRow *r, float a) {
 float kit_group(float x, float y, float w, const char *title, float high, float a) {
   if (title && *title) {
     float line = leading(13);
+    if (a > .5f) az_head((Rect){x, y, w, line}, title);
     az_text(side(x, w, x + INSET, 0), y + line / 2 + under(13), title, ends(style(13, 600, fade(theme.subtle, a), w - 2 * INSET), false));
     y += line + GAP;
   }
