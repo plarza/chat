@@ -761,6 +761,14 @@ static bool lays_typed(void) {
   az_lock();
   return true;
 }
+#ifdef __wasm__                                               // no thread to wait on: one step whenever there is something, and the frames in between
+static void works(void *of) {
+  bool first = of, more = first && (lays_long() || lays_typed());
+  for (int i = 0; i < PAGES && !more; i++) more = open_[i] && (first ? lays_ahead(open_[i]) : measures(open_[i]));
+  if (more) aza_raise(first ? soon : work);
+}
+static void works_begin(void) { web_on_raise(work, works, NULL), web_on_raise(soon, works, soon); }
+#else
 static void works(void *of) {
   bool first = of;                                            // the one that is waited for
   for (;;) {
@@ -776,6 +784,9 @@ static void works(void *of) {
     az_unlock();
   }
 }
+
+static void works_begin(void) { aza_thread_new("chat.layout", AZA_BACKGROUND, works, NULL), aza_thread_new("chat.layout.soon", AZA_QUICK, works, soon); }
+#endif
 
 // ==== what is done =================================================================================
 
@@ -1540,7 +1551,7 @@ static bool step_all(float dt, double now) {
 void talk_start(void) {
   if (!work) {
     work = aza_signal_new(), soon = aza_signal_new();
-    aza_thread_new("chat.layout", AZA_BACKGROUND, works, NULL), aza_thread_new("chat.layout.soon", AZA_QUICK, works, soon);
+    works_begin();
   }
   ui_part(&(Part){.from = IN_TALK, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .step = step_all, .actions = actions, .acted = acted});
   when_ended(ended);

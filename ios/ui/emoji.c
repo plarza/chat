@@ -5,9 +5,11 @@
 // eight, so that a whole screen is two or three pictures; those that were used lately, or are found, or have another skin, each by itself.
 //
 // Every row has a set height, so where anything is is a sum, and only what is seen is drawn: the last flag costs what the first smile does.
+#ifndef __wasm__
 #define Rect MacRect                                          // Apple has one of its own
 #include <CoreText/CoreText.h>
 #undef Rect
+#endif
 #include "bars.h"
 #include "chats.h"
 #include "emoji.h"
@@ -24,6 +26,7 @@ enum { EM_CELL = IN_EMOJI, EM_SECTION, EM_ABOUT, EM_TAB, EM_FIELD, EM_CLEAR, EM_
 enum { ACROSS = 8, SHEET = ACROSS * ACROSS, GLYPH = 96, GAPS = 4, CELL = GLYPH + GAPS, SHEETS = 32, EMOJI_MOST = SHEET * SHEETS };   // GLYPH: 32 points on a phone, and a size Apple drew them in
 static void (*others)(const char *key, int pixels, AzWanted *w);
 
+#ifndef __wasm__
 static CTFontRef font_made(int glyph) {
   CTFontRef f = CTFontCreateWithName(CFSTR("AppleColorEmoji"), 128, NULL);
   CGGlyph g = 0;
@@ -91,6 +94,23 @@ static void find(const char *key, int pixels, AzWanted *w) {  // on a thread of 
   else az_photo_pixels(w, rgba, side, side);
   free(rgba);
 }
+#else                                                         // Chrome paints them, in its own letters
+JS_CALL(emoji_paper) void js_paper(int side);
+JS_CALL(emoji_one) void js_one(const char *text, int x, int y, int size);
+JS_CALL(emoji_pixels) void js_pixels(uint8_t *rgba);
+static void find(const char *key, int pixels, AzWanted *w) {
+  bool sheet = !strncmp(key, "emojis:", 7);
+  if (!sheet && strncmp(key, "emoji:", 6)) return others ? others(key, pixels, w) : az_photo_none(w, true);
+  int from = sheet ? atoi(key + 7) * SHEET : 0, n = emoji_count(), side = sheet ? ACROSS * CELL : GLYPH;
+  uint8_t *rgba = aza_alloc((size_t)side * (size_t)side * 4);
+  js_paper(side);
+  if (!sheet) js_one(key + 6, 0, 0, GLYPH);
+  for (int i = 0; sheet && i < SHEET && from + i < n; i++) js_one(emoji_at(from + i).text, i % ACROSS * CELL + GAPS / 2, i / ACROSS * CELL + GAPS / 2, GLYPH);
+  js_pixels(rgba);
+  az_photo_pixels(w, rgba, side, side);
+  free(rgba);
+}
+#endif
 static void finds(void) {                                     // in front of whoever finds all other pictures
   if (az_photo_find != find) others = az_photo_find, az_photo_find = find;
 }
@@ -174,6 +194,7 @@ static void in_order(const bool *missing) {
   }
   order_turn++;
 }
+#ifndef __wasm__
 static bool drawn_by(CTFontRef f, const char *text) {
   CTLineRef l = line_of(f, text);
   if (!l) return false;
@@ -192,7 +213,9 @@ static bool drawn_by(CTFontRef f, const char *text) {
   CFRelease(l);
   return good;
 }
+#endif
 static char *looked;                                          // what was found out the last time: "version of the letters, how many emoji|those that aren't there"
+#ifndef __wasm__
 static void looks_for_them(void *of) {                        // aside, once for each version of iOS: it is a tenth of a second's work
   static bool missing[EMOJI_MOST];
   CTFontRef f = font();
@@ -220,6 +243,9 @@ static void looks_for_them(void *of) {                        // aside, once for
   aza_free(&b);
   free(looked);
 }
+#else
+static void looks_for_them(void *of) {}                       // Chrome draws what it has in whatever letters the computer has
+#endif
 
 // ==== the sheet ====================================================================================
 // One line at its head: what is looked for, and beside it which of the three this is. All the rest is what one came for, up to the sheet's foot, where one bar floats with

@@ -1,8 +1,10 @@
 // The settings' page for your emoji: your four reactions, your custom emoji and stickers, and other chats' packs that you use everywhere. It is a page of aza's menu whose
 // rows are drawn here; one of yours, and one that is new, is a sheet of its own.
+#ifndef __wasm__
 #define Rect MacRect                                          // Apple has one of its own
 #include <ImageIO/ImageIO.h>
 #undef Rect
+#endif
 #include "chats.h"
 #include "emoji.h"
 #include "session.h"
@@ -324,6 +326,8 @@ void emoji_settings_acted(int what, int n, int i) {
 
 // A moving picture stays as it is, so that it keeps moving, and a small PNG too; anything else becomes a small PNG, which has its see-through parts.
 typedef struct { char *path; uint32_t account; } Reads;
+typedef struct { char *path; const char *mime; int w, h; } Emoted;   // path NULL: it can't be read. Else the file to send, which may be the one there was
+#ifndef __wasm__
 static char *small_png(CGImageSourceRef s, const char *path, int *w, int *h) {
   int most = SMALL;
   CFNumberRef side = CFNumberCreate(NULL, kCFNumberIntType, &most);
@@ -345,9 +349,8 @@ static char *small_png(CGImageSourceRef s, const char *path, int *w, int *h) {
   aza_free(&to);
   return NULL;
 }
-static void reads(void *of) {
-  Reads *q = of;
-  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const uint8_t *)q->path, (CFIndex)strlen(q->path), false);
+static Emoted emoted(const char *from) {
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const uint8_t *)from, (CFIndex)strlen(from), false);
   CGImageSourceRef s = url ? CGImageSourceCreateWithURL(url, NULL) : NULL;
   CFDictionaryRef is = s ? CGImageSourceCopyPropertiesAtIndex(s, 0, NULL) : NULL;
   int w = 0, h = 0;
@@ -358,13 +361,29 @@ static void reads(void *of) {
     CFRelease(is);
   }
   CFStringRef kind = s ? CGImageSourceGetType(s) : NULL;
-  bool moves = s && CGImageSourceGetCount(s) > 1 && aza_file_size(q->path) <= KEEPS;
-  const char *mime = !kind || w < 1 || h < 1 ? NULL : CFEqual(kind, CFSTR("com.compuserve.gif")) && aza_file_size(q->path) <= KEEPS ? "image/gif" : moves && CFEqual(kind, CFSTR("org.webmproject.webp")) ? "image/webp"
+  bool moves = s && CGImageSourceGetCount(s) > 1 && aza_file_size(from) <= KEEPS;
+  const char *mime = !kind || w < 1 || h < 1 ? NULL : CFEqual(kind, CFSTR("com.compuserve.gif")) && aza_file_size(from) <= KEEPS ? "image/gif" : moves && CFEqual(kind, CFSTR("org.webmproject.webp")) ? "image/webp"
                    : CFEqual(kind, CFSTR("public.png")) && w <= PLAIN && h <= PLAIN ? "image/png" : NULL;
-  char *path = mime ? strdup(q->path) : NULL;
-  if (!mime && s && (path = small_png(s, q->path, &w, &h))) mime = "image/png", unlink(q->path);
+  char *path = mime ? strdup(from) : NULL;
+  if (!mime && s && (path = small_png(s, from, &w, &h))) mime = "image/png", unlink(from);
   if (s) CFRelease(s);
   if (url) CFRelease(url);
+  return (Emoted){path, mime, w, h};
+}
+#else
+JS_CALL(picture_kind) int js_kind(const char *path, int *w, int *h);   // 1 GIF, 2 a WebP that moves, 3 a PNG; 0: another, or none
+static Emoted emoted(const char *from) {
+  static const char *const kinds[] = {NULL, "image/gif", "image/webp", "image/png"};
+  int w = 0, h = 0, kind = js_kind(from, &w, &h);
+  return kind && w > 0 && h > 0 && (kind != 3 || (w <= PLAIN && h <= PLAIN)) ? (Emoted){strdup(from), kinds[kind], w, h} : (Emoted){};
+}
+#endif
+static void reads(void *of) {
+  Reads *q = of;
+  Emoted e = emoted(q->path);
+  char *path = e.path;
+  const char *mime = e.mime;
+  int w = e.w, h = e.h;
   az_lock();
   reading = false;
   if (!path || q->account != account_now()) {
