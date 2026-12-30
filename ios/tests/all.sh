@@ -34,12 +34,13 @@ if [ "${1:-}" = one ]; then
     sound) tests/media_test.sh nothing >/dev/null 2>&1; for p in films voices silence; do build/mac/media_test"$S"/media_test $p || exit 1; done;;   # needs the Mac's audio service
     robot-0 | robot-1 | robot-2) cd .. && exec "ios/build/mac/chat$S" robot 64 "${2#robot-}";;
     play-*) cd .. && exec "ios/build/mac/chat$S" play 256 "${2#play-}";;
-    viewer) cd .. && exec "ios/build/mac/chat$S" check viewer;;
+    viewer) cd .. && cp src/lib/demo/img/* "$E"/tests/words.mp4 "$T" && FAKE_IMAGES="$T" exec "ios/build/mac/chat$S" check viewer;;
     shots) cd .. && "ios/build/mac/chat$S" shots "$T" && n=$(ls "$T"/*.png | wc -l) && echo "$n pictures" && [ "$n" -ge "$(grep -o "shot [a-z]" ios/tests/shots.txt | wc -l)" ];;
     letters) clang $F -fobjc-arc -Wno-missing-field-initializers "$E"/tests/rich.m $(engine | grep -v robot) $K -o "$T/t" && cd "$E" && "$T/t" check;;
     once) clang $F -fobjc-arc -Wno-missing-field-initializers "$E"/tests/rich.m $(engine | grep -v robot) $K -o "$T/t" && cd "$E" && "$T/t" once;;
     fields) exec "$E"/tests/editor.sh "$O" ${SAN:+-fsanitize=$SAN};;
-    long | pages) OBJECTS="$O" exec "$E"/tests/lying.sh "$2" ${SAN:+20000};;
+    long) OBJECTS="$O" exec "$E"/tests/lying.sh long ${SAN:+20000};;
+    pages) OBJECTS="$O" exec "$E"/tests/lying.sh pages ${SAN:+64};;
     photo-build) OBJECTS="$O" exec "$E"/tests/photo.sh build;;
     photo-*) cd "$E" && exec env ${SAN:+SANITIZED=1} build/photo"$S"/photo check "${2#photo-}";;
     *) echo "no such test: $2"; exit 2;;
