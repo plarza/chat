@@ -368,6 +368,74 @@ static void bench(void) {
   }
 }
 
+static const char *bubble_said(const Bubble *b) {             // what can be touched in it
+  int n;
+  static char all[4096];
+  all[0] = 0;
+  az_begin(402, 874, 3, now += .008), az_hot_begin();
+  bubble_draw(b, 0, 0, 1, 0);
+  const AzHot *h = az_hots(&n);
+  for (int i = 0; i < n; i++) if (h[i].what == HIT_ALL) strlcat(all, h[i].label, sizeof all);
+  az_end();
+  return all;
+}
+// Words of which none comes twice, for the system keeps what it has set once: another each time this is called. Thai has no blanks to tell words by.
+static size_t new_word(char *to, int kind) {
+  static uint32_t made;
+  uint32_t v = made++;
+  size_t n = 0;
+  for (int i = 0; i < 6; i++) {
+    uint32_t c = kind == 1 ? 0x627 + v % 8 : kind == 2 ? 0xe01 + v % 32 : 'a' + v % 26;
+    v = kind == 1 ? v / 8 : kind == 2 ? v / 32 : v / 26;
+    if (c < 0x80) to[n++] = (char)c;
+    else if (c < 0x800) to[n++] = (char)(0xc0 | c >> 6), to[n++] = (char)(0x80 | (c & 63));
+    else to[n++] = (char)(0xe0 | c >> 12), to[n++] = (char)(0x80 | (c >> 6 & 63)), to[n++] = (char)(0x80 | (c & 63));
+  }
+  if (kind != 2) to[n++] = ' ';
+  return n;
+}
+// The longest messages there can be, by whoever means it badly: what it costs to lay one out, which bubble.c cuts, and one as long as may still be made in a frame.
+// What they take is only said: it hangs on what else the Mac does. Held is that they are cut.
+static int longest(void) {
+  int whole = 0;
+  static char s[65537];
+  const char *kinds[] = {"plain words", "a slanted one", "arabic", "runs of a letter, bold and plain", "line breaks", "addresses", "japanese", "list items", "slanted, no word twice", "arabic, no word twice", "thai, no word twice"};
+  const char *of[] = {"we could take the early train and have breakfast there, ", "we could take the early train and have breakfast there, ", "\u0645\u0631\u062d\u0628\u0627 \u0646\u0644\u062a\u0642\u064a \u063a\u062f\u0627 ", "<b>a</b>b", "a\n", "a.co ", "\u660e\u65e5\u306e\u671d\u3001\u99c5\u3067", "<li>a", NULL, NULL, NULL};
+  for (int i = 0; i < N(kinds); i++) {
+    printf("  %-34s", kinds[i]);
+    for (int small = 0; small < 2; small++) {
+      size_t all = small ? 1 << 11 : 65536, k = 0;
+      char word[64];
+      while (true) {
+        size_t n = of[i] ? strlen(of[i]) : new_word(word, i - 8);
+        if (k + n > all) break;
+        memcpy(s + k, of[i] ? of[i] : word, n), k += n;
+      }
+      s[k] = 0;
+      bool html = i == 3 || i == 7;
+      Line *l;
+      int was = count;
+      Message *m = message("long", i == 1 || i == 8 ? SAID_EMOTE : SAID_TEXT, html ? "x" : s, false, &l);
+      if (html) m->html = s;
+      count = was;
+      double first = own(), best = 1e9;
+      Bubble *b = bubble_new(l, (BubbleLook){false, 402, 1, false});
+      first = own() - first;
+      for (int j = 0; j < 4; j++) {
+        double from = own();
+        bubble_drop(bubble_new(l, (BubbleLook){false, 402, 1, false}));
+        best = fmin(best, own() - from);
+      }
+      if (!small && !strstr(bubble_said(b), "Show all")) whole++, printf(" NOT CUT ");
+      if (small && strstr(bubble_said(b), "Show all")) whole++, printf(" CUT ");
+      printf("%s first %6.2f ms, again %6.2f, %4.0f kB", small ? "  |  2^11 bytes:" : "64 KB:", first * 1e3, best * 1e3, (double)bubble_bytes(b) / 1024);
+      bubble_drop(b), aza_snap_drop(l);
+    }
+    printf("\n");
+  }
+  return whole;
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -384,7 +452,7 @@ int main(int argc, char **argv) {
     const char *how = argc > 1 ? argv[1] : "";
     az_begin(402, 874, 3, now), az_end();
     if (!strcmp(how, "check")) return check(), bad > 0;
-    if (!strcmp(how, "bench")) return bench(), 0;
+    if (!strcmp(how, "bench")) { int whole = longest(); bench(); return whole; }
     dev = MTLCreateSystemDefaultDevice(), queue = [dev newCommandQueue];
     gpu = az_gpu(dev, [here stringByAppendingPathComponent:@"build"], (AzRoom){1, 1, 1});
     az_gpu_ready(gpu, MTLPixelFormatBGRA8Unorm);

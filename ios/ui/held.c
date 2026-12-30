@@ -6,7 +6,7 @@ static const float CELL = 50, ROW = 52, SIDES = 6, WIDE = 256;
 enum { QUICK = (int)(sizeof reactions / sizeof *reactions) };
 static struct {
   Held h;
-  Bubble *bubble;                                             // its own: the conversation may lay it out anew meanwhile
+  Bubble *bubble;                                             // held: the conversation may lay it out anew meanwhile
   Do choices[16];
   int count;
   bool on, reacts;
@@ -138,7 +138,7 @@ void held_open(const Held *h, const AzHand *hand) {
   up.h = *h;
   up.h.line = aza_snap_hold(h->line);
   up.h.item = aza_snap_hold(h->item);
-  up.bubble = bubble_new(up.h.line, h->look);
+  up.bubble = bubble_hold(h->bubble);
   up.count = held_choices(&up.h, up.choices);
   up.reacts = h->item->m.event && h->item->m.said != SAID_DELETED;
   up.on = true;

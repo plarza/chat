@@ -36,6 +36,7 @@ typedef struct {
 enum { FACE_SENDER = 255, FACE_THREAD = 254 };                // else one of the readers, or of those who type
 
 struct Bubble {
+  _Atomic int holds;
   const Line *line;
   float wide, high;
   Rect lift;
@@ -667,7 +668,7 @@ Bubble *bubble_new(const Line *l, BubbleLook k) {
   if (l->kind == LINE_MESSAGE && b.m) laid = k.rows ? rowed(&b) : bubbled(&b);
   else laid.high = between(&b);
   Bubble *out = aza_alloc(sizeof *out + (size_t)b.n * sizeof(Bit));
-  *out = (Bubble){.line = aza_snap_hold(l), .wide = k.width, .high = ceilf(laid.high), .lift = laid.lift, .round = laid.round, .count = (uint16_t)b.n, .lift_from = (uint16_t)laid.from, .lift_to = (uint16_t)laid.to,
+  *out = (Bubble){.holds = 1, .line = aza_snap_hold(l), .wide = k.width, .high = ceilf(laid.high), .lift = laid.lift, .round = laid.round, .count = (uint16_t)b.n, .lift_from = (uint16_t)laid.from, .lift_to = (uint16_t)laid.to,
                   .said = (int16_t)b.said, .rows = k.rows, .mine = b.mine, .you = l->for_you && !b.mine, .right = k.right};
   memcpy(out->parts, b.at, (size_t)b.n * sizeof(Bit));
   free(b.own);
@@ -682,8 +683,12 @@ Bubble *bubble_new(const Line *l, BubbleLook k) {
   out->round = turned(out->round);
   return out;
 }
+Bubble *bubble_hold(Bubble *b) {
+  b->holds++;
+  return b;
+}
 void bubble_drop(Bubble *b) {
-  if (!b) return;
+  if (!b || --b->holds) return;
   for (int i = 0; i < b->count; i++) az_rich_drop(b->parts[i].words);
   aza_snap_drop(b->line);
   free(b);

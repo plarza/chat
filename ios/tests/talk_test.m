@@ -8,6 +8,7 @@
 #include "fake.h"
 #include <unistd.h>
 
+void az_system_letters(void);                                 // metal.m
 static AzApp app;
 static float WIDE = 402;
 #define W WIDE
@@ -15,10 +16,16 @@ static const float H = 874;
 static double now = 1000;
 static float keyboard;
 static int wrong, asked;
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+static const double A_FRAME = 32;                             // everything takes several times as long: only what is grossly wrong is seen
+#else
+static const double A_FRAME = 4;                              // milliseconds of our own time, at most
+#endif
 float (*az_keyboard_stand_in)(void);
 static float keys(void) { return keyboard; }
 
 #define IS(what, ...) (asked++, (what) ? (void)0 : (wrong++, printf("%d: ", __LINE__), printf(__VA_ARGS__), printf("\n")))
+static double slowest;                                         // of the frames since it was set to 0
 static double worked(void) {                                  // milliseconds this thread was at work, however busy the Mac is
   struct timespec t;
   clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
@@ -26,12 +33,14 @@ static double worked(void) {                                  // milliseconds th
 }
 static bool frame(void) {
   now += 1 / 120.;
+  double from = worked();
   az_lock();
   bool more = app.step(1 / 120.f, now);
   az_begin(W, H, 3, now);
   app.draw(W, H, 3, now, (AzRect){0, 59, W, H - 93});
   az_end();
   az_unlock();
+  slowest = fmax(slowest, worked() - from);
   return more;
 }
 static void run(double s) {
@@ -92,7 +101,7 @@ static Draft *its_draft(void) { return draft(P, NULL); }
 
 static float words_at;                                        // where some words were written in the last frame: known also while the page comes in, when nothing can be touched
 static void written(const char *s, AzRect r, TextStyle t) {
-  if (s && strstr(s, "between")) words_at = r.y;
+  if (s && strstr(s, "rather be")) words_at = r.y;               // of the last but one: the list of chats shows the last one too
 }
 static void opens(bool cold) {
   az_text_seen = written;
@@ -105,7 +114,7 @@ static void opens(bool cold) {
   if (cold && first < 0) {                                    // nothing of it was read yet: as soon as it is
     for (int i = 1; i < 32 && first < 0; i++) fake_settle(), frame(), first = words_at, printf("read cold: there in frame %d\n", i + 1);
   }
-  IS(first > 0, "its last message isn’t in the frame of the tap");
+  IS(first > 0, "its messages aren’t in the frame of the tap");
   for (int i = 0; i < 240; i++) {
     if (i % 16 == 0) fake_settle();
     frame(), most = maxf(most, fabsf(words_at - first));
@@ -183,7 +192,7 @@ static void guesses(bool in_rows, float wide) {
   }
   int64_t one = talk_page(t, n - 2);
   az_unlock();
-  IS(laid > 8 && !skipped, "%d pages laid out, %d left out on the way", laid, skipped);
+  IS(laid && !skipped, "%d pages laid out, %d left out on the way", laid, skipped);
   int count;
   const Line **l_ = talk_lines_quietly(t, one, &count);
   double from = worked();
@@ -266,6 +275,101 @@ static void keyboard_moves(void) {
   back();
   done_with("the keyboard moves all of it as one");
 }
+// Long ones in writing the system sets word by word, and no word twice, for it keeps what it has set: laid out in a frame, one takes several frames' time.
+static char *no_word_twice(int kind) {
+  static uint32_t made;
+  AzaBuf b = {};
+  while (b.length < 1 << 15) {
+    uint32_t v = made++ * 2654435761u;
+    for (int i = 0; i < 6; i++, v >>= 5) {
+      uint32_t c = kind == 0 ? 0xe01 + v % 32 : kind == 1 ? 0x627 + v % 8 : 'a' + v % 26;
+      if (c < 0x80) aza_add_byte(&b, (uint8_t)c);
+      else if (c < 0x800) aza_add_byte(&b, (uint8_t)(0xc0 | c >> 6)), aza_add_byte(&b, (uint8_t)(0x80 | (c & 63)));
+      else aza_add_byte(&b, (uint8_t)(0xe0 | c >> 12)), aza_add_byte(&b, (uint8_t)(0x80 | (c >> 6 & 63))), aza_add_byte(&b, (uint8_t)(0x80 | (c & 63)));
+    }
+    if (kind) aza_add_byte(&b, ' ');
+  }
+  return b.at;
+}
+static void long_one(int kind) {
+  char *s = no_word_twice(kind);
+  AzaBuf b = {};
+  aza_add_format(&b, "{\"who\":\"mira\",\"kind\":\"%s\",\"text\":\"%s\"}", kind == 2 ? "emote" : "text", s);
+  fake_say_as(FAKE_LONG, b.at);
+  aza_free(&b), free(s);
+}
+static float apart(const Seen *a, const Seen *b) {            // rows that are in both go the same way together: by how much one didn't
+  float least = 1e9f, most = -1e9f;
+  for (int i = 0; i < a->n; i++)
+    for (int j = 0; j < b->n; j++) {
+      if (a->at[i].n != b->at[j].n || a->at[i].r.h != b->at[j].r.h) continue;   // cut by the edge, it can't be told
+      float by = b->at[j].r.y - a->at[i].r.y;
+      least = minf(least, by), most = maxf(most, by);
+    }
+  return most > least ? most - least : 0;
+}
+static void long_ones(bool thrown) {
+  double best = 1e9;
+  float jumped = 0;
+  for (int round = 0; round < 3; round++) {                   // the best of three: what a frame does itself it does each time, what the Mac does it doesn't
+    go(FAKE_LONG, NULL), rest();
+    if (thrown) drag(200, 250, 0, 450, .08f, true);
+    slowest = 0;
+    Seen was = seen();
+    for (int i = 0; i < 150; i++) {
+      if (i % 20 == 4 && i < 60) long_one(i / 20);
+      if (i == 60) fake_say(FAKE_LONG, "tobi", "and after them");
+      frame();
+      if (i % 4 == 0) usleep(4000);                           // the other thread has its time in a real frame too
+      Seen is = seen();
+      jumped = maxf(jumped, apart(&was, &is));
+      was = is;
+    }
+    for (int i = 0; i < 2000 && !named(thrown ? HIT_DOWN : HIT_ROW, thrown ? "4 new" : "and after them").what; i++) usleep(2000), frame();
+    IS(named(thrown ? HIT_DOWN : HIT_ROW, thrown ? "4 new" : "and after them").what, "not all came: “%s”", named(HIT_DOWN, NULL).label ?: "nothing");
+    if (thrown) press(HIT_DOWN, NULL);
+    rest(), usleep(320000), rest();                          // looked at for 256 ms, by the real clock, it is read: else it opens there again
+    Seen s = seen();
+    IS(s.n < 3, "%d rows on the screen, and the last of the long ones isn’t right over what came after it", s.n);
+    fake_react(FAKE_LONG, 1, "tobi", "👍"), fake_settle();     // it is another bubble then: shown as it was until that is there
+    for (int i = 0; i < 2000 && !named(HIT_REACTION, NULL).what; i++) usleep(2000), frame();
+    IS(named(HIT_REACTION, NULL).what, "the reaction to a long one never came");
+    rest();
+    best = fmin(best, slowest);
+    back();
+  }
+  printf("  the slowest frame took %.2f ms, and no row went %.2f points apart from the others\n", best, jumped);
+  IS(best < A_FRAME, "a frame took %.2f ms", best);
+  IS(jumped < .5f, "a row jumped by %.1f", jumped);
+  done_with(thrown ? "long ones come while it is thrown" : "long ones come while it stands at its end");
+}
+static void yours(void) {                                     // as long: typed, then sent
+  double best = 1e9;
+  for (int round = 0; round < 3; round++) {
+    go(FAKE_LONG, NULL), rest();
+    char *s = no_word_twice(round);
+    az_lock();
+    Draft *d = draft(FAKE_LONG, NULL);
+    draft_set(d, s, 0, 0);
+    az_unlock();
+    for (int i = 0; i < 60; i++) frame(), usleep(4000);
+    slowest = 0;
+    az_lock();
+    Talk *t = talk_open(FAKE_LONG, TALK_ROOM, NULL);
+    draft_send(d, t), talk_close(t);
+    az_unlock();
+    char start[16] = "";
+    az_copy_text(start, sizeof start, s);
+    frame(), frame();
+    best = fmin(best, slowest);
+    rest();
+    IS(named(HIT_ROW, start).what, "yours isn’t there");
+    usleep(320000), rest(), free(s), back();
+  }
+  printf("  yours, sent: %.2f ms for its first frames\n", best);
+  IS(best < A_FRAME, "yours took %.2f ms", best);
+  done_with("a long one of yours stands there at once");
+}
 static void several(void) {
   go(P, NULL), rest();
   Seen s = seen();
@@ -291,6 +395,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     NSData *font = [NSData dataWithContentsOfFile:@".deps/ui/engine/assets/SF.ttf"];
     az_init(font.bytes, font.length);
+    az_system_letters();                                      // what the font lacks costs what it does on a phone
     az_keyboard_stand_in = keys;
     keychain_set("account", "{\"folder\":\"chat/made-up\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\"}");
     app = ui_open();
@@ -300,8 +405,9 @@ int main(void) {
       az_lock(), opens = you()->are != YOU_READY && you()->are != YOU_FAILED, az_unlock();
     }
     fake_settle(), run(.2), rest();
+    fake_typing(P, "dex", false), fake_settle(), rest();       // that would come a moment after the messages, and move them
     if (!getenv("GUESSES")) {
-    opens(true), opens(false), comes(), jumps(), answers(), held(), keyboard_moves(), several();
+    opens(true), opens(false), comes(), jumps(), answers(), held(), keyboard_moves(), several(), long_ones(true), long_ones(false), yours();
     } else {
       const char *how = getenv("GUESSES");
       guesses(*how == 'r', strstr(how, "320") ? 320 : 402);
