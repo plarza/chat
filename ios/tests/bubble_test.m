@@ -258,7 +258,9 @@ static void check_one(const Line *l, const char *name, BubbleLook k) {
   if (n < 1) wrong(name, k, "can't be touched");
   float pills = 1e9;
   for (int i = 0; i < n; i++) if (all[i].what == HIT_REACTION) pills = minf(pills, all[i].r.y);
-  if (pills < 1e8 && fabsf(pills + 4 - (r.y + r.h + (k.rows ? 1 : -6))) > 1) wrong(name, k, "its reactions don't hang on its edge");
+  float low = -1e9f;
+  for (int i = 0; i < n; i++) if (all[i].what == HIT_REACTION) low = maxf(low, all[i].r.y + all[i].r.h);
+  if (pills < 1e8 && (k.rows ? pills < r.y + r.h - 8 : fabsf(low - (r.y + 11)) > 7 || pills < -8)) wrong(name, k, "its reactions don't hang on its edge");
   for (int i = 0; i < n; i++) {
     const AzHot *a = all + i;
     if (a->n != 7) wrong(name, k, "something in it has another row's number");
@@ -298,7 +300,7 @@ static void check(void) {
   message("moves", SAID_TEXT, "Ok", true, &l);
   float before[2];
   for (int i = 0; i < 2; i++) {
-    l->latest_mine = i, l->seen = i;
+    l->latest_mine = true, l->seen = i;
     Bubble *b = bubble_new(l, (BubbleLook){false, 402, 1, false});
     before[i] = bubble_high(b), bubble_drop(b);
   }

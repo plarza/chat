@@ -3,7 +3,7 @@ shot chats-dark
 light; shot chats-light; dark
 go !paradoxes:example.org; shot chat-dark
 light; shot chat-light; dark
-tap Message paradoxes; keys 336; type A message that is being written; shot chat-writing; keys 0; type
+tap Message; keys 336; type A message that is being written; shot chat-writing; keys 0; type
 go !math-general:example.org; sharp 763 media:{"url":"mxc://demo/lorenz.png"}; shot chat-pictures
 go !fiveyear:example.org; shot chat-long
 go !paradoxes:example.org $fiveyear-300; shot chat-gone

@@ -238,7 +238,9 @@ static float draw_card(Info *i, const Chat *r, float x, float y, float w) {
     if (!i->topic || i->topic_is != is_) az_rich_drop(i->topic), i->topic = rich_of(r->topic, NULL, NULL, (AzSet){.size = sized(15), .weight = 400, .width = tw, .lines = i->whole ? 0 : 3, .align = TEXT_CENTER}), i->topic_is = is_;
     Vec2 size = az_rich_size(i->topic);
     y += 10;
-    az_hot((Rect){mid - tw / 2, y - 4, tw, size.y + 8}, WHOLE, 0, "What it is about");
+    float lit = az_press(WHOLE, 0), more = maxf(44 - size.y, 8) / 2;
+    if (lit > .004f) az_fill((Rect){mid - tw / 2 - 8, y - 6, tw + 16, size.y + 12}, 14, fade(theme.active, lit));
+    az_hot((Rect){mid - tw / 2, y - more, tw, size.y + 2 * more}, WHOLE, 0, "What it is about");
     az_rich_draw(i->topic, mid - size.x / 2, y, &(AzInk){.ink = theme.fg, .link = theme.accent, .name = theme.accent}, 1);
     az_rich_hots(i->topic, mid - size.x / 2, y, TOPIC_LINK);
     y += size.y;

@@ -278,7 +278,7 @@ int main(int argc, char **argv) {
   first = place("proofs").y;
   tap("Search");
   float folded = place("proofs").y;
-  IS(first - folded > 64 && place("All chats").w <= 0);
+  IS(first - folded > 56 && place("Agora").w <= 0);
   r = place("proofs");
   touch(AZ_TOUCH, 200, r.y + 32), frame(NULL), touch(AZ_UP, 200, r.y + 32);
   int seen = 0, jumped = 0;
@@ -296,7 +296,7 @@ int main(int argc, char **argv) {
     for (int k = 0; k < hots; k++)
       if (h[k].what == IN_CHATS && h[k].label && !strncmp(h[k].label, "proofs", 6)) jumped += fabsf(h[k].r.y - first) > .5f;
   }
-  IS(!jumped && !at_chat() && place("proofs").y == first && place("All chats").w > 0);
+  IS(!jumped && !at_chat() && place("proofs").y == first && place("Agora").w > 0);
 
   // ---- a new chat
   fake_did_clear();

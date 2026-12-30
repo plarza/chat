@@ -453,7 +453,7 @@ static Pill pill(Make *b, const Reaction *e) {
   if (e->count > 1) p.count = text(b, 0, 0, say("%d", e->count), (Style){13, 600, C_INK, .lines = 1}, 80)->words, b->n--;
   // Somebody may react with a word. "1\ufe0f\u20e3" is none, though it begins like one.
   if (strncmp(key, "mxc://", 6) && (uint8_t)key[0] < 0x80 && !(key[0] && (uint8_t)key[1] >= 0x80)) p.said = text(b, 0, 0, key, (Style){15, 400, C_FG, .lines = 1}, 120)->words, p.face = az_rich_size(p.said).x, b->n--;
-  p.w = p.count ? 18 + p.face + 5 + az_rich_size(p.count).x : maxf(32, p.face + 15);
+  p.w = p.count ? 18 + p.face + 5 + az_rich_size(p.count).x : maxf(36, p.face + 17);
   return p;
 }
 static void put_pill(Make *b, const Pill *p, int i, float x, float y, float h) {
@@ -468,14 +468,14 @@ static void put_pill(Make *b, const Pill *p, int i, float x, float y, float h) {
 
 static Vec2 pills_put(Make *b, float most) {
   const Message *m = b->m;
-  float h = maxf(32, grown(b, 17) + 15), used = 0, y = 0;
+  float h = maxf(32, grown(b, 17) + 15), used = 0, y = 0, widest = 0;
   for (int i = 0; i < m->reaction_count && i < 256; i++) {
     Pill p = pill(b, m->reactions + i);
     if (used > 0 && used + p.w > most) used = 0, y += h + 3;
     put_pill(b, &p, i, used, y, h);
-    used += p.w + 2;
+    used += p.w + 2, widest = maxf(widest, used - 2);
   }
-  return (Vec2){used - 2, y + h};
+  return (Vec2){widest, y + h};
 }
 
 static float pills_high(Make *b) {
@@ -855,7 +855,7 @@ static float popped(const Message *m, const Reaction *e) {
 }
 static void draw_pill(const Bubble *b, const Bit *p, Rect r, float alpha, int n) {
   const Reaction *e = b->line->item->m.reactions + p->n;
-  Rect touch = {r.x, r.y - 4, r.w, maxf(r.h + 8, FINGER)};
+  Rect touch = {r.x, r.y - (maxf(r.h, 44) - r.h) / 2, r.w, maxf(r.h, 44)};
   float in = pressed(HIT_REACTION, n, r), pop = popped(&b->line->item->m, e), by = (1 - .06f * in) * pop;
   Rect at = {r.x + r.w * (1 - by) / 2, r.y + r.h * (1 - by) / 2, r.w * by, r.h * by};
   Color ground = e->mine ? theme.accent : mix(theme.theirs, theme.dark ? .10f : 0, WHITE);

@@ -2,7 +2,7 @@
 # Writing, through the whole app on the made-up account (tests/build.sh first): what went wrong once and no picture shows.
 cd "$(dirname "$0")/../.."
 R='!paradoxes:example.org'; bad=0
-does() { ios/build/mac/chat run "${TMPDIR:-/tmp}/write_check" "go $R; keys 336; tap Message paradoxes; wait .1; did; $1; wait .2; did" 2>&1; }
+does() { ios/build/mac/chat run "${TMPDIR:-/tmp}/write_check" "go $R; keys 336; tap Message; wait .1; did; $1; wait .2; did" 2>&1; }
 is() { case "$2" in *"$3"*) ;; *) echo "wrong: $1"; bad=1;; esac; }
 isnt() { case "$2" in *"$3"*) echo "wrong: $1"; bad=1;; esac; }
 ios/build/mac/chat > /dev/null 2>&1 || { echo "ios/build/mac/chat doesn't start: something in it isn't written yet"; exit 2; }
@@ -15,7 +15,7 @@ is "and after it a new one" "$A" '"body":"and on"'
 A=$(does 'type hello @mi; tap mira; tap Send')
 is "a name that was picked says who is meant" "$A" '@mira:example.org'
 is "in the mentions too" "$A" '"userIds":["@mira:example.org"]'
-A=$(does 'type half; back; go !reading:example.org; list; go !paradoxes:example.org; tap Message paradoxes; list')
+A=$(does 'type half; back; go !reading:example.org; list; go !paradoxes:example.org; tap Message; list')
 isnt "what is half written stays in its chat" "${A%%paradoxes, encrypted*}" 'nothing here is called'
 A=$(does 'type half; go !reading:example.org; go !paradoxes:example.org; tap Send')
 is "and is there when one comes back" "$A" '"body":"half"'
