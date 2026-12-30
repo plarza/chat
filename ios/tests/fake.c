@@ -331,7 +331,8 @@ static void build(void) {
     Place *p = add_place();
     char s[64];
     snprintf(s, sizeof s, "!more-%u:example.org", i), p->id = strdup(s);
-    snprintf(s, sizeof s, "chat number %u", i), p->name = strdup(s);
+    static const char *const odd[] = {"The very long name of a chat that was named by a committee, and nobody dared to shorten it since", "קבוצת הטיולים של יום שישי", "🧗🏽‍♀️ Klettern & Käse 🧀", "مجموعة القراءة الشهرية في المكتبة العامة"};
+    snprintf(s, sizeof s, "chat number %u", i), p->name = strdup(i < 4 ? odd[i] : s);
     p->people = malloc(sizeof(char *)), p->people[p->people_count++] = strdup(FAKE_ME);
     add_msg(p, people[1 + i % 9], today_at(3 + (int)(i / 8), "10:00"))->text = strdup("Something was said here once");
     p->read = 0;
@@ -487,7 +488,11 @@ static void o_place(Out *o, const Place *p) {
     o_text(&l, m->who), o_text(&l, name_of(m->who)), o_text(&l, said(m)), o_int(&l, m->at), o_int(&l, !strcmp(m->who, FAKE_ME) | (m->sending == 0) << 1 | (m->sending == 1) << 4), o_text(&l, m->kind == 3 ? m->source : NULL), o_null(&l);
     o_list(o, &l);
   }
-  o_names(o, p->typing, p->typing_count);
+  const char *typing[8];
+  int writes = p->typing_count < 8 ? p->typing_count : 8;
+  for (int i = 0; i < writes; i++) typing[i] = strdup(name_of(p->typing[i]));
+  o_names(o, (char *const *)typing, writes);
+  for (int i = 0; i < writes; i++) free((char *)typing[i]);
 }
 static int by_latest(const void *a, const void *b) {
   const Place *x = &places[*(const int *)a], *y = &places[*(const int *)b];
@@ -639,7 +644,7 @@ static void poke(void) {                                      // whoever waits i
     dispatch_group_leave(under_way);
   });
 }
-static bool was_cancelled(uint64_t t) { bool is = false; pthread_mutex_lock(&lock); for (int i = 0; i < 64; i++) is |= cancelled[i] == t; pthread_mutex_unlock(&lock); return is; }
+static bool was_cancelled(uint64_t t) { if (!t) return false; bool is = false; pthread_mutex_lock(&lock); for (int i = 0; i < 64; i++) is |= cancelled[i] == t; pthread_mutex_unlock(&lock); return is; }
 void chat_cancel(ChatTicket t) { pthread_mutex_lock(&lock); cancelled[cancelled_at++ & 63] = t; pthread_mutex_unlock(&lock); }
 static void did(const char *method, const char *json) {
   size_t n = strlen(fake_did), more = strlen(method) + (json ? strlen(json) : 0) + 3;
@@ -653,6 +658,7 @@ static char *failure(const char *method) {
 }
 static void answer(uint64_t t, ChatDone done, void *of, char *problem, bool network, ChatBytes *b) {
   ChatProblem p = {.message = problem, .network = network, .status = problem && !network ? 403 : 0, .code = problem && !network ? "M_FORBIDDEN" : NULL};
+  if (problem && problem[0] == '4' && !strncmp(problem + 3, " {", 2)) p.status = atoi(problem), p.body = problem + 4, p.code = NULL, p.message = "The server said no";   // fake_fail(…, "401 {…}")
   if (was_cancelled(t)) p.message = "Cancelled", p.cancelled = true, chat_bytes_drop(b), b = NULL, done(of, &p, NULL);
   else if (problem) chat_bytes_drop(b), done(of, &p, NULL);
   else done(of, NULL, b);
@@ -682,6 +688,22 @@ static void sent_later(const char *room, const char *txn) {
     free(r), free(t);
     poke();
   });
+}
+// Your account's data, and a room's packs of emoji: as they are written, and to begin with a few of the demo's pictures.
+static struct { char type[64], *json; } account_data[16];
+static char **account_data_at(const char *type) {
+  int i = 0;
+  while (i < 15 && *account_data[i].type && strcmp(account_data[i].type, type)) i++;
+  if (!*account_data[i].type) snprintf(account_data[i].type, sizeof account_data[i].type, "%s", type);
+  return &account_data[i].json;
+}
+static const char *emotes_of(const char *type) {
+  if (!strcmp(type, "im.ponies.user_emotes"))
+    return "{\"images\":{\"manifold\":{\"url\":\"mxc://demo/manifold.png\"},\"topology\":{\"url\":\"mxc://demo/topology.png\",\"usage\":[\"emoticon\"]},"
+           "\"proof\":{\"url\":\"mxc://demo/manifold.png\",\"usage\":[\"sticker\"],\"body\":\"A proof\",\"info\":{\"w\":256,\"h\":256}},\"knot\":{\"url\":\"mxc://demo/topology.png\",\"usage\":[\"sticker\"]},"
+           "\"party_blob\":{\"url\":\"mxc://demo/topology.png\"},\"shrug_cat\":{\"url\":\"mxc://demo/manifold.png\"},\"wave\":{\"url\":\"mxc://demo/topology.png\"}}}";
+  if (!strcmp(type, "im.ponies.emote_rooms")) return "{\"rooms\":{\"!math-general:example.org\":{\"\":{}}}}";
+  return NULL;
 }
 #define S(k) aza_json_str(aza_json_get(a, k)).at
 static char *call(const char *method, const AzaJson *a) {     // with the lock; the answer as JSON, from malloc, or NULL
@@ -725,13 +747,31 @@ static char *call(const char *method, const AzaJson *a) {     // with the lock; 
   else if (!strcmp(method, "createRoom") || !strcmp(method, "dmRoom")) return strdup("\"!dm-mira:example.org\"");
   else if (!strcmp(method, "permissions")) return strdup("{\"canSend\":true,\"canRedactOther\":true,\"canInvite\":true,\"canKick\":true,\"canBan\":true,\"canPin\":true,\"canStartCall\":true,\"canChangeName\":true,\"canChangeTopic\":true}");
   else if (!strcmp(method, "isBridged")) return strdup("false");
+  else if (!strcmp(method, "notification")) {                 // as the extension asks for it
+    char *n;
+    asprintf(&n, "{\"roomName\":\"%s\",\"isDm\":%s,\"senderId\":\"@mira:example.org\",\"senderName\":\"%s\",\"senderAvatar\":\"%s\",\"text\":\"Are you coming along on Sunday?\",\"decrypted\":true,\"mention\":false}",
+             p ? p->name : "Chat", p && !strncmp(p->id, "!dm-", 4) ? "true" : "false", name_of("mira"), face_of("mira"));
+    return n;
+  }
   else if (!strcmp(method, "editableSpaces")) return strdup("[\"!space-agora:example.org\"]");
   else if (!strcmp(method, "notificationSettings")) return strdup("{\"groups\":\"mentions\",\"dms\":\"all\",\"userMention\":true,\"roomMention\":true,\"invites\":true,\"calls\":true,\"keywords\":[\"gödel\"]}");
   else if (!strcmp(method, "enableRecovery") || !strcmp(method, "resetRecoveryKey")) return strdup("\"EsTb AAAA BBBB CCCC DDDD EEEE FFFF GGGG HHHH JJJJ KKKK LLLL\"");
   else if (!strcmp(method, "accountUrl")) return strdup("\"https://account.example.org\"");
   else if (!strcmp(method, "permalink")) return strdup("\"https://matrix.to/#/!paradoxes:example.org\"");
   else if (!strcmp(method, "profile")) { const char *u = S("userId") ? S("userId") : aza_json_str(a).at; char *s; asprintf(&s, "{\"displayName\":\"%s\",\"avatarUrl\":\"%s\"}", name_of(u ? u : "mira"), face_of(u ? u : "mira") ? face_of(u ? u : "mira") : ""); return s; }
-  else if (!strcmp(method, "setAccountData")) {
+  else if (!strcmp(method, "getAccountData")) {
+    const char *type = aza_json_str(a).at, *is = type ? *account_data_at(type) ? *account_data_at(type) : emotes_of(type) : NULL;
+    return is ? strdup(is) : NULL;
+  } else if (!strcmp(method, "roomState")) {
+    if (!S("type") || strcmp(S("type"), "im.ponies.room_emotes") || !room || strcmp(room, "!math-general:example.org")) return strdup("[]");
+    return strdup("[{\"type\":\"im.ponies.room_emotes\",\"state_key\":\"\",\"content\":{\"pack\":{\"display_name\":\"Mathematics\"},\"images\":{\"klein\":{\"url\":\"mxc://demo/manifold.png\"},\"torus\":{\"url\":\"mxc://demo/topology.png\"}}}}]");
+  } else if (!strcmp(method, "setAccountData")) {
+    if (S("type")) {
+      AzaBuf its = {};
+      aza_json_put(&(AzaJsonOut){.buf = &its}, aza_json_get(a, "content"));
+      char **at = account_data_at(S("type"));
+      free(*at), *at = its.at;
+    }
     // The settings say so too.
     AzaArena arena = {};
     const AzaJson *now = aza_json_read(&arena, aza_str(state_get("settings")), NULL), *c = aza_json_get(a, "content");
@@ -745,6 +785,11 @@ static char *call(const char *method, const AzaJson *a) {     // with the lock; 
     aza_free(&b), aza_arena_free(&arena);
   } else if (!strcmp(method, "api")) {
     AzaStr path = aza_json_str(aza_json_get(a, "path"));
+    ptrdiff_t data = aza_find(path, AZA_STR("/account_data/"));
+    if (data >= 0) {
+      const char *type = path.at + data + 14, *is = *account_data_at(type) ? *account_data_at(type) : emotes_of(type);
+      return strdup(is ? is : "{}");
+    }
     if (aza_find(path, AZA_STR("/presence/")) >= 0) {
       const char *how = "offline";
       for (int i = 0; i < 10; i++) { char s[64], t[64]; snprintf(s, sizeof s, "%s%%3A", people[i]), snprintf(t, sizeof t, "here:%s", people[i]); if (aza_find(path, aza_str(s)) >= 0) how = state_get(t) ? state_get(t) : i == 1 || i == 2 || i == 7 || i == 8 ? "online" : "offline"; }
@@ -904,7 +949,8 @@ static ChatTicket say_later(const char *what, const char *json, ChatDone done, v
   later(^{ pthread_mutex_lock(&lock); did(what, NULL); char *p = failure(what); bool net = offline; pthread_mutex_unlock(&lock); answer(0, done, of, p, net, json ? text_of(json) : NULL); });
   return 0;
 }
-ChatTicket chat_discover(const char *server, ChatDone done, void *of) { return say_later("discover", "{\"homeserver\":\"https://example.org\",\"slidingSync\":true,\"supportsOAuth\":true,\"supportsPassword\":true}", done, of); }
+const char *fake_ways;
+ChatTicket chat_discover(const char *server, ChatDone done, void *of) { return say_later("discover", fake_ways ? fake_ways : getenv("FAKE_WAYS") ? getenv("FAKE_WAYS") : "{\"homeserver\":\"https://example.org\",\"slidingSync\":true,\"supportsOAuth\":true,\"supportsPassword\":true}", done, of); }
 ChatTicket chat_oauth_start(const char *r, const char *c, const char *n, ChatDone done, void *of) { return say_later("oauth_start", "https://example.org/authorize", done, of); }
 ChatTicket chat_oauth_finish(const char *callback, ChatDone done, void *of) { fake_signed_in = true; return say_later("oauth_finish", NULL, done, of); }
 void chat_oauth_abort(void) {}
@@ -989,6 +1035,25 @@ ChatTicket chat_media(ChatEngine *e, const char *source, uint32_t side, bool ani
     ChatProblem p = {.message = was_cancelled(t) ? "Cancelled" : offline ? "Offline" : "Not found", .status = offline ? 0 : 404, .network = offline, .cancelled = was_cancelled(t)};
     done(of, b ? NULL : &p, b, b ? "image/png" : NULL);
     free(s);
+  });
+  return t;
+}
+ChatTicket chat_media_to(ChatEngine *e, const char *source, const char *path, void (*got)(void *, uint64_t, uint64_t), ChatDone done, void *of) {
+  char *s = strdup(source), *to = strdup(path);
+  uint64_t t = __atomic_add_fetch(&next_ticket, 1, __ATOMIC_RELAXED);
+  later(^{
+    ChatBytes *b = offline ? NULL : picture(s);
+    FILE *f = b && !was_cancelled(t) ? fopen(to, "wb") : NULL;
+    for (size_t at = 0, n = b ? b->length : 0; f && at < n;) {   // in four parts
+      size_t part = n / 4 + 1 < n - at ? n / 4 + 1 : n - at;
+      fwrite((const char *)b->at + at, 1, part, f), fflush(f), at += part;
+      if (got) got(of, at, n);
+    }
+    ChatProblem p = {.message = was_cancelled(t) ? "Cancelled" : offline ? "Offline" : "Not found", .status = offline || was_cancelled(t) ? 0 : 404, .network = offline, .cancelled = was_cancelled(t)};
+    if (f) fclose(f);
+    done(of, f ? NULL : &p, NULL);
+    chat_bytes_drop(b);
+    free(s), free(to);
   });
   return t;
 }

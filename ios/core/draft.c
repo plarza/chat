@@ -622,6 +622,7 @@ void draft_send(Draft *d, Talk *t) {
   d->from = d->to = 0, d->room_mention = false;
   emotes_clear(d);
   job_send(k->room, k->root, j);
+  room_wrote(k->room);
   save();
   az_wake();
 }
@@ -629,7 +630,7 @@ static void pick_send(Draft *d, Job *j) {                     // at once, as the
   Kept *k = kept(d);
   j->reply = d->edit ? NULL : aza_snap_hold(d->reply);
   if (d->reply) draft_reply(d, NULL);
-  if (k->account == account) job_send(k->room, k->root, j);
+  if (k->account == account) job_send(k->room, k->root, j), room_wrote(k->room);
   az_wake();
 }
 void draft_send_sticker(Draft *d, Talk *t, const char *url, const char *body, int w, int h, const char *kind, int64_t bytes) {

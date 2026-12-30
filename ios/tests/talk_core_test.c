@@ -499,6 +499,8 @@ void when_open(void (*f)(void)) {}
 void when_ended(void (*f)(void)) { AZA_PUSH(&at_end, (void *)f); }
 static int busy_now;
 void busy(int by) { busy_now += by; }
+static int wrote;
+void room_wrote(const char *id) { (void)id, wrote++; }
 Prefs prefs = {.deleted = true, .updates = true};
 static char *kept_json[2];
 static int which(const char *name) { return !strcmp(name, "drafts") ? 0 : 1; }
@@ -813,7 +815,9 @@ static void check_sending(void) {
   draft_emote(d, "wave", "mxc://example.org/wave");
   draft_set(d, "  hello @Mira :wave: :party: ", 0, 0);
   CHECK(draft_can_send(d));
+  int was_written = wrote;
   draft_send(d, t);
+  CHECK(wrote == was_written + 1);                             // the share sheet hears of it
   const Line *l = line_saying(t, "hello @Mira :wave: :party:");
   CHECK(l && l->item->m.sending && l->item->m.mine && l->latest_mine);
   uint64_t key = l->key;
