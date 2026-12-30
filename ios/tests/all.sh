@@ -58,7 +58,8 @@ tests/build.sh >/dev/null && [ -x "build/mac/chat$S" ] || { echo "it doesn't bui
 case " $* " in *" photo-"*) "$me" one photo-build >"$L/photo-build.log" 2>&1 || { tail -5 "$L/photo-build.log"; exit 1; };; esac
 rm -f "$L"/*.good
 from=$(date +%s)
-printf '%s\n' "$@" | xargs -P "${SIDE:-8}" -n 1 "$me" timed
+case " $* " in *" letters "*) "$me" timed letters;; esac        # it says how long things may take, and so has the Mac to itself
+printf '%s\n' "$@" | grep -vx letters | xargs -P "${SIDE:-8}" -n 1 "$me" timed
 n=$(ls "$L"/*.good 2>/dev/null | wc -l | tr -d ' ')           # only what said so itself
 echo "$#: $n good, $(($# - n)) not, in $(($(date +%s) - from)) s"
 [ "$n" = $# ]

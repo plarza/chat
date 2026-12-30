@@ -975,14 +975,22 @@ void sign_in_password(const char *user, const char *password, void (*done)(void 
 
 // ==== signing out ==================================================================================
 
+typedef struct { uint32_t account; char *folder; } Forgets;
 static void forget_it(void *of) {
-  if (keychain_delete(ITEM) == KEYCHAIN_OK) return;
+  Forgets *f = of;
+  Places before = {};
+  bool gone = keychain_delete(ITEM) == KEYCHAIN_OK;
+  // It may be in the list as well: whoever is there is moved to it before a sign-in is written down, and comes back if that is given up.
+  if (f->folder && places_read(&before) && places_drop(&before, f->folder)) gone &= places_write(&before);
+  places_free(&before);
   az_lock();
-  if (account_is(of) && S.stands == NO_ACCOUNT && !S.signed_in) {
+  if (f->folder) places_drop(&S.before, f->folder);
+  if (!gone && account_is(account_of(f->account)) && S.stands == NO_ACCOUNT && !S.signed_in) {
     is_now(YOU_FAILED, "Chat couldn’t remove the saved account");
     say_problem("Chat couldn’t access the saved account");
   }
   az_unlock();
+  free(f->folder), free(f);
 }
 static void files_closed(void *path, const char *problem) { delete_store(path); }   // the engine did it if it told the server; what isn't there any more is no trouble
 
@@ -1009,7 +1017,11 @@ static void over(bool tell, bool kept, bool keeps) {
   let_go(S.you.id), let_go(S.you.device), let_go(S.you.homeserver), let_go(S.you.name), let_go(S.you.face), let_go(S.you.again), let_go(S.you.again_server);
   S.you = (You){.verified = -1, .other_devices = -1, .ended = S.you.ended};
 
-  if (kept && !keeps) aza_run(files, forget_it, account_of(n));
+  if (kept && !keeps) {
+    Forgets *f = AZA_NEW(Forgets);
+    *f = (Forgets){n, S.at.folder ? aza_text(aza_str(S.at.folder)) : NULL};
+    aza_run(files, forget_it, f);
+  }
   if (S.at.folder) {
     S.ending++;
     awake();

@@ -1189,6 +1189,16 @@ static void test_given_up(void) {
     goes_out(others);
     if (others) by_password("zoe", NULL), goes_out(0);
   }
+  // Zoe is new and gives up as hers is written down: mira, who was moved aside for her, is where she was. Then she is forgotten, and her key is nowhere.
+  by_password("mira", NULL);
+  thrown_out(1, "@mira:x.org");
+  int was = signs;
+  as_it_is_kept = gives_up;
+  LOCKED(sign_in_password("zoe", "word", signed_in, NULL));
+  UNTIL(signs > was && !as_it_is_kept && engines_open == 0 && you()->are == YOU_SIGNED_OUT && folders() == 1);
+  UNTIL(places_kept() == 1);
+  LOCKED(you_forget());
+  UNTIL(engines_open == 0 && !folders() && !in_chain() && !chain_before);
 }
 static void test_failing(void) {
   // Signing in deletes nothing that was here before: not a store that nobody has the key of any more, and nothing else.
