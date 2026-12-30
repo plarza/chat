@@ -85,3 +85,12 @@ opt-level = 2
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 futures = { version = "0.3", features = ["executor"] }
 hex = "0.4"
+
+# Rust's answers, for the C core to be held against (core/tests).
+[features]
+oracle = []
+
+[profile.oracle]
+inherits = "release"
+codegen-units = 16
+incremental = true

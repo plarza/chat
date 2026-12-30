@@ -49,7 +49,7 @@ fn autolink<'a>(text: CowStr<'a>, out: &mut Vec<Event<'a>>) {
         if starts && boundary {
             let end = link_end(at);
             let scheme = if at.starts_with("www.") { 4 } else { at.find("://").map(|p| p + 3).unwrap_or(0) };
-            let ok = if at.starts_with("www.") { at[4..end].contains('.') } else { end > scheme };
+            let ok = if at.starts_with("www.") { at.get(4..end).is_some_and(|s| s.contains('.')) } else { end > scheme };
             if ok {
                 if rest < i {
                     out.push(Event::Text(CowStr::from(s[rest..i].to_owned())));
@@ -74,7 +74,7 @@ fn autolink<'a>(text: CowStr<'a>, out: &mut Vec<Event<'a>>) {
 }
 
 /// Markdown to HTML, a single paragraph without its `<p>`.
-fn render(body: &str) -> String {
+pub(crate) fn render(body: &str) -> String {
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_GFM;
     let mut events = Vec::new();
     let mut in_link = 0;

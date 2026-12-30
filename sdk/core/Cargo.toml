@@ -10,3 +10,6 @@ crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
 chat-engine = { path = ".." }
+
+[features]
+oracle = ["chat-engine/oracle"]

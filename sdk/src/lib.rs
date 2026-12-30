@@ -34,6 +34,8 @@ mod store;
 mod sync;
 mod timeline;
 
+#[cfg(feature = "oracle")]
+pub mod oracle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capi;
 #[cfg(target_arch = "wasm32")]

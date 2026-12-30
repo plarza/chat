@@ -173,6 +173,7 @@ impl Shown for Preview {
 }
 
 /// A custom emoji: its shortcode, and its picture.
+#[derive(Clone)]
 pub struct Emote(pub String, pub String);
 
 impl Shown for Emote {

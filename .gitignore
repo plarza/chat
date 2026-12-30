@@ -16,3 +16,4 @@ node_modules
 /push/target
 /.build
 /web/build
+/core/build
