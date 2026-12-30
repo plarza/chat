@@ -801,6 +801,7 @@ static float bar_top(float *field) {
 static void draw_bar(void) {
   float y, top = bar_top(&y), high = maxf(BAR, sized(16) + 26), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
   kit_fade((Rect){0, top - 24, W, H - top + 24}, theme.main, true);
+  az_keyboard_rides((Rect){0, top - 24, W, y + high + 8 - top + 24}, 24, theme.main);    // the system moves it with the keyboard
   az_behind((Rect){0, top, W, H - top});
   az_hot((Rect){0, top, W, H - top}, CH_GROUND, -1, NULL);     // no chat is touched through it
   if (v > .01f) {
@@ -822,11 +823,13 @@ static void draw_bar(void) {
   if (s < .99f) put_icon(AZ_SQUARE_PEN, x + BAR / 2, m - 1, 17.5f * mixf(1, .6f, s), fade(theme.fg, 1 - s));
   if (s > .01f) put_icon(AZ_X, x + BAR / 2, m, 15 * mixf(.6f, 1, s), fade(theme.fg, s));
   put_hot((Rect){x, m - BAR / 2, BAR, BAR}, what, 0, what == CH_NEW ? "New chat" : "Stop searching");
+  az_keyboard_ridden();
 }
 
 // ==== the page =====================================================================================
 
 static float safe_top;
+static bool drawn;                                            // since the last step: it can be seen, if only beside a chat
 static float head_at(void) { return safe_top + mixf(strip_high(), 1, clampf(seek.at, 0, 1)); }
 
 static void draw_nothing(float top, float foot) {
@@ -863,6 +866,7 @@ static void make_ready(void) {
 }
 
 static void draw(void *of, float w, float h, Rect safe) {
+  drawn = true;
   W = mirror_wide = w, H = h, safe_top = safe.y, foot_at = maxf(h - safe.y - safe.h, 0);
   look();
   float field, foot = bar_top(&field), top = head_at(), s = clampf(seek.at, 0, 1);
@@ -1213,9 +1217,15 @@ static bool step(float dt, double now) {
   static bool warmed;
   if (!warmed && rooms_loaded()) warmed = true, talk_warm();
   if (warmed && !rooms_loaded()) warmed = false;
-  seek.to = about_to_search();
+  // Going into a chat ends the writing. The spaces would unfold and push the list down beside the chat that comes: that waits until nobody sees it.
+  bool seeks = about_to_search(), goes = !seeks && seek.to > 0 && at_chat();
+  if (!goes || !drawn) {
+    seek.to = seeks;
+    verify.to = asks_to_verify() && !seeks;
+    if (goes) seek = (Spring){}, verify.at = verify.to, verify.speed = 0;
+  }
+  drawn = false;
   moving |= az_moves(&seek, dt, AZ_FEEL_QUICK);
-  verify.to = asks_to_verify() && !about_to_search();
   moving |= az_moves(&verify, dt, AZ_FEEL_QUICK);
   shown.to = laid.any;
   moving |= az_moves(&shown, dt, AZ_FEEL_QUICK);
