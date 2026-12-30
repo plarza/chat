@@ -29,8 +29,16 @@ typedef struct {
   size_t cases;
   void (*make)(Dice *d, AzaBuf *arg);
   void (*ours)(AzaBuf *out, const AzaJson *arg);
+  void (*show)(AzaStr theirs, AzaStr ours);  // where they differ; may be NULL
   _Atomic size_t next, broke, wrong;
 } Match;
+
+static void say_bytes(AzaStr s, size_t at) {  // what's around there
+  for (size_t i = at > 96 ? at - 96 : 0; i < s.length && i < at + 160; i++) {
+    unsigned char c = (unsigned char)s.at[i];
+    if (c < 32 || c == 127) printf("\\x%02x", c); else putchar(c);
+  }
+}
 
 static bool one_match(Match *m, AzaBuf *arg, bool say) {
   char *theirs;
@@ -40,7 +48,13 @@ static bool one_match(Match *m, AzaBuf *arg, bool say) {
   AzaBuf out = {0};
   m->ours(&out, aza_json_read(&arena, aza_all(arg), NULL));
   bool same = aza_same(aza_all(&out), aza_bytes(theirs, length));
-  if (!same && say) printf("%s\n   in: %.*s\n rust: %.*s\n    c: %.*s\n", m->name, AZA_ARG(aza_all(arg)), (int)length, theirs, AZA_ARG(aza_all(&out)));
+  if (!same && say) {
+    size_t at = 0;
+    while (at < length && at < out.length && theirs[at] == out.at[at]) at++;
+    printf("%s, from byte %zu\n   in: %.*s\n rust: ", m->name, at, (int)(arg->length < 4096 ? arg->length : 4096), arg->at);
+    say_bytes(aza_bytes(theirs, length), at), printf("\n    c: "), say_bytes(aza_all(&out), at), printf("\n");
+  }
+  if (!same && say && m->show) m->show(aza_bytes(theirs, length), aza_all(&out));
   oracle_free(theirs, length);
   aza_free(&out), aza_arena_free(&arena);
   return same;

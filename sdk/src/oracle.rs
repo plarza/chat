@@ -4,10 +4,15 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::room::Emote;
+use crate::model::{Ev, EvRecord, Event, RoomRecord};
+use crate::room::{self, Emote};
 use crate::rows::{self, Cells, Listed, Shown};
+use crate::timeline::item::{Quote, QuoteState};
+use crate::timeline;
+
+const ME: &str = "@me:x";
 
 #[derive(PartialEq)]
 struct Line(String, Option<i64>);
@@ -27,11 +32,58 @@ impl Listed for Line {
 
 /// JSON in, bytes out. Nothing when it broke.
 fn answer(name: &str, arg: &str) -> Option<Vec<u8>> {
-    let json = |v: Value| Some(v.to_string().into_bytes());
+    let json = |v: Value| Some(v.to_string().replace("3e+19", "3e19").into_bytes()); // two ways to write a number
     let a: Value = serde_json::from_str(arg).ok()?;
     match name {
         "render" => Some(crate::markdown::render(a.as_str()?).into_bytes()),
         "message" => json(crate::markdown::of_message(&a)),
+        "event_pack" => rmp_serde::to_vec_named(&serde_json::from_value::<EvRecord>(a).ok()?).ok(),
+        "event" => json(serde_json::from_value(a).ok().and_then(Event::parse).map_or(Value::Null, |e| {
+            json!({
+                "about": timeline::about(&e), "content": e.content, "encrypted": e.encrypted, "id": e.event_id, "kind": e.kind, "prev": e.prev_content,
+                "redacted": e.redacted, "reply": e.reply_to(), "sender": e.sender, "shown": timeline::shown(&e), "state_key": e.state_key,
+                "thread": e.thread_root(), "ts": e.ts, "txn": e.txn_id(),
+            })
+        })),
+        "room_pack" => rmp_serde::to_vec_named(&serde_json::from_value::<RoomRecord>(a).ok()?).ok(),
+        "room" => json(serde_json::from_value::<RoomRecord>(a).map_or(Value::Null, |r| {
+            json!({
+                "callers": timeline::call_participants(&r), "encrypted": r.is_encrypted(), "heroes": room::heroes(&r, ME), "inviter": room::inviter(&r, ME),
+                "name": room::name(&r, ME), "space": r.is_space(),
+            })
+        })),
+        "rows" => {
+            let rec: RoomRecord = serde_json::from_value(a["room"].clone()).ok()?;
+            let events = |k: &str| -> Vec<Ev> { a[k].as_array().unwrap().iter().filter_map(|e| Event::parse(serde_json::from_value(e.clone()).ok()?)).map(Rc::new).collect() };
+            let (base, more) = (events("events"), events("more"));
+            let agg = timeline::aggregate(&base, &more);
+            let quote = |id: &str| match base.iter().rev().find(|e| e.event_id == id) {
+                Some(e) => {
+                    let c = timeline::content(&rec, e, agg.get(id), ME);
+                    Quote {
+                        event_id: id.into(),
+                        sender: Some(e.sender.clone()),
+                        name: timeline::profile(&rec, &e.sender).0,
+                        preview: c.preview(),
+                        thumbnail: c.thumbnail().map(str::to_owned),
+                        shape: c.shape(),
+                        state: QuoteState::Ready,
+                    }
+                }
+                None => Quote { event_id: id.into(), state: if id == "$gone" { QuoteState::Unavailable } else { QuoteState::Pending }, ..Default::default() },
+            };
+            let facts = timeline::Facts {
+                me: ME,
+                ignored: &["@c:y.org".to_owned()].into(),
+                who: &|u| timeline::profile(&rec, u),
+                named: &|u| timeline::display_name(&rec, u),
+                quote: &quote,
+                active: &|| timeline::rec_call_active(&rec),
+            };
+            let readers = [("@a:x".to_owned(), 5), ("@b:x".to_owned(), 4)];
+            let rows: Vec<_> = base.iter().enumerate().map(|(i, e)| timeline::row_of(&facts, e, agg.get(&e.event_id), readers[..i % 3].to_vec())).collect();
+            Some(rows::whole(&rows, false).rows.into_bytes()).filter(|b| !b.is_empty())
+        }
         "diff" => {
             let of = |k: &str| a[k].as_array().unwrap().iter().map(|l| Rc::new(Line(l[0].as_str().unwrap().into(), l[1].as_i64()))).collect::<Vec<_>>();
             Some(rows::encode(rows::change(&of("old"), &of("new"), false).into_iter().collect(), false, false))

@@ -79,7 +79,7 @@ pub fn heroes(rec: &RoomRecord, me: &str) -> Vec<(String, Option<String>, Option
     out
 }
 
-fn inviter(rec: &RoomRecord, me: &str) -> Option<(String, String)> {
+pub(crate) fn inviter(rec: &RoomRecord, me: &str) -> Option<(String, String)> {
     let ev = rec.stripped.iter().filter_map(|s| serde_json::from_str::<Value>(s).ok()).find(|e| e["type"] == "m.room.member" && e["state_key"] == me)?;
     let sender = ev["sender"].as_str()?.to_owned();
     let name = rec
