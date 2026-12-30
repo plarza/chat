@@ -11,6 +11,7 @@ typedef struct {
   Item i;
   uint64_t key;                                               // which row it is, from its first moment to its place in history
   uint64_t event, local;                                      // hashes; `local`: of the file it goes out with. 0: none
+  bool refused;                                               // it failed, and the engine won't try again by itself
   int link, link_length;                                      // in m.text: the first link
   const Item *const *parts;                                   // of photos sent together, shown as one
   int part_count;

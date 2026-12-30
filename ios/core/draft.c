@@ -628,8 +628,8 @@ void drafts_meet(Talk *t, const Items *rows) {
     if (row && !g->txn && row->m.txn) g->txn = aza_text(aza_str(row->m.txn)), other = true;
     bool back = false;
     if (row && !row->m.event) {
-      // Too large for the engine to keep, and the app has ended since: it has the row, and nothing to send any more.
-      back = !g->here && row->m.failed && row->m.bytes > ENGINE_KEEPS && made(row)->local;
+      // Too large for the engine to keep, and it was closed since: as the app ended, or only went away. It has the row, and nothing to send any more.
+      back = made(row)->refused && row->m.bytes > ENGINE_KEEPS && made(row)->local;
       if (!back) { i++; continue; }
       talk_delete(t, row);
     } else if (!row) {

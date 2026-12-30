@@ -308,6 +308,7 @@ const void *item_read(const Rows *r, uint32_t row, void *reading) {
     out->event = hash_of(out->i.m.event);
     out->local = goes ? local_in(rows_str(r, row, 13)) : 0;
     out->key = key_of(id, out->event, out->local, goes);
+    out->refused = goes && rows_int(r, row, 29) == 1;
   }
   return out;
 }
@@ -415,7 +416,7 @@ const Item *item_named(const Item *i, const Folk *folk) {
   Made *out = NULL;
   if (other) {
     out = (Made *)made(item_new(i->id, i->kind, &m, NULL, 0));
-    out->key = made(i)->key, out->local = made(i)->local;
+    out->key = made(i)->key, out->local = made(i)->local, out->refused = made(i)->refused;
   }
   free(all);
   return out ? &out->i : aza_snap_hold(i);

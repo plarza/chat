@@ -1137,6 +1137,22 @@ static void check_files_stay(void) {
   SOON(!kept_file("W1.jpg"));
   pthread_mutex_lock(&W.lock), confirm(), moved(), pthread_mutex_unlock(&W.lock);
 
+  // The app only went away for a moment: the engine has nothing of a large one any more then either. While it still tries by itself, the file is left to it.
+  az_lock();
+  photo_bytes = 200 << 20;
+  draft_attach(d, photo("W0")), draft_send(d, t);
+  photo_bytes = 9;
+  az_unlock();
+  SOON(ALL_WENT && locals_in(t) == 1);
+  pthread_mutex_lock(&W.lock), W.echoes->bytes = 200 << 20, W.echoes->state = 2, moved(), pthread_mutex_unlock(&W.lock);
+  SOON(({ const Item *i = t->rows->of[t->rows->count - 1]; i->m.failed && i->m.bytes == 200 << 20; }));
+  az_lock(), CHECK(!d->file_count && !d->reading), az_unlock();
+  CHECK(kept_file("W0.jpg"));
+  pthread_mutex_lock(&W.lock), W.echoes->state = 1, moved(), pthread_mutex_unlock(&W.lock);
+  SOON(d->file_count == 1 && !d->reading && did("redact {") && !W.echo_count && busy_now == 0 && !kept_file("W0.jpg"));
+  az_lock(), draft_detach(d, 0), az_unlock();
+  pthread_mutex_lock(&W.lock), aza_clear(&W.did), pthread_mutex_unlock(&W.lock);
+
   // One that was sent as the app ended, and one so large that the engine has nothing of it any more; a small one that failed it still has.
   az_lock();
   draft_attach(d, photo("W2")), draft_send(d, t);
