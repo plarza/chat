@@ -10,6 +10,9 @@ enum {
   TEXT_ROOM = 2048, RUN_ROOM = 32,                            // most messages need no memory but this, on the stack
   DEEP = 8,                                                   // lists and quotes are set in no further than this
   SPANS = 64, LISTS = 32,                                     // what is nested deeper is counted and not told apart
+  ADDRESS_MOST = 128,                                         // so much is shown of an address that is no link
+  RUNS_MOST = 1 << 12,                                        // of a message that is cut: so many changes of style take as long as a great many letters
+  EMOTES_MOST = 1 << 13,                                      // HTML longer than this is never only those
   LARGE_MOST = 12,                                            // so many custom emoji, alone, are shown large
 };
 
@@ -49,7 +52,10 @@ typedef struct {
   int list_n, span_n, cell;
   uint64_t spoilers;                                          // which of the spans
   size_t link;                                                // NOWHERE: none
+  size_t shut, shut_from;                                     // an address that is no link: it is said behind its words, that began here
   bool person;
+  size_t most;                                                // so many bytes of words, and no more; SIZE_MAX: all
+  bool more;                                                  // there would have been
   bool always_slanted, led;                                   // somebody does something: "* mira waves", and only the "* mira " is there yet
   char text_first[TEXT_ROOM], links_first[TEXT_ROOM / 4], word_first[TEXT_ROOM / 4];
   Run runs_first[RUN_ROOM];
@@ -62,7 +68,8 @@ static void made_start(Made *m) {
   m->word = (Bytes){.at = m->word_first, .room = sizeof m->word_first};
   m->runs = m->runs_first, m->room = RUN_ROOM;
   m->fresh = true;
-  m->link = NOWHERE;
+  m->link = m->shut = NOWHERE;
+  m->most = SIZE_MAX;
 }
 static void made_end(Made *m) { free(m->text.own), free(m->links.own), free(m->word.own), free(m->own); }
 
@@ -118,10 +125,15 @@ static void say_run(Made *m, const char *s, size_t n, uint32_t how, size_t link,
   if (m->led && (m->item || how & (AZ_RUN_BLOCK | AZ_RUN_QUOTE | AZ_RUN_HEAD))) put(m, "\n", 1, 0, 0, NOWHERE, NOWHERE);
   m->led = false;
   if (m->fresh && m->item) {
-    char mark[16];
-    int k = m->number > 0 ? snprintf(mark, sizeof mark, "%d. ", m->number) : snprintf(mark, sizeof mark, "\u2022 ");
+    char mark[16] = "\u2022 ", *to = mark + sizeof mark - 2, *from = mark;
+    int k = 4;
+    if (m->number > 0) {
+      to[0] = '.', to[1] = ' ', from = to;
+      for (int v = m->number; v; v /= 10) *--from = (char)('0' + v % 10);
+      k = (int)(to + 2 - from);
+    }
     int deep = m->list_n < 1 ? 1 : m->list_n < DEEP ? m->list_n : DEEP;
-    put(m, mark, (size_t)k, AZ_RUN_ITEM | (m->quote ? AZ_RUN_QUOTE : 0), deep, NOWHERE, NOWHERE);
+    put(m, from, (size_t)k, AZ_RUN_ITEM | (m->quote ? AZ_RUN_QUOTE : 0), deep, NOWHERE, NOWHERE);
     m->item = false;
   } else if (m->space && !m->fresh) {                         // it goes where it isn't seen: not under a link, nor on the ground of code
     enum { SEEN = AZ_RUN_LINK | AZ_RUN_NAME | AZ_RUN_CODE | AZ_RUN_STRUCK | AZ_RUN_UNDER | AZ_RUN_HIDDEN };
@@ -155,16 +167,12 @@ static bool begins(const char *s, size_t n, const char *lower) {
 }
 static int hex_of(char c) { return is_digit(c) ? c - '0' : (uint8_t)((c | 32) - 'a') < 6 ? (c | 32) - 'a' + 10 : -1; }
 
-// Whom an address names, if it's a person: matrix.to/#/@mira:aza.network, matrix:u/mira:aza.network. As many bytes as it put into `who`, or 0.
+// Whom an address names, if it's a person: matrix.to/#/@mira:aza.network. As many bytes as it put into `who`, or 0.
 static size_t person(const char *s, size_t n, char who[256]) {
-  size_t at = 0, k = 0;
-  if (begins(s, n, "matrix:u/")) at = 9, who[k++] = '@';
-  else {
-    at = begins(s, n, "https://") ? 8 : begins(s, n, "http://") ? 7 : 0;
-    if (begins(s + at, n - at, "www.")) at += 4;
-    if (!begins(s + at, n - at, "matrix.to/#/")) return 0;
-    at += 12;
-  }
+  size_t at = begins(s, n, "https://") ? 8 : begins(s, n, "http://") ? 7 : 0, k = 0;
+  if (begins(s + at, n - at, "www.")) at += 4;
+  if (!begins(s + at, n - at, "matrix.to/#/")) return 0;
+  at += 12;
   for (; at < n && s[at] != '?' && s[at] != '/'; at++) {
     char c = s[at];
     if (c == '%' && at + 2 < n && hex_of(s[at + 1]) >= 0 && hex_of(s[at + 2]) >= 0) c = (char)(hex_of(s[at + 1]) << 4 | hex_of(s[at + 2])), at += 2;
@@ -175,50 +183,44 @@ static size_t person(const char *s, size_t n, char who[256]) {
   who[k] = 0;
   return k;
 }
-// An address from HTML or from the text. It is only ever opened by a touch, but nothing in it may run or read what is on the phone.
-static bool may_open(const char *s, size_t n) {
-  size_t k = 0;
-  while (k < n && (is_letter(s[k]) || is_digit(s[k]) || s[k] == '+' || s[k] == '-' || s[k] == '.')) k++;
-  if (!k || k + 1 >= n || s[k] != ':' || !is_letter(s[0])) return false;
-  static const char *const never[] = {"javascript", "vbscript", "data", "file", "about", "blob"};
-  for (int i = 0; i < 6; i++)
-    if (same_letters(s, k, never[i])) return false;
-  for (size_t i = k; i < n; i++)
-    if ((uint8_t)s[i] < ' ') return false;
-  return true;
+// Only these are links; whatever else an address begins with stays words. As many bytes as what it begins with takes, or 0.
+static size_t may_open(const char *s, size_t n) {
+  size_t k = begins(s, n, "https://") ? 8 : begins(s, n, "http://") ? 7 : begins(s, n, "mailto:") ? 7 : begins(s, n, "tel:") ? 4 : 0;
+  return k < n ? k : 0;
 }
 
 // ---- addresses in plain words
 
-// Every country but those whose letters end a file's name: nobody who writes README.md, main.rs or a.py means Moldova, Serbia or Paraguay.
-static const char countries[] =
-    "ac ad ae af ag ai al am ao aq ar as at au aw ax az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw by bz ca cd cf cg ch ci ck cl cm cn co cr cu cv cw cx cy cz de dj dk "
-    "dm do dz ec ee eg er es et eu fi fj fk fm fo fr ga gd ge gf gg gh gi gl gm gn gp gq gr gs gt gu gw gy hk hm hn hr ht hu id ie il im in io iq ir is it je jm jo jp ke kg "
-    "kh ki km kn kp kr kw ky kz la lb lc li lk lr ls lt lu lv ly ma mc me mg mh mk ml mm mn mo mp mq mr ms mt mu mv mw mx my mz na nc ne nf ng ni nl no np nr nu nz om pa pe "
-    "pf pg ph pk pm pn pr pt pw qa re ro ru rw sa sb sc sd se sg si sk sl sm sn so sr ss st su sv sx sy sz tc td tf tg th tj tk tl tm tn to tr tt tv tw tz ua ug uk us uy uz "
-    "va vc ve vg vi vn vu wf ws ye yt za zm zw ";
-static const char *const kinds[] = {
-    "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz", "name", "pro", "coop", "aero", "jobs", "mobi", "travel", "tel", "asia", "app", "dev", "page", "blog", "cloud", "shop", "store", "online",
-    "site", "website", "tech", "space", "live", "life", "news", "media", "agency", "studio", "design", "art", "music", "video", "film", "photo", "photos", "gallery", "games", "game", "fun", "social",
-    "network", "chat", "link", "click", "xyz", "top", "club", "vip", "world", "today", "email", "academy", "wiki", "zone", "tools", "software", "systems", "solutions", "services", "group", "team", "company",
-    "works", "center", "house", "land", "city", "codes", "digital", "cafe", "pizza", "bar", "coffee", "events", "tickets", "rocks", "lol", "ninja", "guru", "expert", "support", "help", "capital", "finance",
-    "money", "bank", "fund", "ventures", "inc", "ltd", "llc", "gmbh", "law", "legal", "health", "care", "fitness", "clinic", "eco", "green", "earth", "energy", "garden", "kitchen", "restaurant", "audio",
-    "band", "show", "stream", "moe", "how", "foo", "new", "day", "google", "berlin", "london", "nyc", "tokyo", "paris", "sydney", "melbourne", "engineering", "science", "education", "school", "university",
-    "community", "foundation", "charity", "church", "place", "properties", "estate", "house", "homes", "farm", "tips", "guide", "review", "reviews", "report", "press", "computer", "technology", "run", "cool",
-    "gay", "lgbt", "love", "date", "dating", "party", "wedding", "gifts", "toys", "bike", "cars", "auto", "taxi", "flights", "holiday", "cruises", "hotel", "camp", "surf", "ski", "football", "golf", "tennis",
+// By their first letter. Every country but those whose letters end a file's name: nobody who writes README.md, main.rs or a.py means Moldova, Serbia or Paraguay.
+static const char *const countries[26] = {
+    "cdefgilmoqrstuwxz", "abdefghijmnorstwyz", "adfghiklmnoruvwxyz", "ejkmoz", "cegrstu", "ijkmor", "adefghilmnpqrstuwy", "kmnrtu", "delmnoqrst", "emop",
+    "eghimnprwyz", "abcikrstuvy", "aceghklmnopqrstuvwxyz", "acefgilopruz", "m", "aefghkmnrtw", "a", "eouw", "abcdegiklmnorstuvxyz", "cdfghjklmnortvwz", "agksyz",
+    "aceginu", "fs", "", "et", "amw",
+};
+static const char *const kinds[26] = {
+    "academy aero agency app art asia audio auto ", "band bank bar berlin bike biz blog ",
+    "cafe camp capital care cars center charity chat church city click clinic cloud club codes coffee com community company computer cool coop cruises ",
+    "date dating day design dev digital ", "earth eco edu education email energy engineering estate events expert ",
+    "farm film finance fitness flights foo football foundation fun fund ", "gallery game games garden gay gifts gmbh golf google gov green group guide guru ",
+    "health help holiday homes hotel house how ", "inc info int ", "jobs ", "kitchen ", "land law legal lgbt life link live llc lol london love ltd ",
+    "media melbourne mil mobi moe money music ", "name net network new news ninja nyc ", "online org ",
+    "page paris party photo photos pizza place press pro properties ", "", "report restaurant review reviews rocks run ",
+    "school science services shop show site ski social software solutions space store stream studio support surf sydney systems ",
+    "taxi team tech technology tel tennis tickets tips today tokyo tools top toys travel ", "university ", "ventures video vip ", "website wedding wiki works world ",
+    "xyz ", "", "zone ",
 };
 static bool top_level(const char *s, size_t n) {
   bool small = s[n - 1] >= 'a';
   for (size_t i = 0; i < n; i++)
     if (!is_letter(s[i]) || (s[i] >= 'a') != small) return false;   // "that's it.So" is two sentences
-  if (n == 2) {
-    char a = s[0] | 32, b = s[1] | 32;
-    for (const char *c = countries; *c; c += 3)
-      if (c[0] == a && c[1] == b) return true;
-    return false;
+  const char *of = n == 2 ? countries[(s[0] | 32) - 'a'] : n < 16 ? kinds[(s[0] | 32) - 'a'] : "";
+  if (n == 2) return strchr(of, s[1] | 32) != NULL;
+  for (size_t k; *of; of += k + 1) {
+    k = (size_t)(strchr(of, ' ') - of);
+    bool same = k == n;
+    for (size_t i = 0; i < n && same; i++) same = (s[i] | 32) == of[i];
+    if (same) return true;
   }
-  for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
-    if (same_letters(s, n, kinds[i])) return true;
   return false;
 }
 
@@ -282,7 +284,8 @@ static size_t address_end(const char *s, size_t n) {
 }
 static bool mail_letter(char c) { return is_letter(c) || is_digit(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'; }
 
-// The next address in s from `at`: where it begins and ends, and what has to stand before it. Each byte is looked at a fixed number of times.
+// The next address in s from `at`: where it begins and ends, and what has to stand before it. Whatever was looked through and is none is gone past: nothing is looked
+// through twice, or 64 KB of "file://" take seconds.
 static bool next_address(const char *s, size_t n, size_t at, size_t *from, size_t *to, const char **before) {
   while (at < n) {
     size_t k = host_letter(s + at, n - at);
@@ -294,11 +297,11 @@ static bool next_address(const char *s, size_t n, size_t at, size_t *from, size_
     // A word begins. Is it a scheme?
     size_t w = at;
     while (w < n && w - at < 16 && (is_letter(s[w]) || is_digit(s[w]) || s[w] == '+' || s[w] == '-')) w++;
-    bool slashes = w > at && w + 3 < n && s[w] == ':' && s[w + 1] == '/' && s[w + 2] == '/', plain = w < n && s[w] == ':' && (begins(s + at, w - at, "mailto") || begins(s + at, w - at, "magnet") || begins(s + at, w - at, "matrix"));
+    bool slashes = w > at && w + 3 < n && s[w] == ':' && s[w + 1] == '/' && s[w + 2] == '/', plain = w < n && s[w] == ':' && (begins(s + at, w - at, "mailto") || begins(s + at, w - at, "tel"));
     if ((slashes || plain) && is_letter(s[at])) {
       size_t head = w - at + (slashes ? 3 : 1), end = address_end(s + at + head, n - at - head);
       if (end && may_open(s + at, head + end)) return *from = at, *to = at + head + end, *before = "", true;
-      at += head;
+      at += head + end;                                       // ftp://example.org is no way to example.org
       continue;
     }
     size_t h = host(s + at, n - at);
@@ -335,8 +338,20 @@ static bool next_address(const char *s, size_t n, size_t at, size_t *from, size_
 }
 
 // Words that were read whole. Where they aren't a link or code already, the addresses in them are found.
+static bool is_full(const Made *m) { return m->most != SIZE_MAX && (m->more || m->text.n >= m->most || m->n >= RUNS_MOST); }
 static void words(Made *m, const char *s, size_t n, uint32_t how) {
-  if (!n) return;
+  if (is_full(m)) m->more = true;
+  if (!n || m->more) return;
+  if (n > m->most - m->text.n) {                              // it ends behind a word, if one ends near there
+    n = m->most - m->text.n, m->more = true;
+    while (n && (s[n] & 0xc0) == 0x80) n--;
+    for (size_t k = n; k && n - k < 128; k--)
+      if (is_blank(s[k - 1])) {
+        n = k;
+        break;
+      }
+    if (!n) return;
+  }
   if (m->link != NOWHERE) {
     const char *id = m->links.at + m->link;
     char who[256];
@@ -348,6 +363,7 @@ static void words(Made *m, const char *s, size_t n, uint32_t how) {
   size_t at = 0, from, to;
   const char *before;
   while (next_address(s, n, at, &from, &to, &before)) {
+    if (m->most != SIZE_MAX && m->n >= RUNS_MOST) return (void)(m->more = true);
     if (from > at) say_run(m, s + at, from - at, how, NOWHERE, NOWHERE);
     char who[256];
     size_t k = person(s + from, to - from, who);
@@ -360,23 +376,33 @@ static void words(Made *m, const char *s, size_t n, uint32_t how) {
 
 // ---- &amp;
 
-static const char latin[] =   // U+00A0 to U+00FF
-    "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest "
-    "Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig "
-    "agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml ";
-static const struct { char name[9]; uint16_t is; } marks[] = {
-    {"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'}, {"apos", '\''}, {"AMP", '&'}, {"LT", '<'}, {"GT", '>'}, {"QUOT", '"'}, {"lsquo", 0x2018}, {"rsquo", 0x2019}, {"sbquo", 0x201a}, {"ldquo", 0x201c},
-    {"rdquo", 0x201d}, {"bdquo", 0x201e}, {"ndash", 0x2013}, {"mdash", 0x2014}, {"hellip", 0x2026}, {"bull", 0x2022}, {"euro", 0x20ac}, {"trade", 0x2122}, {"larr", 0x2190}, {"uarr", 0x2191},
-    {"rarr", 0x2192}, {"darr", 0x2193}, {"harr", 0x2194}, {"rArr", 0x21d2}, {"hArr", 0x21d4}, {"ensp", 0x2002}, {"emsp", 0x2003}, {"thinsp", 0x2009}, {"zwnj", 0x200c}, {"zwj", 0x200d}, {"lrm", 0x200e},
-    {"rlm", 0x200f}, {"dagger", 0x2020}, {"Dagger", 0x2021}, {"permil", 0x2030}, {"prime", 0x2032}, {"Prime", 0x2033}, {"lsaquo", 0x2039}, {"rsaquo", 0x203a}, {"OElig", 0x152}, {"oelig", 0x153},
-    {"Scaron", 0x160}, {"scaron", 0x161}, {"Yuml", 0x178}, {"fnof", 0x192}, {"circ", 0x2c6}, {"tilde", 0x2dc}, {"minus", 0x2212}, {"infin", 0x221e}, {"asymp", 0x2248}, {"ne", 0x2260}, {"equiv", 0x2261},
-    {"le", 0x2264}, {"ge", 0x2265}, {"sum", 0x2211}, {"prod", 0x220f}, {"radic", 0x221a}, {"part", 0x2202}, {"int", 0x222b}, {"forall", 0x2200}, {"exist", 0x2203}, {"empty", 0x2205}, {"isin", 0x2208},
-    {"notin", 0x2209}, {"cap", 0x2229}, {"cup", 0x222a}, {"sub", 0x2282}, {"sup", 0x2283}, {"and", 0x2227}, {"or", 0x2228}, {"there4", 0x2234}, {"loz", 0x25ca}, {"spades", 0x2660}, {"clubs", 0x2663},
-    {"hearts", 0x2665}, {"diams", 0x2666}, {"check", 0x2713}, {"star", 0x2606}, {"Alpha", 0x391}, {"Beta", 0x392}, {"Gamma", 0x393}, {"Delta", 0x394}, {"Epsilon", 0x395}, {"Zeta", 0x396}, {"Eta", 0x397},
-    {"Theta", 0x398}, {"Iota", 0x399}, {"Kappa", 0x39a}, {"Lambda", 0x39b}, {"Mu", 0x39c}, {"Nu", 0x39d}, {"Xi", 0x39e}, {"Omicron", 0x39f}, {"Pi", 0x3a0}, {"Rho", 0x3a1}, {"Sigma", 0x3a3}, {"Tau", 0x3a4},
-    {"Upsilon", 0x3a5}, {"Phi", 0x3a6}, {"Chi", 0x3a7}, {"Psi", 0x3a8}, {"Omega", 0x3a9}, {"alpha", 0x3b1}, {"beta", 0x3b2}, {"gamma", 0x3b3}, {"delta", 0x3b4}, {"epsilon", 0x3b5}, {"zeta", 0x3b6},
-    {"eta", 0x3b7}, {"theta", 0x3b8}, {"iota", 0x3b9}, {"kappa", 0x3ba}, {"lambda", 0x3bb}, {"mu", 0x3bc}, {"nu", 0x3bd}, {"xi", 0x3be}, {"omicron", 0x3bf}, {"pi", 0x3c0}, {"rho", 0x3c1}, {"sigmaf", 0x3c2},
-    {"sigma", 0x3c3}, {"tau", 0x3c4}, {"upsilon", 0x3c5}, {"phi", 0x3c6}, {"chi", 0x3c7}, {"psi", 0x3c8}, {"omega", 0x3c9},
+static const struct { char name[9]; uint16_t is; } marks[] = {   // in the order of their letters
+    {"AElig", 0xc6}, {"AMP", 0x26}, {"Aacute", 0xc1}, {"Acirc", 0xc2}, {"Agrave", 0xc0}, {"Alpha", 0x391}, {"Aring", 0xc5}, {"Atilde", 0xc3}, {"Auml", 0xc4},
+    {"Beta", 0x392}, {"Ccedil", 0xc7}, {"Chi", 0x3a7}, {"Dagger", 0x2021}, {"Delta", 0x394}, {"ETH", 0xd0}, {"Eacute", 0xc9}, {"Ecirc", 0xca}, {"Egrave", 0xc8},
+    {"Epsilon", 0x395}, {"Eta", 0x397}, {"Euml", 0xcb}, {"GT", 0x3e}, {"Gamma", 0x393}, {"Iacute", 0xcd}, {"Icirc", 0xce}, {"Igrave", 0xcc}, {"Iota", 0x399},
+    {"Iuml", 0xcf}, {"Kappa", 0x39a}, {"LT", 0x3c}, {"Lambda", 0x39b}, {"Mu", 0x39c}, {"Ntilde", 0xd1}, {"Nu", 0x39d}, {"OElig", 0x152}, {"Oacute", 0xd3},
+    {"Ocirc", 0xd4}, {"Ograve", 0xd2}, {"Omega", 0x3a9}, {"Omicron", 0x39f}, {"Oslash", 0xd8}, {"Otilde", 0xd5}, {"Ouml", 0xd6}, {"Phi", 0x3a6}, {"Pi", 0x3a0},
+    {"Prime", 0x2033}, {"Psi", 0x3a8}, {"QUOT", 0x22}, {"Rho", 0x3a1}, {"Scaron", 0x160}, {"Sigma", 0x3a3}, {"THORN", 0xde}, {"Tau", 0x3a4}, {"Theta", 0x398},
+    {"Uacute", 0xda}, {"Ucirc", 0xdb}, {"Ugrave", 0xd9}, {"Upsilon", 0x3a5}, {"Uuml", 0xdc}, {"Xi", 0x39e}, {"Yacute", 0xdd}, {"Yuml", 0x178}, {"Zeta", 0x396},
+    {"aacute", 0xe1}, {"acirc", 0xe2}, {"acute", 0xb4}, {"aelig", 0xe6}, {"agrave", 0xe0}, {"alpha", 0x3b1}, {"amp", 0x26}, {"and", 0x2227}, {"apos", 0x27},
+    {"aring", 0xe5}, {"asymp", 0x2248}, {"atilde", 0xe3}, {"auml", 0xe4}, {"bdquo", 0x201e}, {"beta", 0x3b2}, {"brvbar", 0xa6}, {"bull", 0x2022}, {"cap", 0x2229},
+    {"ccedil", 0xe7}, {"cedil", 0xb8}, {"cent", 0xa2}, {"check", 0x2713}, {"chi", 0x3c7}, {"circ", 0x2c6}, {"clubs", 0x2663}, {"copy", 0xa9}, {"cup", 0x222a},
+    {"curren", 0xa4}, {"dagger", 0x2020}, {"darr", 0x2193}, {"deg", 0xb0}, {"delta", 0x3b4}, {"diams", 0x2666}, {"divide", 0xf7}, {"eacute", 0xe9}, {"ecirc", 0xea},
+    {"egrave", 0xe8}, {"empty", 0x2205}, {"emsp", 0x2003}, {"ensp", 0x2002}, {"epsilon", 0x3b5}, {"equiv", 0x2261}, {"eta", 0x3b7}, {"eth", 0xf0}, {"euml", 0xeb},
+    {"euro", 0x20ac}, {"exist", 0x2203}, {"fnof", 0x192}, {"forall", 0x2200}, {"frac12", 0xbd}, {"frac14", 0xbc}, {"frac34", 0xbe}, {"gamma", 0x3b3}, {"ge", 0x2265},
+    {"gt", 0x3e}, {"hArr", 0x21d4}, {"harr", 0x2194}, {"hearts", 0x2665}, {"hellip", 0x2026}, {"iacute", 0xed}, {"icirc", 0xee}, {"iexcl", 0xa1}, {"igrave", 0xec},
+    {"infin", 0x221e}, {"int", 0x222b}, {"iota", 0x3b9}, {"iquest", 0xbf}, {"isin", 0x2208}, {"iuml", 0xef}, {"kappa", 0x3ba}, {"lambda", 0x3bb}, {"laquo", 0xab},
+    {"larr", 0x2190}, {"ldquo", 0x201c}, {"le", 0x2264}, {"loz", 0x25ca}, {"lrm", 0x200e}, {"lsaquo", 0x2039}, {"lsquo", 0x2018}, {"lt", 0x3c}, {"macr", 0xaf},
+    {"mdash", 0x2014}, {"micro", 0xb5}, {"middot", 0xb7}, {"minus", 0x2212}, {"mu", 0x3bc}, {"nbsp", 0xa0}, {"ndash", 0x2013}, {"ne", 0x2260}, {"not", 0xac},
+    {"notin", 0x2209}, {"ntilde", 0xf1}, {"nu", 0x3bd}, {"oacute", 0xf3}, {"ocirc", 0xf4}, {"oelig", 0x153}, {"ograve", 0xf2}, {"omega", 0x3c9}, {"omicron", 0x3bf},
+    {"or", 0x2228}, {"ordf", 0xaa}, {"ordm", 0xba}, {"oslash", 0xf8}, {"otilde", 0xf5}, {"ouml", 0xf6}, {"para", 0xb6}, {"part", 0x2202}, {"permil", 0x2030},
+    {"phi", 0x3c6}, {"pi", 0x3c0}, {"plusmn", 0xb1}, {"pound", 0xa3}, {"prime", 0x2032}, {"prod", 0x220f}, {"psi", 0x3c8}, {"quot", 0x22}, {"rArr", 0x21d2},
+    {"radic", 0x221a}, {"raquo", 0xbb}, {"rarr", 0x2192}, {"rdquo", 0x201d}, {"reg", 0xae}, {"rho", 0x3c1}, {"rlm", 0x200f}, {"rsaquo", 0x203a}, {"rsquo", 0x2019},
+    {"sbquo", 0x201a}, {"scaron", 0x161}, {"sect", 0xa7}, {"shy", 0xad}, {"sigma", 0x3c3}, {"sigmaf", 0x3c2}, {"spades", 0x2660}, {"star", 0x2606}, {"sub", 0x2282},
+    {"sum", 0x2211}, {"sup", 0x2283}, {"sup1", 0xb9}, {"sup2", 0xb2}, {"sup3", 0xb3}, {"szlig", 0xdf}, {"tau", 0x3c4}, {"there4", 0x2234}, {"theta", 0x3b8},
+    {"thinsp", 0x2009}, {"thorn", 0xfe}, {"tilde", 0x2dc}, {"times", 0xd7}, {"trade", 0x2122}, {"uacute", 0xfa}, {"uarr", 0x2191}, {"ucirc", 0xfb}, {"ugrave", 0xf9},
+    {"uml", 0xa8}, {"upsilon", 0x3c5}, {"uuml", 0xfc}, {"xi", 0x3be}, {"yacute", 0xfd}, {"yen", 0xa5}, {"yuml", 0xff}, {"zeta", 0x3b6}, {"zwj", 0x200d},
+    {"zwnj", 0x200c},
 };
 // s stands at an &. How many bytes it takes, 0 if it is only an &; `is`: the letter.
 static size_t entity(const char *s, size_t n, uint32_t *is) {
@@ -399,15 +425,15 @@ static size_t entity(const char *s, size_t n, uint32_t *is) {
     return at;
   }
   size_t k = 1;
-  while (k < n && k < 10 && (is_letter(s[k]) || is_digit(s[k]))) k++;
+  while (k < n && k < 9 && (is_letter(s[k]) || is_digit(s[k]))) k++;
   if (k == 1 || k == n || s[k] != ';') return 0;
-  for (size_t i = 0; i < sizeof marks / sizeof *marks; i++)
-    if (strlen(marks[i].name) == k - 1 && !memcmp(marks[i].name, s + 1, k - 1)) return *is = marks[i].is, k + 1;
-  uint32_t c = 0xa0;
-  for (const char *p = latin; *p; c++) {
-    const char *e = strchr(p, ' ');
-    if ((size_t)(e - p) == k - 1 && !memcmp(p, s + 1, k - 1)) return *is = c, k + 1;
-    p = e + 1;
+  for (size_t lo = 0, hi = sizeof marks / sizeof *marks; lo < hi;) {
+    size_t mid = (lo + hi) / 2;
+    int by = strncmp(marks[mid].name, s + 1, k - 1);
+    if (!by && marks[mid].name[k - 1]) by = 1;                // it goes on
+    if (!by) return *is = marks[mid].is, k + 1;
+    if (by < 0) lo = mid + 1;
+    else hi = mid;
   }
   return 0;
 }
@@ -561,10 +587,25 @@ static Kind kind_of(const char *s) {
   };
   if (s[0] == 'h' && s[1] >= '1' && s[1] <= '6' && !s[2]) return T_HEAD;
   for (size_t i = 0; i < sizeof all / sizeof *all; i++)
-    if (!strcmp(s, all[i].name)) return all[i].is;
+    if (all[i].name[0] == s[0] && !strcmp(s, all[i].name)) return all[i].is;
   return T_NONE;
 }
 
+// Behind the words of something that is no link: where it wanted to go. Not if that is what they say, or if there are none.
+static void shut_ends(Made *m) {
+  if (m->shut == NOWHERE) return;
+  const char *to = m->links.at + m->shut;
+  size_t n = strlen(to), at = m->shut_from ? m->shut_from - 1 : 0;   // they may go on a run, in the place of the 0 behind it
+  while (at < m->text.n && (!m->text.at[at] || m->text.at[at] == ' ')) at++;
+  m->shut = NOWHERE;
+  if (at >= m->text.n || !strcmp(m->text.at + at, to)) return;
+  bool cut = n > ADDRESS_MOST;
+  if (cut) for (n = ADDRESS_MOST; n && (to[n] & 0xc0) == 0x80;) n--;
+  m->space = true;
+  say_run(m, "(", 1, inlined(m), NOWHERE, NOWHERE);
+  say_run(m, to, n, inlined(m), NOWHERE, NOWHERE);
+  say_run(m, cut ? "\u2026)" : ")", cut ? 4 : 1, inlined(m), NOWHERE, NOWHERE);
+}
 static void tag(Made *m, const Tag *t) {
   Kind k = kind_of(t->name);
   bool closing = t->closing;
@@ -621,6 +662,7 @@ static void tag(Made *m, const Tag *t) {
       if (m->list_n && m->list_n <= LISTS && m->lists[m->list_n - 1].ordered) m->number = m->lists[m->list_n - 1].n = whole(t->value, m->lists[m->list_n - 1].n + 1);
       break;
     case T_A: {
+      shut_ends(m);
       m->link = NOWHERE, m->person = false;                   // one in another ends it, as in a browser
       if (closing || !t->href.at) break;
       AzaStr to = said(m, t->href);
@@ -628,6 +670,7 @@ static void tag(Made *m, const Tag *t) {
       size_t n = person(to.at, to.length, who);
       if (n) m->person = true, m->link = link_add(m, "", who, n);
       else if (may_open(to.at, to.length)) m->link = link_add(m, "", to.at, to.length);
+      else if (to.length) m->shut = link_add(m, "", to.at, to.length), m->shut_from = m->text.n;
       break;
     }
     case T_IMG: {
@@ -673,8 +716,16 @@ static void tag(Made *m, const Tag *t) {
 }
 
 static void read_html(Made *m, const char *s, size_t n) {
-  bool tags = true;                                           // false: one had no end, so none that follows has: the rest is words
+  bool tags = true, notes = true;                             // false: one had no end, so none that follows has; and it isn't looked for again
   for (size_t i = 0; i < n;) {
+    if (is_full(m)) {                                         // is there anything to be seen in what is left?
+      for (bool in = false; i < n && !m->more; i++) {
+        if (s[i] == '<') in = true;
+        else if (s[i] == '>') in = false;
+        else if (!in && !is_blank(s[i])) m->more = true;
+      }
+      return;
+    }
     const char *open = tags ? memchr(s + i, '<', n - i) : NULL;
     size_t to = open ? (size_t)(open - s) : n;
     // A < with nothing like a name behind it is only that.
@@ -687,7 +738,9 @@ static void read_html(Made *m, const char *s, size_t n) {
     if (to == n) return;
     i = to + 1;
     if (s[i] == '!' || s[i] == '?') {
-      const char *end = n - i > 5 && s[i + 1] == '-' && s[i + 2] == '-' ? memmem(s + i + 3, n - i - 3, "-->", 3) : NULL;
+      bool note = notes && n - i > 5 && s[i + 1] == '-' && s[i + 2] == '-';
+      const char *end = note ? memmem(s + i + 3, n - i - 3, "-->", 3) : NULL;
+      if (note && !end) notes = false;
       if (end) i = (size_t)(end - s) + 3;
       else if ((end = memchr(s + i, '>', n - i))) i = (size_t)(end - s) + 1;
       else return;
@@ -725,8 +778,9 @@ static void read_plain(Made *m, const char *s, size_t n) {
   words(m, s, n, inlined(m));
 }
 
-static void read_all(Made *m, const char *text, const char *html, const char *prefix) {
+static void read_all(Made *m, const char *text, const char *html, const char *prefix, size_t most) {
   made_start(m);
+  m->most = most;
   m->always_slanted = prefix;
   if (prefix && *prefix) {
     size_t n = strlen(prefix);
@@ -737,19 +791,23 @@ static void read_all(Made *m, const char *text, const char *html, const char *pr
   }
   int before = m->n;
   size_t text_before = m->text.n;
-  if (html && *html) read_html(m, html, strlen(html));
+  if (html && *html) read_html(m, html, strlen(html)), shut_ends(m);
   // HTML that says nothing: what the text says, then.
   if (text && *text && m->n == before && m->text.n == text_before) {
     m->skip = m->pre = m->head = m->quote = m->code = m->hidden = 0, m->link = NOWHERE, m->item = false;
     read_plain(m, text, strlen(text));
   }
+  if (m->more) m->space = false, say_run(m, "\u2026", 3, 0, NOWHERE, NOWHERE);
   if (m->n > m->kept) m->n = m->kept;
   if (m->n && m->text.n > m->kept_text) m->text.n = m->kept_text, m->text.at[m->text.n - 1] = 0;
 }
 
-AzRich *rich_of(const char *text, const char *html, const char *prefix, AzSet s) {
+AzRich *rich_of(const char *text, const char *html, const char *prefix, AzSet s) { return rich_most(text, html, prefix, s, SIZE_MAX, NULL); }
+AzRich *rich_most(const char *text, const char *html, const char *prefix, AzSet s, size_t most, bool *more) {
   Made m;
-  read_all(&m, text, html, prefix);
+  if (s.lines > 0 && s.lines < 64 && (size_t)s.lines * 1024 < most) most = (size_t)s.lines * 1024;   // no line has so many
+  read_all(&m, text, html, prefix, most);
+  if (more) *more = m.more;
   AzRun first[RUN_ROOM], *runs = m.n > RUN_ROOM ? aza_alloc_many((size_t)m.n, sizeof *runs) : first;
   for (int i = 0; i < m.n; i++) {
     const Run *r = m.runs + i;
@@ -764,9 +822,9 @@ AzRich *rich_of(const char *text, const char *html, const char *prefix, AzSet s)
 
 // Only custom emoji, and few enough to be shown large.
 bool rich_only_emotes(const char *html) {
-  if (!html || !strcasestr(html, "<img")) return false;
+  if (!html || strnlen(html, EMOTES_MOST) == EMOTES_MOST || !strcasestr(html, "<img")) return false;
   Made m;
-  read_all(&m, NULL, html, NULL);
+  read_all(&m, NULL, html, NULL, SIZE_MAX);
   int pictures = 0;
   bool only = true;
   for (int i = 0; i < m.n && only; i++) {

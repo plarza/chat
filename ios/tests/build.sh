@@ -11,11 +11,19 @@ from=$PWD; case "$0" in /*) ;; *) exec "$PWD/$0" "$@";; esac
 cd "$(dirname "$0")/.."
 ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"
 mkdir -p build/mac
-if [ "${1:-}" != inside ]; then turn=turn; [ "${1:-}" = with ] && turn=turn-with-$(($$ % 3)); FROM=$from exec /usr/bin/lockf -k build/mac/$turn "$0" inside "$@"; fi
+if [ "${1:-}" != inside ]; then turn=turn; if [ "${1:-}" = with ]; then
+    # The first of three lanes that is free; where none is, the one that is next. What was asked for says itself how it ended, so whether it began is noted.
+    began=$(mktemp -t chat-turn); trap 'rm -f "$began"' EXIT
+    for lane in 0 1 2; do
+      FROM=$from BEGAN=$began /usr/bin/lockf -k -s -t 0 build/mac/turn-with-$lane "$0" inside "$@"; how=$?
+      [ -s "$began" ] && exit $how
+    done
+    rm -f "$began"; turn=turn-with-$(($$ % 3))
+  fi; FROM=$from exec /usr/bin/lockf -k build/mac/$turn "$0" inside "$@"; fi
 shift
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O=build/mac/objects$S; mkdir -p "$O"
 F="-std=gnu23 -g $([ "$S" ] && echo "-O1 -fsanitize=$SAN -fno-omit-frame-pointer" || echo -O1) -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../sdk/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts -I$ENGINE/tests"
-[ "${1:-}" = with ] && { shift; cd "$FROM"; exec nice "$@"; }   # where it was asked for
+[ "${1:-}" = with ] && { shift; [ -z "${BEGAN:-}" ] || echo 1 > "$BEGAN"; unset BEGAN; cd "$FROM"; exec nice "$@"; }   # where it was asked for
 if [ "${1:-}" = try ]; then shift; bad=0; for f; do case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac; clang $F $A -fsyntax-only "$f" || bad=1; done; exit $bad; fi
 [ -f "$ENGINE/build/ui.metallib" ] && [ -z "$(find "$ENGINE/shaders" -newer "$ENGINE/build/ui.metallib" -name '*.wgsl' | head -1)" ] || "$ENGINE/build.sh" >/dev/null 2>&1
 M="$O/Makefile"; : > "$M.new"; all=

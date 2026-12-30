@@ -17,7 +17,7 @@ enum {
   FACE = 30, ROW_FACE = 38, PAD = 13, EDGE = 3, ROWS_LEFT = MARGIN + ROW_FACE + 12,
   BIG = 19, SMALL = 6, SET_IN = 16, INNER = 4,                     // corners: a bubble's, where two of one person meet, and a picture's within a bubble
   WIDEST = 280, TALLEST = 340, READS = 520,                   // a picture's most; and how wide a row of words may be to be read with ease
-  READERS = 5, FINGER = 36, LAID = 1,                         // LAID: another number when heights are: those that were kept are measured again
+  READERS = 5, FINGER = 36, LAID = 2,                         // LAID: another number when heights are: those that were kept are measured again
 };
 
 // ---- parts
@@ -160,12 +160,20 @@ static bool is_bare(const Message *m) { return m->said == SAID_STICKER || (m->sa
 
 static Piece piece(Make *b, int from, float w, float h) { return (Piece){w, h, false, from, b->n}; }
 
+// One that is longer than anybody reads in a list is cut, and says so: laying all of it out would take more than a frame, and scrolling past it a minute.
 static Piece words(Make *b, const char *s, const char *html, const char *prefix, float size, float width) {
   int from = b->n;
-  AzRich *r = rich_of(s, html, prefix, (AzSet){.size = grown(b, size), .weight = 400, .width = width});
+  bool more = false;
+  AzRich *r = rich_most(s, html, prefix, (AzSet){.size = grown(b, size), .weight = 400, .width = width}, WORDS_SHOWN, &more);
   Vec2 at = az_rich_size(r);
   b->said = b->n;
   put(b, P_WORDS, C_INK, 0, 0, at.x, at.y)->words = r;
+  if (more) {
+    Bit *all = text(b, 0, at.y + 8, "Show all", (Style){.size = 15, .weight = 600, .role = b->mine ? C_INK : C_ACCENT, .lines = 1}, width);
+    float w = all->w, h = all->h;
+    hot(b, HIT_ALL, 0, at.y + 8, w, h);
+    at.x = maxf(at.x, w), at.y += 8 + h + 2;
+  }
   return piece(b, from, at.x, at.y);
 }
 static Piece labelled(Make *b, AzIcon i, const char *s, Style t, Role tint, float width) {
@@ -838,6 +846,7 @@ static const char *hot_name(const Bubble *b, int what) {
     }
     case HIT_WAVE: return "Where in it";
     case HIT_SPEED: return "Speed";
+    case HIT_ALL: return "Show all of the message";
     default: return "";
   }
 }

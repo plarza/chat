@@ -68,6 +68,7 @@ AzPage chats_page(void);
 void go_chat(const char *room, const char *event);            // over whatever is there; `event`: to that message. NULL: the latest
 void go_thread(const char *room, const char *root);
 void go_back(void);
+void go_here(const char *event);                              // to that message in the conversation on the screen, a chat or a thread, which stays as it is
 const char *at_chat(void);                                    // the one that is open, or NULL
 const char *at_space(void);                                   // NULL: all chats
 void go_space(const char *id);
@@ -103,7 +104,7 @@ float bubble_high(const Bubble *b);
 float bubble_guess(const PageTall *p, BubbleLook k, bool dm);
 void bubble_look_name(BubbleLook k, char out[32]);
 // What in it can be touched: IN_TALK + one of these, n being the row's number on the screen. bubble_part says which reaction, photo or link it was.
-enum { HIT_ROW = IN_TALK, HIT_QUOTE, HIT_MEDIA, HIT_FILE, HIT_CARD, HIT_THREAD, HIT_RETRY, HIT_READERS, HIT_RUN, HIT_REACTION, HIT_LINK, HIT_FACE, HIT_VOICE, HIT_WAVE, HIT_SPEED };
+enum { HIT_ROW = IN_TALK, HIT_QUOTE, HIT_MEDIA, HIT_FILE, HIT_CARD, HIT_THREAD, HIT_RETRY, HIT_READERS, HIT_RUN, HIT_REACTION, HIT_LINK, HIT_FACE, HIT_VOICE, HIT_WAVE, HIT_SPEED, HIT_ALL };   // ALL: it is longer than is shown
 void bubble_draw(const Bubble *b, float x, float y, float alpha, int n);
 void bubble_soon(const Bubble *b);                             // it comes into sight in a moment: its pictures and emoji are got ready
 int bubble_part(const Bubble *b, int what, float x, float y);  // within it; -1: none
@@ -114,6 +115,11 @@ AzRich *bubble_words(const Bubble *b, Vec2 *at);              // what of it can 
 const char *bubble_link(const Bubble *b, int part);           // where HIT_LINK goes; NULL: it was a spoiler, and is uncovered now
 const char *bubble_spoken(const Bubble *b);
 AzRich *rich_of(const char *text, const char *html, const char *prefix, AzSet s);   // html.c: a message's words
+// The same, but no more than so many bytes of words: then it ends in … and `more` is true. More than 2^14 take longer than a frame has.
+AzRich *rich_most(const char *text, const char *html, const char *prefix, AzSet s, size_t most, bool *more);
+enum { WORDS_SHOWN = 1 << 14 };
+// All of a long message, on a sheet (whole.c). `goes`: a link or a name in it was touched. `width`: the screen's.
+void open_whole(const Item *i, float width, void (*goes)(void *of, const char *url), void *of);
 bool rich_only_emotes(const char *html);                      // nothing but custom emoji, and few enough to be shown large
 AzInk ink_of(bool mine);
 
