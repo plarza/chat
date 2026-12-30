@@ -1,0 +1,18 @@
+# Every screen, as `chat shots OUT` draws it.
+shot chats-dark
+light; shot chats-light; dark
+go !paradoxes:example.org; shot chat-dark
+light; shot chat-light; dark
+keys 336; type A message that is being written; shot chat-writing; keys 0; type
+go !math-general:example.org; shot chat-pictures
+go !fiveyear:example.org; shot chat-long
+go !paradoxes:example.org $fiveyear-300; shot chat-gone
+as !paradoxes:example.org {"who":"fern","kind":"voice","lasts":14000,"wave":"10 200 400 900 1000 700 300 100 500 800 600 200 50 300 700 900 400 100"}
+as !paradoxes:example.org {"who":"fern","kind":"poll","text":"One box or two?","answers":["One","Two","Neither"]}
+as !paradoxes:example.org {"who":"mira","kind":"file","file":"notes.pdf","bytes":1843200}
+as !paradoxes:example.org {"who":"jules","text":"This one never went out","failed":true}
+go !paradoxes:example.org; shot chat-kinds
+size 320 568 2; shot chat-small; text 1.65; shot chat-small-large; size 402 874 3; shot chat-large; text 1
+info !paradoxes:example.org; shot info; back
+settings; shot settings; light; shot settings-light; dark; back
+size 440 956 3; go !topology:example.org; shot chat-max; size 402 874 3
