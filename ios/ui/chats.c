@@ -928,19 +928,21 @@ static void moved_to(int i) {
   const char *in = held_space(&parent);
   if (!in || strcmp(in, s->id)) room_to_space(held.id, s->id);
 }
-static AzChoice held_choice(void *of, int i) {
-  const Chat *r = room(held.id);
-  if (!r) r = held.chat;
-  switch (held.doing[i]) {
+static AzChoice doing_choice(const Chat *r, Doing what, const char *out) {
+  switch (what) {
   case HELD_READ: return is_unread(room_badge(r)) ? (AzChoice){.icon = AZ_MAIL_OPEN, .title = "Mark as read"} : (AzChoice){.icon = AZ_MAIL, .title = "Mark as unread"};
   case HELD_PIN: return (AzChoice){.icon = r->favourite ? AZ_PIN_OFF : AZ_PINS, .title = r->favourite ? "Unpin" : "Pin"};
   case HELD_LOW: return (AzChoice){.icon = r->low ? AZ_CHECK : AZ_ARROW_DOWN_TO_LINE, .title = "Low priority", .ticked = r->low};
   case HELD_TELL: return (AzChoice){.icon = AZ_BELL, .title = "Notifications"};
   case HELD_MOVE: return (AzChoice){.icon = AZ_FOLDER_INPUT, .title = "Move to space"};
-  case HELD_OUT: return (AzChoice){.icon = AZ_FOLDER_MINUS, .title = held.out};
+  case HELD_OUT: return (AzChoice){.icon = AZ_FOLDER_MINUS, .title = out};
   case HELD_LEAVE: break;
   }
   return (AzChoice){.icon = AZ_LOG_OUT, .title = "Leave", .red = true};
+}
+static AzChoice held_choice(void *of, int i) {
+  const Chat *r = room(held.id);
+  return doing_choice(r ? r : held.chat, held.doing[i], held.out);
 }
 static int held_group(void *of, int i) { return held.doing[i] == HELD_LEAVE ? 2 : held.doing[i] >= HELD_TELL; }
 static void held_did(void *of, int i) {
@@ -988,19 +990,22 @@ static void held_gone(void *of) {
   held.peek = NULL;
   held.chat = NULL;                                           // the id stays: a list of choices may still ask about it
 }
+static int doings(const Chat *r, Doing all[8], const Space **out) {   // out: what HELD_OUT takes it from
+  int n = 0;
+  all[n++] = HELD_READ, all[n++] = HELD_PIN, all[n++] = HELD_LOW, all[n++] = HELD_TELL;
+  if (editable_at(-1, NULL)) all[n++] = HELD_MOVE;
+  *out = space_of(r->id);
+  if (*out && (*out)->editable) all[n++] = HELD_OUT;
+  all[n++] = HELD_LEAVE;
+  return n;
+}
 static bool hold_chat(const Chat *r, Rect from) {
   if (held.chat) return false;
   az_copy_text(held.id, sizeof held.id, r->id);
   held.chat = aza_snap_hold(r);
-  held.count = 0;
-  held.doing[held.count++] = HELD_READ, held.doing[held.count++] = HELD_PIN, held.doing[held.count++] = HELD_LOW, held.doing[held.count++] = HELD_TELL;
   const Space *parent;
-  if (editable_at(-1, NULL)) held.doing[held.count++] = HELD_MOVE;
-  if (held_space(&parent) && parent->editable) {
-    held.doing[held.count++] = HELD_OUT;
-    snprintf(held.out, sizeof held.out, "Remove from %.120s", parent->name);
-  }
-  held.doing[held.count++] = HELD_LEAVE;
+  held.count = doings(r, held.doing, &parent);
+  if (parent) snprintf(held.out, sizeof held.out, "Remove from %.120s", parent->name);
   held.peek = peek_new(r->id);
   Rect all;                                                   // what was touched may be cut by the edge of the list
   if (held_where(NULL, &all)) from = all;
@@ -1156,6 +1161,7 @@ static uint64_t which(int what, int n) {
   if (what == CH_ROW || what == CH_JOIN || what == CH_DECLINE) return row_chat(n) ? key_of(row_chat(n)->id) : 0;
   return 0;
 }
+static void mutes(const Chat *r, const char *id) { room_tell(id, r->tells == TELLS_NOTHING ? TELLS_DEFAULT : TELLS_NOTHING); }
 static void swipes(const AzHand *h) {
   int n = h->on.n;
   az_swipe_hand(&swipe, h, which(CH_ROW, n), true, true);
@@ -1166,8 +1172,35 @@ static void swipes(const AzHand *h) {
   if (now) r = now;
   char *id = strdup(r->id);
   if (way > 0) is_unread(room_badge(r)) ? room_read(id) : room_unread(id);
-  else room_tell(id, r->tells == TELLS_NOTHING ? TELLS_DEFAULT : TELLS_NOTHING);
+  else mutes(r, id);
   free(id);
+}
+// The same for whoever hears it: what a swipe does, and what holding it offers. The first of those is a swipe's too; Mute, the other way, comes after it.
+static const Chat *offered(int what, int n) {
+  const Chat *r = what != CH_ROW || held.chat || (!finds() && (n < 0 || n >= list.count || list.rows[n].kind != ROW_CHAT)) ? NULL : row_chat(n), *now = r ? room(r->id) : NULL;
+  return now ? now : r;
+}
+static int actions(int what, int n, const char **names, int most) {
+  const Chat *r = offered(what, n);
+  Doing all[8];
+  const Space *out;
+  if (!r || most < COUNT(all) + 1) return 0;
+  int k = 0;
+  for (int i = 0, count = doings(r, all, &out); i < count; i++) {
+    AzChoice c = doing_choice(r, all[i], out ? say("Remove from %.120s", out->name) : "");
+    names[k++] = c.ticked ? say("%s, Selected", c.title) : c.title;
+    if (!i) names[k++] = r->tells == TELLS_NOTHING ? "Unmute" : "Mute";
+  }
+  return k;
+}
+static void acted(int what, int n, int i) {
+  const Chat *r = offered(what, n);
+  const Space *out;
+  if (!r || i < 0) return;
+  az_copy_text(held.id, sizeof held.id, r->id);               // what opens a list of choices asks about it later
+  if (i == 1) return mutes(r, held.id);
+  held.count = doings(r, held.doing, &out);
+  held_did(NULL, i ? i - 1 : 0);
 }
 static AzGrab grab(const AzHand *h) {
   if (h->on.what == CH_SPACE && (h->way == AZ_LIFTS || h->way == AZ_CARRIED)) return carries;
@@ -1230,7 +1263,7 @@ static void account_ended(void) {
 AzPage chats_page(void) { return (AzPage){.name = "Chats", .draw = draw, .step = page_step}; }
 void chats_start(void) {
   sifter.changed = sifted;
-  ui_part(&(Part){.from = IN_CHATS, .act = act, .hold = hold, .grab = grab, .which = which, .step = step});
+  ui_part(&(Part){.from = IN_CHATS, .act = act, .hold = hold, .grab = grab, .which = which, .step = step, .actions = actions, .acted = acted});
   ui_typed(FIELD, typed);
   when_ended(account_ended);
   newchat_start(), pick_start(), roomsearch_start();

@@ -55,6 +55,8 @@ typedef struct {
   AzValue (*value)(int what, int n);
   void (*nudge)(int what, int n, int by);
   bool (*step)(float dt, double now);                         // always; true while something moves that isn't on a page or a sheet
+  int (*actions)(int what, int n, const char **names, int most);   // VoiceOver's own on a thing: what holding or swiping it offers
+  void (*acted)(int what, int n, int i);
 } Part;
 void ui_part(const Part *p);                                  // from x_start(), copied
 void chats_start(void), talk_start(void), write_start(void), head_start(void), info_start(void), emoji_start(void), viewer_start(void), settings_start(void), sign_start(void), verify_start(void);
