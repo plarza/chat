@@ -1,5 +1,5 @@
 // Which words mean what each emoji's words mean, for the emoji search on the web and the iPhone:
-// static/emoji-meaning.json (and the iPhone app's copy), from the English word vectors built into macOS (the way aza/spotlight
+// static/emoji-meaning.json, from the English word vectors built into macOS (the way aza/spotlight
 // finds 🤪 for "quirky", though no emoji has "quirky" among its keywords). Both apps load it, so
 // they find the same emoji for the same words.
 //
@@ -74,7 +74,6 @@ guard rows.count > 500 else { fatalError("Unicode's frequency page has changed: 
 
 let out: [String: Any] = ["words": vocabulary, "near": near, "rows": rows]
 let data = try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
-// The web app fetches it; the iPhone app has it in its bundle.
+// The web app fetches it; ios/scripts/emoji.ts makes the iPhone app's own file of it: run that after this.
 try data.write(to: root.appendingPathComponent("static/emoji-meaning.json"))
-try data.write(to: root.appendingPathComponent("ios/Chat/Resources/emoji-meaning.json"))
 print("\(vocabulary.count) emoji words, \(near.count) words near them, \(rows.count) ranked, \(data.count / 1024) KB")

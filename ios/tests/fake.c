@@ -799,7 +799,7 @@ static char *call(const char *method, const AzaJson *a) {     // with the lock; 
     }
     if (aza_find(path, AZA_STR("media/config")) >= 0) return strdup("{\"m.upload.size\":104857600}");
     if (aza_find(path, AZA_STR("preview_url")) >= 0) return strdup("{\"og:title\":\"A long title of a page that somebody linked to\",\"og:description\":\"What the page says about itself, in a line or two.\",\"og:site_name\":\"example.org\",\"og:image\":\"mxc://demo/manifold.png\",\"og:image:width\":256,\"og:image:height\":256}");
-    if (aza_find(path, AZA_STR("/profile/")) >= 0) return strdup("{\"m.color_preference\":{\"on_dark\":\"#88a6e0\",\"on_light\":\"#4a6fa5\"}}");
+    if (aza_find(path, AZA_STR("/profile/")) >= 0) return strdup(getenv("FAKE_PROFILE") ? getenv("FAKE_PROFILE") : "{\"m.color_preference\":{\"on_dark\":\"#88a6e0\",\"on_light\":\"#4a6fa5\"}}");
     if (aza_find(path, AZA_STR("/devices")) >= 0) return strdup("{\"devices\":[{\"device_id\":\"FAKE\",\"display_name\":\"Chat on iPhone\",\"last_seen_ts\":1767000000000,\"last_seen_ip\":\"10.0.0.2\"},{\"device_id\":\"OTHER\",\"display_name\":\"Chat on the web\",\"last_seen_ts\":1766900000000}]}");
     return strdup("{}");
   }

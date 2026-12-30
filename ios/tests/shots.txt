@@ -4,7 +4,7 @@ light; shot chats-light; dark
 go !paradoxes:example.org; shot chat-dark
 light; shot chat-light; dark
 keys 336; type A message that is being written; shot chat-writing; keys 0; type
-go !math-general:example.org; shot chat-pictures
+go !math-general:example.org; sharp 763 media:{"url":"mxc://demo/lorenz.png"}; shot chat-pictures
 go !fiveyear:example.org; shot chat-long
 go !paradoxes:example.org $fiveyear-300; shot chat-gone
 as !paradoxes:example.org {"who":"fern","kind":"voice","lasts":14000,"wave":"10 200 400 900 1000 700 300 100 500 800 600 200 50 300 700 900 400 100"}
@@ -16,3 +16,8 @@ size 320 568 2; shot chat-small; text 1.65; shot chat-small-large; size 402 874 
 info !paradoxes:example.org; shot info; back
 settings; shot settings; light; shot settings-light; dark; back
 size 440 956 3; go !topology:example.org; shot chat-max; size 402 874 3
+# emoji, stickers, GIFs and their settings
+go !math-general:example.org; tap Emoji; shot emoji; light; shot emoji-light; dark; drag 200 480 0 -400 .3; rest; tap People & body; shot emoji-people; hold waving hand; shot emoji-skins; drop; tap Close
+tap Search emoji; keys 336; type unic; shot emoji-search; type to; shot emoji-search-own; type qqqqqzzzzz; shot emoji-none; keys 0; tap Clear
+tap Stickers; shot stickers; hold A proof; shot sticker-large; drop; tap GIFs; wait 2; shot gifs; tap Trending; wait 2; shot gifs-trending; back
+settings; tap Emoji; shot emoji-settings; light; shot emoji-settings-light; dark; tap Name of :wave:; shot emoji-naming; text 1.65; shot emoji-settings-large; text 1; back; back
