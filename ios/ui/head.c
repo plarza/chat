@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { SEARCH_ = IN_HEAD, WHO, FACE_, PINNED };
+enum { SEARCH_ = IN_HEAD, WHO, FACE_, PINNED, CALLS };
 enum { FEW = 32 };                                            // in a chat of no more it is said how many of them are here now
 static const float UNDER = 6;                      // room below the glass, and how far the ground fades out past that
 
@@ -102,10 +102,15 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   if (!thread && !r->invite) {
     round_button(MARGIN, y, AZ_PINS, 1, PINNED, n, r->pinned_count > 1 ? say("%d pinned messages", r->pinned_count) : r->pinned_count ? "Pinned message" : "Pinned messages, none", alpha);
     round_button(w - MARGIN - BAR, y, AZ_SEARCH, 1, SEARCH_, n, "Search messages", alpha);
+    if (ui_call) {
+      float x = w - MARGIN - 2 * BAR - GAP;
+      round_button(x, y, AZ_PHONE, 1, CALLS, n, r->call ? "Join the call" : "Call", alpha);
+      if (r->call) az_fill((Rect){x + BAR - 11, y, 11, 11}, 5.5f, fade(theme.success, alpha));   // somebody is in it
+    }
   }
   const char *name = thread ? "Thread" : r->name ? r->name : "", *under = under_name(h, r, thread);
   if (!under) under = "";
-  float in = 1.2f * az_sprung(WHO, n), side_ = MARGIN + (thread ? 0 : BAR + GAP);
+  float in = 1.2f * az_sprung(WHO, n), side_ = MARGIN + (thread ? 0 : (BAR + GAP) * (ui_call ? 2 : 1));
   TextStyle big = {.size = sized(17), .weight = 640, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER};
   float sign = thread ? 0 : 13, has = minf(az_text_width(name, big), w - 2 * side_ - 28 - sign), wide = has + 28 + sign;
   Rect pill = {w / 2 - wide / 2, under_y, wide, high};
@@ -132,6 +137,7 @@ static void act(AzHot hot, float x, float y) {
   if (hot.what == SEARCH_) open_room_search(h->room);
   else if ((hot.what == WHO || hot.what == FACE_) && !talk_root(h->of)) detail_beside() ? detail_close() : open_info(h->room);   // beside it, the same touch puts it away
   else if (hot.what == PINNED) open_pinned(h->room);
+  else if (hot.what == CALLS && ui_call) ui_call(h->room);
 }
 void head_start(void) {
   ui_part(&(Part){.from = IN_HEAD, .act = act});

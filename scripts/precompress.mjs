@@ -24,7 +24,7 @@ const brotli = promisify(zlib.brotliCompress);
 const gzip = promisify(zlib.gzip);
 
 /** What the adapter compressed, less source maps: they're only fetched by devtools. */
-const COMPRESSIBLE = /\.(html|js|mjs|json|css|svg|xml|wasm|txt)$/i;
+const COMPRESSIBLE = /\.(html|js|mjs|json|css|svg|xml|wasm|txt|wgsl|ttf)$/i;
 /** Files at least this big go through the cache; smaller ones compress in milliseconds. */
 const LARGE = 256 * 1024;
 

@@ -76,6 +76,31 @@
               "mkdir -p $out/${builtins.head p}; cp -r --no-preserve=mode ${from}/. $out/${builtins.head p}/\n"
             ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./deps.lock)))
           );
+          # The C app for Chrome (web/make.sh): built anew only when the C is another.
+          c = pkgs.stdenv.mkDerivation {
+            pname = "chat-c";
+            version = "1";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./ios/core
+                ./ios/ui
+                ./ios/host
+                ./web
+                ./sdk/include
+              ];
+            };
+            nativeBuildInputs = [ pkgs.zig ];
+            dontConfigure = true;
+            postPatch = "ln -s ${deps} .deps";
+            buildPhase = ''
+              export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
+              patchShebangs web
+              ONLY_C=1 web/make.sh
+            '';
+            installPhase = "cp web/build/page.wasm $out";
+            dontFixup = true;
+          };
           site =
             { homeserver ? "matrix.org" }:
             pkgs.stdenv.mkDerivation {
@@ -116,6 +141,9 @@
               buildPhase = ''
                 runHook preBuild
                 node node_modules/.bin/vite build
+                patchShebangs web
+                mkdir -p web/build && cp --no-preserve=mode ${c} web/build/page.wasm
+                web/site.sh build
                 # Its own step: under Bun, a command chained after vite can start before the
                 # adapter has written build/.
                 bun run compress
@@ -135,6 +163,7 @@
           # every route falling back to index.html. Dependencies come from bun.nix, which must
           # say what bun.lock says: `bun run nix:lock` after changing them.
           default = lib.makeOverridable site { };
+          inherit c;
           # The push gateway (push/): the homeserver's notifications, on to Apple.
           push = platform.buildRustPackage {
             pname = "chat-push";

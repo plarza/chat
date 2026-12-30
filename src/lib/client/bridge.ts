@@ -145,13 +145,15 @@ function heard(next: SessionState) {
 		for (const feed of feeds.values()) feed.latest = undefined;
 	}
 	session = is || gone || !session ? next : { ...next, userId: next.userId ?? session.userId };
-	if (next.reload) reload();
+	if (next.reload) reload(next.later);
 }
 
 let reloading = false;
-function reload() {
+function reload(later = false) {
 	if (reloading) return;
 	reloading = true;
+	const shown = () => document.visibilityState === 'visible' && location.reload();
+	if (later) return document.addEventListener('visibilitychange', shown);
 	if (document.hidden) location.reload();
 	else document.addEventListener('visibilitychange', () => location.reload(), { once: true });
 }

@@ -11,4 +11,4 @@ all=$(ls ui/*.c core/*.c host/opens.c host/qr_read.c "$B"/*.c "$E"/src/*.c "$E"/
 echo "$all" | xargs -P 8 -I{} sh -c '
   o="$O/$(basename "$(dirname "{}")")-$(basename "{}").o"; zig cc $FLAGS -c "{}" -o "$o" 2>"$o.log" || { grep -m3 error: "$o.log" >&2; exit 255; }'
 zig cc -target wasm32-wasi -mexec-model=reactor -O2 -s -Wl,--export=__stack_pointer $(echo "$all" | while read -r f; do echo "$O/$(basename "$(dirname "$f")")-$(basename "$f").o"; done) -o "../web/build/$K.wasm"
-../web/build.sh "$K"
+[ -n "${ONLY_C:-}" ] || ../web/build.sh "$K"                 # ONLY_C=1: only web/build/page.wasm

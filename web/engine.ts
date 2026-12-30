@@ -5,7 +5,7 @@ import type { SessionState } from '#lib/protocol.ts';
 type Core = Record<string, any> & { memory: WebAssembly.Memory };
 const enum Ask { Discover, OAuth, OAuthDone, OAuthStop, Password, Wipe, Open, Close, Logout, Call, List, Media, MediaTo, Upload, File, Next, Wake, Allow }
 const READS = ['pageTable', 'pages', 'findPage', 'preview'];
-const NAME = `chat:${new URL('worker.js', location.href).pathname}`, encoder = new TextEncoder(), decoder = new TextDecoder();
+const NAME = `chat:${new URL('worker.js', document.baseURI).pathname}`, encoder = new TextEncoder(), decoder = new TextDecoder();
 
 let link: Link;
 
@@ -17,10 +17,15 @@ function follow() { link.live('session', (b) => {
 	const was = session.status;
 	session = JSON.parse(decoder.decode(b));
 	if (!own && ((was === 'ready' && session.status === 'signedOut') || (was === 'signedOut' && session.status === 'ready'))) location.reload();   // in another tab: this one begins anew
-	if (session.reload) location.reload();
+	if (session.reload) {                                       // another took the store: this one takes it back once it is looked at
+		const shown = () => document.visibilityState === 'visible' && location.reload();
+		document.hidden ? document.addEventListener('visibilitychange', shown) : setTimeout(shown, 1024);
+	}
 	for (const f of heard.splice(0)) f();
 }, () => {}, { hidden: true }); }
 const until = async (is: () => boolean) => { while (!is()) await new Promise<void>((r) => heard.push(r)); };
+/** What a call's widget is told, until `stop`. */
+export const callTopic = (id: string, hear: (all: any[]) => void) => link.live(`call:${id}`, (b) => hear(JSON.parse(decoder.decode(b))), () => {}, { hidden: true });
 /** What the worker says is new, for whichever tab is to show it. */
 export const notices = (show: (n: any, tab: string) => void) => void link.live('notify', (b) => { for (const n of JSON.parse(decoder.decode(b))) show(n, link.tab); }, () => {}, { hidden: true });
 /** Whether there is an account to open. Known a moment after the page is there. */

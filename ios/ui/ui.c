@@ -75,11 +75,29 @@ static void went_gone(void *of) {
   free(g);
 }
 // ---- side by side
-bool ui_mouse;
 static const float ROOM = 760, LIST = 320, LIST_LEAST = 264, LIST_MOST = 448, TALK_LEAST = 408;   // from ROOM on there is room for both
 static float list_wide, side;                                 // as it was pulled to, 0: never; and as wide as it stands now, 0: they lie on each other
 bool ui_beside(void) { return side > 0; }
 static float side_in(float w) { return ui_mouse && w >= ROOM ? clampf(list_wide > 0 ? list_wide : LIST, LIST_LEAST, minf(LIST_MOST, w - TALK_LEAST)) : 0; }
+// ---- a call, which is the host's to show: over the conversation it is in, and small in a corner while another is looked at
+void (*ui_call)(const char *);
+void (*ui_call_at)(Rect, float);
+static char call_room[256];
+static Spring call_in, call_docked;
+void ui_calls(const char *id) {
+  az_copy_text(call_room, sizeof call_room, id ? id : "");
+  call_in.to = *call_room != 0;
+  if (*call_room) call_docked.at = 1;
+  az_wake();
+}
+static float call_high(float h) { return minf(h * .62f, 600) * clampf(call_in.at, 0, 1) * clampf(call_docked.at, 0, 1); }
+static void call_draw(Rect r) {                               // r: the conversation's pane
+  if (!ui_call_at || call_in.at < .001f) return;
+  static const float SMALL = 320;
+  float in = clampf(call_in.at, 0, 1), k = call_docked.at, high = minf(r.h * .62f, 600) - 12;
+  Rect full = {r.x + 12, 12 - (1 - in) * (high + 12), r.w - 24, high}, corner = {r.x + r.w - SMALL - 16, 80, SMALL, SMALL * .625f};
+  ui_call_at((Rect){mixf(corner.x, full.x, k), mixf(corner.y, full.y, k), mixf(corner.w, full.w, k), mixf(corner.h, full.h, k)}, 20);
+}
 static bool drops;
 static Spring dropping;
 void ui_drops(bool on) { drops = on && at_chat(); }
@@ -334,7 +352,10 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     side = side_in(w);
     if (side > 0) safe.y += 12, safe.h -= 12;                 // a window has no clock over what it shows
     az_stack_beside(stack, side, nothing_draw);
+    call_docked.to = side <= 0 || (at_chat() && !strcmp(at_chat(), call_room));
+    az_stack_lower(stack, call_high(h));
     az_stack_draw(stack, w - (side > 0 ? detail_takes(w - side - TALK_LEAST) : 0), h, safe);
+    call_draw((Rect){side, 0, w - side - (side > 0 ? detail_takes(w - side - TALK_LEAST) : 0), h});
     if (side <= 0) break;
     az_fill((Rect){side - .5f, 0, .5f, h}, 0, theme.line_strong);
     az_hot((Rect){side - 4, 0, 8, h}, DIVIDES, 0, "");
@@ -383,6 +404,7 @@ static bool step(float dt, double now) {
     if (n && i == n) go_space(NULL);
   }
   moving |= az_stack_step(stack, dt);
+  moving |= az_moves(&call_in, dt, AZ_FEEL_SHEET), moving |= az_moves(&call_docked, dt, AZ_FEEL_SHEET);
   dropping.to = drops, moving |= az_moves(&dropping, dt, AZ_FEEL_QUICK);
   const void *top = az_stack_top(stack);
   if (top != was) was = top, drafts_flush();                  // also by a finger that swiped it away
@@ -466,6 +488,7 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
 
 // The keys, where there are any. Letters typed anywhere are written into the chat that is open.
 static bool key(int k, bool command) {
+  if (over.draw) return !command && over.key && over.key(k);
   AzLayer all[32];
   int pages = az_stack_count(stack) - (ui_beside() ? 2 : 1) + (detail_beside() ? 1 : 0) + (ui_beside() && chats_seeks());
   if (k != '?' || command || shows != CHATS || !on_top() || az_layers(all, COUNT(all)) > pages) return false;

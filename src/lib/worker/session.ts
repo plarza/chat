@@ -201,7 +201,8 @@ function holdStore(): Promise<void> {
 					if (e.data === self.location.href || handedOver) return;
 					handedOver = true;
 					channel.close();
-					setState({ reload: true });
+					// To the C app at /new.html: this one's tabs come back to it only when they are looked at, or the two would take it from each other for ever.
+					setState({ reload: true, later: String(e.data).includes('/c-') });
 					// Not for longer than a moment: a stop that hangs mustn't keep the newer one waiting.
 					void Promise.race([stopClient(), new Promise((r) => setTimeout(r, 3000))]).finally(() => {
 						setState({ status: 'error', sync: 'idle', syncing: false, error: 'Chat was updated in another tab. Reload this one to carry on.' });

@@ -210,7 +210,7 @@ export function host({ core, text, wake, photoPut }: At) {
 	};
 
 	return {
-		notice, drops,
+		notice, drops, words,
 		imports: {
 			pick, notify_may: may,
 			notify_ask: () => { if (may() === -1) addEventListener('pointerup', () => void Notification.requestPermission(), { once: true }); },   // Chrome only asks after a touch
@@ -235,7 +235,7 @@ export function host({ core, text, wake, photoPut }: At) {
 			},
 			find: async (key: number, what: number, w: number) => {
 				const how = text(key), of = text(what);
-				const b = await (how === 'attach' ? (() => { const a = attached.get(of); return a?.kind === 'image' ? a.file : a?.still && new Blob([a.still.data]); })() : how === 'file' ? fileOf(of) : fetch(of).then((r) => (r.ok ? r.blob() : undefined), () => undefined));
+				const b = await (how === 'attach' ? (() => { const a = attached.get(of); return a?.kind === 'image' ? a.file : a?.still && new Blob([a.still.data]); })() : how === 'file' ? (fileOf(of) ?? fetch(of.split('/').pop()!).then((r) => (r.ok ? r.blob() : undefined), () => undefined)) : fetch(of).then((r) => (r.ok ? r.blob() : undefined), () => undefined));
 				const bytes = b && new Uint8Array(await b.arrayBuffer());
 				core().web_found(w, bytes ? put(bytes) : 0, bytes?.length ?? 0), wake();
 			},

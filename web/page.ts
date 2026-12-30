@@ -1,6 +1,7 @@
 // What the engine's web.js finds beside it: what C asks of the page (host.js), the account's engine (engine.ts), and C that can wait (system.c).
 import * as own from './host.js';
 import * as engine from './engine.ts';
+import { calling } from './call.ts';
 import { host as filing, http } from './files.ts';
 export { key, wasi } from './host.js';
 
@@ -28,6 +29,9 @@ const park = (at: number, ms: number) => new Promise<void>((r) => {
 });
 
 export const begin = async () => (FAKE ? own.begin() : own.account(await engine.signedIn()));
+let starts: () => void;
+/** The app is open, and nothing is drawn yet. */
+export const ready = () => starts();
 export const busy = (core: Core) => !!core.web_busy();
 export const free = async (core: Core) => { while (core.web_busy()) await next(); };
 /** Calls C on a stack of its own, so that it may wait. */
@@ -48,6 +52,7 @@ export function host(at: { core: () => Core; text: (p: number) => string; wake: 
 	const { core, wake } = at, its = filing(at);
 	drops = its.drops;
 	if (!FAKE) engine.notices(its.notice);
+	const calls = calling((room) => { const p = room ? its.words(room) : 0; core().web_calls(p); if (p) core().web_free(p); wake(); });
 	let asked = false, timer: ReturnType<typeof setTimeout> | undefined, due = Infinity;
 	const work = () => {
 		asked = false;
@@ -65,8 +70,15 @@ export function host(at: { core: () => Core; text: (p: number) => string; wake: 
 		wake();
 	};
 	const ask = () => { if (!asked) { asked = true; void next().then(work); } };
+	// Light or dark, as the system is; and the browser's way back takes one step in here.
+	const light = matchMedia('(prefers-color-scheme: light)'), looks = () => { core().web_dark(!light.matches); wake(); };
+	let kept = false;
+	const keeps = () => { if (!kept && core().web_depth() > 0) history.pushState({}, ''), kept = true; };
+	addEventListener('popstate', () => { kept = false; if (core().web_depth() > 0) core().web_key(27, false), wake(), keeps(); });
+	light.addEventListener('change', looks);
+	starts = () => { looks(); for (const e of ['pointerup', 'keyup']) addEventListener(e, () => setTimeout(keeps, 64)); };
 	return {
-		...own.host(at), ...its.imports, ...(FAKE ? {} : engine.host(at)),
+		...own.host(at), ...its.imports, call: (room: number, joins: number) => void calls.begins(at.text(room), !!joins), call_at: calls.at, ...(FAKE ? {} : engine.host(at)),
 		soon: (ms: number) => {
 			if (ms <= 1) return ask();
 			const when = performance.now() + ms;

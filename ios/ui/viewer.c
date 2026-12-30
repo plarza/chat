@@ -711,6 +711,15 @@ static void acted(int what, int n, int i) {
 }
 static uint64_t which(int what, int n) { return (void)what, (void)n, v.on && v.count ? aza_hash(aza_str(id_of(v.items[v.at]))) : 0; }
 
+static bool key(int k) {                                      // to the next picture and the one before; a space stops a video and lets it go on
+  if (k == 'l' || k == 'r') {
+    int by = (k == 'r') != text_right ? 1 : -1;
+    if (settled() && v.at + by >= 0 && v.at + by < v.count) turns(by), v.side.to = 0;
+    return az_wake(), true;
+  }
+  if (k == ' ' && v.film) return film_plays(!v.plays), az_wake(), true;
+  return false;
+}
 void open_viewer(Talk *t, const Item *i, Rect from, AzCorners round, bool (*where)(void *of, const Item *i, Rect *r), void *of) {
   if (!i || (i->m.said != SAID_IMAGE && i->m.said != SAID_VIDEO)) return;
   shut();
@@ -724,7 +733,7 @@ void open_viewer(Talk *t, const Item *i, Rect from, AzCorners round, bool (*wher
   v.z = (Spring){1, 1, 0};
   v.chrome = true;
   az_card_open(&v.card);
-  ui_over(&(Over){.name = "Photo", .draw = draw, .back = goes_back, .pinch = pinch, .light = true});
+  ui_over(&(Over){.key = key, .name = "Photo", .draw = draw, .back = goes_back, .pinch = pinch, .light = true});
   arrives();
   az_wake();
 }

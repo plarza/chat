@@ -103,6 +103,7 @@ Theme theme_with(const Looks *l, bool dark) {
 }
 
 float screen_high = 874;
+bool ui_mouse;
 Color mine_at(float y) {
   float k = clampf(y / maxf(screen_high, 1), 0, 1);
   Color top = theme.dark ? mix(theme.mine, .22f, WHITE) : mix(theme.mine, .62f, RGB(0x5ac8fa));
@@ -116,7 +117,8 @@ static void shown(void) {                                     // the parts of th
   az_skin_set(&(AzSkin){.light = !t->dark, .ground = t->main, .raised = t->floating, .ink = t->fg, .faint = solid(t->muted, t->main), .fainter = solid(t->subtle, t->main), .line = t->line,
                         .accent = t->accent, .on_accent = t->accent_fg, .red = t->danger, .group = t->sunken, .text = text_scale});
   az_menu_accent = t->accent;
-  az_menu_ground = t->dark ? t->main : t->main.b > .999f ? RGB(0xf2f2f7) : mix(t->main, .05f, RGB(0x000040)), az_menu_group = t->dark ? maxf(t->main.r, t->main.g) < .02f ? RGB(0x1c1c1e) : mix(t->main, .08f, WHITE) : t->main;   // rows on cards, as a page of settings is
+  bool lies = ui_mouse && t->dark && maxf(t->main.r, t->main.g) < .02f;   // in a window it lies on the page, and black on black is no thing
+  az_menu_ground = lies ? RGB(0x1c1c1e) : t->dark ? t->main : t->main.b > .999f ? RGB(0xf2f2f7) : mix(t->main, .05f, RGB(0x000040)), az_menu_group = lies ? RGB(0x2c2c2e) : t->dark ? maxf(t->main.r, t->main.g) < .02f ? RGB(0x1c1c1e) : mix(t->main, .08f, WHITE) : t->main;   // rows on cards, as a page of settings is
   theme_turn++;
 }
 void theme_again(void) { shown(); }

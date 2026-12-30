@@ -46,6 +46,8 @@ export interface SessionState {
 	error?: string;
 	/** A newer version's worker waits for the store: reload onto it. */
 	reload?: boolean;
+	/** With `reload`: only once the tab is looked at again. */
+	later?: boolean;
 }
 
 export const expiredLogin = 'Sign-in changed. Select the homeserver again.';

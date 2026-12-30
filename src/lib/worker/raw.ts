@@ -26,7 +26,7 @@ const own: Record<string, (arg: any) => unknown> = {
 handle('asked', async ({ method, arg }: { method: string; arg: any }, tab) => {
 	try {
 		if (!OPEN.has(method)) await signedIn();
-		return { value: await (own[method] ?? methods.get(method)!)(arg, tab) };
+		return { value: await (own[method] ? own[method](arg) : methods.get(method)!(arg, tab)) };
 	} catch (e) {
 		if (e instanceof WebAssembly.RuntimeError) throw e;
 		const { errcode, status, body, network } = e as { errcode?: string; status?: number; body?: unknown; network?: boolean };

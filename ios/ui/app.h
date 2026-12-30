@@ -16,6 +16,9 @@
 AzApp ui_open(void);                                          // what the host shows
 // In a window with a mouse the list stands beside the conversation wherever there is room for both, and what is told about a chat on the other side of it.
 extern bool ui_mouse;                                         // the host has one: said before ui_open
+extern void (*ui_call)(const char *room);                     // begins a call there, or joins it: the host's, NULL where it can't
+extern void (*ui_call_at)(Rect r, float round);               // while there is one: where it stands. A width of 0: nowhere just now
+void ui_calls(const char *room);                              // one goes on in that chat; NULL: none any more
 typedef enum { KEY_SEEK, KEY_FIND, KEY_NEW, KEY_SETTINGS, KEY_DETAILS, KEY_NEXT, KEY_BEFORE } UiKey;
 bool ui_key(UiKey k);                                         // of a keyboard; false: not now
 void ui_drops(bool on);                                       // files are held over the window, to be let go of
@@ -219,6 +222,7 @@ typedef struct {
   void (*draw)(float w, float h, Rect safe);
   void (*back)(void);                                         // it is to go: when it has, ui_over(NULL)
   void (*pinch)(AzPhase phase, float scale, float x, float y);   // or NULL
+  bool (*key)(int key);                                       // of a keyboard; or NULL. True: it was its
   bool light;                                                 // the clock over it is white: its own ground is black, whatever the theme
 } Over;
 void ui_over(const Over *o);                                  // copied

@@ -304,6 +304,9 @@ static int icon_now = -1;
 const char *icon_picture(int i) {                             // Chunky.png, Lattice.png and Smile.png beside the app
   static char keys[ICON_COUNT][1100];
   if (*keys[i]) return keys[i];
+#ifdef __wasm__
+  return snprintf(keys[i], sizeof *keys, "file:%s.png", ICONS[i].name), keys[i];
+#endif
   CFStringRef name = CFStringCreateWithCString(NULL, ICONS[i].name, kCFStringEncodingUTF8);
   CFBundleRef app = CFBundleGetMainBundle();
   CFURLRef url = app ? CFBundleCopyResourceURL(app, name, CFSTR("png"), NULL) : NULL;
