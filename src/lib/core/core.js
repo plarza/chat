@@ -82,6 +82,27 @@ export class Client {
         }
     }
     /**
+     * The same as C reads it: text in UTF-8, numbers in 64 bits (ios/core/rows.h).
+     * @param {string} method
+     * @param {string} arg
+     * @returns {Promise<Uint8Array>}
+     */
+    listRaw(method, arg) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(method, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(arg, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.client_listRaw(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        return ret;
+    }
+    /**
      * A request whose answer is a list: rows, as an update has them.
      * @param {string} method
      * @param {string} arg
@@ -154,6 +175,17 @@ export class Client {
             throw e;
         }
         const ret = wasm.client_open(ptr0, len0, ptr1, len1, ptr2, len2);
+        return ret;
+    }
+    /**
+     * A picture small, if it is on the device.
+     * @param {string} source
+     * @returns {Promise<Uint8Array | undefined>}
+     */
+    preview(source) {
+        const ptr0 = passStringToWasm0(source, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.client_preview(this.__wbg_ptr, ptr0, len0);
         return ret;
     }
     /**
@@ -268,10 +300,11 @@ export class Feed {
     }
     /**
      * The next update, once there is one. Undefined once the account is closed.
+     * @param {boolean | null} [raw]
      * @returns {Promise<any>}
      */
-    next() {
-        const ret = wasm.feed_next(this.__wbg_ptr);
+    next(raw) {
+        const ret = wasm.feed_next(this.__wbg_ptr, isLikeNone(raw) ? 0xFFFFFF : raw ? 1 : 0);
         return ret;
     }
 }
@@ -1343,7 +1376,7 @@ function __wbg_get_imports() {
         },
         __wbindgen_generic_0000000000000004: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("IDBVersionChangeEvent")], shim_idx: 174, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__29);
+            const ret = makeMutClosure(arg0, arg1, wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__31);
             return ret;
         },
         __wbindgen_generic_0000000000000005: function(arg0, arg1) {
@@ -1405,8 +1438,8 @@ function wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bin
     }
 }
 
-function wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__29(arg0, arg1, arg2) {
-    const ret = wasm.wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__29(arg0, arg1, arg2);
+function wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__31(arg0, arg1, arg2) {
+    const ret = wasm.wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__31(arg0, arg1, arg2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }

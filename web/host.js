@@ -16,9 +16,8 @@ export function host({ core, text, wake }) {
   const memory = () => new Uint8Array(core().memory.buffer), view = () => new DataView(core().memory.buffer)
   const say = (s, to, size) => { const b = encode(s).slice(0, size - 1); memory().set(b, to); memory()[to + b.length] = 0 }
   let paper
-  const work = () => { core().web_work(); wake() }
   return {
-    now: () => performance.now(), soon: ms => { ms > 1 ? setTimeout(work, ms) : queueMicrotask(() => port.port2.postMessage(0)); port.port1.onmessage = work },
+    now: () => performance.now(),
     cf_first: s => { const t = text(s); for (const { segment } of new Intl.Segmenter(INTL).segment(t)) return encode(segment).length; return 0 },
     cf_upper: (s, to, size) => say(text(s).toLocaleUpperCase(), to, size),
     cf_said: (what, to, size) => say(what === 0 ? INTL : what === 1 ? (1.5).toLocaleString(INTL)[1] : [0, 1, 2, 3, 4, 5, 6].map(d => new Date(2023, 0, 1 + d).toLocaleDateString(INTL, { weekday: 'narrow' })).join(' '), to, size),
@@ -34,7 +33,6 @@ export function host({ core, text, wake }) {
     keep: (name, v) => v ? localStorage.setItem('chat.' + text(name), text(v)) : localStorage.removeItem('chat.' + text(name)),
   }
 }
-const port = new MessageChannel()
 
 // ---- WASI, preview 1: as much of it as files in memory need
 export function wasi(core) {
@@ -79,7 +77,13 @@ export function wasi(core) {
   }
   return calls
 }
-// The made-up account of the tests, until the engine is here.
+// Whether the engine has an account: then C is to open it, whatever it kept of it. The key in it opens nothing, the real one is the worker's.
+export function account(is) {
+  for (const f of ['tmp', 'chat']) folders.add(f)
+  if (!is) localStorage.removeItem('chat.account')
+  else if (!localStorage.getItem('chat.account')) localStorage.setItem('chat.account', 'k' + JSON.stringify({ folder: 'chat/web', key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }))
+}
+// The made-up account of the tests.
 export async function begin() {
   const names = await fetch('files.json').then(r => r.json())
   await Promise.all(names.map(async n => files.set(n, new Uint8Array(await (await fetch('files/' + n)).arrayBuffer()))))

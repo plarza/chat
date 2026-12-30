@@ -16,6 +16,10 @@ export class Client {
     deviceId(): string;
     homeserver(): string;
     /**
+     * The same as C reads it: text in UTF-8, numbers in 64 bits (ios/core/rows.h).
+     */
+    listRaw(method: string, arg: string): Promise<Uint8Array>;
+    /**
      * A request whose answer is a list: rows, as an update has them.
      */
     list(method: string, arg: string): Promise<Uint8Array>;
@@ -32,6 +36,10 @@ export class Client {
      * Opens an account and starts syncing. `origin`: the page's own address.
      */
     static open(prefix: string, key: Uint8Array | number[], origin: string): Promise<Client>;
+    /**
+     * A picture small, if it is on the device.
+     */
+    preview(source: string): Promise<Uint8Array | undefined>;
     /**
      * Sends a file (`args` as `OutgoingAttachment` without its bytes).
      */
@@ -65,7 +73,7 @@ export class Feed {
     /**
      * The next update, once there is one. Undefined once the account is closed.
      */
-    next(): Promise<any>;
+    next(raw?: boolean | null): Promise<any>;
 }
 
 /**
@@ -150,9 +158,11 @@ export interface InitOutput {
     readonly client_deviceId: (a: number) => [number, number];
     readonly client_homeserver: (a: number) => [number, number];
     readonly client_list: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly client_listRaw: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly client_logout: (a: number, b: number, c: number) => any;
     readonly client_media: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly client_open: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
+    readonly client_preview: (a: number, b: number, c: number) => any;
     readonly client_sendAttachment: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
     readonly client_uploadMedia: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly client_userId: (a: number) => [number, number];
@@ -161,7 +171,7 @@ export interface InitOutput {
     readonly deleteStores: (a: number, b: number) => any;
     readonly discover: (a: number, b: number) => any;
     readonly feed_end: (a: number) => void;
-    readonly feed_next: (a: number) => any;
+    readonly feed_next: (a: number, b: number) => any;
     readonly finishOAuth: (a: number, b: number) => any;
     readonly hasNewSession: () => number;
     readonly loginPassword: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
@@ -194,7 +204,7 @@ export interface InitOutput {
     readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___f64__f64______true_: (a: number, b: number, c: number, d: number) => void;
     readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___js_sys_d49361d8f5e023b9___Function_fn_wasm_bindgen_c399b674afdd54f0___JsValue_____wasm_bindgen_c399b674afdd54f0___sys__Undefined___js_sys_d49361d8f5e023b9___Function_fn_wasm_bindgen_c399b674afdd54f0___JsValue_____wasm_bindgen_c399b674afdd54f0___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true_: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__29: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___wasm_bindgen_c399b674afdd54f0___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_c399b674afdd54f0___JsError___true__31: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke___web_sys_63753bb7589d3176___features__gen_Event__Event______true_: (a: number, b: number, c: any) => void;
     readonly wasm_bindgen_c399b674afdd54f0___convert__closures_____invoke_______true_: (a: number, b: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

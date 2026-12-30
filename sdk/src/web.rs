@@ -88,6 +88,17 @@ impl Client {
         Ok(js_sys::Uint8Array::from(&crate::list(&self.inner, &method, &arg, true).await?[..]))
     }
 
+    /// The same as C reads it: text in UTF-8, numbers in 64 bits (ios/core/rows.h).
+    #[wasm_bindgen(js_name = listRaw)]
+    pub async fn list_raw(&self, method: String, arg: String) -> JsResult<js_sys::Uint8Array> {
+        Ok(js_sys::Uint8Array::from(&crate::list(&self.inner, &method, &arg, false).await?[..]))
+    }
+
+    /// A picture small, if it is on the device.
+    pub async fn preview(&self, source: String) -> JsResult<Option<js_sys::Uint8Array>> {
+        Ok(self.inner.pages.reader.preview(&source).await.map_err(Error::from)?.map(|b| js_sys::Uint8Array::from(&b[..])))
+    }
+
     /// Watches a topic (`live`).
     pub fn watch(&self, topic: &str) -> JsResult<Feed> {
         Ok(Feed(std::rc::Rc::new(crate::live::Feed::open(&self.inner, topic)?)))
@@ -143,10 +154,10 @@ pub struct Feed(std::rc::Rc<crate::live::Feed>);
 #[wasm_bindgen]
 impl Feed {
     /// The next update, once there is one. Undefined once the account is closed.
-    pub fn next(&self) -> js_sys::Promise {
+    pub fn next(&self, raw: Option<bool>) -> js_sys::Promise {
         let feed = self.0.clone();
         wasm_bindgen_futures::future_to_promise(async move {
-            Ok(match feed.next(true).await? {
+            Ok(match feed.next(!raw.unwrap_or(false)).await? {
                 Some(b) => js_sys::Uint8Array::from(&b[..]).into(),
                 None => JsValue::UNDEFINED,
             })

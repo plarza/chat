@@ -107,6 +107,9 @@ impl From<Error> for wasm_bindgen::JsValue {
         if let Some(s) = e.status() {
             let _ = js_sys::Reflect::set(&err, &"status".into(), &(s as f64).into());
         }
+        if matches!(e, Error::Network(_)) {
+            let _ = js_sys::Reflect::set(&err, &"network".into(), &true.into());
+        }
         if let Error::Server { body, .. } = &e
             && let Ok(s) = serde_json::to_string(body)
         {

@@ -1,0 +1,12 @@
+// The page's own part and the engine's worker, each as one file: bun web/bundle.ts OUT [fake]
+import { join, resolve } from 'node:path';
+const out = resolve(process.argv[2]), root = resolve(import.meta.dir, '..'), fake = process.argv[3] === 'fake';
+const made = await Bun.build({
+	entrypoints: [join(root, 'web/page.ts'), ...(fake ? [] : [join(root, 'src/lib/worker/index.ts')])],
+	define: { FAKE: String(fake) },
+	outdir: out, target: 'browser', format: 'esm', minify: true, naming: '[name].js',
+	plugins: [{ name: 'wasm beside it', setup: (b) => { b.onResolve({ filter: /\.wasm\?url$/ }, () => ({ path: 'core', namespace: 'beside' })); b.onLoad({ filter: /.*/, namespace: 'beside' }, () => ({ contents: 'export default new URL("core.wasm", self.location.href).href', loader: 'js' })); } }],
+});
+if (!made.success) { console.error(made.logs.map(String).join('\n')); process.exit(1); }
+await Bun.$`mv ${join(out, 'page.js')} ${join(out, 'host.js')}`;
+if (!fake) await Bun.$`mv ${join(out, 'index.js')} ${join(out, 'worker.js')} && cp ${join(root, 'src/lib/core/core_bg.wasm')} ${join(out, 'core.wasm')}`.quiet();

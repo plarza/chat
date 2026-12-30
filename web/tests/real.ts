@@ -1,0 +1,94 @@
+// The C app in Chrome on a real homeserver with real encryption: one person's screen used with a mouse and a keyboard, and what came of it looked for on the other's.
+// `bun web/tests/real.ts [PICTURES]`, after web/make.sh. The homeserver is a throwaway one (ios/tests/real.ts).
+import { join } from 'node:path';
+import { chromium, type Page } from '../../bench/node_modules/playwright-core';
+import { homeserver, PASSWORD } from '../../ios/tests/real';
+
+const root = join(import.meta.dir, '../build/page'), keep = process.argv[2];
+let bad = 0, shots = 0;
+const began = Date.now(), so = (is: unknown, what: string) => (console.log(`${is ? '✓' : '✗'} ${what}  ${((Date.now() - began) / 1000).toFixed(1)} s`), is || bad++, !!is);
+const newest = async () => { const all = [...new Bun.Glob('chromium-*/chrome-mac-arm64/*.app/Contents/MacOS/*').scanSync(`${process.env.HOME}/Library/Caches/ms-playwright`)].sort(); return `${process.env.HOME}/Library/Caches/ms-playwright/${all.at(-1)}`; };
+const browser = await chromium.launch({ executablePath: process.env.CHAT_CHROME ?? (await newest()), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal'] });
+const { url: hs, stop } = await homeserver();
+const api = async (method: string, path: string, token = '', body?: unknown) => (await (await fetch(`${hs}/_matrix/client/v3${path}`, { method, headers: { authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined })).json()) as any;
+const register = async (user: string) => {
+	const all = { username: user, password: PASSWORD, initial_device_display_name: 'by hand' }, { session } = await api('POST', '/register', '', all);
+	return (await api('POST', '/register', '', { ...all, auth: { type: 'm.login.registration_token', token: 'real', session } })).access_token as string;
+};
+const page_ = Bun.serve({ port: 0, async fetch(r) { const p = new URL(r.url).pathname, f = Bun.file(join(root, p === '/' ? 'index.html' : p)); return (await f.exists()) ? new Response(f) : new Response('', { status: 404 }); } });
+
+type Hot = { name: string; x: number; y: number; w: number; h: number };
+class Screen {
+	constructor(readonly p: Page, readonly who: string) {
+		p.on('console', (m) => { if (!/404|DevTools/.test(m.text())) console.log(`  [${who}]`, m.text().slice(0, 300)); });
+		p.on('pageerror', (e) => console.log(`  [${who}] threw`, (e.stack ?? e.message).slice(0, 600)));
+	}
+	hots = () => this.p.evaluate(() => (globalThis as any).touchable?.() ?? []) as Promise<Hot[]>;
+	async sees(what: string | RegExp, ms = 8192): Promise<Hot | undefined> {
+		for (const until = Date.now() + ms; ; await Bun.sleep(32)) {
+			const h = (await this.hots()).find((h) => (typeof what === 'string' ? h.name.includes(what) : what.test(h.name)));
+			if (h || Date.now() > until) return h;
+		}
+	}
+	async click(what: string | RegExp, how: { button?: 'right' } = {}) {
+		const h = await this.sees(what);
+		if (!h) return so(false, `${this.who}: nothing called ${what} to click on`);
+		await this.p.mouse.click(h.x + h.w / 2, h.y + h.h / 2, how);
+		await Bun.sleep(256);
+		return true;
+	}
+	async shot(name: string) { if (keep) await this.p.screenshot({ path: join(keep, `${++shots}-${this.who}-${name}.png`) }); }
+}
+const screen = async (who: string) => {
+	const c = await browser.newContext({ viewport: { width: 1280, height: 820 } }), p = await c.newPage(), s = new Screen(p, who);
+	await p.goto(page_.url.href);
+	return s;
+};
+async function signIn(s: Screen, user: string) {
+	await s.click('Server') || await s.click(/matrix\.aza\.network/);
+	await s.p.keyboard.press('Meta+a');
+	await s.p.keyboard.type(hs);
+	await s.p.keyboard.press('Enter');
+	await s.sees(/[Pp]assword/, 16384);
+	await Bun.sleep(256);
+	await s.p.keyboard.type(user);
+	await s.p.keyboard.press('Enter');
+	await s.p.keyboard.type(PASSWORD);
+	await s.p.keyboard.press('Enter');
+}
+try {
+	const [mira, tobi] = await Promise.all([register('mira'), register('tobi')]);
+	const { room_id } = await api('POST', '/createRoom', mira, { name: 'kitchen', invite: ['@tobi:test.local'], initial_state: [{ type: 'm.room.encryption', content: { algorithm: 'm.megolm.v1.aes-sha2' } }] });
+	await api('POST', `/join/${encodeURIComponent(room_id)}`, tobi, {});
+	const [a, b] = await Promise.all([screen('mira'), screen('tobi')]);
+	so(await a.sees(/Sign in|Continue|Get started/i, 16384), 'the sign-in is there');
+	await a.shot('sign-in');
+	await Promise.all([signIn(a, 'mira'), signIn(b, 'tobi')]);
+	so(await a.sees(/^kitchen/, 16384), 'mira is signed in and sees her chat');
+	so(await b.sees(/^kitchen/, 16384), 'tobi too');
+	await a.shot('signed-in');
+	await Promise.all([a.click(/^kitchen/), b.click(/^kitchen/)]);
+	await a.p.keyboard.type('Is there any coffee left?');
+	await a.p.keyboard.press('Enter');
+	so(await a.sees(/Is there any coffee left/), 'what she wrote stands there');
+	so(await b.sees(/coffee left/, 16384), 'and reached him, encrypted');
+	await b.p.keyboard.type('Half a pot ☕️');
+	await b.p.keyboard.press('Enter');
+	so(await a.sees(/Half a pot/, 16384), 'his answer reached her');
+	await a.shot('talk'), await b.shot('talk');
+	const at = Date.now();
+	await a.p.reload();
+	so(await a.sees(/^kitchen/, 16384), `after a reload she is still signed in (${Date.now() - at} ms)`);
+	await a.click(/^kitchen/);
+	so(await a.sees(/Half a pot/), 'and reads what was said');
+	await a.shot('again');
+	const second = new Screen(await a.p.context().newPage(), 'mira’s second tab');
+	await second.p.goto(page_.url.href);
+	so(await second.sees(/^kitchen/, 16384), 'a second tab has the same account');
+} finally {
+	await Promise.race([browser.close(), Bun.sleep(4000)]);
+	page_.stop(true);
+	await stop();
+}
+console.log(bad ? `${bad} wrong` : 'all good');
+process.exit(bad ? 1 : 0);

@@ -11,6 +11,7 @@ import './calls';
 import './api';
 import './media';
 import './notify';
+import { rawTopic } from './raw';
 
 // A trap leaves the engine unusable: memory may be damaged, and locks taken at the time stay taken
 // (WebAssembly doesn't unwind). Said as an uncaught error, which has the tab start another worker.
@@ -28,7 +29,7 @@ self.addEventListener('unhandledrejection', (e) => {
 });
 
 /** Asked for before there's an account, or whoever's it is. */
-const PUBLIC = new Set(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus', 'ping']);
+const PUBLIC = new Set(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus', 'ping', 'asked']);
 /** Done again they'd do something else: a reaction would come off, a second chat be made. */
 const ONCE = new Set(['react', 'createRoom', 'forward', 'enableRecovery', 'resetRecoveryKey', 'resetIdentity', 'confirmIdentityReset', 'startSas', 'startCall', 'finishOAuth', 'loginPassword']);
 
@@ -38,7 +39,7 @@ serve(workerName, async () => {
 		kept: true,
 		async call(method, { arg, device }: { arg: unknown; device?: string }, tab, _n, again) {
 			// Asked of a worker that's gone, which may have done it.
-			if (again && ONCE.has(method)) throw new Error('The connection to the client restarted');
+			if (again && (ONCE.has(method) || (method === 'asked' && (ONCE.has((arg as { method: string }).method) || ONCE.has((arg as { arg?: { method: string } }).arg?.method ?? ''))))) throw new Error('The connection to the client restarted');
 			if (!PUBLIC.has(method)) {
 				await signedIn();
 				// Asked for another account, before a worker that broke and a sign-in since.
@@ -53,7 +54,7 @@ serve(workerName, async () => {
 			}
 		},
 		live(topic: string): Source {
-			return local(topic) ?? watch(topic);
+			return local(topic) ?? rawTopic(topic) ?? watch(topic);
 		},
 		settle
 	};

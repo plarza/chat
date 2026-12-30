@@ -74,7 +74,7 @@ export async function call<T = unknown>(method: string, arg?: unknown): Promise<
 export const list = (method: string, arg?: unknown) => requireClient().list(method, json(arg));
 
 /** Watches a topic of the engine's, from account to account: the first update of each says so. */
-export function watch(topic: string): Source {
+export function watch(topic: string, raw = false): Source {
 	let ended = false;
 	let failed = false;
 	let feed: Feed | undefined;
@@ -87,7 +87,7 @@ export function watch(topic: string): Source {
 				if (ended || failed) return;
 				if (!feed) feed = (from = ctx.client!).watch(topic);
 				// Said once. Asked again it would only fail again.
-				const update = (await feed.next().catch((e: unknown) => {
+				const update = (await feed.next(raw).catch((e: unknown) => {
 					failed = true;
 					throw e;
 				})) as Uint8Array | undefined;
