@@ -207,10 +207,8 @@ static void open_page(NSString *url, NSString *scheme, void (^said)(NSString *ca
 void host_web_sign_in(const char *url, const char *scheme, void (*got)(void *, const char *, const char *), void *of) {
   open_page(words(url), words(scheme), ^(NSString *callback, NSString *problem) { with_lock(^{ got(of, callback.UTF8String, problem.UTF8String); }); });
 }
-// The same kind of window: it is the only one over an app that knows whom Safari, or signing in, has signed in. It never comes back by itself.
-void host_web_page(const char *url) {
-  open_page(words(url), @"network.aza.chat", ^(NSString *callback, NSString *problem) { if (problem.length) say_wrong(problem); });
-}
+// In Safari, as before: it knows who is signed in there, and iOS doesn't ask whether Chat may "sign in" with it.
+void host_web_page(const char *url) { host_open(url); }
 
 // ---- the icon
 

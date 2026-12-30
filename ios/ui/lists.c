@@ -29,13 +29,13 @@ static void people_draw(void *of, float w, float h, Rect safe) {
     TextStyle small = {.size = sized(13), .weight = 400, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS};
     float wide = *when ? az_text(w - MARGIN, y + row / 2 + small.size * .355f, when, small) + 12 : 0;
     avatar((Rect){MARGIN, y + (row - FACE) / 2, FACE, FACE}, q->face, q->name, q->id, 1);
-    kit_text(MARGIN + FACE + 10, y + row / 2 + sized(15) * .355f, q->name, sized(15), 500, theme.fg, w - 2 * MARGIN - FACE - 10 - wide);
+    kit_text(MARGIN + FACE + 10, y + row / 2 + sized(15) * .355f, q->name, 15, 500, theme.fg, w - 2 * MARGIN - FACE - 10 - wide);
     az_hot((Rect){0, y, w, row}, HIT_CARD_OF, 1 << 16 | i, *when ? say("%s, %s", q->name, when) : q->name);
   }
   az_unclip();
   float x = MARGIN;
   if (p->key) kit_emoji(p->key, x + 14, 38, 28, 1), x += 36;
-  kit_text(x, 38 + sized(17) * .355f, p->title, sized(17), 600, theme.fg, w - x - MARGIN);
+  kit_text(x, 38 + sized(17) * .355f, p->title, 17, 600, theme.fg, w - x - MARGIN);
   az_scroll_area(&p->scroll, (Rect){0, top, w, h - top}, p->count * row + 24 + bottom - (h - top));
 }
 static People *shown_people;
@@ -154,7 +154,7 @@ static void draw_card(const Card *c, int i, float y, float w) {
   az_fill((Rect){MARGIN, y, w - 2 * MARGIN, c->high}, CORNER, theme.sunken);
   avatar((Rect){MARGIN + PAD, at, 34, 34}, m->face, m->name, m->who, 1);
   float base = at + sized(15) * .95f, wide = az_text(right, base, list_time(c->item->at), (TextStyle){.size = sized(12), .weight = 500, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS});
-  kit_text(x, base, m->name, sized(15), 600, theme.fg, right - x - wide - 8);
+  kit_text(x, base, m->name, 15, 600, theme.fg, right - x - wide - 8);
   at += sized(15) * 1.25f + 3;
   if (is_picture(m)) {
     Rect r = {x, at + 4, right - x, c->picture};
@@ -171,8 +171,8 @@ static void draw_card(const Card *c, int i, float y, float w) {
     const char *detail = voice && m->lasts ? lasts_of(m->lasts) : m->said == SAID_FILE && m->bytes ? size_of(m->bytes) : NULL;
     az_fill((Rect){x, mid - 18, 36, 36}, 18, fade(theme.fg, .08f));
     az_icon(m->said == SAID_FILE ? file_icon(m->file) : AZ_AUDIO_LINES, x + 18, mid, 17, theme.fg);
-    kit_text(x + 46, detail ? mid - 2 : mid + sized(15) * .355f, voice ? "Voice message" : m->file, sized(15), 500, theme.fg, right - x - 46);
-    if (detail) kit_text(x + 46, mid + sized(13) + 2, detail, sized(13), 400, theme.subtle, right - x - 46);
+    kit_text(x + 46, detail ? mid - 2 : mid + sized(15) * .355f, voice ? "Voice message" : m->file, 15, 500, theme.fg, right - x - 46);
+    if (detail) kit_text(x + 46, mid + sized(13) + 2, detail, 13, 400, theme.subtle, right - x - 46);
     at += high + 6;
   }
   if (c->words) {
@@ -181,7 +181,7 @@ static void draw_card(const Card *c, int i, float y, float w) {
     az_rich_draw(c->words, x, at, &ink, 1);
     at += card_words(c);
   }
-  if (m->said == SAID_POLL) kit_text(x, at + sized(13) + 2, m->answer_count == 1 ? "1 answer" : say("%d answers", m->answer_count), sized(13), 400, theme.subtle, right - x);
+  if (m->said == SAID_POLL) kit_text(x, at + sized(13) + 2, m->answer_count == 1 ? "1 answer" : say("%d answers", m->answer_count), 13, 400, theme.subtle, right - x);
   char line[256];
   az_hot((Rect){MARGIN, y, w - 2 * MARGIN, c->high}, HIT_CARD_OF, i, say("%s: %s", m->name, message_words(m, line, sizeof line)));
   if (card < 0) return;
@@ -208,7 +208,7 @@ static void pins_draw(void *of, float w, float h, Rect safe) {
   if (!p->count && talk_ready(p->talk)) kit_empty(w, HEADED + 40, AZ_PIN, "Nothing pinned", NULL);
   az_unclip();
   kit_text((w - az_text_width(p->count > 1 ? say("%d pinned messages", p->count) : "Pinned", (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f,
-           p->count > 1 ? say("%d pinned messages", p->count) : "Pinned", sized(17), 600, theme.fg, w - 2 * MARGIN);
+           p->count > 1 ? say("%d pinned messages", p->count) : "Pinned", 17, 600, theme.fg, w - 2 * MARGIN);
   az_scroll_area(&p->scroll, (Rect){0, HEADED, w, h - HEADED}, all + 24 + bottom - (h - HEADED));
 }
 static void pins_gone(void *of) {
@@ -326,7 +326,7 @@ static void days_draw(void *of, float w, float h, Rect safe) {
     float y = LETTERS + m->y - d->scroll.at;
     if (y + m->high < LETTERS || y > h) continue;
     if (!m->known) m->known = true, m->has = talk_days(d->talk, m->at);
-    kit_text(MARGIN + 8, y + 32, month_of(m->at), sized(17), 600, theme.fg, w - 2 * MARGIN);
+    kit_text(MARGIN + 8, y + 32, month_of(m->at), 17, 600, theme.fg, w - 2 * MARGIN);
     for (int k = 0; k < m->days; k++) {
       int place = m->first + k, n = i << 5 | k;
       float x = MARGIN + (w - 2 * MARGIN) / 7 * (place % 7 + .5f), cy = y + NAMED + (place / 7 + .5f) * row, disc = 40 * (1 - .06f * az_press(HIT_CALENDAR, n));
@@ -341,7 +341,7 @@ static void days_draw(void *of, float w, float h, Rect safe) {
   }
   az_unclip();
   const char *title = "Go to a day";
-  kit_text((w - az_text_width(title, (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f, title, sized(17), 600, theme.fg, w);
+  kit_text((w - az_text_width(title, (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f, title, 17, 600, theme.fg, w);
   for (int i = 0; i < 7; i++)
     az_text(MARGIN + (w - 2 * MARGIN) / 7 * (i + .5f), 84, d->letters[i], (TextStyle){.size = sized(12), .weight = 600, .color = theme.subtle, .flags = TEXT_CENTER});
   az_fill((Rect){0, LETTERS - .5f, w, .5f}, 0, theme.line);
