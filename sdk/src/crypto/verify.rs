@@ -31,14 +31,24 @@ fn verification(c: &Client) -> Option<Verification> {
     c.olm.get_verification(&user, cur.flow.as_deref()?)
 }
 
+/// None is going on: there is none, or what is shown of the last one is only how it ended, and gives way to a new request.
+fn free(c: &Client) -> bool {
+    c.verification.borrow().flow.is_none()
+        || match verification(c) {
+            Some(Verification::SasV1(s)) => s.is_done() || s.is_cancelled(),
+            Some(Verification::QrV1(q)) if q.is_done() || q.is_cancelled() => true,
+            _ => request(c).is_none_or(|r| r.is_done() || r.is_cancelled()),
+        }
+}
+
 /// After each sync: a new request someone sent, or a change in the one going on.
 pub fn poll(c: &Client) {
-    let cur = c.verification.borrow().clone();
-    if cur.flow.is_none() {
+    if free(c) {
         // A request from another device of ours, or another person.
         let Ok(me) = ruma::UserId::parse(c.me.as_str()) else { return };
         if let Some(r) = c.olm.get_verification_requests(&me).into_iter().find(|r| !r.we_started() && !r.is_ready() && !r.is_cancelled() && !r.is_done()) {
             *c.verification.borrow_mut() = Current { user: Some(r.other_user().to_string()), flow: Some(r.flow_id().as_str().to_owned()) };
+            *c.qr.borrow_mut() = None;
             watch(c, r);
         }
         return;
@@ -49,12 +59,13 @@ pub fn poll(c: &Client) {
 pub fn to_device(c: &Client, ev: &Value) {
     // A request from someone other than us arrives as a to-device message too.
     if ev["type"] == "m.key.verification.request"
-        && c.verification.borrow().flow.is_none()
+        && free(c)
         && let (Some(sender), Some(tx)) = (ev["sender"].as_str(), ev["content"]["transaction_id"].as_str())
         && let Ok(user) = ruma::UserId::parse(sender)
         && let Some(r) = c.olm.get_verification_request(&user, tx)
     {
         *c.verification.borrow_mut() = Current { user: Some(sender.to_owned()), flow: Some(tx.to_owned()) };
+        *c.qr.borrow_mut() = None;
         watch(c, r);
     }
 }
@@ -166,7 +177,10 @@ pub fn show(c: &Client) {
                 "deviceName": other_device_data.display_name(),
             }
         }),
-        VerificationRequestState::Ready { .. } => {
+        // To the crate the request has gone on as soon as our code is made, though nobody has read it: either way is still open.
+        s if matches!(&s, VerificationRequestState::Ready { .. })
+            || matches!(&s, VerificationRequestState::Transitioned { verification: Verification::QrV1(qr), .. } if matches!(qr.state(), QrVerificationState::Started)) =>
+        {
             let qr = c.qr.borrow().clone();
             match qr {
                 Some(bytes) => json!({ "step": "ready", "qr": bytes }),

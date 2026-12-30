@@ -63,9 +63,9 @@ impl Content {
     /// Its one line, for the chat list and quotes.
     pub fn preview(&self) -> String {
         match self {
-            Content::Text { say: Say::Emote, body, .. } => format!("* {body}"),
-            Content::Text { body, .. } => body.clone(),
-            Content::Media { caption: Some(c), .. } if !c.is_empty() => c.clone(),
+            Content::Text { say: Say::Emote, body, .. } => format!("* {}", named(body)),
+            Content::Text { body, .. } => named(body),
+            Content::Media { caption: Some(c), .. } if !c.is_empty() => named(c),
             Content::Media { kind, filename, .. } => match kind {
                 File::Image => "Photo".into(),
                 File::Video => "Video".into(),
@@ -91,6 +91,31 @@ impl Content {
             _ => None,
         }
     }
+}
+
+/// Whom a text names is a link in it, "[Mira](https://matrix.to/#/@mira:aza.network)": in one line of it that's "@Mira", as it was written.
+fn named(text: &str) -> String {
+    const LINK: &str = "](https://matrix.to/#/@";
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find(LINK) {
+        let after = &rest[at + LINK.len()..];
+        match (rest[..at].rfind(['[', '\n']).filter(|&o| rest[o..].starts_with('[') && o + 1 < at), after.find(')')) {
+            (Some(open), Some(end)) => {
+                out.push_str(&rest[..open]);
+                let label = &rest[open + 1..at];
+                if !label.starts_with('@') {
+                    out.push('@');
+                }
+                out.push_str(label);
+                rest = &after[end + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..at + LINK.len()]);
+                rest = after;
+            }
+        }
+    }
+    out + rest
 }
 
 /// Another message in small: what a reply quotes, a thread's latest.

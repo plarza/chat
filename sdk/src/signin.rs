@@ -67,8 +67,13 @@ pub async fn start_oauth(
     name: &str,
     logo: Option<&str>,
 ) -> Result<String> {
+    start_oauth_on(redirect, client, name, logo, None).await
+}
+
+/// `on`: the device to go on with, after a sign-out that was soft.
+pub async fn start_oauth_on(redirect: &str, client: &str, name: &str, logo: Option<&str>, on: Option<&str>) -> Result<String> {
     let (serial, server) = FLOW.with_borrow_mut(Flow::begin)?;
-    let (url, challenge) = auth::start_oauth(&server, redirect, client, name, logo).await?;
+    let (url, challenge) = auth::start_oauth(&server, redirect, client, name, logo, on).await?;
     accept(serial, |f| {
         f.challenge = Some(challenge);
         url
@@ -95,11 +100,22 @@ pub async fn finish_oauth(callback: &str) -> Result<()> {
 }
 
 pub async fn login_password(user: &str, password: &str, device: &str) -> Result<()> {
+    login_password_on(user, password, device, None).await
+}
+
+pub async fn login_password_on(user: &str, password: &str, device: &str, on: Option<&str>) -> Result<()> {
     let (serial, server) = FLOW.with_borrow_mut(Flow::begin)?;
-    let session = auth::login_password(&server, user, password, device).await?;
+    let session = auth::login_password(&server, user, password, device, on).await?;
     accept(serial, |f| f.accepted = Some(session))
 }
 
+/// Whose sign-in waits for its store.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn accepted() -> Option<Value> {
+    FLOW.with_borrow(|f| f.accepted.as_ref().map(|s| json!({ "userId": s.user_id, "deviceId": s.device_id, "homeserver": s.homeserver })))
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn new_session_user() -> Option<String> {
     FLOW.with_borrow(|f| f.accepted.as_ref().map(|s| s.user_id.clone()))
 }

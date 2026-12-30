@@ -17,7 +17,7 @@ const TOPIC: &str = "timeline:!0:example.org";
 
 // These fixtures share the native engine thread and its single pending
 // sign-in. Reserve it through open(), then let the benchmarks run concurrently.
-async fn open_fixture(prefix: &str) -> Client {
+pub async fn open_fixture(prefix: &str) -> Client {
     static SIGN_IN: async_lock::Mutex<()> = async_lock::Mutex::new(());
     let _guard = SIGN_IN.lock().await;
     signin::fixture(Session {

@@ -148,8 +148,8 @@ impl Poller {
 pub async fn run(c: Client) {
     let mut poller = Poller::default();
     while !c.stopped.get() {
-        if c.api.is_signed_out() {
-            crate::session_ended(&c, false);
+        if let Some(soft) = c.api.is_signed_out() {
+            crate::session_ended(&c, soft);
             break;
         }
         let result = poller.step(&c).await;

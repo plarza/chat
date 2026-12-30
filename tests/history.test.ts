@@ -1,5 +1,5 @@
 // Every chat's whole history on the device, and search across it, end to end: the engine as the
-// iPhone runs it (native, through sdk/src/ffi.rs) against matrix.aza.network's homeserver (vmhs on
+// iPhone runs it (native, through sdk/src/capi.rs) against matrix.aza.network's homeserver (vmhs on
 // azalab-1, by tests/homeserver.ts).
 //
 //   bun test tests/history.test.ts      (needs ssh to azalab-1, and Rust)

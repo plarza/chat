@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 aza-build = { path = "../../.deps/protocol/kit/crates/build" }
+anyhow = "1"

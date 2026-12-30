@@ -70,7 +70,8 @@ pub struct Api {
     generation: Cell<u64>,
     shared: RefCell<Option<Rc<Shared>>>,
     versions: RefCell<SupportedVersions>,
-    signed_out: Cell<bool>,
+    /// The session is over; whether softly: everybody hears the same, whoever met it first.
+    signed_out: Cell<Option<bool>>,
 }
 
 pub fn encode(s: &str) -> String {
@@ -105,7 +106,7 @@ impl Api {
             generation: Cell::new(0),
             shared: RefCell::new(None),
             versions: RefCell::new(SupportedVersions::from_parts(&["v1.11".to_owned()], &Default::default())),
-            signed_out: Cell::new(false),
+            signed_out: Cell::new(None),
         })
     }
 
@@ -128,12 +129,13 @@ impl Api {
     pub fn set_versions(&self, versions: &[String], unstable: &std::collections::BTreeMap<String, bool>) {
         *self.versions.borrow_mut() = SupportedVersions::from_parts(versions, unstable);
     }
-    pub fn is_signed_out(&self) -> bool {
+    /// Whether it's over, and then whether softly.
+    pub fn is_signed_out(&self) -> Option<bool> {
         self.signed_out.get()
     }
     /// Stops every request from here on (sign-out).
     pub fn revoke(&self) {
-        self.signed_out.set(true);
+        self.signed_out.set(Some(false));
     }
 
     fn auth_headers(&self) -> Vec<(&'static str, String)> {
@@ -187,7 +189,7 @@ impl Api {
 
     /// Uploads `body` with progress, as any other request is sent: a stale token refreshed, a
     /// rate limit waited out. Abortable with `rt::abort(key)`.
-    pub async fn upload(&self, path: &str, content_type: &str, body: &[u8], progress: rt::Progress, timeout_ms: u64, key: &str) -> Result<rt::HttpResponse> {
+    pub async fn upload(&self, path: &str, content_type: &str, body: &crate::media::Blob, progress: rt::Progress, timeout_ms: u64, key: &str) -> Result<rt::HttpResponse> {
         let url = self.url(path);
         self.authed(Some(content_type), |headers| {
             let progress = progress.clone();
@@ -222,8 +224,8 @@ impl Api {
     /// A request whose answer is read as it comes. `None`: this server has no such thing.
     pub async fn stream(&self, path: &str, body: &[u8]) -> Result<Option<rt::Streamed>> {
         for again in [false, true] {
-            if self.signed_out.get() {
-                return Err(Error::SignedOut { soft: false });
+            if let Some(soft) = self.signed_out.get() {
+                return Err(Error::SignedOut { soft });
             }
             self.refresh_if_expiring().await?;
             let mut headers = self.auth_headers();
@@ -240,6 +242,31 @@ impl Api {
         Ok(None)
     }
 
+    /// Media, from this byte on, read as it comes. The token and rate limits are sorted out as for any other request.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn arriving(&self, path: &str, from: u64) -> Result<rt::Streamed> {
+        let url = self.url(path);
+        let answer = RefCell::new(None);
+        self.authed(None, |mut headers| {
+            headers.push(("accept-encoding", "identity".to_owned()));
+            if from > 0 {
+                headers.push(("range", format!("bytes={from}-")));
+            }
+            let (url, answer) = (&url, &answer);
+            async move {
+                let res = rt::stream_get(url, &headers).await?;
+                if (200..300).contains(&res.status) {
+                    let status = res.status;
+                    answer.replace(Some(res));
+                    return Ok(rt::HttpResponse { status, headers: vec![], body: vec![] });
+                }
+                res.whole().await
+            }
+        })
+        .await?;
+        answer.take().ok_or(Error::Cancelled)
+    }
+
     /// Runs a request with the session's token until it answers 2xx: refreshing the token
     /// before it expires and once on a 401 that says it's stale, and waiting out rate limits.
     async fn authed<'a, F, Fut>(&self, content_type: Option<&str>, mut request: F) -> Result<rt::HttpResponse>
@@ -250,8 +277,8 @@ impl Api {
         let mut limited = 0;
         let mut refreshed = false;
         loop {
-            if self.signed_out.get() {
-                return Err(Error::SignedOut { soft: false });
+            if let Some(soft) = self.signed_out.get() {
+                return Err(Error::SignedOut { soft });
             }
             self.refresh_if_expiring().await?;
             let generation = self.generation.get();
@@ -275,7 +302,7 @@ impl Api {
                         self.refresh(generation).await?;
                         continue;
                     }
-                    self.signed_out.set(true);
+                    self.signed_out.set(Some(soft));
                     return Err(Error::SignedOut { soft });
                 }
                 (Error::Server { retry_after_ms, .. }, 429) if limited < 3 => {
@@ -351,7 +378,7 @@ impl Api {
                     // a malformed request) isn't the server saying so.
                     let refused = matches!(&e, Error::Server { errcode, .. } if matches!(errcode.as_str(), "invalid_grant" | "invalid_client" | "unauthorized_client" | "M_UNKNOWN_TOKEN"));
                     if res.status == 401 || refused {
-                        self.signed_out.set(true);
+                        self.signed_out.set(Some(true));
                         return Err(Error::SignedOut { soft: true });
                     }
                     return Err(e);
@@ -377,7 +404,7 @@ impl Api {
                 if !(200..300).contains(&res.status) {
                     let e = server_error(res.status, &res.body, None);
                     if matches!(&e, Error::Server { errcode, .. } if errcode == "M_UNKNOWN_TOKEN" || errcode == "M_FORBIDDEN") {
-                        self.signed_out.set(true);
+                        self.signed_out.set(Some(true));
                         return Err(Error::SignedOut { soft: true });
                     }
                     return Err(e);

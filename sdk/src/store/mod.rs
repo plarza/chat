@@ -55,7 +55,7 @@ enum Write {
     Event { room: String, seq: i64, id: String, ts: u64, utd: Option<String>, v: Vec<u8>, text: Option<Text>, about: Vec<(String, bool)> },
     DelEvent(String, i64),
     ClearEvents(String),
-    File(String, std::sync::Arc<Vec<u8>>),
+    File(String, crate::media::Blob),
     DelFile(String),
 }
 
@@ -217,6 +217,8 @@ pub struct Hit {
     pub ts: u64,
     pub body: String,
     pub emotes: Option<String>,
+    /// Of a photo or a video: the picture to show it with.
+    pub still: Option<String>,
 }
 
 impl Store {
@@ -409,12 +411,16 @@ impl Store {
     /// All searches page by the same unique, time-ordered row number. Room and sender
     /// restrictions apply before LIMIT, even if a whole page would have been filtered out.
     pub async fn search(&self, term: String, rooms: Option<Vec<String>>, ignored: std::collections::BTreeSet<String>, before: Option<i64>, limit: u32, settled: bool) -> Result<Vec<Hit>> {
+        self.find(lookup::Request { term, rooms, ignored, before, limit, ..Default::default() }, settled).await
+    }
+
+    /// The same, also by who said it, when, and what it is.
+    pub async fn find(&self, request: lookup::Request, settled: bool) -> Result<Vec<Hit>> {
         // What's on screen is found, though its write may still be on its way. Not while history
         // comes in: writes are many then, and it's asked again anyway.
-        if before.is_none() && settled {
+        if request.before.is_none() && settled {
             self.db.write(|_| Ok(())).await?;
         }
-        let request = lookup::Request { term, rooms, ignored, before, limit };
         let codec = self.codec();
         self.call(move |c| request.run(c, codec.as_deref())).await
     }
@@ -531,7 +537,7 @@ impl Store {
     }
 
     /// Keeps a picture; those longest unseen go once there's no room.
-    pub async fn keep_media(&self, key: &str, bytes: std::sync::Arc<Vec<u8>>, mime: Option<String>) -> Result<()> {
+    pub async fn keep_media(&self, key: &str, bytes: crate::media::Blob, mime: Option<String>) -> Result<()> {
         let key = key.to_owned();
         let kept = self.media.write(move |tx| {
             tx.run("DELETE FROM media WHERE k = ?1", [&key])?;
@@ -576,6 +582,7 @@ impl Store {
 }
 
 mod lookup;
+pub use lookup::{Is, Request};
 pub mod pages;
 mod old;
 mod packs;
@@ -724,7 +731,7 @@ impl Batch {
     pub fn del_file(&mut self, key: &str) {
         self.writes.push(Write::DelFile(key.to_owned()));
     }
-    pub fn file(&mut self, key: &str, bytes: std::sync::Arc<Vec<u8>>) {
+    pub fn file(&mut self, key: &str, bytes: crate::media::Blob) {
         self.writes.push(Write::File(key.to_owned(), bytes));
     }
 }
@@ -1042,6 +1049,60 @@ fn search_pages_do_not_skip_messages_sent_in_the_same_millisecond() {
         }
         assert!(store.search("okay".into(), None, ["@a:x".into()].into(), None, 100, true).await.unwrap().is_empty());
         assert!(store.search("okay".into(), Some(vec![]), Default::default(), None, 100, true).await.unwrap().is_empty());
+        store.close();
+        std::fs::remove_dir_all(dir).unwrap();
+    });
+}
+
+#[test]
+fn a_search_keeps_to_who_when_and_what() {
+    tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+        let dir = std::env::temp_dir().join(format!("chat-sift-{}", std::process::id()));
+        let store = Store::open(dir.to_str().unwrap(), &[0; 32]).await.unwrap();
+        const DAY: u64 = 86_400_000;
+        let start = 20_000 * DAY;
+        for room in ["!a:x", "!b:x"] {
+            let mut batch = Batch::default();
+            for seq in 0..700_i64 {
+                let content = match seq % 7 {
+                    0 => serde_json::json!({ "msgtype": "m.image", "body": format!("IMG_{seq}.jpg"), "url": "mxc://x/p", "info": { "w": 4, "h": 3 } }),
+                    1 => serde_json::json!({ "msgtype": "m.file", "body": format!("plan {seq}.pdf"), "url": "mxc://x/f" }),
+                    2 => serde_json::json!({ "msgtype": "m.text", "body": format!("see https://example.org/{seq}") }),
+                    _ => serde_json::json!({ "msgtype": "m.text", "body": format!("hello {seq}") }),
+                };
+                let raw = serde_json::json!({
+                    "event_id": format!("${seq}{room}"), "type": "m.room.message", "sender": if seq % 2 == 0 { "@a:x" } else { "@b:x" },
+                    "origin_server_ts": start + seq as u64 * (DAY / 100), "content": content
+                }).to_string();
+                batch.event(room, &EvRecord { seq, raw, clear: None, shield: None, utd: None, txn: None, redacted_by: None }).unwrap();
+            }
+            store.commit(batch, false).await.unwrap();
+        }
+        let base = || Request { limit: 1000, ..Default::default() };
+        let one = || Request { rooms: Some(vec!["!a:x".into()]), ..base() };
+        // Pages made or not, the answer is the same.
+        for made in [false, true] {
+            if made {
+                while !store.index("@a:x", None, 64, true).await.unwrap().is_empty() {}
+            }
+            let photos = store.find(Request { is: vec![Is::Photo], ..base() }, true).await.unwrap();
+            assert_eq!(photos.len(), 200);
+            assert!(photos.iter().all(|h| h.still.is_some()) && photos.is_sorted_by_key(|h| std::cmp::Reverse(h.cursor)));
+            let first = store.find(Request { is: vec![Is::Photo], limit: 64, ..base() }, true).await.unwrap();
+            assert_eq!(first[..], photos[..64]);
+            let next = store.find(Request { is: vec![Is::Photo], limit: 64, before: Some(first[63].cursor), ..base() }, true).await.unwrap();
+            assert_eq!(next[..], photos[64..128]);
+            assert_eq!(store.find(Request { is: vec![Is::File], term: "plan 638".into(), ..one() }, true).await.unwrap().len(), 1);
+            assert_eq!(store.find(Request { is: vec![Is::Link], ..one() }, true).await.unwrap().len(), 100);
+            assert_eq!(store.find(Request { is: vec![Is::Link, Is::Photo], ..one() }, true).await.unwrap().len(), 200);
+            assert!(store.find(Request { is: vec![Is::Voice], ..base() }, true).await.unwrap().is_empty());
+        }
+        let said = store.find(Request { sender: Some("@b:x".into()), ..one() }, true).await.unwrap();
+        assert!(!said.is_empty() && said.iter().all(|h| h.sender == "@b:x" && h.room == "!a:x"));
+        let day = store.find(Request { from: Some(start + DAY), to: Some(start + 2 * DAY), ..one() }, true).await.unwrap();
+        assert!(!day.is_empty() && day.iter().all(|h| (start + DAY..start + 2 * DAY).contains(&h.ts)));
+        assert!(store.find(Request { sender: Some("@b:x".into()), term: "hello".into(), ..base() }, true).await.unwrap().iter().all(|h| h.sender == "@b:x"));
+        assert!(store.find(base(), true).await.unwrap().is_empty());
         store.close();
         std::fs::remove_dir_all(dir).unwrap();
     });

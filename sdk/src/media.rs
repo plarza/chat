@@ -17,13 +17,45 @@ use crate::store::MEDIA_ITEM;
 use crate::timeline::send::Echo;
 use crate::{api, rt};
 
+/// Bytes that are handed on and never copied: the engine's own, or somebody else's who hears when they've been let go of.
+#[derive(Clone)]
+pub struct Blob(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl Blob {
+    pub fn of(owner: impl AsRef<[u8]> + Send + Sync + 'static) -> Blob {
+        Blob(Arc::new(owner))
+    }
+    pub fn as_slice(&self) -> &[u8] {
+        (*self.0).as_ref()
+    }
+}
+
+impl std::ops::Deref for Blob {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for Blob {
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<u8>> for Blob {
+    fn from(bytes: Vec<u8>) -> Blob {
+        Blob::of(bytes)
+    }
+}
+
 /// A file to upload with a send.
 pub struct Upload {
     pub local_id: String,
-    pub data: Arc<Vec<u8>>,
+    pub data: Blob,
     pub mimetype: String,
     pub filename: String,
-    pub thumbnail: Option<(Arc<Vec<u8>>, String)>,
+    pub thumbnail: Option<(Blob, String)>,
     pub cancelled: Cell<bool>,
 }
 
@@ -56,7 +88,7 @@ fn mxc_parts(mxc: &str) -> Result<(&str, &str)> {
     Ok((server, id))
 }
 
-pub type Fetched = (Arc<Vec<u8>>, Option<String>);
+pub type Fetched = (Blob, Option<String>);
 type Pending = WeakShared<LocalBoxFuture<'static, Result<Fetched>>>;
 
 /// Downloads under way, shared by everyone on the account who asks for the same thing.
@@ -65,9 +97,10 @@ pub struct Cache {
     inflight: RefCell<HashMap<String, Pending>>,
 }
 
-async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
+/// Where the server has it: whole, or a thumbnail.
+pub fn path_of(mxc: &str, size: Option<(u32, u32, bool)>) -> Result<String> {
     let (server, id) = mxc_parts(mxc)?;
-    let path = match size {
+    Ok(match size {
         Some((w, h, animated)) => format!(
             "/_matrix/client/v1/media/thumbnail/{}/{}?width={w}&height={h}&method=scale{}",
             api::encode(server),
@@ -75,7 +108,26 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
             if animated { "&animated=true" } else { "" }
         ),
         None => format!("/_matrix/client/v1/media/download/{}/{}", api::encode(server), api::encode(id)),
-    };
+    })
+}
+
+/// What it's called in the store.
+pub fn kept_as(source: &str, size: Option<(u32, u32, bool)>) -> String {
+    format!("{source}|{size:?}")
+}
+
+/// An encrypted file's keys, without what else its description says.
+pub fn keys_of(file: &Value) -> Value {
+    let mut keys = file.clone();
+    if let Some(o) = keys.as_object_mut() {
+        o.remove("url");
+        o.remove("mimetype");
+    }
+    keys
+}
+
+async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<Fetched> {
+    let path = path_of(mxc, size)?;
     // A server sheds load rather than queue it (vmhs makes so many thumbnails at once and answers
     // the rest 503): asked again, a little later each time, rather than left as a blank.
     // Api::authed already exhausts Retry-After on 429. Retrying a whole
@@ -94,7 +146,7 @@ async fn fetch(c: &Client, mxc: &str, size: Option<(u32, u32, bool)>) -> Result<
         }
     };
     let mime = res.header("content-type").map(str::to_owned);
-    Ok((Arc::new(res.body), mime))
+    Ok((res.body.into(), mime))
 }
 
 /// A media reference's bytes (and type): a thumbnail at `size`, or the whole file.
@@ -107,7 +159,7 @@ pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>, relo
     // original at different display sizes. Keep supplied thumbnails distinct
     // by using the entire source descriptor (including its keys) as identity.
     let size = if src.get("file").is_some() { None } else { size };
-    let key = format!("{source}|{size:?}");
+    let key = kept_as(source, size);
     let fut = {
         let mut downloads = c.media.inflight.borrow_mut();
         if let Some(current) = downloads.get(&key).and_then(Pending::upgrade) {
@@ -120,7 +172,7 @@ pub async fn load(c: &Client, source: &str, size: Option<(u32, u32, bool)>, relo
                 // A user-initiated retry after decoding failed must reach the
                 // server, even if the truncated response was cached as HTTP 200.
                 if !reload && let Ok(Some((bytes, mime))) = owner.store.media(&entry).await {
-                    return Ok((Arc::new(bytes), mime));
+                    return Ok((bytes.into(), mime));
                 }
                 let got = load_from(&owner, &src, size).await?;
                 if reload || got.0.len() <= MEDIA_ITEM {
@@ -156,17 +208,12 @@ async fn load_from(c: &Client, src: &Value, size: Option<(u32, u32, bool)>) -> R
     if let Some(file) = src.get("file") {
         let url = file["url"].as_str().ok_or_else(|| Error::invalid("An encrypted file without a URL"))?;
         let (cipher, _) = fetch(c, url, None).await?;
-        let mut info_json = file.clone();
-        if let Some(o) = info_json.as_object_mut() {
-            o.remove("url");
-            o.remove("mimetype");
-        }
-        let info: MediaEncryptionInfo = serde_json::from_value(info_json).map_err(|e| Error::invalid(format!("Bad file keys: {e}")))?;
+        let info: MediaEncryptionInfo = serde_json::from_value(keys_of(file)).map_err(|e| Error::invalid(format!("Bad file keys: {e}")))?;
         let mut reader = std::io::Cursor::new(cipher.as_slice());
         let mut d = AttachmentDecryptor::new(&mut reader, info).map_err(|e| Error::Crypto(e.to_string()))?;
         let mut out = Vec::with_capacity(cipher.len());
         d.read_to_end(&mut out).map_err(|e| Error::Crypto(format!("The file doesn't decrypt: {e}")))?;
-        return Ok((Arc::new(out), file["mimetype"].as_str().map(str::to_owned)));
+        return Ok((out.into(), file["mimetype"].as_str().map(str::to_owned)));
     }
     let url = src["url"].as_str().ok_or_else(|| Error::invalid("No media there"))?;
     fetch(c, url, size).await
@@ -174,33 +221,57 @@ async fn load_from(c: &Client, src: &Value, size: Option<(u32, u32, bool)>) -> R
 
 /// A picture for a small one to be made of: `side` long where the server can make it that, or
 /// the whole file. Not kept: only what's made of it is.
-pub async fn small(c: &Client, source: &str, side: u32) -> Result<Arc<Vec<u8>>> {
+pub async fn small(c: &Client, source: &str, side: u32) -> Result<Blob> {
     let src: Value = serde_json::from_str(source).unwrap_or_else(|_| json!({ "url": source }));
     let size = src.get("file").is_none().then_some((side, side, false));
     Ok(load_from(c, &src, size).await?.0)
 }
 
-/// Uploads bytes to the media repository; answers the `mxc://` URI.
-pub async fn upload_bytes(c: &Client, data: &[u8], mimetype: &str, filename: Option<&str>, progress: Option<(rt::Progress, &str)>) -> Result<String> {
+/// Uploads bytes to the media repository; answers the `mxc://` URI. With progress they go out as they are, without a copy.
+pub async fn upload_bytes(c: &Client, data: &(impl Sent + ?Sized), mimetype: &str, filename: Option<&str>, progress: Option<(rt::Progress, &str)>) -> Result<String> {
     let mut path = "/_matrix/media/v3/upload".to_owned();
     if let Some(f) = filename {
         path.push_str(&format!("?filename={}", api::encode(f)));
     }
     let res = match progress {
-        Some((p, key)) => c.api.upload(&path, mimetype, data, p, 600_000, key).await?,
-        None => c.api.send("POST", &path, Some(data), Some(mimetype), 600_000).await?,
+        Some((p, key)) => c.api.upload(&path, mimetype, &data.blob(), p, 600_000, key).await?,
+        None => c.api.send("POST", &path, Some(data.bytes()), Some(mimetype), 600_000).await?,
     };
     let v: Value = serde_json::from_slice(&res.body)?;
     v["content_uri"].as_str().map(str::to_owned).ok_or_else(|| Error::invalid("The server's answer had no URI"))
 }
 
-fn encrypt(data: &[u8]) -> Result<(Vec<u8>, Value)> {
+/// What can be uploaded.
+pub trait Sent {
+    fn bytes(&self) -> &[u8];
+    fn blob(&self) -> Blob;
+}
+
+impl Sent for Blob {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+    fn blob(&self) -> Blob {
+        self.clone()
+    }
+}
+
+impl Sent for Vec<u8> {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+    fn blob(&self) -> Blob {
+        self.clone().into()
+    }
+}
+
+fn encrypt(data: &[u8]) -> Result<(Blob, Value)> {
     let mut reader = std::io::Cursor::new(data);
     let mut enc = AttachmentEncryptor::new(&mut reader);
     let mut out = Vec::with_capacity(data.len());
     enc.read_to_end(&mut out).map_err(|e| Error::Crypto(e.to_string()))?;
     let info = serde_json::to_value(enc.finish())?;
-    Ok((out, info))
+    Ok((out.into(), info))
 }
 
 /// Uploads a send's file (and thumbnail), encrypted in an encrypted room; answers the content

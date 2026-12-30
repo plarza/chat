@@ -1,13 +1,21 @@
-//! `cargo xtask apple` (the Swift package in ios/Core/protocol) and `cargo xtask web`
-//! (src/lib/core). What they do is aza-build's.
-use aza_build::{App, Apple, Web};
+//! `cargo xtask apple` (the framework for the iPhone, ios/build/ChatEngine.xcframework, and the library the tests on a Mac load) and
+//! `cargo xtask web` (src/lib/core), which is aza-build's.
+use std::process::ExitCode;
 
-fn main() -> std::process::ExitCode {
-    App {
-        package: "chat-core",
-        // Shared: the notification extension opens messages with the app's own copy of the engine.
-        apple: Some(Apple { out: "../ios/Core", mac: false, shared: true, ..Apple::default() }),
-        web: Some(Web { out: "../src/lib/core", ..Web::default() }),
+use aza_build::{App, Web};
+
+mod apple;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "apple") {
+        return match apple::build(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                ExitCode::FAILURE
+            }
+        };
     }
-    .run()
+    App { package: "chat-core", apple: None, web: Some(Web { out: "../src/lib/core", ..Web::default() }) }.run()
 }

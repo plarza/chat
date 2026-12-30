@@ -84,6 +84,63 @@ pub struct Left {
     pages: Vec<PageId>,
 }
 
+/// The picture that is being made small, in the store: one that takes the process with it is found there at the next start. One at a
+/// time, so that no other is blamed, and memory is taken for one.
+const NOW: &str = "shrinking";
+/// Those that did, the latest last. They have no small one, and nobody tries again.
+const ENDED: &str = "unshrinkable";
+const MOST: usize = 64;
+
+/// What was found so.
+#[derive(Default)]
+pub struct Fatal {
+    ended: std::cell::RefCell<Vec<String>>,
+    turn: async_lock::Mutex<()>,
+}
+
+impl Fatal {
+    pub fn has(&self, source: &str) -> bool {
+        self.ended.borrow().iter().any(|s| s == source)
+    }
+}
+
+/// Before any picture is made small.
+pub async fn load(c: &Client) -> Result<()> {
+    let mut ended: Vec<String> = c.store.meta(ENDED).await?.unwrap_or_default();
+    if let Some(now) = c.store.meta::<String>(NOW).await? {
+        aza_rt::warn!("a picture ended the app as it was made small");
+        ended.retain(|s| *s != now);
+        ended.push(now);
+        let over = ended.len().saturating_sub(MOST);
+        ended.drain(..over);
+        let mut b = crate::store::Batch::default();
+        b.meta(ENDED, &ended)?;
+        b.del_meta(NOW);
+        c.store.commit(b, true).await?;
+    }
+    *c.fatal.ended.borrow_mut() = ended;
+    Ok(())
+}
+
+pub(crate) async fn mark(store: &Store, source: Option<&str>) -> Result<()> {
+    let mut b = crate::store::Batch::default();
+    match source {
+        Some(s) => b.meta(NOW, &s)?,
+        None => b.del_meta(NOW),
+    }
+    // Only the process may end, not the system: what it wrote is there without waiting for the disk.
+    store.commit(b, false).await
+}
+
+/// The account closes, and the app may be ended while it's away: that says nothing about the picture it was at.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn closing(c: &crate::client::Inner) {
+    // One that has its turn was stopped with everything else, and won't take its mark away.
+    if c.store.meta::<String>(NOW).await.is_ok_and(|m| m.is_some()) {
+        let _ = mark(&c.store, None).await;
+    }
+}
+
 /// Goes through some of the pages that have pictures without a small one. Answers whether there
 /// are more that can be had now.
 pub async fn some(c: &Client, open: Option<String>, left: &mut Left) -> Result<bool> {
@@ -144,7 +201,10 @@ fn is_at(source: &str, server: &str) -> bool {
 }
 
 /// A picture made small; empty when there is none to be had, which isn't asked again.
-async fn one(c: &Client, source: &str) -> Result<Vec<u8>> {
+pub(crate) async fn one(c: &Client, source: &str) -> Result<Vec<u8>> {
+    if c.fatal.has(source) {
+        return Ok(vec![]);
+    }
     let bytes = match media::small(c, source, SIDE).await {
         Ok(bytes) => bytes,
         Err(e) if matches!(e.status(), Some(400..=404 | 410 | 413 | 415 | 501)) || matches!(e, Error::Invalid(_) | Error::Crypto(_)) => return Ok(vec![]),
@@ -153,10 +213,13 @@ async fn one(c: &Client, source: &str) -> Result<Vec<u8>> {
     let Some(shrink) = SHRINK.get().cloned() else {
         return Ok(if bytes.len() <= LARGEST { bytes.to_vec() } else { vec![] });
     };
+    let _turn = c.fatal.turn.lock().await;
+    mark(&c.store, Some(source)).await?;
     #[cfg(not(target_arch = "wasm32"))]
     let small = tokio::task::spawn_blocking(move || shrink.shrink(&bytes)).await.ok().flatten();
     #[cfg(target_arch = "wasm32")]
     let small = shrink.shrink(&bytes);
+    mark(&c.store, None).await?;
     Ok(small.unwrap_or_default())
 }
 

@@ -8,6 +8,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use zeroize::Zeroizing;
+
 use crate::api::{self, OAuthSession, Session, TIMEOUT_MS};
 use crate::error::{Error, Result};
 use crate::rt;
@@ -80,7 +82,7 @@ pub async fn discover(input: &str) -> Result<Server> {
 }
 
 /// Registers this client and makes the URL to send the user to.
-pub async fn start_oauth(server: &Server, redirect_uri: &str, client_uri: &str, client_name: &str, logo_uri: Option<&str>) -> Result<(String, PendingOAuth)> {
+pub async fn start_oauth(server: &Server, redirect_uri: &str, client_uri: &str, client_name: &str, logo_uri: Option<&str>, on: Option<&str>) -> Result<(String, PendingOAuth)> {
     let meta = server.oauth.as_ref().ok_or_else(|| Error::invalid("This server doesn't offer OAuth sign-in"))?;
     let reg = meta["registration_endpoint"].as_str().ok_or_else(|| Error::invalid("This server doesn't register clients"))?;
     let mut body = json!({
@@ -106,7 +108,7 @@ pub async fn start_oauth(server: &Server, redirect_uri: &str, client_uri: &str, 
     let verifier = random(48);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     let state = random(16);
-    let device_id: String = {
+    let device_id: String = if let Some(on) = on { on.to_owned() } else {
         let mut b = [0u8; 10];
         getrandom::fill(&mut b).expect("random");
         b.iter().map(|x| (b'A' + x % 26) as char).collect()
@@ -187,16 +189,22 @@ pub async fn finish_oauth(server: &Server, pending: &PendingOAuth, callback: &st
     })
 }
 
-pub async fn login_password(server: &Server, username: &str, password: &str, device_name: &str) -> Result<Session> {
+/// `on`: the device to go on with, whose session the server ended.
+pub async fn login_password(server: &Server, username: &str, password: &str, device_name: &str, on: Option<&str>) -> Result<Session> {
     let identifier = if username.starts_with('@') { json!({ "type": "m.id.user", "user": username }) } else { json!({ "type": "m.id.user", "user": username.trim() }) };
-    let body = json!({
+    let mut body = json!({
         "type": "m.login.password",
         "identifier": identifier,
         "password": password,
         "initial_device_display_name": device_name,
         "refresh_token": true,
     });
-    let res = rt::http("POST", &format!("{}/_matrix/client/v3/login", server.homeserver), &[("content-type", "application/json".to_owned())], Some(&serde_json::to_vec(&body)?), TIMEOUT_MS)
+    if let Some(on) = on {
+        body["device_id"] = on.into();
+    }
+    let sent = Zeroizing::new(serde_json::to_vec(&body)?);
+    crate::ops::wipe(&mut body);
+    let res = rt::http("POST", &format!("{}/_matrix/client/v3/login", server.homeserver), &[("content-type", "application/json".to_owned())], Some(&sent), TIMEOUT_MS)
         .await
         .map_err(Error::Network)?;
     if !(200..300).contains(&res.status) {

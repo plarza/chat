@@ -19,7 +19,23 @@ use crate::rows;
 pub use messages::send_attachment;
 pub use widget::widget_json;
 
+/// Overwrites every text in it: a password, a recovery key.
+pub fn wipe(v: &mut Value) {
+    match v {
+        Value::String(s) => zeroize::Zeroize::zeroize(s),
+        Value::Array(all) => all.iter_mut().for_each(wipe),
+        Value::Object(all) => all.values_mut().for_each(wipe),
+        _ => {}
+    }
+}
+
 pub async fn call(c: &Client, method: &str, a: Value) -> Result<Value> {
+    if matches!(method, "recover" | "enableRecovery" | "confirmIdentityReset") {
+        let mut a = a;
+        let out = crypto::call(c, method, &a).await;
+        wipe(&mut a);
+        return Ok(out?.unwrap_or(Value::Null));
+    }
     // The iPhone's notification extension: a push's message in words.
     if method == "notification" {
         return crate::notification::describe(c, s(&a, "roomId")?, s(&a, "eventId")?).await;
@@ -80,4 +96,12 @@ pub(super) fn changed(c: &Client, room: &str) {
 
 pub(super) fn privacy(c: &Client) -> Value {
     c.account_data("network.aza.chat.privacy").unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+#[test]
+fn nothing_of_a_secret_is_left() {
+    let mut v = serde_json::json!({ "password": "hunter2", "in": ["a key", { "deep": "EsTc" }], "n": 1 });
+    wipe(&mut v);
+    assert_eq!(v, serde_json::json!({ "password": "", "in": ["", { "deep": "" }], "n": 1 }));
 }

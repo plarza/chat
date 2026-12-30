@@ -37,6 +37,7 @@ aza-rt = { path = "../.deps/protocol/kit/crates/rt" }
 # Events compressed in the store, with a dictionary trained on the account's own.
 zstd = { version = "0.14", default-features = false, features = ["zdict_builder"] }
 unicode-normalization = "0.1"
+zeroize = "1"
 getrandom = "0.4"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
@@ -61,14 +62,14 @@ sqlite-wasm-rs = { version = "0.6", default-features = false, features = ["wasm-
 sqlite-wasm-vfs = { version = "0.3", features = ["sahpool"] }
 rsqlite-vfs = "0.2"
 
-# iPhone (and any native target): one engine thread, SQLite, and Swift bindings.
+# iPhone (and any native target): one engine thread, and SQLite.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 matrix-sdk-sqlite = { version = "0.21.0", default-features = false, features = ["crypto-store", "bundled"] }
 tokio = { version = "1", features = ["rt", "time", "sync"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "brotli", "zstd", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "zstd", "stream"] }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-uniffi = { version = "0.33", features = ["tokio"] }
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

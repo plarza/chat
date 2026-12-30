@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::model::{EvRecord, Event};
 use crate::room::Emote;
 use crate::rows::{self, Cells, Shown};
-use crate::store::Text;
+use crate::store::{Is, Request, Text};
 use crate::timeline;
 
 /// What a message says, to search: its body, a caption, a poll's question.
@@ -136,6 +136,13 @@ pub struct Query {
     /// Reads a missing page of history first.
     #[serde(default)]
     advance: bool,
+    /// Only what they said; from a moment on, and before another; only what is one of these. Any of
+    /// them is enough without a term.
+    sender: Option<String>,
+    from: Option<u64>,
+    to: Option<u64>,
+    #[serde(default)]
+    kinds: Vec<Is>,
 }
 
 /// A message found.
@@ -164,6 +171,16 @@ impl Shown for Found {
     }
 }
 
+/// What a found photo or video is shown with.
+struct Still(Option<String>);
+
+impl Shown for Still {
+    const COLUMNS: usize = 1;
+    fn put(&self, r: &mut Cells) {
+        r.some(self.0.as_deref());
+    }
+}
+
 /// A page of results, newest first. The first page never waits for history: a search on screen
 /// asks for another step, which reads at most one missing page, so none is left running when it's
 /// closed. View 1 says whether there are more, and whether history is still arriving.
@@ -176,7 +193,8 @@ pub async fn search(c: &Client, query: Query, js: bool) -> Result<Vec<Change>> {
             r.int(pending.into());
         })]
     };
-    if query.term.trim().is_empty() || limit == 0 {
+    let request = Request { term: query.term, before, sender: query.sender, from: query.from, to: query.to, is: query.kinds, ..Default::default() };
+    if (request.term.trim().is_empty() && !request.narrow()) || limit == 0 {
         return Ok(answer(&[], false, false));
     }
     let ignored = c.derived().ignored.clone();
@@ -195,7 +213,8 @@ pub async fn search(c: &Client, query: Query, js: bool) -> Result<Vec<Change>> {
         crate::history::more(c, id).await?;
     }
     let reading = pending().is_some();
-    let mut hits = c.store.search(query.term, rooms.clone(), ignored, before, count.saturating_add(1), !reading).await?;
+    let stills = !request.is.is_empty();
+    let mut hits = c.store.find(Request { rooms: rooms.clone(), ignored, limit: count.saturating_add(1), ..request }, !reading).await?;
     let more = reading || hits.len() > count as usize;
     hits.truncate(count as usize);
     // Row numbers go by eighths of a second, and a burst runs past its own: within the page what
@@ -212,5 +231,11 @@ pub async fn search(c: &Client, query: Query, js: bool) -> Result<Vec<Change>> {
             Found { hit, settled: !reading, name, avatar }
         })
         .collect();
-    Ok(answer(&found, more, reading))
+    let mut changes = answer(&found, more, reading);
+    // View 2, only where a kind was asked for: their pictures, one for each.
+    if stills {
+        let all: Vec<Still> = found.iter().map(|f| Still(f.hit.still.clone())).collect();
+        changes.push(Change { view: 2, ..rows::whole(&all, js) });
+    }
+    Ok(changes)
 }

@@ -1,4 +1,4 @@
-// The engine as the iPhone runs it (native, through sdk/src/ffi.rs, the interface Swift calls),
+// The engine as the iPhone runs it (native, through sdk/src/capi.rs, the functions C calls),
 // in a process of its own: sdk/examples/driver.rs, with JSON on stdin and stdout. For tests that
 // need an account on Chat's engine outside a browser. What it watches is read by the web app's
 // own reader (src/lib/client/rows.ts), so the rows are tested on the way.

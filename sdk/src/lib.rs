@@ -1,4 +1,4 @@
-//! Chat's Matrix engine, for the browser (wasm, `web`) and the iPhone (native, `ffi`).
+//! Chat's Matrix engine, for the browser (wasm, `web`) and the iPhone (native, `capi`).
 //!
 //! Signing in happens before there's a client (`discover`, `start_oauth`/`finish_oauth` or
 //! `login_password`); `open` then opens the account's store and starts syncing. From there every
@@ -9,6 +9,8 @@
 #![allow(clippy::too_many_arguments)]
 
 mod api;
+#[cfg(not(target_arch = "wasm32"))]
+mod arriving;
 mod auth;
 mod blurhash;
 mod client;
@@ -33,21 +35,22 @@ mod sync;
 mod timeline;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub mod ffi;
+pub mod capi;
 #[cfg(target_arch = "wasm32")]
 mod web;
-
-#[cfg(not(target_arch = "wasm32"))]
-uniffi::setup_scaffolding!("chat_engine");
 
 mod account;
 mod directory;
 mod runtime;
 mod signin;
+#[cfg(not(target_arch = "wasm32"))]
+pub use account::shut;
 pub use account::{close, logout, open, session_ended, use_origin, wake};
-pub use signin::{
-    abort_oauth, discover, finish_oauth, login_password, new_session_user, start_oauth,
-};
+#[cfg(target_arch = "wasm32")]
+pub use signin::new_session_user;
+#[cfg(not(target_arch = "wasm32"))]
+pub use signin::{accepted, login_password_on, start_oauth_on};
+pub use signin::{abort_oauth, discover, finish_oauth, login_password, start_oauth};
 
 use crate::client::Client;
 use crate::error::{Error, Result};
@@ -82,5 +85,7 @@ pub async fn media(
     media::load(c, source, size, reload).await
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod keeping;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod perf;

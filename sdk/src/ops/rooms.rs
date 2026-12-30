@@ -22,9 +22,13 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
                 path.push_str(if k == 0 { "?" } else { "&" });
                 path.push_str(&format!("via={}", api::encode(v)));
             }
+            let with = asked_to_talk(c, target);
             let v = c.api.post(&path, &json!({})).await?;
             let id = v["room_id"].as_str().ok_or_else(|| Error::invalid("No room came back"))?.to_owned();
             ensure_room(c, &id, Membership::Joined);
+            if let Some(user) = with {
+                add_direct(c, &user, &id).await.ok();
+            }
             c.runtime.wake();
             wait_for_room(c, &id, 5_000).await;
             json!(id)
@@ -139,6 +143,29 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
     }))
 }
 
+/// Who asked for a chat of two, if that's what the invitation to `room` is: it says so in my own membership (`is_direct`).
+fn asked_to_talk(c: &Client, room: &str) -> Option<String> {
+    c.with_room(room, |r| {
+        let mine = |e: &Value| e["type"] == "m.room.member" && e["state_key"] == c.me.as_str();
+        let asked = r.rec.stripped.iter().filter_map(|s| serde_json::from_str::<Value>(s).ok()).find(mine).or_else(|| r.rec.state_event("m.room.member", &c.me))?;
+        (asked["content"]["is_direct"] == true).then(|| asked["sender"].as_str().map(str::to_owned)).flatten()
+    })
+    .flatten()
+}
+
+/// `room` is a chat of two with `user`, for every app of mine (`m.direct`).
+async fn add_direct(c: &Client, user: &str, room: &str) -> Result<()> {
+    c.edit_account_data("m.direct", |current| {
+        let mut direct = current.and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut rooms = direct.get(user).and_then(Value::as_array).cloned().unwrap_or_default();
+        if !rooms.iter().any(|r| r == room) {
+            rooms.push(room.into());
+        }
+        direct.insert(user.to_owned(), Value::Array(rooms));
+        Value::Object(direct)
+    }).await
+}
+
 async fn wait_for_room(c: &Client, room: &str, ms: u64) {
     c.runtime.until(room,ms,||c.with_room(room,|r|r.rec.membership==Membership::Joined && !r.rec.state.is_empty()).unwrap_or(false)).await;
 }
@@ -189,13 +216,7 @@ async fn create_room(c: &Client, a: &Value) -> Result<String> {
     if is_dm
         && let Some(user) = invite.first()
     {
-        c.edit_account_data("m.direct", |current| {
-            let mut direct = current.and_then(Value::as_object).cloned().unwrap_or_default();
-            let mut rooms = direct.get(user).and_then(Value::as_array).cloned().unwrap_or_default();
-            rooms.push(id.clone().into());
-            direct.insert(user.clone(), Value::Array(rooms));
-            Value::Object(direct)
-        }).await?;
+        add_direct(c, user, &id).await?;
     }
     if let Some(sp) = opt(a, "spaceId") {
         spaces::add(c, &id, sp, false).await.ok();

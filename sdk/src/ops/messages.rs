@@ -320,7 +320,8 @@ async fn paginate_view(c: &Client, room: &str, thread: Option<&str>, count: u32)
     }
 }
 
-pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Option<Vec<u8>>) -> Result<()> {
+pub async fn send_attachment(c: &Client, a: Value, data: impl Into<media::Blob>, thumbnail: Option<impl Into<media::Blob>>) -> Result<()> {
+    let (data, thumbnail): (media::Blob, Option<media::Blob>) = (data.into(), thumbnail.map(Into::into));
     let room = s(&a, "roomId")?.to_owned();
     let kind = s(&a, "kind")?;
     let mimetype = s(&a, "mimetype")?.to_owned();
@@ -329,7 +330,7 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
     let msgtype = match kind {
         "image" => "m.image",
         "video" => "m.video",
-        "audio" => "m.audio",
+        "audio" | "voice" => "m.audio",
         _ => "m.file",
     };
     let mut info = json!({ "mimetype": mimetype, "size": data.len() });
@@ -352,11 +353,17 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
     let thumb = match (thumbnail, a.get("thumbnail")) {
         (Some(bytes), Some(t)) => {
             info["thumbnail_info"] = json!({ "mimetype": t["mimetype"], "size": bytes.len(), "w": t["width"], "h": t["height"] });
-            Some((std::sync::Arc::new(bytes), t["mimetype"].as_str().unwrap_or("image/jpeg").to_owned()))
+            Some((bytes, t["mimetype"].as_str().unwrap_or("image/jpeg").to_owned()))
         }
         _ => None,
     };
     let mut content = json!({ "msgtype": msgtype, "body": filename, "filename": filename, "info": info });
+    if kind == "voice" {
+        // MSC3245, as every client that records them has it: loudness from 0 to 1024.
+        let wave: Vec<u64> = a["waveform"].as_array().into_iter().flatten().filter_map(Value::as_u64).map(|n| n.min(1024)).collect();
+        content["org.matrix.msc3245.voice"] = json!({});
+        content["org.matrix.msc1767.audio"] = json!({ "duration": a["durationMs"].as_u64().unwrap_or(0), "waveform": wave });
+    }
     let caption = a["caption"].as_str().filter(|c| !c.is_empty()).map(|c| markdown::content(c, None, a.get("mentions"), false, a.get("emotes").and_then(Value::as_object)));
     if let Some(cap) = &caption {
         // The caption's text: the body; the file's name stays its own.
@@ -371,7 +378,6 @@ pub async fn send_attachment(c: &Client, a: Value, data: Vec<u8>, thumbnail: Opt
         content["m.relates_to"] = rel;
     }
     mention_quoted(c, &room, reply, &mut content);
-    let data = std::sync::Arc::new(data);
     let up = Rc::new(media::Upload {
         local_id: local.clone(),
         data,

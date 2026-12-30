@@ -37,10 +37,22 @@ async fn machine(
     prefix: &str,
     key: &[u8; 32],
     session: &Session,
+    again: bool,
 ) -> Result<matrix_sdk_crypto::OlmMachine> {
     let user = ruma::UserId::parse(&session.user_id).map_err(|_| Error::invalid("Bad user id"))?;
     let device: ruma::OwnedDeviceId = session.device_id.as_str().into();
     let keys = rt::crypto_store(prefix, key).await.map_err(Error::Store)?;
+    if again {
+        // The server may have forgotten the device meanwhile and made it anew with the sign-in: its keys go up once more. The same ones twice
+        // are nothing to it, and nobody could write to a device without.
+        let store = matrix_sdk_crypto::CryptoStoreError::backend;
+        if let Some(account) = keys.load_account().await? {
+            let mut account = account.pickle();
+            account.shared = false;
+            let account = matrix_sdk_crypto::Account::from_pickle(account).map_err(store)?;
+            keys.save_pending_changes(matrix_sdk_crypto::store::types::PendingChanges { account: Some(account) }).await?;
+        }
+    }
     Ok(matrix_sdk_crypto::OlmMachineBuilder::new(&user, &device)
         .with_crypto_store(keys)
         .build()
@@ -65,10 +77,15 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
             store.import_files().await?;
         }
         let prior = store.meta::<Session>("session").await?;
+        let again = prior.is_some();
         let session = match &reservation.session {
             Some(next) => {
                 if prior.as_ref().is_some_and(|s| s.user_id != next.user_id) {
                     return Err(Error::invalid("This store belongs to another account"));
+                }
+                // Its encryption keys are that device's.
+                if prior.as_ref().is_some_and(|s| s.device_id != next.device_id) {
+                    return Err(Error::invalid("This store belongs to another device"));
                 }
                 next.clone()
             }
@@ -85,7 +102,7 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
             )
         };
         let (olm, pos, data, (profile, records, queue)) = futures_util::try_join!(
-            machine(prefix, key, &session),
+            machine(prefix, key, &session, reservation.session.is_some() && again),
             store.meta::<crate::client::SyncPos>("sync"),
             store.meta::<BTreeMap<String, Value>>("account"),
             restore
@@ -138,6 +155,7 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         views: Default::default(),
         subscribed: Default::default(),
         media: Default::default(),
+        fatal: Default::default(),
         sends: queue.into(),
         fetched: Default::default(),
         fetching: Default::default(),
@@ -156,6 +174,7 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
     connect_tokens(&c, prefix);
     if live {
         history::load(&c).await?;
+        history::pictures::load(&c).await?;
         timeline::send::restore(&c).await?;
         let all: BTreeSet<_> = c.rooms.borrow().keys().cloned().collect();
         c.refresh(&all);
@@ -247,6 +266,20 @@ pub fn close(c: &Inner) {
     c.keys.take();
 }
 
+/// The same, and answers once no file of it is open any more. Whatever else the account had going has ended before.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn shut(c: &Inner, prefix: &str) {
+    halt(c);
+    history::pictures::closing(c).await;
+    // What was aborted drops what it held on the next turn.
+    tokio::task::yield_now().await;
+    if let Err(e) = c.olm.store().close().await {
+        aza_rt::warn!("the keys' store didn't close well", why = aza_rt::kind(&e));
+    }
+    close(c);
+    rt::let_go(prefix).await;
+}
+
 pub fn wake(c: &Client) {
     if c.stopped.get() {
         return;
@@ -260,8 +293,13 @@ pub async fn logout(c: &Inner, prefix: &str) -> Result<()> {
     halt(c);
     let session = c.api.session();
     c.api.revoke();
-    c.store.close();
-    c.keys.take();
+    #[cfg(not(target_arch = "wasm32"))]
+    shut(c, prefix).await;
+    #[cfg(target_arch = "wasm32")]
+    {
+        c.store.close();
+        c.keys.take();
+    }
     auth::logout(&session).await;
     crate::delete_stores(prefix).await
 }

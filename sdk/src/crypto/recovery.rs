@@ -187,6 +187,8 @@ async fn create_backup(c: &Client) -> Result<BackupDecryptionKey> {
     let info: Value = serde_json::to_value(&info)?;
     let v = c.api.post("/_matrix/client/v3/room_keys/version", &info).await?;
     let version = v["version"].as_str().ok_or_else(|| Error::invalid("No backup version came back"))?.to_owned();
+    // It's empty: what was in the one before has to go into it too, and counts as backed up until that one is given up.
+    c.olm.backup_machine().disable_backup().await?;
     enable_backup(c, &key, &version).await?;
     Ok(key)
 }
@@ -464,8 +466,12 @@ async fn finish_reset(c: &Client, keys: Option<matrix_sdk_crypto::types::request
         crypto::send_request(c, &r).await?;
     }
     let _: ruma::api::client::keys::upload_signatures::v3::Response = c.api.ruma(signatures).await?;
-    // The old backup's key went with the old identity: start a new one.
-    create_backup(c).await.ok();
+    // The recovery key holds the old identity's keys: it's none any more, and settings offer to make one.
+    c.put_account_data("m.secret_storage.default_key", json!({})).await?;
+    // The old backup's key went with the old identity: a new one, with all this device can read in it.
+    if create_backup(c).await.is_ok() {
+        backup_round(c, None).await.ok();
+    }
     show(c).await;
     Ok(())
 }

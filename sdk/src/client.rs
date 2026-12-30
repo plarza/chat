@@ -227,6 +227,8 @@ pub struct Inner {
     pub crypto_again: Cell<bool>,
     /// Sends waiting or failed, per room: their local echoes.
     pub media: crate::media::Cache,
+    /// Pictures that ended the app.
+    pub fatal: crate::history::pictures::Fatal,
     pub sends: RefCell<crate::timeline::send::Queue>,
     pub profile: RefCell<(Option<String>, Option<String>)>,
     pub presence: crate::presence::State,

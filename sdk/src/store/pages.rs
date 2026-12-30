@@ -422,6 +422,51 @@ fn codec(all: &Codecs) -> Option<Arc<Codec>> {
     all.read().ok().and_then(|c| c.clone())
 }
 
+/// A page that has something in it beside words, or may have: the row numbers its events lie between.
+pub(super) struct Media {
+    pub room: i64,
+    pub at: i64,
+    pub first: i64,
+    pub last: i64,
+}
+
+/// Pages with pictures, or with files. One that was never made says nothing of it, and counts.
+pub(super) fn with_media(c: &Connection, only: Option<&HashSet<i64>>, pictures: bool, files: bool) -> Sql<Vec<Media>> {
+    let mut st = c.prepare_cached("SELECT room, at, shape FROM pages ORDER BY room, at")?;
+    let mut oldest = c.prepare_cached("SELECT n FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq LIMIT 1")?;
+    let mut newest = c.prepare_cached("SELECT n FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq DESC LIMIT 1")?;
+    let mut rows = st.query([])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let (room, at): (i64, i64) = (r.get(0)?, r.get(1)?);
+        if only.is_some_and(|o| !o.contains(&room)) {
+            continue;
+        }
+        // As `Shape::bytes` has them: pictures are the eighth, cards the tenth.
+        let count = |b: &[u8], i: usize| b.get(i * 2..i * 2 + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+        if let Some(shape) = r.get_ref(2)?.as_blob_or_null()?
+            && !(pictures && count(shape, 7) > 0)
+            && !(files && count(shape, 9) > 0)
+        {
+            continue;
+        }
+        let span = params![room, start_of(at), start_of(at + 1)];
+        let (Some(a), Some(b)) = (oldest.query_row(span, |r| r.get::<_, i64>(0)).optional()?, newest.query_row(span, |r| r.get::<_, i64>(0)).optional()?) else { continue };
+        out.push(Media { room, at, first: a.min(b), last: a.max(b) });
+    }
+    Ok(out)
+}
+
+/// A page's rows as they are stored, made if they aren't.
+pub(super) fn rows_of(c: &Connection, codec: Option<&Codec>, room: i64, at: i64) -> Sql<Vec<Row>> {
+    let made: Option<Vec<u8>> = c.prepare_cached("SELECT r.v FROM page_rows r JOIN pages p USING (room, at) WHERE r.room = ?1 AND r.at = ?2 AND p.fresh = 1")?.query_row(params![room, at], |r| r.get(0)).optional()?;
+    match made.and_then(|b| unpack(&b)) {
+        Some(rows) => Ok(rows),
+        // Whose it is says nothing about what it is.
+        None => Ok(make(c, codec, "", room, at, None)?.rows),
+    }
+}
+
 /// The nearest row beyond a page, for what it says about the page's first or last.
 fn beside(c: &Connection, codec: Option<&Codec>, me: &str, room: i64, at: i64, after: bool) -> Sql<Option<Row>> {
     let mut at = at;

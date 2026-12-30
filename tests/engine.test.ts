@@ -1,5 +1,5 @@
 // The engine as the iPhone runs it, end to end: native (sdk/, not wasm), through the same interface
-// Swift calls (sdk/src/ffi.rs), against matrix.aza.network's homeserver (vmhs on azalab-1, by
+// C calls (sdk/src/capi.rs), against matrix.aza.network's homeserver (vmhs on azalab-1, by
 // tests/homeserver.ts). Two accounts, each on an engine of its own, talk in an encrypted chat.
 //
 //   bun test tests/engine.test.ts      (needs ssh to azalab-1, and Rust)

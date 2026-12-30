@@ -71,7 +71,8 @@ pub struct StoredFile {
     pub thumb_mime: Option<String>,
 }
 
-/// Files up to this size are kept with their send; a larger one is lost to a reload.
+/// Files up to this size are kept with their send. A larger one goes out only if the engine stays open that long: afterwards its row says that
+/// it has failed, and who attached it still has it.
 const STORED_FILE: u64 = 128 * 1024 * 1024;
 
 fn file_key(local: &str) -> String {
@@ -190,13 +191,15 @@ pub fn new_txn() -> String {
 pub fn echo_item(cx: &Ctx, e: &Echo) -> Row {
     let me = &cx.c.me;
     let mut content = echo_content(&cx.room.rec, &e.kind, &e.content, me, e.ts);
-    if let Some(u) = &e.upload
+    // Until it's uploaded, the file shows from here. One whose bytes are gone still says which it was.
+    let uploaded = e.content.get("url").is_some() || e.content.get("file").is_some();
+    let local = e.upload.as_ref().map(|u| (&u.local_id, u.thumbnail.is_some()));
+    if let Some((id, small)) = local.or(e.file.as_ref().filter(|_| !uploaded).map(|f| (&f.local_id, f.thumb_mime.is_some())))
         && let Content::Media { media, .. } = &mut content
     {
-        // Until it's uploaded, the file shows from here.
-        media.source = json!({ "local": u.local_id }).to_string();
-        if u.thumbnail.is_some() {
-            media.thumbnail = Some(json!({ "local": format!("{}#thumb", u.local_id) }).to_string());
+        media.source = json!({ "local": id }).to_string();
+        if small {
+            media.thumbnail = Some(json!({ "local": format!("{id}#thumb") }).to_string());
         }
     }
     let (name, avatar, _) = timeline::profile(&cx.room.rec, me);
@@ -304,12 +307,12 @@ pub async fn enqueue_id(c:&Client,room:&str,kind:&str,content:Value,thread:Optio
     };
     let mut b = crate::store::Batch::default();
     let mut echo = echo;
-    if let Some(u) = &echo.upload
-        && u.size() <= STORED_FILE
-    {
-        b.file(&file_key(&u.local_id), u.data.clone());
-        if let Some((t, _)) = &u.thumbnail {
-            b.file(&format!("{}#thumb", file_key(&u.local_id)), t.clone());
+    if let Some(u) = &echo.upload {
+        if u.size() <= STORED_FILE {
+            b.file(&file_key(&u.local_id), u.data.clone());
+            if let Some((t, _)) = &u.thumbnail {
+                b.file(&format!("{}#thumb", file_key(&u.local_id)), t.clone());
+            }
         }
         echo.file = Some(StoredFile { local_id: u.local_id.clone(), mimetype: u.mimetype.clone(), filename: u.filename.clone(), thumb_mime: u.thumbnail.as_ref().map(|t| t.1.clone()) });
     }
@@ -317,6 +320,19 @@ pub async fn enqueue_id(c:&Client,room:&str,kind:&str,content:Value,thread:Optio
     changed(c, room);
     if let Err(error) = save_with(c, b).await {
         aza_rt::warn!("couldn't store the queue of sends", why = aza_rt::kind(&error));
+        // Whoever wrote it keeps it, and hears why: here it would be gone with the memory. Unless it's out already, behind another of this chat's.
+        let out = {
+            let mut q = c.sends.borrow_mut();
+            let out = q.submitting.contains(&txn) || !q.echoes.iter().any(|e| e.txn == txn && e.state == State::Sending);
+            if !out {
+                q.drop_where(|e| e.txn == txn);
+            }
+            out
+        };
+        if !out {
+            changed(c, room);
+            return Err(error);
+        }
     }
     drive(c, room);
     Ok(txn)
@@ -354,6 +370,8 @@ pub fn drive(c: &Client, room: &str) {
                 Err(Error::Cancelled) => {
                     c.sends.borrow_mut().drop_where(|e| e.txn == echo.txn);
                 }
+                // It waits as it is, for the same person to sign in again.
+                Err(Error::SignedOut { .. } | Error::NotSignedIn) => break,
                 Err(e) if e.is_transient() && echo.attempts < 6 => {
                     let wait = match &e {
                         Error::Server { retry_after_ms: Some(ms), .. } => *ms,
@@ -552,10 +570,10 @@ pub async fn restore(c: &Client) -> Result<()> {
             continue;
         };
         let thumbnail = match &f.thumb_mime {
-            Some(m) => c.store.file(&format!("{}#thumb", file_key(&f.local_id))).await?.map(|t| (std::sync::Arc::new(t), m.clone())),
+            Some(m) => c.store.file(&format!("{}#thumb", file_key(&f.local_id))).await?.map(|t| (t.into(), m.clone())),
             None => None,
         };
-        let data = std::sync::Arc::new(data);
+        let data = data.into();
         let up = media::Upload { local_id: f.local_id.clone(), data, mimetype: f.mimetype.clone(), filename: f.filename.clone(), thumbnail, cancelled: std::cell::Cell::new(false) };
         if !uploaded && e.state == State::Sending {
             e.progress = Some((0, up.size()));

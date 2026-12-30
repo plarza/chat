@@ -42,6 +42,16 @@ pub(super) async fn call(c: &Client, method: &str, a: &Value) -> Result<Option<V
             }
             Value::Null
         }
+        "removeAvatar" => {
+            let was = c.profile.borrow_mut().1.take();
+            c.emit_session();
+            if let Err(e) = c.api.delete(&format!("/_matrix/client/v3/profile/{}/avatar_url", api::encode(&me))).await {
+                c.profile.borrow_mut().1 = was;
+                c.emit_session();
+                return Err(e);
+            }
+            Value::Null
+        }
         "setActive" => {
             crate::presence::active(c, a.as_bool().unwrap_or(true));
             Value::Null

@@ -1,18 +1,19 @@
 //! The iPhone (any native target), as the engine sees it.
 //!
 //! The engine runs on one thread of its own: a single-threaded tokio runtime, so its state stays
-//! in `Rc`s as in the browser. Calls from Swift arrive from any thread and are run there
-//! (`on_engine`). HTTP is reqwest over rustls; the store has threads of its own.
+//! in `Rc`s as in the browser. Calls from C arrive from any thread and are run there
+//! (`on_engine_detached`). HTTP is reqwest over rustls; the store has threads of its own.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use futures_util::future::{AbortHandle, Abortable, LocalBoxFuture};
+use futures_util::future::{AbortHandle, Abortable};
 use aza_store::rusqlite;
 use tokio::sync::mpsc;
 
@@ -45,42 +46,20 @@ fn engine() -> &'static mpsc::UnboundedSender<Job> {
     })
 }
 
-fn answer<T>(got: Result<T, futures_channel::oneshot::Canceled>) -> Result<T, Error> {
-    got.map_err(|_| Error::Store("Something went wrong in Chat's engine".into()))
-}
-
-/// Runs `f` on the engine's thread and answers what its future does, from any thread; an error if
-/// it panicked. What was begun is finished, also when nobody waits for the answer any more.
+/// Runs `f` on the engine's thread and answers what its future does, from any thread; an error if it panicked.
+#[cfg(test)]
 pub fn on_engine<T, F>(f: F) -> impl Future<Output = Result<T, Error>> + Send + 'static
 where
     T: Send + 'static,
-    F: FnOnce() -> LocalBoxFuture<'static, T> + Send + 'static,
+    F: FnOnce() -> futures_util::future::LocalBoxFuture<'static, T> + Send + 'static,
 {
     let (tx, rx) = futures_channel::oneshot::channel();
-    let _ = engine().send(Box::new(move || {
+    on_engine_detached(move || {
         tokio::task::spawn_local(async move {
             let _ = tx.send(f().await);
         });
-    }));
-    async move { answer(rx.await) }
-}
-
-/// The same for what only looks: it stops when the answer is dropped.
-pub fn look_on_engine<T, F>(f: F) -> impl Future<Output = Result<T, Error>> + Send + 'static
-where
-    T: Send + 'static,
-    F: FnOnce() -> LocalBoxFuture<'static, T> + Send + 'static,
-{
-    let (mut tx, rx) = futures_channel::oneshot::channel();
-    let _ = engine().send(Box::new(move || {
-        tokio::task::spawn_local(async move {
-            let out = futures_util::future::select(f(), tx.cancellation()).await;
-            if let futures_util::future::Either::Left((out, _)) = out {
-                let _ = tx.send(out);
-            }
-        });
-    }));
-    async move { answer(rx.await) }
+    });
+    async move { rx.await.map_err(|_| Error::Store("Something went wrong in Chat's engine".into())) }
 }
 
 /// Runs `f` on the engine's thread, not waiting for it.
@@ -153,13 +132,26 @@ fn describe(e: &reqwest::Error) -> String {
     }
 }
 
+/// Does something at the end of what it's in, also when that is dropped halfway.
+struct After<F: Fn()>(F);
+
+impl<F: Fn()> Drop for After<F> {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+async fn whole(res: reqwest::Response) -> Result<HttpResponse, String> {
+    let status = res.status().as_u16();
+    let headers = HEADERS.iter().filter_map(|n| res.headers().get(*n).and_then(|v| v.to_str().ok()).map(|v| ((*n).to_owned(), v.to_owned()))).collect();
+    let body = res.bytes().await.map_err(|e| describe(&e))?.into();
+    Ok(HttpResponse { status, headers, body })
+}
+
 async fn request(rb: reqwest::RequestBuilder, key: &str) -> Result<HttpResponse, String> {
     let go = async move {
         let res = rb.send().await.map_err(|e| describe(&e))?;
-        let status = res.status().as_u16();
-        let headers = HEADERS.iter().filter_map(|n| res.headers().get(*n).and_then(|v| v.to_str().ok()).map(|v| ((*n).to_owned(), v.to_owned()))).collect();
-        let body = res.bytes().await.map_err(|e| describe(&e))?.to_vec();
-        Ok(HttpResponse { status, headers, body })
+        whole(res).await
     };
     // The key `low` asks the browser to yield to what's on screen; here every request is equal.
     if key.is_empty() || key == "low" {
@@ -169,13 +161,15 @@ async fn request(rb: reqwest::RequestBuilder, key: &str) -> Result<HttpResponse,
     let id = next_id();
     let key = key.to_owned();
     ABORTS.with(|a| a.borrow_mut().insert(key.clone(), (id, handle)));
-    let out = Abortable::new(go, reg).await;
-    ABORTS.with(|a| {
-        let mut a = a.borrow_mut();
-        if a.get(&key).is_some_and(|(i, _)| *i == id) {
-            a.remove(&key);
-        }
+    let _forgotten = After(|| {
+        ABORTS.with(|a| {
+            let mut a = a.borrow_mut();
+            if a.get(&key).is_some_and(|(i, _)| *i == id) {
+                a.remove(&key);
+            }
+        });
     });
+    let out = Abortable::new(go, reg).await;
     out.unwrap_or_else(|_| Err("Cancelled".to_owned()))
 }
 
@@ -208,6 +202,29 @@ impl Streamed {
         let piece = tokio::time::timeout(Duration::from_secs(64), self.res.chunk()).await.map_err(|_| "Timed out".to_owned())?;
         Ok(piece.map_err(|e| describe(&e))?.map(|b| b.to_vec()))
     }
+
+    /// The same, not copied.
+    pub async fn piece(&mut self) -> Result<Option<bytes::Bytes>, String> {
+        let piece = tokio::time::timeout(Duration::from_secs(32), self.res.chunk()).await.map_err(|_| "Timed out".to_owned())?;
+        piece.map_err(|e| describe(&e))
+    }
+
+    /// How much there is to come, if the server said.
+    pub fn length(&self) -> Option<u64> {
+        self.res.content_length()
+    }
+
+    /// As any other answer.
+    pub async fn whole(self) -> Result<HttpResponse, String> {
+        whole(self.res).await
+    }
+}
+
+/// Asks for something and answers as soon as its headers are here.
+pub async fn stream_get(url: &str, headers: &[(&str, String)]) -> Result<Streamed, String> {
+    let asked = tokio::time::timeout(Duration::from_secs(32), builder("GET", url, headers, 0)?.send()).await.map_err(|_| "Timed out".to_owned())?;
+    let res = asked.map_err(|e| describe(&e))?;
+    Ok(Streamed { status: res.status().as_u16(), res })
 }
 
 /// Sends a request and answers as soon as its headers are here.
@@ -233,10 +250,10 @@ pub fn abort(key: &str) {
 }
 
 /// Uploads `body`, reporting the bytes sent so far; abortable with `abort(key)`.
-pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress: Progress, timeout_ms: u64, key: &str) -> Result<HttpResponse, String> {
+pub async fn upload(url: &str, headers: &[(&str, String)], body: &crate::media::Blob, progress: Progress, timeout_ms: u64, key: &str) -> Result<HttpResponse, String> {
     const CHUNK: usize = 64 * 1024;
     let sent = Arc::new(AtomicU64::new(0));
-    let data = bytes::Bytes::copy_from_slice(body);
+    let data = bytes::Bytes::from_owner(body.clone());
     let len = data.len();
     let counter = sent.clone();
     let chunks = futures_util::stream::iter((0..len).step_by(CHUNK).map(move |at| {
@@ -258,9 +275,9 @@ pub async fn upload(url: &str, headers: &[(&str, String)], body: &[u8], progress
             sleep(100).await;
         }
     });
-    let out = request(rb, key).await;
-    done.store(true, Ordering::Relaxed);
-    out
+    // Nobody reports the progress of an upload that was dropped.
+    let _over = After(move || done.store(true, Ordering::Relaxed));
+    request(rb, key).await
 }
 
 // The stores
@@ -302,14 +319,62 @@ pub async fn crypto_store(prefix: &str, store_key: &[u8; 32]) -> Result<Arc<matr
 pub struct FileLock(#[allow(dead_code)] std::fs::File);
 
 pub async fn lock_file(path: &str) -> Result<FileLock, String> {
-    let path = path.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| e.to_string())?;
-        f.lock().map_err(|e| e.to_string())?;
-        Ok(FileLock(f))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).map_err(|e| e.to_string())?;
+    // Asked again and again, and not waited for in the system: nothing can take back a thread that waits there, and it would hold the file
+    // open after the account has closed.
+    let mut wait = 1;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(FileLock(f)),
+            Err(std::fs::TryLockError::WouldBlock) => sleep(wait).await,
+            Err(std::fs::TryLockError::Error(e)) => return Err(e.to_string()),
+        }
+        wait = (wait * 2).min(32);
+    }
+}
+
+/// Whether this process has a file open in that folder.
+fn holds(folder: &Path) -> bool {
+    #[cfg(target_vendor = "apple")]
+    {
+        // SAFETY: a number, asked for.
+        let most = unsafe { libc::getdtablesize() };
+        let mut path = [0u8; libc::PATH_MAX as usize];
+        // The lowest number that is free is always the next one: a long row of closed ones is the end, wherever the limit is.
+        let mut closed = 0;
+        for fd in 0..most {
+            // SAFETY: room for the longest path there is; an fd that isn't open is an error.
+            if unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) } != 0 {
+                // A socket has no path, and is open.
+                closed = if unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0 { closed + 1 } else { 0 };
+                if closed == 1024 {
+                    break;
+                }
+                continue;
+            }
+            closed = 0;
+            let end = path.iter().position(|b| *b == 0).unwrap_or(0);
+            if Path::new(std::ffi::OsStr::from_bytes(&path[..end])).starts_with(folder) {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    std::fs::read_dir("/proc/self/fd").is_ok_and(|all| all.flatten().any(|f| std::fs::read_link(f.path()).is_ok_and(|p| p.starts_with(folder))))
+}
+
+/// Waits until this process has no file open in an account's folder: SQLite's connections are closed by threads of their own, a moment after
+/// they're let go of, and iOS ends an app that sleeps with one open. A second at most.
+pub async fn let_go(prefix: &str) {
+    let Ok(folder) = std::fs::canonicalize(prefix) else { return };
+    for n in 0..10 {
+        if !holds(&folder) {
+            return;
+        }
+        sleep(1 << n).await;
+    }
+    aza_rt::error!("files of a closed account are open");
 }
 
 /// The same, or nothing if another process has it.
