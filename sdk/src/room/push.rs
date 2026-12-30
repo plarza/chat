@@ -14,7 +14,10 @@ use crate::timeline;
 /// The room's own notification setting, if it has one: "all", "mentions" or "mute".
 pub fn room_mode(c: &Inner, room: &str) -> Option<&'static str> {
     let account = c.account.borrow();
-    let g = &account.get("m.push_rules")?["global"];
+    mode_of(&account.get("m.push_rules")?["global"], room)
+}
+
+pub fn mode_of(g: &Value, room: &str) -> Option<&'static str> {
     let empty = |r: &Value| r["actions"].as_array().is_none_or(|a| a.is_empty() || a.iter().all(|x| x == "dont_notify"));
     if let Some(o) = g["override"].as_array().and_then(|a| a.iter().find(|r| r["rule_id"] == room && r["enabled"] != false))
         && empty(o)
@@ -32,11 +35,17 @@ fn notifies(actions: &[Action]) -> (bool, bool) {
 }
 
 pub fn context(c: &Inner, r: &RoomState) -> Option<PushConditionRoomCtx> {
-    let room_id = OwnedRoomId::try_from(r.rec.id.as_str()).ok()?;
-    let me = OwnedUserId::try_from(c.me.as_str()).ok()?;
+    context_of(&r.rec, &c.me)
+}
+
+pub fn context_of(rec: &crate::model::RoomRecord, me: &str) -> Option<PushConditionRoomCtx> {
+    let room_id = OwnedRoomId::try_from(rec.id.as_str()).ok()?;
+    let id = OwnedUserId::try_from(me).ok()?;
     // What a message has to say to mean me: the name I gave, not one with my id behind it.
-    let name = r.rec.member_content(&c.me).as_ref().and_then(crate::model::given_name).unwrap_or(&c.me).to_owned();
-    Some(PushConditionRoomCtx::new(room_id, UInt::new_saturating(r.rec.joined_count.max(1)), me, name))
+    let name = rec.member_content(me).as_ref().and_then(crate::model::given_name).unwrap_or(me).to_owned();
+    // Without them nobody may write "@room", and it would never mean anyone.
+    let power = super::members::Power::of(rec).to_notify();
+    Some(PushConditionRoomCtx::new(room_id, UInt::new_saturating(rec.joined_count.max(1)), id, name).with_power_levels(power))
 }
 
 /// Whether an event notifies, and highlights (mentions you).

@@ -4,6 +4,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::model::{Ev, EvRecord, Event, RoomRecord};
@@ -52,6 +53,20 @@ fn answer(name: &str, arg: &str) -> Option<Vec<u8>> {
                 "name": room::name(&r, ME), "space": r.is_space(),
             })
         })),
+        "power" => {
+            let p = room::members::Power::of(&serde_json::from_value(a).ok()?);
+            json(json!(["@a:x", "@b:x", "@me:x", "@c:y.org"].map(|u| {
+                json!([p.user(u), p.can(u, "invite"), p.can(u, "kick"), p.can(u, "ban"), p.can(u, "redact"), p.can_send(u, "m.room.message", false), p.can_send(u, "m.room.name", true)])
+            })))
+        }
+        "rules" => {
+            let rec: RoomRecord = serde_json::from_value(a["room"].clone()).ok()?;
+            let e = Event::parse(serde_json::from_value(a["event"].clone()).ok()?)?;
+            let rules = Some(&a["rules"]["global"]).filter(|g| !g.is_null()).map(|g| ruma::push::Ruleset::deserialize(g).unwrap());
+            let rules = rules.unwrap_or_else(|| ruma::push::Ruleset::server_default(&ruma::OwnedUserId::try_from(ME).unwrap()));
+            let (tells, loud) = room::push::evaluate(&rules, &room::push::context_of(&rec, ME)?, &e);
+            json(json!([tells, loud, room::push::mode_of(&a["rules"]["global"], &rec.id)]))
+        }
         "rows" => {
             let rec: RoomRecord = serde_json::from_value(a["room"].clone()).ok()?;
             let events = |k: &str| -> Vec<Ev> { a[k].as_array().unwrap().iter().filter_map(|e| Event::parse(serde_json::from_value(e.clone()).ok()?)).map(Rc::new).collect() };

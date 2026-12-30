@@ -90,6 +90,18 @@ impl Power {
         }
         self.pl["users"].get(user).and_then(Self::int).unwrap_or_else(|| Self::int(&self.pl["users_default"]).unwrap_or(0))
     }
+    /// As the push rules ask for them.
+    pub fn to_notify(&self) -> ruma::push::PushConditionPowerLevelsCtx {
+        let int = |n: i64| ruma::Int::new_saturating(n);
+        let mut notifications = ruma::power_levels::NotificationPowerLevels::new();
+        if let Some(n) = Self::int(&self.pl["notifications"]["room"]) {
+            notifications.room = int(n);
+        }
+        let named = self.pl["users"].as_object().into_iter().flat_map(|m| m.keys()).chain(&self.creators);
+        let users = named.filter_map(|u| Some((ruma::OwnedUserId::try_from(u.as_str()).ok()?, int(self.user(u))))).collect();
+        let rules = ruma::room_version_rules::RoomPowerLevelsRules::new(&ruma::room_version_rules::AuthorizationRules::V1, []);
+        ruma::push::PushConditionPowerLevelsCtx::new(users, Self::int(&self.pl["users_default"]).map_or(int(0), int), notifications, rules)
+    }
     fn field(&self, k: &str, default: i64) -> i64 {
         if self.pl.is_null() {
             return if k == "invite" || k == "events_default" { 0 } else { if self.pl.is_null() && k == "state_default" { 0 } else { default } };
