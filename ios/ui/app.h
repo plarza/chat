@@ -17,7 +17,12 @@ AzApp ui_open(void);                                          // what the host s
 void ui_close(void);
 
 // ==== colours (theme.c) ============================================================================
-// The web app's themes under their own names. Sizes are the design's: the system's text size makes all of it larger together (the host's zoom).
+// The web app's themes under their own names.
+// The system's text size (up to Accessibility Medium, as before): every size of text goes through `sized`, and what holds text is as high as its text wants. The
+// rest, margins, faces, icons, buttons, stays. The host sets text_scale (1 is the usual); layouts are made anew when it changes, as with another width.
+extern float text_scale;
+extern bool text_right;                                       // the phone's language runs from the right; the host sets it with text_scale
+static inline float sized(float points) { return points * text_scale; }
 typedef struct {
   const char *id, *name;
   bool dark;
@@ -89,7 +94,7 @@ bool sign_step(float dt);
 // ==== the conversation's parts =====================================================================
 // A line laid out (bubble.c): made on any thread, never changes, drawn in whatever the theme is then.
 typedef struct Bubble Bubble;
-typedef struct { bool rows; float width; } BubbleLook;
+typedef struct { bool rows; float width, text; bool right; } BubbleLook;   // text: text_scale; right: the phone's language runs from the right, and all stands on its other side
 Bubble *bubble_new(const Line *l, BubbleLook k);
 void bubble_drop(Bubble *b);
 float bubble_high(const Bubble *b);
@@ -98,14 +103,16 @@ void bubble_look_name(BubbleLook k, char out[32]);
 // What in it can be touched: IN_TALK + one of these, n being the row's number on the screen. bubble_part says which reaction, photo or link it was.
 enum { HIT_ROW = IN_TALK, HIT_QUOTE, HIT_MEDIA, HIT_FILE, HIT_CARD, HIT_THREAD, HIT_RETRY, HIT_READERS, HIT_RUN, HIT_REACTION, HIT_LINK, HIT_FACE, HIT_VOICE, HIT_WAVE, HIT_SPEED };
 void bubble_draw(const Bubble *b, float x, float y, float alpha, int n);
+void bubble_soon(const Bubble *b);                             // it comes into sight in a moment: its pictures and emoji are got ready
 int bubble_part(const Bubble *b, int what, float x, float y);  // within it; -1: none
 Rect bubble_lift(const Bubble *b, AzCorners *round);          // what comes up when it is held
 void bubble_draw_lifted(const Bubble *b, Rect r, float alpha);
 Rect bubble_photo(const Bubble *b, int i, AzCorners *round);
 AzRich *bubble_words(const Bubble *b, Vec2 *at);              // what of it can be chosen among, or NULL
-const char *bubble_link(const Bubble *b, int part);
+const char *bubble_link(const Bubble *b, int part);           // where HIT_LINK goes; NULL: it was a spoiler, and is uncovered now
 const char *bubble_spoken(const Bubble *b);
 AzRich *rich_of(const char *text, const char *html, const char *prefix, AzSet s);   // html.c: a message's words
+bool rich_only_emotes(const char *html);                      // nothing but custom emoji, and few enough to be shown large
 AzInk ink_of(bool mine);
 
 // The bar at the head of a conversation and what is written at its foot. Each says how high it is.
@@ -139,3 +146,50 @@ int emote_packs(const char *room, const EmotePack **out);
 void emotes_want(const char *room);
 const char *emote_named(const char *room, const char *code, int length);   // its address, or NULL
 int emoji_find(const char *words, const char **out, int most);
+
+// ---- between the conversation (talk_page.c, held.c, lists.c) and the rest
+void open_forward_many(const char *room, const Item *const *items, int n);   // pick.c: one choice of chats, all of them go there in their order. Held by whoever keeps them
+void write_focus(bool on);                                    // write.c: the field of the chat that is on the screen is written in, or no more
+bool write_words_at(Rect *r);                                 // write.c: where the words of the field stand on the screen, from their first line's top; what is sent flies out of there
+void chat_results(const char *room, Search *s, int at);       // the chat takes the search over (and frees it) and goes to its hit `at`, then on to the next and the one before
+bool talk_flies(void);                                        // what was sent has just left the field: no hint stands under its words yet
+void open_days(Talk *t, int64_t at, void (*went)(void *of, int64_t day), void *of);   // lists.c: a calendar of the days that have messages
+
+// ==== between ui.c, theme.c and kit.c ==============================================================
+void theme_start(void);                                       // reads what was chosen, before the first frame
+bool theme_step(float dt);
+void theme_again(void);                                       // the same colours, but something else that is drawn with them changed: the size of text
+Theme theme_with(const Looks *l, bool dark);                  // what those looks would be, for a picture of them
+bool theme_color(const Theme *t, const char *choice, Color *out);   // "p:red" or "#rrggbb" as it is in that theme; false: it has none of its own ("theme", NULL). A Swatch's id is "red"
+
+// ---- from the list of chats (chats.c, newchat.c, pick.c)
+void open_add_people(const char *room);                       // newchat.c: people to ask into a chat there is
+void open_address(const char *typed);                         // newchat.c: an address or a link that was touched: the chat if you are in it, else what it is and whether to join
+void ask_leave(const char *room, void (*left)(void *of), void *of);   // chats.c: "Leave …?", and leaves; `left` (may be NULL) once it has
+void share_to(const char *room);                              // ui.c: what was shared goes into that chat's draft, which opens; NULL: it is thrown away
+
+// ---- more parts (kit.c)
+typedef enum { PILL, PILL_FIRST, PILL_RED, PILL_RED_FIRST } PillKind;   // FIRST: the one most will want, in the accent
+void kit_pill(Rect r, int icon, const char *text, PillKind kind, bool can, float alpha, int what, int n);   // 44 high; az_pill_wide says how wide. icon AZ_NONE: none
+float kit_row_high(float w, const KitRow *r);                 // how high kit_row makes it, for the ground that is drawn before
+float kit_note(float x, float y, float w, const char *text, float alpha);   // under a group: what it means. Gives back how high that is
+float kit_note_high(float w, const char *text);
+float kit_words(float x, float y, float w, const char *text, float size, float weight, Color c, bool middle);   // a paragraph from its top; gives back its height. c.a 0: only that
+float kit_head(float w, float y, AzIcon icon, const char *title, const char *text, Color tint, float alpha);   // of a sheet with one thing to decide: gives back where it ends
+void kit_space_badge(float right, float top, int mentions, int chats, float alpha);
+void kit_still(Rect r, const char *source, bool video, float round, float alpha);   // a message's picture, small, where the message is a line
+void kit_switch(float x, float y, bool on, float alpha, int what, int n);           // it goes over by itself when `on` changes
+Color face_tint(const char *id);                              // whose picture is a letter: the colour of it
+
+// ---- over everything but what is held, the menus and what is said (ui.c): a photo that fills the screen, also over a sheet. One at a time; it says az_cover itself.
+typedef struct {
+  const char *name;                                           // for a screen reader and the robot
+  void (*draw)(float w, float h, Rect safe);
+  void (*back)(void);                                         // it is to go: when it has, ui_over(NULL)
+  void (*pinch)(AzPhase phase, float scale, float x, float y);   // or NULL
+  bool light;                                                 // the clock over it is white: its own ground is black, whatever the theme
+} Over;
+void ui_over(const Over *o);                                  // copied
+
+// ---- the viewer (viewer.c)
+bool viewer_out(const Message *m);                            // that picture is out of its place, over everything: whoever draws the place leaves it empty
