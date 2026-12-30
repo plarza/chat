@@ -79,6 +79,11 @@ static void drag(float x, float y, float dx, float dy, int n, bool rests) {
   rest();
 }
 static void types(const char *text) { az_lock(), az_text_changed(text), az_unlock(), rest(); }
+static int count(const char *in, const char *what) {
+  int n = 0;
+  for (const char *at = in; (at = strstr(at, what)); at++) n++;
+  return n;
+}
 static bool did(const char *what) { return strstr(fake_did, what) != NULL; }
 static void back(void) {
   az_lock();
@@ -214,7 +219,33 @@ int main(int argc, char **argv) {
   tap("Agora");
   IS(!at_space());
 
+  // ---- the same for whoever hears it
+  const char *names[8] = {};
+  const AzHot *space = (frame(NULL), named("Agora"));
+  int what = space->what, which = space->n;
+  az_lock();
+  int offers = app.actions(what, which, names, 8);
+  IS(offers == 3 && !strcmp(names[0], "Show its chats") && !strcmp(names[1], "Add existing room") && !strcmp(names[2], "Mark all as read"));
+  app.acted(what, which, 0);
+  IS(at_space() && !strcmp(at_space(), "!space-agora:example.org"));
+  IS(app.actions(what, which, names, 8) == 3 && !strcmp(names[0], "Show every chat"));
+  app.acted(what, which, 0);
+  IS(!at_space());
+  fake_did_clear();
+  app.acted(what, which, 2);
+  az_unlock();
+  rest();
+  IS(did("markRead"));
+  az_lock();
+  IS(app.actions(what, which, names, 8) == 2);                // nothing is unread any more
+  app.acted(what, which, 1);
+  az_unlock();
+  rest();
+  IS(az_sheets() == 1 && place("Search").w > 0);
+  back();
+
   // ---- an invite
+  IS(place("Join category-theory-café, Nadia invited you").w > 0 && place("Decline category-theory-café, Nadia invited you").w > 0);
   fake_did_clear();
   tap("Join category-theory-café");
   IS(did("joinRoom"));
@@ -286,18 +317,52 @@ int main(int argc, char **argv) {
   all_on_the_screen(__LINE__);
   back();
 
-  // ---- a message sent on
+  // ---- messages sent on: what didn't go is said, and can be sent again
   az_lock();
-  Item *one = aza_snap_new(sizeof *one, NULL);
-  one->id = one->m.event = "$one", one->kind = ITEM_MESSAGE;
-  open_forward_many("!proofs:example.org", (const Item *const[]){one, one}, 2);
-  aza_snap_drop(one);
+  Talk *talk = talk_open("!proofs:example.org", TALK_ROOM, NULL);
   az_unlock();
   rest();
-  fake_did_clear();
+  const Item *three[3] = {};
+  az_lock();
+  int items_n, got = 0;
+  const Item *const *items = talk_items(talk, &items_n);
+  for (int i = items_n; i-- && got < 3;)
+    if (items[i]->kind == ITEM_MESSAGE && items[i]->m.event && items[i]->m.said == SAID_TEXT) three[2 - got++] = aza_snap_hold(items[i]);
+  IS(got == 3);
+  open_forward("!proofs:example.org", three[0]);
+  az_unlock();
+  rest();
+  fake_did_clear(), fake_fail("forward", "You may not write there");
   tap("Send to mira");
-  IS(did("forward {\"roomId\":\"!proofs:example.org\"") && place("Sent to mira").w > 0);
+  IS(place("Send to mira").w > 0 && place("Sent to mira").w <= 0 && place("Cancel").w > 0);
+  IS(count(fake_did, "forward {") == 1);
+  tap("Send to mira");
+  IS(place("Sent to mira").w > 0 && place("Done").w > 0 && count(fake_did, "forward {") == 2);
+  tap("Sent to mira");
+  IS(count(fake_did, "forward {") == 2);                      // it is there: not twice
   tap("Done");
+  // Several, one of which doesn't go: only that one is sent again.
+  az_lock(), open_forward_many("!proofs:example.org", three, 3), az_unlock();
+  rest();
+  fake_did_clear(), fake_fail("forward", "You may not write there");
+  tap("Send to tobi");
+  IS(place("Send to tobi").w > 0 && count(fake_did, "forward {") == 3);
+  fake_did_clear();
+  tap("Send to tobi");
+  IS(place("Sent to tobi").w > 0 && count(fake_did, "forward {") == 1 && did(three[0]->m.event));
+  tap("Done");
+  // The picker is closed before the answer is there: nothing of it is touched any more.
+  az_lock(), open_forward("!proofs:example.org", three[1]), az_unlock();
+  rest();
+  fake_fail("forward", "You may not write there");
+  r = place("Send to mira");
+  touch(AZ_TOUCH, 200, r.y + 20), frame(NULL), touch(AZ_UP, 200, r.y + 20);
+  az_lock(), az_sheet_close_all(true), az_unlock();
+  rest();
+  IS(place("Send to mira").w <= 0);
+  az_lock(), talk_close(talk);
+  for (int i = 0; i < 3; i++) aza_snap_drop(three[i]);
+  az_unlock();
 
   // ---- in a mirror, at every size, with nothing off the screen
   text_right = true;

@@ -733,7 +733,7 @@ static char *call(const char *method, const AzaJson *a) {     // with the lock; 
     if (on) p->pinned = realloc(p->pinned, sizeof(char *) * (size_t)(p->pinned_count + 1)), p->pinned[p->pinned_count++] = strdup(item);
     p->turn = ++turn;
   } else if (!strcmp(method, "forward")) {
-    Place *to = S("toRoomId") ? place_of(S("toRoomId")) : NULL;
+    Place *to = S("to") ? place_of(S("to")) : NULL;
     if (to && m) { Msg *n = add_msg(to, "jules", (int64_t)time(NULL) * 1000); n->kind = m->kind, n->text = copy(m->text), n->source = copy(m->source), n->file = copy(m->file), n->w = m->w, n->h = m->h; arrived(to, n); }
   } else if (!strcmp(method, "markRead") && p) p->unread = p->mentions = 0, p->marked = false, p->read = p->count - 1, p->turn = ++turn;
   else if (!strcmp(method, "setMarkedUnread") && p) p->marked = aza_json_true(aza_json_get(a, "unread")), p->turn = ++turn;

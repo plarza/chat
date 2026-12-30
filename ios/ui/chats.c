@@ -473,8 +473,9 @@ static void draw_invite(const Row *row, Rect at, float a, int n) {
   if (a <= .5f) return;
   put_hot(card, CH_GROUND, n, NULL);
   if (busy) return;
-  put_hot((Rect){cx - 22, m - 22, 44, 44}, CH_DECLINE, n, say("Decline %s", r->name));
-  put_hot((Rect){join.x, m - 22, wide + 10, 44}, CH_JOIN, n, say("Join %s", r->name));
+  const char *from = !r->space ? invite_says(r) : r->inviter ? say("Space, %s invited you", r->inviter) : "Space";   // whichever of the two one comes to first
+  put_hot((Rect){cx - 22, m - 22, 44, 44}, CH_DECLINE, n, say("Decline %s, %s", r->name, from));
+  put_hot((Rect){join.x, m - 22, wide + 10, 44}, CH_JOIN, n, say("Join %s, %s", r->name, from));
 }
 
 static float swiped_by(const Chat *r, int n, Rect at) {       // how far it is pulled aside; what that would do is drawn under it
@@ -484,7 +485,10 @@ static float swiped_by(const Chat *r, int n, Rect at) {       // how far it is p
 }
 static void draw_row(const Row *row, float y, float a, int n) {
   Rect at = {SIDE, y, W - 2 * SIDE, row->high};
-  if (row->kind == ROW_LABEL) return (void)put_text(MARGIN, y + 14 + sized(12.4f), row->label, set(13, 600, fade(theme.subtle, a)));
+  if (row->kind == ROW_LABEL) {
+    if (n >= 0) az_head((Rect){0, y, W, row->high}, row->label);
+    return (void)put_text(MARGIN, y + 14 + sized(12.4f), row->label, set(13, 600, fade(theme.subtle, a)));
+  }
   const Chat *now = room(row->chat->id);
   Row it = *row;
   if (now) it.chat = now;
@@ -688,7 +692,7 @@ static void asked_anew(void) {
 static void sifted(bool typed) {
   if (typed) {
     *query = 0;
-    if (az_typing_is(FIELD)) az_type(FIELD, "", false);
+    if (az_typing_is(FIELD)) az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
   }
   asked_anew();
 }
@@ -1025,17 +1029,27 @@ static bool hold_chat(const Chat *r, Rect from) {
 
 // ---- a space that is held: what can be done with it, or it is carried
 
+typedef enum { SP_SHOW, SP_ADD, SP_READ } SpaceDoing;
 static char space_held[256];
-static enum { SP_SHOW, SP_ADD, SP_READ } space_doing[4];
-static AzChoice space_does(int i) {
-  bool on = at_space() && !strcmp(at_space(), space_held);
-  switch (space_doing[i]) {
+static SpaceDoing space_doing[4];
+static int space_doings(const Space *s, SpaceDoing out[4]) {
+  int n = 0, mentions, chats;
+  space_badge(s, &mentions, &chats);
+  out[n++] = SP_SHOW;
+  if (s->editable) out[n++] = SP_ADD;
+  if (mentions || chats) out[n++] = SP_READ;
+  return n;
+}
+static AzChoice space_choice_of(const char *id, SpaceDoing what) {
+  bool on = at_space() && !strcmp(at_space(), id);
+  switch (what) {
   case SP_SHOW: return (AzChoice){.icon = on ? AZ_LAYERS : AZ_LAYERS_2, .title = on ? "Show every chat" : "Show its chats"};
   case SP_ADD: return (AzChoice){.icon = AZ_LIST_PLUS, .title = "Add existing room"};
   case SP_READ: break;
   }
   return (AzChoice){.icon = AZ_MAIL_OPEN, .title = "Mark all as read"};
 }
+static AzChoice space_does(int i) { return space_choice_of(space_held, space_doing[i]); }
 static void space_did(int i) {
   Section all[4];
   switch (space_doing[i]) {
@@ -1056,11 +1070,7 @@ static void space_did(int i) {
 static bool hold_space(const Space *s) {
   if (!s) return false;
   az_copy_text(space_held, sizeof space_held, s->id);
-  int n = 0, mentions, chats;
-  space_badge(s, &mentions, &chats);
-  space_doing[n++] = SP_SHOW;
-  if (s->editable) space_doing[n++] = SP_ADD;
-  if (mentions || chats) space_doing[n++] = SP_READ;
+  int n = space_doings(s, space_doing);
   open_choices(&(AzChoices){.title = s->name, .detail = "Space", .count = n, .at = space_does, .did = space_did});
   return true;
 }
@@ -1132,7 +1142,7 @@ static void act(AzHot h, float x, float y) {
     az_felt(AZ_TICK);
     break;
   case CH_ME: open_settings(NULL); break;
-  case CH_FIELD: az_type(FIELD, query, false); break;
+  case CH_FIELD: az_type_as(FIELD, query, false, AZ_FIELD_SEARCH); break;
   case CH_ENDS: ends_search(); break;
   case CH_NEW: case CH_START: open_new_chat(); break;
   case CH_VERIFY: open_recovery(); break;
@@ -1185,6 +1195,13 @@ static const Chat *offered(int what, int n) {
   return now ? now : r;
 }
 static int actions(int what, int n, const char **names, int most) {
+  const Space *s = what == CH_SPACE ? space_at(n) : NULL;
+  if (s) {
+    SpaceDoing does[4];
+    int k = 0;
+    for (int count = space_doings(s, does); k < count && k < most; k++) names[k] = space_choice_of(s->id, does[k]).title;
+    return k;
+  }
   const Chat *r = offered(what, n);
   Doing all[8];
   const Space *out;
@@ -1198,6 +1215,12 @@ static int actions(int what, int n, const char **names, int most) {
   return k;
 }
 static void acted(int what, int n, int i) {
+  const Space *s = what == CH_SPACE ? space_at(n) : NULL;
+  if (s) {
+    az_copy_text(space_held, sizeof space_held, s->id);
+    if (i >= 0 && i < space_doings(s, space_doing)) space_did(i);
+    return;
+  }
   const Chat *r = offered(what, n);
   const Space *out;
   if (!r || i < 0) return;

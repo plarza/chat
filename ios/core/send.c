@@ -544,30 +544,55 @@ void talk_delete_many(Talk *t, const Item *const *items, int n) {
 }
 void talk_delete(Talk *t, const Item *i) { talk_delete_many(t, &i, 1); }
 
-static void one_forwarded(void *of, const char *problem, const AzaJson *answer) {
-  busy(-1);
-  one_done(of, problem, answer);
+typedef struct Forwards Forwards;
+typedef struct { Forwards *all; char *event; bool stays; } Forward;                 // stays: it didn't go
+struct Forwards { Forward *each; int count, waits; char *problem; Forwarded done; void *of; };
+static void forwards_done(Forwards *f) {
+  if (--f->waits) return;
+  const char **left = AZA_ARRAY(const char *, (size_t)f->count + 1);
+  int n = 0;
+  for (int i = 0; i < f->count; i++)
+    if (f->each[i].stays) left[n++] = f->each[i].event;
+  if (f->done) f->done(f->of, f->problem, left, n);
+  else if (f->problem) say_problem(f->problem);
+  for (int i = 0; i < f->count; i++) free(f->each[i].event);
+  free(left), free(f->each), free(f->problem), free(f);
 }
-void talk_forward_many(const char *from, const Item *const *items, int n, const char *to) {
-  Many *m = AZA_NEW(Many);
-  m->left = 1;
+static void one_forwarded(void *of, const char *problem, const AzaJson *answer) {
+  Forward *one = of;
+  busy(-1);
+  one->stays = problem;
+  if (problem && !one->all->problem) one->all->problem = strdup(problem);
+  forwards_done(one->all);
+}
+void talk_forward_again(const char *from, const char *const *events, int n, const char *to, Forwarded done, void *of) {
+  Forwards *f = AZA_NEW(Forwards);
+  *f = (Forwards){.each = AZA_ARRAY(Forward, (size_t)n + 1), .count = n, .waits = n + 1, .problem = n ? NULL : strdup("That hasn’t been sent yet"), .done = done, .of = of};
+  for (int i = 0; i < n; i++) f->each[i] = (Forward){.all = f, .event = strdup(events[i])};   // `events` may be what was left the last time
   for (int i = 0; i < n; i++) {                               // they are asked in this order, and answered in it
+    Args a;
+    args_begin(&a, from, NULL);
+    KEY_TEXT(&a, "eventId", f->each[i].event), KEY_TEXT(&a, "to", to);
+    aza_json_close(&a.out);
+    busy(1);
+    ask("forward", a.b.at, one_forwarded, f->each + i);
+    aza_free(&a.b);
+  }
+  forwards_done(f);
+}
+void talk_forward_told(const char *from, const Item *const *items, int n, const char *to, Forwarded done, void *of) {
+  AZA_LIST(const char *) events = {};
+  for (int i = 0; i < n; i++) {
     const Made *o = made(items[i]);
     for (int p = 0; p < (o->part_count ? o->part_count : 1); p++) {
       const Item *one = o->part_count ? o->parts[p] : items[i];
-      if (!one->m.event) continue;
-      Args a;
-      args_begin(&a, from, NULL);
-      KEY_TEXT(&a, "eventId", one->m.event), KEY_TEXT(&a, "to", to);
-      aza_json_close(&a.out);
-      m->left++;
-      busy(1);
-      ask("forward", a.b.at, one_forwarded, m);
-      aza_free(&a.b);
+      if (one->m.event) AZA_PUSH(&events, one->m.event);
     }
   }
-  one_done(m, NULL, NULL);
+  talk_forward_again(from, events.items, (int)events.count, to, done, of);
+  free(events.items);
 }
+void talk_forward_many(const char *from, const Item *const *items, int n, const char *to) { talk_forward_told(from, items, n, to, NULL, NULL); }
 void talk_forward(const char *from, const Item *i, const char *to) { talk_forward_many(from, &i, 1, to); }
 
 void talk_retry(Talk *t, const Item *i) {

@@ -334,6 +334,11 @@ extern int64_t format_now;                                    // for tests and p
 
 // ---- several messages chosen at once, to be sent on, copied, saved or deleted (ui/talk_page.c)
 void talk_forward_many(const char *from, const Item *const *items, int n, const char *to);   // in their order
+// The same, and it tells what came of it: `done`, once, with the lock, maybe before this returns. `left`: the messages (and photos of several) that didn't go, in their
+// order, until it returns; talk_forward_again sends just those. `problem`: why, in words, or NULL: all of them went. Without `done` a problem is said (say_problem).
+typedef void (*Forwarded)(void *of, const char *problem, const char *const *left, int left_count);
+void talk_forward_told(const char *from, const Item *const *items, int n, const char *to, Forwarded done, void *of);
+void talk_forward_again(const char *from, const char *const *events, int n, const char *to, Forwarded done, void *of);
 void talk_delete_many(Talk *t, const Item *const *items, int n);
 // The days of a month that have messages, a bit for each, 1 << 0 is the first; from the pages' times, at once. `month`: any moment in it
 uint32_t talk_days(Talk *t, int64_t month);

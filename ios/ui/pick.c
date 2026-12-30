@@ -1,8 +1,11 @@
 // Which chat: to send a message on to, or several; to put in a space; for what was shared to Chat itself.
 #include "chats.h"
+#include <stdio.h>
 #include <stdlib.h>
 
 static const char *const FIELD = "pick";
+// A chat something was sent on to: it says so at once, and takes that back when it didn't go.
+typedef struct { uint64_t chat; char **left; int left_count; } Sent;                 // left: the messages that didn't; they are what is sent the next time
 typedef enum { PICK_NONE, PICK_SHARE, PICK_FORWARD, PICK_SPACE } Why;
 static struct {
   Why why;
@@ -10,7 +13,7 @@ static struct {
   const Item **items;
   int item_count;
   char query[256];
-  struct { uint64_t *items; size_t count, room; } sent;       // the chats it went to
+  AZA_LIST(Sent) sent;
   const Chat **is;                                            // those that are shown, held
   int count, room;
   uint64_t turn;
@@ -24,6 +27,11 @@ static void let_go(void) {
   for (int i = 0; i < at.count; i++) aza_snap_drop(at.is[i]);
   at.count = 0;
 }
+static void left_none(Sent *s) {
+  for (int i = 0; i < s->left_count; i++) free(s->left[i]);
+  free(s->left);
+  s->left = NULL, s->left_count = 0;
+}
 static void leaves(void *of) {
   if ((uint64_t)(uintptr_t)of == at.nth) at.leaves = true;
 }
@@ -32,6 +40,7 @@ static void gone(void *of) {
   if (az_typing_is(FIELD)) az_type_end();
   if (at.why == PICK_SHARE && !at.chosen) share_to(NULL);
   for (int i = 0; i < at.item_count; i++) aza_snap_drop(at.items[i]);
+  for (size_t i = 0; i < at.sent.count; i++) left_none(at.sent.items + i);
   let_go();
   free(at.items), free(at.of), free(at.sent.items), free(at.is);
   az_scroll_forget(&at, sizeof at);
@@ -48,10 +57,72 @@ static bool in_space(const Space *s, const char *id) {
     if (!strcmp(s->inside[i], id)) return true;
   return false;
 }
-static bool was_sent(const char *id) {
+static Sent *sent_to(uint64_t chat) {
   for (size_t i = 0; i < at.sent.count; i++)
-    if (at.sent.items[i] == key_of(id)) return true;
+    if (at.sent.items[i].chat == chat) return at.sent.items + i;
+  return NULL;
+}
+static bool was_sent(const char *id) {
+  const Sent *s = sent_to(key_of(id));
+  return s && !s->left_count;
+}
+static bool any_sent(void) {
+  for (size_t i = 0; i < at.sent.count; i++)
+    if (!at.sent.items[i].left_count) return true;
   return false;
+}
+
+// Which of them it was, by how it begins: a photo of several by all of them.
+typedef struct { uint64_t nth, chat; char *name; const Item **items; int item_count; } Going;
+static const Item *item_with(const Going *g, const char *event) {
+  for (int i = 0; i < g->item_count; i++)
+    if (g->items[i]->m.event && !strcmp(g->items[i]->m.event, event)) return g->items[i];
+  return NULL;
+}
+static void went(void *of, const char *problem, const char *const *left, int left_count) {
+  Going *g = of;
+  Sent *s = g->nth == at.nth ? sent_to(g->chat) : NULL;       // the picker may be closed by now, or another
+  if (s) {
+    left_none(s);
+    if (left_count) s->left = AZA_ARRAY(char *, (size_t)left_count);
+    for (int i = 0; i < left_count; i++) s->left[s->left_count++] = strdup(left[i]);
+    if (problem && !left_count) *s = at.sent.items[--at.sent.count];   // there was nothing to send
+  }
+  if (problem) {
+    char which[256] = "", words[64], cut[64], name[64];
+    int named = 0;
+    for (int i = 0; i < left_count && named < 2 && g->item_count > 1; i++) {
+      const Item *it = item_with(g, left[i]);
+      if (!it || !*message_words(&it->m, words, sizeof words)) continue;
+      az_copy_text(cut, 21, words);
+      for (size_t k = strlen(cut); k && cut[k - 1] == ' ';) cut[--k] = 0;
+      size_t n = strlen(which);
+      snprintf(which + n, sizeof which - n, "%s“%s%s”", named++ ? ", " : ": ", cut, strlen(cut) < strlen(words) ? "…" : "");
+    }
+    if (named && named < left_count) {
+      size_t n = strlen(which);
+      snprintf(which + n, sizeof which - n, " and %d more", left_count - named);
+    }
+    az_copy_text(name, 33, g->name);
+    say_problem(say("Not sent to %s%s%s%s", name, which, named ? ". " : ": ", problem));
+  }
+  for (int i = 0; i < g->item_count; i++) aza_snap_drop(g->items[i]);
+  free(g->items), free(g->name), free(g);
+  az_wake();
+}
+static void sends(const Chat *to) {
+  Going *g = AZA_NEW(Going);
+  *g = (Going){at.nth, key_of(to->id), strdup(to->name), AZA_ARRAY(const Item *, (size_t)at.item_count + 1), at.item_count};
+  for (int i = 0; i < at.item_count; i++) g->items[i] = aza_snap_hold(at.items[i]);
+  Sent *s = sent_to(g->chat);
+  if (!s) {
+    AZA_PUSH(&at.sent, ((Sent){.chat = g->chat}));
+    return talk_forward_told(at.of, at.items, at.item_count, to->id, went, g);
+  }
+  Sent was = *s;
+  s->left = NULL, s->left_count = 0;                          // it says "Sent" again
+  talk_forward_again(at.of, (const char *const *)was.left, was.left_count, to->id, went, g);
+  left_none(&was);
 }
 static void look(void) {
   bool words = strcmp(at.words, at.query);
@@ -81,7 +152,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   mirror_wide = w;
   const Space *s = at.why == PICK_SPACE ? space() : NULL;
   KitBar bar = {.close = true, .what = PK_BAR, .title = at.why == PICK_SHARE ? "Send to" : at.why == PICK_FORWARD ? at.item_count > 1 ? say("Forward %d messages", at.item_count) : "Forward to" : say("Add to %s", s ? s->name : "space")};
-  if (at.why == PICK_FORWARD) bar.close = false, bar.done = at.sent.count ? "Done" : "Cancel", bar.can = true;
+  if (at.why == PICK_FORWARD) bar.close = false, bar.done = any_sent() ? "Done" : "Cancel", bar.can = true;
   float field = maxf(BAR, sized(16) + 26), head = kit_bar(w, &bar, 1), top = head + field + 16, below = maxf(az_keyboard(), h - safe.y - safe.h), row = chat_line_high() + 2;
   Rect view = {0, top, w, h - top};
   az_clip_soft(view, at.scroll.at);
@@ -169,10 +240,8 @@ static void picks(int n) {
     break;
   case PICK_FORWARD:
     if (was_sent(id)) break;
-    AZA_PUSH(&at.sent, key_of(id));
     az_felt(AZ_TICK);
-    if (at.item_count > 1) talk_forward_many(at.of, at.items, at.item_count, id);
-    else talk_forward(at.of, at.items[0], id);
+    sends(at.is[n]);
     break;
   case PICK_NONE: break;
   }
@@ -181,10 +250,10 @@ void pick_act(AzHot h) {
   if (!at.why) return;
   switch (h.what) {
   case PK_BAR: case PK_BAR + 2: az_sheet_close(); break;
-  case PK_FIELD: az_type(FIELD, at.query, false); break;
+  case PK_FIELD: az_type_as(FIELD, at.query, false, AZ_FIELD_SEARCH); break;
   case PK_CLEAR:
     searches("");
-    if (az_typing_is(FIELD)) az_type(FIELD, "", false);
+    if (az_typing_is(FIELD)) az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
     break;
   case PK_ROW: picks(h.n); break;
   }
