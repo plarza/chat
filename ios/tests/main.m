@@ -468,13 +468,14 @@ static void fresh(void) { az_lock(); for (int i = 0; i < 32 && az_back(); i++) {
 static bool plays(void) { return false; }
 static bool wanders(int what) { return false; }
 static bool leaves(const char *label) { return false; }
+static bool silent(int what) { return what == IN_VIEWER; }      // the picture itself
 static int robot(int steps, int only) {                       // only: one of the three sizes, so that they can go side by side
   int bad = 0;
   begin();
   for (int i = 0; i < 3; i++) {
     if (only >= 0 && i != only) continue;
     W = (float[]){402, 320, 440}[i], H = (float[]){874, 568, 956}[i];
-    bad += az_robot(&(AzRobot){.app = app, .w = W, .h = H, .run = run, .look = look, .now = what_time, .fresh = fresh, .plays = plays, .wanders = wanders, .leaves = leaves}, steps, 7);
+    bad += az_robot(&(AzRobot){.app = app, .w = W, .h = H, .run = run, .look = look, .now = what_time, .fresh = fresh, .plays = plays, .wanders = wanders, .leaves = leaves, .silent = silent}, steps, 7);
   }
   return bad > 0;
 }

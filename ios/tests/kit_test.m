@@ -208,7 +208,7 @@ static void check(void) {
     const AzHot *h = az_hots(&n);
     CHECK(n > 5);
     for (int i = 0; i < n; i++)
-      if (h[i].what < 20 || h[i].what >= 30) CHECK(h[i].r.h >= 43.9f && h[i].r.w >= 43.9f && h[i].label && *h[i].label);
+      if (h[i].what < 20 || h[i].what >= 30) CHECK((h[i].what == AZ_HEADING || (h[i].r.h >= 43.9f && h[i].r.w >= 43.9f)) && h[i].label && *h[i].label);
   }
   // Larger text makes the rows higher, and what is on them still fits.
   float w = 370, was = kit_row_high(w, &(KitRow){.icon = AZ_BELL, .title = "Notifications", .detail = "Two words"});

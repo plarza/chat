@@ -4,6 +4,7 @@
 // word. Whoever has az_lock may take it, and never the other way round: so the engine's thread, which waits for az_lock to give an answer, holds up nobody.
 #include "engine.h"
 
+#include <assert.h>
 #include <os/lock.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -484,10 +485,13 @@ Follow *follow_state(const char *topic, void (*changed)(void *of, const AzaJson 
   return follow_it(f, topic, of);
 }
 
+__attribute__((weak)) bool az_locked(void) { return false; }  // where a test has a lock of its own that can't say
+
 void unfollow(Follow *f) {
   if (!f) return;
   // A state is told with az_lock: once this has it too, nobody is at it, and whoever comes next sees that it has ended.
   bool state = f->state;
+  assert(state || !az_locked());                              // its callback may be waiting for the lock: then both wait for ever
   if (state) az_lock();
   lock();
   f->ended = true;

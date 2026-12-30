@@ -8,11 +8,13 @@
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/param.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "engine.h"
@@ -32,6 +34,7 @@ static pthread_mutex_t az;
 static _Thread_local int held;
 void az_lock(void) { pthread_mutex_lock(&az), held++; }
 void az_unlock(void) { held--, pthread_mutex_unlock(&az); }
+bool az_locked(void) { return held; }
 void az_wake(void) {}
 static _Atomic int said;
 void say_problem(const char *what) { said++; }
@@ -71,17 +74,6 @@ static void ask_done(void *of, const char *problem, const AzaJson *a) {
   AzaStr s = aza_json_str(a), id = aza_json_str_at(a, "room_id");
   comes(of, problem, s.at ? s.at : id.at);
 }
-
-#ifdef FAKE
-// Until the made-up account has it.
-typedef struct { ChatDone done; void *of; } Whole;
-static void whole(void *of, const ChatProblem *p, ChatBytes *b, const char *kind) { Whole w = *(Whole *)of; free(of); chat_bytes_drop(b); w.done(w.of, p, NULL); }
-__attribute__((weak)) ChatTicket chat_media_to(ChatEngine *e, const char *source, const char *path, void (*got)(void *of, uint64_t so_far, uint64_t length), ChatDone done, void *of) {
-  Whole *w = malloc(sizeof *w);
-  *w = (Whole){done, of};
-  return chat_media(e, source, 0, false, false, whole, w);
-}
-#endif
 
 static char folder[PATH_MAX];
 static bool file_open(void) {                                 // of the account, in this process
@@ -346,9 +338,25 @@ static double now(void) {
 }
 static int by_size(const void *a, const void *b) { return (*(const double *)a > *(const double *)b) - (*(const double *)a < *(const double *)b); }
 
+static void says_so(int signal) { _exit(77); }
+static bool caught(void) {                                    // letting go of a `follow` with the lock, which could wait for ever, is an assertion and not a rare hang
+  pid_t child = fork();
+  if (!child) {
+    signal(SIGABRT, says_so);
+    freopen("/dev/null", "w", stderr);
+    az_lock();
+    unfollow(follow("rooms", changed, NULL));
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  return WIFEXITED(status) && WEXITSTATUS(status) == 77;
+}
+
 int main(int argc, char **argv) {
   pthread_mutexattr_t twice;
   pthread_mutexattr_init(&twice), pthread_mutexattr_settype(&twice, PTHREAD_MUTEX_RECURSIVE), pthread_mutex_init(&az, &twice);
+  SO(caught());
   bool real = argc > 3;
   int turns = argc > 4 ? atoi(argv[4]) : 100;
   setvbuf(stdout, NULL, _IOLBF, 0);

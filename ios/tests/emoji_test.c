@@ -31,6 +31,8 @@ void az_felt(AzFelt f) {}
 static char said[256];
 void say_problem(const char *s) { strlcpy(said, s, sizeof said); }
 const char *say(const char *f, ...) { static char all[8][512]; static int n; char *to = all[n++ & 7]; va_list a; va_start(a, f); vsnprintf(to, 512, f, a); va_end(a); return to; }
+void problem_words(const ChatProblem *p, char *out, size_t size) { strlcpy(out, p->network ? "Offline" : p->message ? p->message : "", size); }
+bool problem_offline(const char *problem) { return problem && !strcmp(problem, "Offline"); }
 static int out_;
 void busy(int by) { out_ += by; }
 char *json_text(const char *t) { AzaBuf b = {}; AzaJsonOut o = {&b, false}; aza_json_put_text(&o, t); return b.at; }

@@ -36,6 +36,8 @@ for f in core/*.c core/*.m ui/*.c tests/main.m tests/fake.c tests/host.m "$ENGIN
 done   # an object is as old as when its compile began: what was saved meanwhile is compiled again
 printf 'all: %s\n-include %s/*.d\n' "$all" "$O" >> "$M.new"; mv "$M.new" "$M"
 nice make -k -s -j6 -f "$M" all
+L=build/mac/libchat_engine.dylib; K="$O/declared"           # the engine's functions are all there, made up and real: looked at when one of them is another
+if [ ! -f "$K" ] || [ -n "$(find ../sdk/include/chat_engine.h "$O/tests-fake.c.o" $L -newer "$K" 2>/dev/null | head -1)" ]; then tests/declared.sh "$O/tests-fake.c.o" && touch "$K"; fi
 ready=; for o in $all; do [ -f "$o" ] && ready="$ready $o"; done
 P="build/mac/chat$S"
 if [ ! -x "$P" ] || [ -n "$(find $ready -newer "$P" | head -1)" ]; then

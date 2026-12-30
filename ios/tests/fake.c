@@ -215,7 +215,7 @@ static int64_t today_at(int days, const char *hhmm) {
   if (hhmm) sscanf(hhmm, "%d:%d", &h, &m);
   d.tm_hour = h, d.tm_min = m, d.tm_sec = 0, d.tm_mday -= days, d.tm_isdst = -1;
   int64_t at = (int64_t)mktime(&d) * 1000, now = (int64_t)t * 1000;
-  return at > now ? now - 60000 : at;
+  return at > now ? now - 60000 - (24 * 60 - h * 60 - m) * 40 : at;   // what isn't yet today was just now, one after the other as ever
 }
 static void add_lines(Place *p, const AzaJson *lines) {
   int first = p->count;
@@ -951,13 +951,14 @@ static ChatTicket say_later(const char *what, const char *json, ChatDone done, v
 }
 const char *fake_ways;
 ChatTicket chat_discover(const char *server, ChatDone done, void *of) { return say_later("discover", fake_ways ? fake_ways : getenv("FAKE_WAYS") ? getenv("FAKE_WAYS") : "{\"homeserver\":\"https://example.org\",\"slidingSync\":true,\"supportsOAuth\":true,\"supportsPassword\":true}", done, of); }
+#define WHOSE "{\"userId\":\"" FAKE_ME "\",\"deviceId\":\"FAKE\",\"homeserver\":\"https://example.org\"}"
 ChatTicket chat_oauth_start(const char *r, const char *c, const char *n, ChatDone done, void *of) { return say_later("oauth_start", "https://example.org/authorize", done, of); }
 // On the device it was before, as a session that ended is gone on with: the made-up one is always the same.
 ChatTicket chat_oauth_start_on(const char *r, const char *c, const char *n, const char *on, ChatDone done, void *of) { return chat_oauth_start(r, c, n, done, of); }
 ChatTicket chat_password_on(const char *u, const char *p, const char *d, const char *on, ChatDone done, void *of) { return chat_password(u, p, d, done, of); }
-ChatTicket chat_oauth_finish(const char *callback, ChatDone done, void *of) { fake_signed_in = true; return say_later("oauth_finish", NULL, done, of); }
+ChatTicket chat_oauth_finish(const char *callback, ChatDone done, void *of) { fake_signed_in = true; return say_later("oauth_finish", WHOSE, done, of); }
 void chat_oauth_abort(void) {}
-ChatTicket chat_password(const char *u, const char *p, const char *d, ChatDone done, void *of) { fake_signed_in = true; return say_later("password", NULL, done, of); }
+ChatTicket chat_password(const char *u, const char *p, const char *d, ChatDone done, void *of) { fake_signed_in = true; return say_later("password", WHOSE, done, of); }
 ChatTicket chat_delete_stores(const char *folder, ChatDone done, void *of) { return say_later("delete_stores", NULL, done, of); }
 
 // ---- pages: each 256 messages of the long chat, by its number >> 8
