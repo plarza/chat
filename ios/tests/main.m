@@ -315,6 +315,13 @@ static void bench_emoji(void) {
     usleep(16000);
   }
   printf("%-34s %.2f ms with the frame it is answered in, worst %.2f; %d pictures came later\n", "the emoji, a letter typed", sum / 92, worst, late);
+  az_lock(), go_chat("!math-general:example.org", NULL), az_unlock(), rest(2);
+  if (!at("Open the photo", &x, &y)) return;
+  touch(AZ_TOUCH, x, y), touch(AZ_UP, x, y);
+  bench("the viewer, opening", 48, ^(int i) {});
+  bench("the viewer, pulled about", 240, ^(int i) { if (!i) touch(AZ_TOUCH, 200, 400); touch(AZ_MOVE, 200 + 60 * sinf(i * .1f), 400 + 90 * fabsf(sinf(i * .07f))); });
+  touch(AZ_GONE, 200, 400), rest(2);
+  bench("the viewer, pinched", 240, ^(int i) { az_lock(), app.pinch(i ? AZ_MOVE : AZ_TOUCH, 1.5f + sinf(i * .05f) * .8f, 200, 430), az_unlock(); });
 }
 
 static double what_time(void) { return now; }

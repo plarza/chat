@@ -822,7 +822,7 @@ static bool where(void *of, const Item *i, Rect *r) {         // of a photo, for
   return false;
 }
 static void puts_keyboard_away(TalkPage *p) {
-  if (az_editor_has(NULL) || az_keyboard() > 0) write_focus(false);
+  write_focus(false);                                         // the photos in the keyboard's place too
 }
 static void taps(TalkPage *p, Row *q) {
   const Message *m = q && q->line->item ? &q->line->item->m : NULL;
@@ -937,6 +937,35 @@ static bool holds(TalkPage *p, Row *q, int what, float x, float y, const AzHand 
   h.at.x += q->at.x, h.at.y += q->at.y;
   held_open(&h, hand);
   return true;
+}
+// ---- the same for whoever hears it: a message's actions
+typedef struct { Do what; const char *with; } Offer;
+static int offers(const Row *q, Offer *out, int most) {
+  const Line *l = q ? q->line : NULL;
+  if (!l || q->on->choosing || q->on->peek || l->kind != LINE_MESSAGE || !l->item) return 0;
+  const Message *m = &l->item->m;
+  int n = 0;
+  if (m->event && m->said != SAID_DELETED) {
+    for (int i = 0; i < (int)(sizeof reactions / sizeof *reactions) && n < most; i++)
+      if (strncmp(reactions[i], "mxc://", 6)) out[n++] = (Offer){DO_REACT, reactions[i]};   // a picture has no name to say
+    if (n < most) out[n++] = (Offer){DO_MORE, NULL};
+  }
+  Do all[16];
+  Held h = {.line = l, .item = l->item, .in_thread = q->on->root, .can_pin = q->on->can_pin};
+  for (int i = 0, k = held_choices(&h, all); i < k && n < most; i++) out[n++] = (Offer){all[i], NULL};
+  return n;
+}
+static int actions(int what, int n, const char **names, int most) {
+  Offer all[32];
+  const Row *q = what == HIT_ROW ? touched(n) : NULL;
+  int k = offers(q, all, most < 32 ? most : 32);
+  for (int i = 0; i < k; i++) names[i] = all[i].what == DO_REACT ? say(has_reacted(&q->line->item->m, all[i].with) ? "Remove %s" : "React %s", all[i].with) : do_title(all[i].what);
+  return k;
+}
+static void acted(int what, int n, int i) {
+  Offer all[32];
+  const Row *q = what == HIT_ROW ? touched(n) : NULL;
+  if (i >= 0 && i < offers(q, all, 32)) performs(q->on, q->key, q->line->item, all[i].what, all[i].with);
 }
 static bool hold(AzHot h) {
   if (h.what >= HIT_LISTED) return lists_hold(h);
@@ -1317,6 +1346,6 @@ static bool step_all(float dt, double now) {
 }
 void talk_start(void) {
   if (!work) work = aza_signal_new(), aza_thread_new("chat.layout", AZA_BACKGROUND, works, NULL);
-  ui_part(&(Part){.from = IN_TALK, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .step = step_all});
+  ui_part(&(Part){.from = IN_TALK, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .step = step_all, .actions = actions, .acted = acted});
   when_ended(ended);
 }
