@@ -12,6 +12,7 @@ void host_share(const char *text_or_path);
 void host_save(const char *source, bool video, const char *name);   // to the photo library; says what came of it
 void host_look(const char *source, const char *name, const char *mime);   // the system's viewer, for a file
 void host_pick_photos(int most, void (*each)(void *of, const char *path, const char *name, bool last), void *of);   // path NULL: that one can't be read. Ours to delete
+// Given up: one call without a path and without a name, `last`. Else each has a name, also one that can't be read.
 void host_pick_files(void (*each)(void *of, const char *path, const char *name, bool last), void *of);
 void host_pick_picture(void (*got)(void *of, const char *path), void *of);     // one, for a face or an emoji; NULL: none
 void host_scan(void (*got)(void *of, const void *bytes, size_t length), void *of);   // a QR code; NULL: given up
@@ -48,3 +49,9 @@ const char *host_device_name(void);
 void host_hold_awake(void);
 void host_let_sleep(void);
 double host_time_left(void);
+
+// ---- asked for by the host itself, or missing above
+void host_ask_photos(void (*may)(void *of, bool yes), void *of);   // for host_recent_photos: asks the first time, answers what was said since
+void host_clear(const char *room);                            // its notifications go: it has been read
+void host_clock(bool shown);                                  // the clock and all beside it: the viewer hides them with its own bars
+bool host_push_sandbox(void);                                 // this build's tokens are from Apple's sandbox: it was signed for development, whatever it was built as

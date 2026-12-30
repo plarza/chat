@@ -5,10 +5,10 @@
 
 This file is the one source of every Chat icon. It writes the main icon (Chunky) to
 Chat/Resources/AppIcon.icon and the others to Chat/Resources/Icons/<Name>.icon, where Xcode builds
-them as alternate app icons, and renders each with Icon Composer's ictool into Assets.xcassets/Icons
-for the picker in Settings. Chunky also goes to the README and the web app: its Home Screen icon, and
-its favicon, the pixels alone. Xcode runs this before each build, and a file is written only when it
-changes, so a build leaves git clean.
+them as alternate app icons, and renders each with Icon Composer's ictool into Pictures/<Name>.png
+for the picker in Settings (ui/looks.c). Chunky also goes to the README and the web app: its Home Screen icon, and
+its favicon, the pixels alone. Xcode runs this before each build: nothing is drawn or written unless
+an icon changed, so a build leaves git clean.
 """
 import json
 import os
@@ -69,17 +69,19 @@ ICONS = [
 
 
 def put(path, data):
-    """Writes the file only when it changes."""
+    """Writes the file only when it changes, and says whether it did."""
     data = data if isinstance(data, bytes) else data.encode()
     if os.path.exists(path) and open(path, "rb").read() == data:
-        return
+        return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path + ".new", "wb").write(data)
     os.replace(path + ".new", path)
+    return True
 
 
 def write(icon, path):
-    put(os.path.join(path, "Assets", "pixels.svg"), icon["layer"])
+    """The document; whether it is another than it was."""
+    drawn = put(os.path.join(path, "Assets", "pixels.svg"), icon["layer"])
     doc = {
         "fill": icon["fill"],
         "groups": [{
@@ -91,12 +93,15 @@ def write(icon, path):
         }],
         "supported-platforms": {"squares": "shared"},
     }
-    put(os.path.join(path, "icon.json"), json.dumps(doc, indent=2))
+    return put(os.path.join(path, "icon.json"), json.dumps(doc, indent=2)) or drawn
 
 
-def render(path, out, size=264, square=False):
+def render(path, out, changed, size=264, square=False):
     """The icon as the Home Screen draws it; `square` runs its background out into the corners, for a
-    Home Screen that rounds it itself."""
+    Home Screen that rounds it itself. Drawn again only when the icon is another one: it takes a while,
+    and each version of Xcode draws it a little differently."""
+    if not changed and os.path.exists(out):
+        return
     with tempfile.TemporaryDirectory() as tmp:
         big, small = os.path.join(tmp, "icon.png"), os.path.join(tmp, "out.png")
         subprocess.run([ICTOOL, path, "--export-image", "--output-file", big, "--platform", "iOS", "--rendition", "Default",
@@ -121,30 +126,26 @@ def favicon(rows, top, bottom):
             f'<g fill="url(#g)">{rects}</g></svg>\n')
 
 
-def preview(name, path):
+def preview(name, path, changed):
     """The icon in its own colours, for the picker and the sign-in screen (the same in dark mode:
     each icon is shown as it is, not as the dark Home Screen draws it). Sharp at 88pt @3x."""
-    folder = os.path.join(RES, "Assets.xcassets", "Icons", f"{name}.imageset")
-    render(path, os.path.join(folder, "icon.png"))
-    put(os.path.join(folder, "Contents.json"),
-        json.dumps({"images": [{"filename": "icon.png", "idiom": "universal"}], "info": {"author": "xcode", "version": 1}}, indent=2))
+    render(path, os.path.join(RES, "Pictures", f"{name}.png"), changed)
 
 
 if __name__ == "__main__":
-    group = os.path.join(RES, "Assets.xcassets", "Icons")
-    put(os.path.join(group, "Contents.json"),
-        json.dumps({"info": {"author": "xcode", "version": 1}, "properties": {"provides-namespace": True}}, indent=2))
+    group = os.path.join(RES, "Pictures")
     names = [icon["name"] for icon in ICONS]
     # An icon no longer listed goes, from the app and the picker.
-    for folder, suffix in ((os.path.join(RES, "Icons"), ".icon"), (group, ".imageset")):
+    for folder, suffix in ((os.path.join(RES, "Icons"), ".icon"), (group, ".png")):
         for entry in os.listdir(folder) if os.path.isdir(folder) else []:
-            if entry.endswith(suffix) and entry[:-len(suffix)] not in names[1:] + ([names[0]] if suffix == ".imageset" else []):
-                shutil.rmtree(os.path.join(folder, entry))
+            if entry.endswith(suffix) and entry[:-len(suffix)] not in names[1:] + ([names[0]] if suffix == ".png" else []):
+                gone = os.path.join(folder, entry)
+                shutil.rmtree(gone) if os.path.isdir(gone) else os.remove(gone)
     for i, icon in enumerate(ICONS):
         path = os.path.join(RES, "AppIcon.icon") if i == 0 else os.path.join(RES, "Icons", f"{icon['name']}.icon")
-        write(icon, path)
-        preview(icon["name"], path)
-    main = os.path.join(RES, "AppIcon.icon")
-    render(main, os.path.join(ROOT, "docs/icon.png"), size=512)
-    render(main, os.path.join(ROOT, "static/apple-touch-icon.png"), size=180, square=True)
+        changed = write(icon, path)
+        preview(icon["name"], path, changed)
+        if i == 0:
+            render(path, os.path.join(ROOT, "docs/icon.png"), changed, size=512)
+            render(path, os.path.join(ROOT, "static/apple-touch-icon.png"), changed, size=180, square=True)
     put(os.path.join(ROOT, "static/favicon.svg"), favicon(**CHUNKY))

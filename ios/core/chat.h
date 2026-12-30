@@ -25,6 +25,7 @@ ChatTicket ask_list(const char *method, const char *json, Listed done, void *of)
 // JSON for these: json_of("{s:s,s:b,s:i,s:j}", "roomId", room, "on", true, "count", n, "content", raw), to be freed. s text or null, b, i int64, d double, j JSON as it is, a a NULL-ended list of texts.
 char *json_of(const char *shape, ...);
 // Every whole number goes in as an int64_t, whatever it is written as: an `int` where `i` is would be read with whatever lies beside it.
+// A list written on the spot stands in brackets of its own, ((const char *[]){"a", "b", NULL}): this is a macro.
 #define JSON_ONE(x) _Generic((x), bool: (int64_t)(x), int: (int64_t)(x), unsigned: (int64_t)(x), long: (int64_t)(x), unsigned long: (int64_t)(x), long long: (int64_t)(x), \
   unsigned long long: (int64_t)(x), default: (x))
 #define JSON_NEXT() JSON_REST

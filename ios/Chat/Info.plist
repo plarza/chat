@@ -42,9 +42,13 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Chat uses the camera to take photos to send.</string>
+	<string>Chat uses the camera to take photos and videos to send, and to scan the code of another device you verify.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Chat uses the microphone to record voice messages, and the sound of videos you take.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Chat saves photos and videos you choose to your library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Chat shows your latest photos beside the message you write, so that you can send them with a tap.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>
@@ -54,6 +58,10 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

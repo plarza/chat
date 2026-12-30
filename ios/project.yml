@@ -4,50 +4,103 @@ options:
   deploymentTarget:
     iOS: "27.0"
   createIntermediateGroups: true
-packages:
-  # Chat's one Rust library (sdk/core): its engine and the reader of aza-store's rows. Made by
-  # `cargo xtask apple`.
-  Core:
-    path: Core/protocol
-  # The conversation's list, and its pictures (deps.sh unpacks both).
-  AzaList:
-    path: ../.deps/ui/list
-  AzaMedia:
-    path: ../.deps/ui/media
 settings:
   base:
     DEVELOPMENT_TEAM: H5A6B4L9W8
     CODE_SIGN_STYLE: Automatic
-    SWIFT_VERSION: "6.0"
-    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
-    SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "2.0"
     CURRENT_PROJECT_VERSION: "1"
     TARGETED_DEVICE_FAMILY: "1"
+    # All of it is C, and Objective-C where iOS can't be reached otherwise.
+    GCC_C_LANGUAGE_STANDARD: gnu23
+    CLANG_ENABLE_OBJC_ARC: YES
+    GCC_WARN_UNUSED_PARAMETER: NO
+    # Sizes are enums, and what they are laid out with are floats.
+    WARNING_CFLAGS: ["-Wno-enum-float-conversion"]
+    # As headers: a module brings in Apple's own Rect whatever is written round its import.
+    CLANG_ENABLE_MODULES: NO
+    # A comma between two short things is how all of it is written.
+    CLANG_WARN_COMMA: NO
+    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/core", "$(SRCROOT)/ui", "$(SRCROOT)/host", "$(SRCROOT)/../sdk/include", "$(SRCROOT)/../.deps/protocol/c/base", "$(SRCROOT)/../.deps/ui/engine/src", "$(SRCROOT)/../.deps/ui/engine/hosts"]
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    DEAD_CODE_STRIPPING: YES
+    GCC_OPTIMIZATION_LEVEL[config=Release]: "2"
+    LLVM_LTO[config=Release]: YES_THIN
+    # What functions are called is in the dSYM, for a crash to be read by, not in what ships.
+    DEPLOYMENT_POSTPROCESSING[config=Release]: YES
+    STRIP_STYLE[config=Release]: non-global
     # The engine's simulator library is Apple silicon only.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
 targets:
   Chat:
     type: application
+    platform: iOS
     preBuildScripts:
+      - name: The real engine
+        script: '[ "$CONFIGURATION" != Release ] || [ ! -e "$SRCROOT/build/ChatEngine.xcframework/STAND-IN" ] || { echo "error: build/ChatEngine.xcframework is the made-up account of tests/sim_fake.sh. Delete it and run cargo xtask apple in sdk/."; exit 1; }'
+        basedOnDependencyAnalysis: false
       - name: Icons
         script: python3 "$SRCROOT/scripts/icons.py"
         basedOnDependencyAnalysis: false
-    platform: iOS
+    postCompileScripts:
+      - name: Shaders
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/../.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
+        basedOnDependencyAnalysis: false
     sources:
-      - path: Chat
-      - path: Shared
+      - path: Chat/Resources
+        excludes: ["*.json"]
+      - path: core
+        includes: ["*.c", "*.m"]
+      - path: ui
+        includes: ["*.c", "*.m"]
+      - path: host
+        includes: ["*.c", "*.m"]
+      - path: ../.deps/protocol/c/base
+        includes: ["*.c", "*.m"]
+      - path: ../.deps/ui/engine/src
+        includes: ["*.c"]
+      - path: ../.deps/ui/engine/hosts
+        includes: ["*.m"]
+      - path: ../.deps/ui/engine/assets/SF.ttf
+        buildPhase: resources
     dependencies:
-      # The engine: a framework inside the app, which the notification extension uses too.
-      - package: Core
-        product: ChatEngine
-      - package: Core
-        product: AzaStoreRows
-      - package: AzaList
-      - package: AzaMedia
+      # Chat's engine, the Rust in sdk/: a framework inside the app, which the notification extension uses too (cargo xtask apple).
+      - framework: build/ChatEngine.xcframework
+        embed: true
       # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.
       - framework: build/SvtAv1Enc.xcframework
         embed: false
+      - sdk: libicucore.tbd
+      - sdk: Accelerate.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AuthenticationServices.framework
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreImage.framework
+      - sdk: CoreLocation.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreMotion.framework
+      - sdk: CoreText.framework
+      - sdk: CoreVideo.framework
+      - sdk: Foundation.framework
+      - sdk: ImageIO.framework
+      - sdk: Intents.framework
+      - sdk: MapKit.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: MobileCoreServices.framework
+      - sdk: Network.framework
+      - sdk: Photos.framework
+      - sdk: PhotosUI.framework
+      - sdk: QuartzCore.framework
+      - sdk: QuickLook.framework
+      - sdk: Security.framework
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: UserNotifications.framework
+      - sdk: VideoToolbox.framework
       - target: Notifications
       - target: Share
     info:
@@ -56,10 +109,10 @@ targets:
         CFBundleDisplayName: Chat
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        # Sign-in comes back on the reverse of the app's domain, as the web app's iOS sign-in did.
+        # Sign-in comes back on the reverse of the app's domain, as the web app's iOS sign-in did; the share sheet on the other.
         CFBundleURLTypes:
           - CFBundleURLSchemes: [network.aza.chat, network-aza-chat]
-        # A chat the share sheet or Siri suggests (Matrix/Suggestions.swift).
+        # A chat the share sheet or Siri suggests, and notifications as from a person (host/system.m, notifications/notify.m).
         NSUserActivityTypes: [INSendMessageIntent]
         UILaunchScreen:
           UIColorName: Background
@@ -68,6 +121,8 @@ targets:
         UIRequiresFullScreen: true
         # ProMotion: without this, iPhone caps the app's animations at 60 Hz.
         CADisableMinimumFrameDurationOnPhone: true
+        # A voice message goes on with the phone locked.
+        UIBackgroundModes: [audio]
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.social-networking
         UIApplicationSceneManifest:
@@ -75,14 +130,17 @@ targets:
         # A homeserver on the local network or this Mac (development) is plain HTTP.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSCameraUsageDescription: Chat uses the camera to take photos to send.
+        NSCameraUsageDescription: Chat uses the camera to take photos and videos to send, and to scan the code of another device you verify.
+        NSMicrophoneUsageDescription: Chat uses the microphone to record voice messages, and the sound of videos you take.
+        NSPhotoLibraryUsageDescription: Chat shows your latest photos beside the message you write, so that you can send them with a tap.
         NSPhotoLibraryAddUsageDescription: Chat saves photos and videos you choose to your library.
     entitlements:
       path: Chat/Chat.entitlements
-      # Push, and what the notification extension shares: the store (the app group) and the
-      # session (the Keychain group, the app's own: what it saved before stays readable).
+      # Push, as from a person; and what the notification extension shares: the store (the app group) and the session (the Keychain group, the app's own: what it
+      # saved before stays readable).
       properties:
         aps-environment: development
+        com.apple.developer.usernotifications.communication: true
         com.apple.security.application-groups: [group.network.aza.chat]
         keychain-access-groups: [$(AppIdentifierPrefix)network.aza.chat]
     settings:
@@ -97,50 +155,59 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - path: Notifications
-      - path: Shared
+      - path: notifications
+        includes: ["*.c", "*.m"]
+      - path: host/keychain.m
+      - path: ../.deps/protocol/c/base
+        includes: [base.c, json.c]
     dependencies:
       # The app's own copy of the engine: it opens the app's store while the app is closed.
-      - package: Core
-        product: ChatEngine
-      - package: Core
-        product: AzaStoreRows
+      - framework: build/ChatEngine.xcframework
+        embed: false
+      - sdk: Foundation.framework
+      - sdk: Intents.framework
+      - sdk: Security.framework
+      - sdk: UserNotifications.framework
     info:
-      path: Notifications/Info.plist
+      path: notifications/Info.plist
       properties:
         CFBundleDisplayName: Notifications
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.usernotifications.service
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+          NSExtensionPrincipalClass: NotificationService
     entitlements:
-      path: Notifications/Notifications.entitlements
+      path: notifications/Notifications.entitlements
       properties:
         com.apple.security.application-groups: [group.network.aza.chat]
         keychain-access-groups: [$(AppIdentifierPrefix)network.aza.chat]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: network.aza.chat.notifications
-        # Called on Apple's threads, not the main one.
-        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
   # Chat in the share sheet, and the chats it suggests there: hands what's shared to the app.
   Share:
     type: app-extension
     platform: iOS
     sources:
-      - path: Share
-      - path: Shared/SharedItems.swift
+      - path: share
+        includes: ["*.m"]
+      - path: host/inbox.m
+    dependencies:
+      - sdk: Foundation.framework
+      - sdk: Intents.framework
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
     info:
-      path: Share/Info.plist
+      path: share/Info.plist
       properties:
         CFBundleDisplayName: Chat
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareController
+          NSExtensionPrincipalClass: ShareController
           NSExtensionAttributes:
             IntentsSupported: [INSendMessageIntent]
             NSExtensionActivationRule:
@@ -150,7 +217,7 @@ targets:
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
               NSExtensionActivationSupportsText: true
     entitlements:
-      path: Share/Share.entitlements
+      path: share/Share.entitlements
       properties:
         com.apple.security.application-groups: [group.network.aza.chat]
     settings:
