@@ -34,7 +34,8 @@ fn notifies(actions: &[Action]) -> (bool, bool) {
 pub fn context(c: &Inner, r: &RoomState) -> Option<PushConditionRoomCtx> {
     let room_id = OwnedRoomId::try_from(r.rec.id.as_str()).ok()?;
     let me = OwnedUserId::try_from(c.me.as_str()).ok()?;
-    let name = timeline::display_name(&r.rec, &c.me);
+    // What a message has to say to mean me: the name I gave, not one with my id behind it.
+    let name = r.rec.member_content(&c.me).as_ref().and_then(crate::model::given_name).unwrap_or(&c.me).to_owned();
     Some(PushConditionRoomCtx::new(room_id, UInt::new_saturating(r.rec.joined_count.max(1)), me, name))
 }
 

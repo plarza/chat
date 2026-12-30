@@ -12,6 +12,13 @@ use crate::error::Result;
 use crate::model::Event;
 use crate::{crypto, room, rt, sync, timeline};
 
+/// Tries to decrypt it.
+async fn read(c: &Client, room_id: &str, ev: &crate::model::Ev) -> crate::model::Ev {
+    let mut rec = ev.rec.clone();
+    crypto::decrypt_record(c, room_id, &mut rec).await;
+    Event::parse(rec).map_or_else(|| ev.clone(), Rc::new)
+}
+
 pub async fn describe(c: &Client, room_id: &str, event_id: &str) -> Result<Value> {
     // Only this room, from the store: an extension has little memory.
     if c.with_room(room_id, |_| ()).is_none()
@@ -21,24 +28,32 @@ pub async fn describe(c: &Client, room_id: &str, event_id: &str) -> Result<Value
     }
     let mut ev = timeline::relations::fetch_event(c, room_id, event_id).await?;
     let unread = |ev: &Event| ev.encrypted && ev.rec.clear.is_none();
-    if unread(&ev) && c.keys.borrow().is_some()
-        && let Err(e) = sync::catch_up_keys(c).await
-    {
-        aza_rt::warn!("no new keys for a notification", why = aza_rt::kind(&e), status = e.status());
-    }
-    // While another process has the keys (the app, or a notification beside this one) they are
-    // its to change: the one this message needs is about to be in the store.
+    // While another process has the keys (the app, or a notification beside this one) they are its to change: the one this message needs is
+    // about to be in the store. It may also leave before it got that far, or be ended: then they are this one's, to go and fetch it.
+    let mut fetched = false;
     for tries in 0..16 {
-        if !unread(&ev) || (tries == 1 && c.keys.borrow().is_some()) {
+        if !unread(&ev) {
             break;
         }
         if tries > 0 {
             rt::sleep(256).await;
         }
-        let mut rec = ev.rec.clone();
-        crypto::decrypt_record(c, room_id, &mut rec).await;
-        if let Some(next) = Event::parse(rec) {
-            ev = Rc::new(next);
+        ev = read(c, room_id, &ev).await;
+        if !unread(&ev) {
+            break;
+        }
+        match crate::account::take_keys(c).await {
+            Ok(true) if !fetched => {
+                if let Err(e) = sync::catch_up_keys(c).await {
+                    aza_rt::warn!("no new keys for a notification", why = aza_rt::kind(&e), status = e.status());
+                }
+                fetched = true;
+                ev = read(c, room_id, &ev).await;
+            }
+            // All that was sent to this device is here, and the key isn't among it.
+            Ok(true) => break,
+            Ok(false) => {}
+            Err(e) => aza_rt::warn!("the keys couldn't be taken over", why = aza_rt::kind(&e)),
         }
     }
     let me = c.me.clone();

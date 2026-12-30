@@ -23,7 +23,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		...message('remove-' + id), type: 'm.room.redaction', content: { redacts: '$' + id }
 	});
 	const initial = [
-		message('unloaded'), ...Array.from({ length: 210 }, (_, i) => message('filler' + i)),
+		message('unloaded'), ...Array.from({ length: 512 }, (_, i) => message('filler' + i)),
 		message('authentic'), { ...edit('authentic', 'impostor'), sender: '@other:example.org' },
 		message('original'), edit('original', 'previous'), edit('original', 'withdrawn'),
 		message('restored'), edit('restored', 'retracted'),
@@ -83,7 +83,7 @@ test('search agrees with history about who can edit, deleting an edit and deleti
 		});
 		expect(item('tied')).toMatchObject({ content: { body: 'winner' } });
 		const ids = items.flatMap(i => i.kind === 'event' ? [i.eventId] : []);
-		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 210 }, (_, i) => '$filler' + i));
+		expect(ids.filter(id => id?.startsWith('$filler'))).toEqual(Array.from({ length: 512 }, (_, i) => '$filler' + i));
 		expect(ids.at(-1)).toBe('$synced');
 		// Where a message is, wherever in the chat, and nowhere for one that isn't there.
 		const live = e.timeline(topic).live!;

@@ -221,11 +221,41 @@ pub struct Receipt {
     pub thread: Option<String>,
 }
 
-/// Members' names and avatars (and membership), and how many joined members go by each name.
+/// Somebody who gave no name goes by the first part of their id: "@mira:aza.network" is mira.
+pub fn short_name(user: &str) -> &str {
+    let name = user.strip_prefix('@').unwrap_or(user);
+    name.split(':').next().filter(|n| !n.is_empty()).unwrap_or(user)
+}
+
+/// A name that says something.
+pub fn given_name(content: &Value) -> Option<&str> {
+    content["displayname"].as_str().filter(|n| !n.trim().is_empty())
+}
+
+/// What a chat's members are called there, as it's shown: the only place that decides. Where two who are in it go by one name, given or not,
+/// each has their id behind it.
 #[derive(Debug, Default)]
 pub struct Names {
-    pub by_user: std::collections::HashMap<String, (Option<String>, Option<String>, String)>,
-    pub counts: std::collections::HashMap<String, usize>,
+    pub by_user: std::collections::HashMap<String, Named>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Named {
+    pub name: String,
+    pub avatar: Option<String>,
+    pub membership: String,
+    /// The id is part of the name.
+    pub ambiguous: bool,
+}
+
+impl Names {
+    /// Their name, their picture, and whether another goes by the same name. Of somebody the chat doesn't know, what their id says.
+    pub fn who(&self, user: &str) -> (Option<String>, Option<String>, bool) {
+        match self.by_user.get(user) {
+            Some(n) => (Some(n.name.clone()), n.avatar.clone(), n.ambiguous),
+            None => (Some(short_name(user).to_owned()), None, false),
+        }
+    }
 }
 
 /// Worked out again when it doesn't read.
@@ -330,17 +360,22 @@ impl RoomRecord {
             return n.clone();
         }
         let mut names = Names::default();
+        let mut counts: std::collections::HashMap<String, usize> = Default::default();
         for (user, raw) in self.state.get("m.room.member").into_iter().flatten() {
             let Ok(e) = serde_json::from_str::<Value>(raw) else { continue };
             let c = &e["content"];
-            let name = c["displayname"].as_str().filter(|s| !s.trim().is_empty()).map(str::to_owned);
+            let name = given_name(c).unwrap_or_else(|| short_name(user)).to_owned();
             let membership = c["membership"].as_str().unwrap_or("leave").to_owned();
-            if membership == "join"
-                && let Some(n) = &name
-            {
-                *names.counts.entry(n.clone()).or_default() += 1;
+            if membership == "join" {
+                *counts.entry(name.clone()).or_default() += 1;
             }
-            names.by_user.insert(user.clone(), (name, c["avatar_url"].as_str().map(str::to_owned), membership));
+            names.by_user.insert(user.clone(), Named { name, avatar: c["avatar_url"].as_str().map(str::to_owned), membership, ambiguous: false });
+        }
+        for (user, n) in &mut names.by_user {
+            if counts.get(&n.name).copied().unwrap_or(0) > usize::from(n.membership == "join") {
+                n.name = format!("{} ({user})", n.name);
+                n.ambiguous = true;
+            }
         }
         let n = std::sync::Arc::new(names);
         *self.names_cache.borrow_mut() = Some((self.state_gen, n.clone()));
@@ -388,4 +423,29 @@ fn a_threads_fallback_is_no_reply() {
     let c = |falling| serde_json::json!({ "m.relates_to": { "rel_type": "m.thread", "event_id": "$root", "is_falling_back": falling, "m.in_reply_to": { "event_id": "$a" } } });
     assert_eq!(replied(&c(true)), None);
     assert_eq!(replied(&c(false)), Some("$a"));
+}
+
+#[cfg(test)]
+#[test]
+fn one_name_each_and_two_of_a_name_are_told_apart() {
+    let mut rec = RoomRecord { id: "!0:x".into(), ..Default::default() };
+    let mut there = |user: &str, name: Option<&str>, membership: &str| {
+        let content = serde_json::json!({ "displayname": name, "membership": membership });
+        rec.set_state("m.room.member", user, serde_json::json!({ "type": "m.room.member", "state_key": user, "content": content }).to_string());
+    };
+    there("@mira:a.org", Some("Mira"), "join");
+    there("@other:b.org", Some("Mira"), "join");
+    there("@jo:a.org", None, "join");
+    there("@somebody:a.org", Some("jo"), "join");
+    there("@sam:a.org", Some("  "), "join");
+    there("@kim:a.org", Some(""), "leave");
+    there("@was:a.org", Some("Mira"), "leave");
+    let names = rec.names();
+    let name = |user: &str| names.who(user).0.unwrap();
+    assert_eq!(name("@mira:a.org"), "Mira (@mira:a.org)");
+    assert_eq!(name("@other:b.org"), "Mira (@other:b.org)");
+    assert_eq!((name("@jo:a.org"), name("@somebody:a.org")), ("jo (@jo:a.org)".into(), "jo (@somebody:a.org)".into()));
+    assert_eq!((name("@sam:a.org"), name("@kim:a.org"), name("@never:c.org")), ("sam".into(), "kim".into(), "never".into()));
+    assert_eq!(name("@was:a.org"), "Mira (@was:a.org)");
+    assert!(names.who("@mira:a.org").2 && !names.who("@sam:a.org").2);
 }

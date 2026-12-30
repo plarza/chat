@@ -95,12 +95,40 @@ const ENDS: u64 = 64 * 1024;
 /// How many of the newest events are live: more than a screenful, so opening reads no page.
 const LIVE: u32 = 128;
 
+/// Where what's live can begin at the earliest: after the newest gap that sync left. Across it, the message before would stand right above
+/// one from much later, as if nothing were missing; pages say what's still to come.
+fn after_gap(rec: &crate::model::RoomRecord) -> i64 {
+    chunks::next_to_fill(rec).map_or(i64::MIN, |i| start_of(page_of(rec.chunks[i].lo)))
+}
+
+/// Sync skipped ahead in a chat that may be open: its live end begins there now, and what was live before is in pages.
+pub fn skipped(c: &Client, room: &str) {
+    let Some(from) = c.with_room(room, |r| after_gap(&r.rec)) else { return };
+    let mut open = false;
+    for v in c.views.borrow_mut().values_mut().filter(|v| v.room == room && matches!(v.kind, ViewKind::Room) && v.from < from) {
+        v.from = from;
+        v.dirty = true;
+        open = true;
+    }
+    if open {
+        c.with_room_mut(room, |r| {
+            if r.floor < from {
+                r.floor = from;
+                r.revision += 1;
+                if let Some(events) = r.events.as_mut() {
+                    events.retain(|e| e.rec.seq >= from);
+                }
+            }
+        });
+    }
+}
+
 /// Has a chat's live end in memory, from the start of a page. Answers where that is, or
 /// `i64::MIN` when that's all there is.
 pub async fn live_end(c: &Client, room: &str) -> Result<i64> {
-    let (whole, first) = c
-        .with_room(room, |r| (chunks::complete(&r.rec), r.rec.chunks.last().map(|k| k.lo)))
-        .unwrap_or_default();
+    let (whole, first, gap) = c
+        .with_room(room, |r| (chunks::complete(&r.rec), r.rec.chunks.last().map(|k| k.lo), after_gap(&r.rec)))
+        .unwrap_or((false, None, i64::MIN));
     let newest = c.store.events_before(room, i64::MAX, LIVE).await?;
     let all = (newest.len() as u32) < LIVE;
     if all && whole {
@@ -110,7 +138,7 @@ pub async fn live_end(c: &Client, room: &str) -> Result<i64> {
     // What comes before goes to pages, so an open chat whose history is on its way doesn't
     // gather it all here.
     let from = newest.first().map(|e| e.seq).or(first).unwrap_or((1 << 32) | (1 << 31));
-    let from = start_of(page_of(from));
+    let from = start_of(page_of(from)).max(gap);
     load(c, room, from).await?;
     Ok(from)
 }

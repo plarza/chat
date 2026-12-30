@@ -138,8 +138,11 @@ impl Opening {
                 client.refresh(&std::collections::BTreeSet::from([room.clone()]));
                 // All of it is here, unless the chat's history is still on its way.
                 let _ = paginate::thread_stored(&client, &room, &root).await;
-                if !client.with_room(&room, |r| timeline::chunks::complete(&r.rec)).unwrap_or(true) {
-                    let _ = paginate::thread_back(&client, &room, &root, 50).await;
+                let here = || client.with_room(&room, |r| timeline::chunks::complete(&r.rec)).unwrap_or(true);
+                while client.subscription(&key) == Some(token) && !here() {
+                    if !matches!(paginate::thread_back(&client, &room, &root, 128).await, Ok(false)) {
+                        break;
+                    }
                 }
             });
         }

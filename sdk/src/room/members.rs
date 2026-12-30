@@ -6,7 +6,7 @@ use crate::client::Client;
 use crate::error::Result;
 use crate::model::RoomRecord;
 use crate::rows::{Cells, Shown};
-use crate::{api, timeline};
+use crate::api;
 
 /// Fetches a room's whole member list, once: encrypting for it needs everyone.
 type Pending = futures_util::future::Shared<futures_util::future::LocalBoxFuture<'static, std::result::Result<std::rc::Rc<Value>, String>>>;
@@ -155,12 +155,9 @@ pub async fn members(c: &Client, room: &str) -> Result<Vec<Member>> {
     let list = c.with_room(room, |r| {
         let power = Power::of(&r.rec);
         let names = r.rec.names();
-        let there = names.by_user.iter().filter(|(_, (_, _, membership))| membership != "leave");
+        let there = names.by_user.iter().filter(|(_, n)| n.membership != "leave");
         let mut all: Vec<Member> = there
-            .map(|(id, (_, _, membership))| {
-                let (name, avatar, ambiguous) = timeline::profile(&r.rec, id);
-                Member { id: id.clone(), name, avatar, membership: membership.clone(), level: power.user(id).min(100), ambiguous }
-            })
+            .map(|(id, n)| Member { id: id.clone(), name: Some(n.name.clone()), avatar: n.avatar.clone(), membership: n.membership.clone(), level: power.user(id).min(100), ambiguous: n.ambiguous })
             .collect();
         all.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         all

@@ -65,6 +65,11 @@ pub async fn receive_sync(
         next_batch_token: next_batch,
     };
     let out = c.olm.receive_sync_changes_msc4186(changes, &settings()).await?;
+    // Mostly one that came twice, whose key is here. One that isn't is gone for good.
+    let unread = out.0.iter().filter(|e| matches!(e, ProcessedToDeviceEvent::UnableToDecrypt { .. } | ProcessedToDeviceEvent::Invalid(_))).count();
+    if unread > 0 {
+        aza_rt::warn!("messages to this device couldn't be read", count = unread, of = out.0.len());
+    }
     Ok(out)
 }
 

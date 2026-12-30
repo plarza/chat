@@ -199,12 +199,26 @@ impl Derived {
     }
 }
 
+/// The encryption keys and all that is done with them. A notification that found them taken by another process starts anew with them once that
+/// has left (`account::take_keys`): what it read before is of then.
+pub struct Machine {
+    pub first: OlmMachine,
+    pub anew: std::cell::OnceCell<OlmMachine>,
+}
+
+impl std::ops::Deref for Machine {
+    type Target = OlmMachine;
+    fn deref(&self) -> &OlmMachine {
+        self.anew.get().unwrap_or(&self.first)
+    }
+}
+
 pub struct Inner {
     pub runtime: Rc<crate::runtime::Runtime>,
     pub api: Rc<Api>,
     pub store: Store,
     pub pages: crate::pages::State,
-    pub olm: OlmMachine,
+    pub olm: Machine,
     pub me: String,
     pub device: String,
     pub rooms: RefCell<crate::directory::Directory>,
@@ -245,6 +259,8 @@ pub struct Inner {
     /// Held while this process may change the encryption keys: the app all the while it's open,
     /// the notification extension only when the app isn't.
     pub keys: RefCell<Option<rt::FileLock>>,
+    /// Where they are and what opens them, for a notification that has yet to get them.
+    pub waits: RefCell<Option<(String, zeroize::Zeroizing<[u8; 32]>)>>,
     pub qr: RefCell<Option<Vec<u8>>>,
     /// Reading every chat's history in (`history`).
     pub history: RefCell<crate::history::State>,

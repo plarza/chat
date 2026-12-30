@@ -26,14 +26,20 @@ pub fn name(rec: &RoomRecord, me: &str) -> String {
     if let Some(a) = rec.any_state("m.room.canonical_alias", "").and_then(|c| c.get("alias").and_then(Value::as_str).map(str::to_owned)) {
         return a;
     }
-    let names: Vec<String> = heroes(rec, me).into_iter().map(|h| h.1.unwrap_or(h.0)).collect();
+    let all = heroes(rec, me);
+    let names: Vec<String> = all.iter().map(|(user, name, _)| {
+        let name = name.clone().unwrap_or_else(|| crate::model::short_name(user).to_owned());
+        // Two of one name that the chat's members didn't tell apart: they aren't all here yet.
+        let twice = all.iter().any(|(u, n, _)| u != user && n.as_deref().unwrap_or(crate::model::short_name(u)) == name);
+        if twice { format!("{name} ({user})") } else { name }
+    }).collect();
     match names.len() {
         0 => {
             // An invite with nothing else to go on: who sent it.
             if rec.membership == Membership::Invited
                 && let Some(inviter) = inviter(rec, me)
             {
-                return inviter.1.unwrap_or(inviter.0);
+                return inviter.1;
             }
             "Empty room".into()
         }
@@ -53,8 +59,10 @@ pub fn heroes(rec: &RoomRecord, me: &str) -> Vec<(String, Option<String>, Option
         .iter()
         .filter(|h| h.user_id != me)
         .map(|h| {
+            let known = rec.names().by_user.contains_key(&h.user_id);
             let (n, a, _) = timeline::profile(rec, &h.user_id);
-            (h.user_id.clone(), h.displayname.clone().or(n), h.avatar_url.clone().or(a))
+            let given = h.displayname.clone().filter(|n| !known && !n.trim().is_empty());
+            (h.user_id.clone(), given.or(n), h.avatar_url.clone().or(a))
         })
         .collect();
     if out.is_empty() {
@@ -62,7 +70,7 @@ pub fn heroes(rec: &RoomRecord, me: &str) -> Vec<(String, Option<String>, Option
             if *u == me || !matches!(e["content"]["membership"].as_str(), Some("join") | Some("invite")) {
                 continue;
             }
-            out.push((u.clone(), e["content"]["displayname"].as_str().map(str::to_owned), e["content"]["avatar_url"].as_str().map(str::to_owned)));
+            out.push((u.clone(), timeline::profile(rec, u).0, e["content"]["avatar_url"].as_str().map(str::to_owned)));
             if out.len() >= 5 {
                 break;
             }
@@ -71,7 +79,7 @@ pub fn heroes(rec: &RoomRecord, me: &str) -> Vec<(String, Option<String>, Option
     out
 }
 
-fn inviter(rec: &RoomRecord, me: &str) -> Option<(String, Option<String>)> {
+fn inviter(rec: &RoomRecord, me: &str) -> Option<(String, String)> {
     let ev = rec.stripped.iter().filter_map(|s| serde_json::from_str::<Value>(s).ok()).find(|e| e["type"] == "m.room.member" && e["state_key"] == me)?;
     let sender = ev["sender"].as_str()?.to_owned();
     let name = rec
@@ -79,7 +87,8 @@ fn inviter(rec: &RoomRecord, me: &str) -> Option<(String, Option<String>)> {
         .iter()
         .filter_map(|s| serde_json::from_str::<Value>(s).ok())
         .find(|e| e["type"] == "m.room.member" && e["state_key"] == sender.as_str())
-        .and_then(|e| e["content"]["displayname"].as_str().map(str::to_owned));
+        .and_then(|e| crate::model::given_name(&e["content"]).map(str::to_owned))
+        .unwrap_or_else(|| crate::model::short_name(&sender).to_owned());
     Some((sender, name))
 }
 
@@ -178,7 +187,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Summary {
         is_favourite: tagged("m.favourite"),
         is_low_priority: tagged("m.lowpriority"),
         membership: rec.membership,
-        inviter_name: inviter.as_ref().and_then(|i| i.1.clone()),
+        inviter_name: inviter.as_ref().map(|i| i.1.clone()),
         inviter_id: inviter.map(|i| i.0),
         heroes: heroes.into_iter().map(|(user_id, display_name, avatar_url)| Person { user_id, display_name, avatar_url }).collect(),
         member_count: rec.joined_count,
@@ -190,7 +199,7 @@ pub fn summary(c: &Inner, r: &RoomState) -> Summary {
         call: Call { active: !participants.is_empty(), participants },
         successor: rec.state_str("m.room.tombstone", "", "replacement_room"),
         pinned: rec.state_content("m.room.pinned_events", "").and_then(|c| serde_json::from_value(c["pinned"].clone()).ok()).unwrap_or_default(),
-        typing: r.typing.iter().take(3).map(|u| timeline::profile(rec, u).0.unwrap_or_else(|| u.trim_start_matches('@').split(':').next().unwrap_or(u).to_owned())).collect(),
+        typing: r.typing.iter().take(3).map(|u| timeline::display_name(rec, u)).collect(),
     }
 }
 

@@ -237,7 +237,8 @@ pub async fn stream(url: &str, headers: &[(&str, String)], body: &[u8]) -> Resul
 pub async fn http_abortable(method: &str, url: &str, headers: &[(&str, String)], body: Option<&[u8]>, timeout_ms: u64, key: &str) -> Result<HttpResponse, String> {
     let mut rb = builder(method, url, headers, timeout_ms)?;
     if let Some(b) = body {
-        rb = rb.body(b.to_vec());
+        // It may hold a password.
+        rb = rb.body(bytes::Bytes::from_owner(zeroize::Zeroizing::new(b.to_vec())));
     }
     request(rb, key).await
 }

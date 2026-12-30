@@ -631,6 +631,7 @@ impl Frame {
             Default::default()
         };
         let mut redactions = Vec::new();
+        let mut skipped = false;
         let mut notifications = Vec::new();
         let watched = c.watched.borrow().contains(&id);
         {
@@ -642,6 +643,7 @@ impl Frame {
             change.update_header(&mut r.rec);
             r.dirty = true;
             if !input.is_empty() {
+                let runs = r.rec.chunks.len();
                 let (mut earlier, live) = chunks::apply_sync(
                     &mut r.rec,
                     input,
@@ -650,6 +652,7 @@ impl Frame {
                     change.prev_batch.as_deref(),
                     &existing,
                 );
+                skipped = runs > 0 && r.rec.chunks.len() > runs;
                 send::claim(c, &id, &mut earlier);
                 for e in r.place(earlier) {
                     if bumps(&e) {
@@ -685,6 +688,9 @@ impl Frame {
             if members != r.rec.state_gen && r.rec.is_encrypted() {
                 self.track.insert(id.clone());
             }
+        }
+        if skipped {
+            crate::pages::skipped(c, &id);
         }
         for (target, by) in redactions {
             apply_redaction(c, &id, &target, &by);

@@ -134,6 +134,8 @@ unsafe fn run(name: &str, a: &[Value], engine: &Shared) -> Told<Value> {
         match name {
             "discover" => wait(|of| { chat_discover(s(a, 0).as_ptr(), Some(done), of); }).map(|b: Option<Vec<u8>>| Value::String(String::from_utf8(b.unwrap_or_default()).unwrap_or_default())),
             "loginPassword" => wait::<Option<Vec<u8>>>(|of| { chat_password_on(s(a, 0).as_ptr(), s(a, 1).as_ptr(), s(a, 2).as_ptr(), s(a, 3).as_ptr(), Some(done), of); }).map(answer),
+            "startOAuth" => wait(|of| { chat_oauth_start_on(s(a, 0).as_ptr(), s(a, 1).as_ptr(), s(a, 2).as_ptr(), s(a, 3).as_ptr(), Some(done), of); }).map(|b: Option<Vec<u8>>| Value::String(String::from_utf8(b.unwrap_or_default()).unwrap_or_default())),
+            "finishOAuth" => wait::<Option<Vec<u8>>>(|of| { chat_oauth_finish(s(a, 0).as_ptr(), Some(done), of); }).map(answer),
             "open" => {
                 let key = hex::decode(a.get(1).and_then(Value::as_str).unwrap_or_default()).unwrap_or_default();
                 if key.len() != 32 {

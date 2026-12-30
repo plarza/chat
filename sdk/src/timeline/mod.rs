@@ -104,21 +104,16 @@ pub fn shown(ev: &Event) -> bool {
     )
 }
 
-/// A member's name, avatar, and whether another member goes by the same name.
+/// What somebody is called in this chat, their picture, and whether another goes by the same name (`model::Names`).
 pub fn profile(rec: &RoomRecord, user: &str) -> (Option<String>, Option<String>, bool) {
     let names = rec.names();
-    match names.by_user.get(user) {
-        Some((name, avatar, membership)) => {
-            let others = names.counts.get(name.as_deref().unwrap_or("\u{0}")).copied().unwrap_or(0) - usize::from(membership == "join" && name.is_some());
-            (name.clone(), avatar.clone(), name.is_some() && others > 0)
-        }
-        None => {
-            let m = rec.stripped_content("m.room.member", user);
-            let name = m.as_ref().and_then(|m| m.get("displayname").and_then(Value::as_str)).filter(|s| !s.trim().is_empty()).map(str::to_owned);
-            let avatar = m.as_ref().and_then(|m| m.get("avatar_url").and_then(Value::as_str)).map(str::to_owned);
-            (name, avatar, false)
-        }
+    if !names.by_user.contains_key(user)
+        && let Some(m) = rec.stripped_content("m.room.member", user)
+    {
+        let name = crate::model::given_name(&m).unwrap_or_else(|| crate::model::short_name(user));
+        return (Some(name.to_owned()), m["avatar_url"].as_str().map(str::to_owned), false);
     }
+    names.who(user)
 }
 
 pub fn display_name(rec: &RoomRecord, user: &str) -> String {
@@ -235,15 +230,17 @@ fn membership_text(ev: &Event) -> (String, bool) {
     let target = ev.state_key.clone().unwrap_or_default();
     let now = ev.content.get("membership").and_then(Value::as_str).unwrap_or("leave");
     let prev = ev.prev_content.as_ref().and_then(|p| p.get("membership").and_then(Value::as_str)).unwrap_or("leave");
-    let name = ev.content.get("displayname").and_then(Value::as_str).map(str::to_owned).or_else(|| ev.prev_content.as_ref().and_then(|p| p["displayname"].as_str().map(str::to_owned))).unwrap_or_else(|| target.clone());
+    // As they were called then.
+    let called = |c: Option<&Value>| c.and_then(crate::model::given_name).map(str::to_owned);
+    let (given, before) = (called(Some(&ev.content)), called(ev.prev_content.as_ref()));
+    let name = given.clone().or_else(|| before.clone()).unwrap_or_else(|| crate::model::short_name(&target).to_owned());
     let reason = ev.content.get("reason").and_then(Value::as_str).map(|r| format!(": {r}")).unwrap_or_default();
     let by_self = ev.sender == target;
     if now == "join" && prev == "join" {
-        let (dn, pdn) = (ev.content["displayname"].as_str(), ev.prev_content.as_ref().and_then(|p| p["displayname"].as_str()));
-        if dn != pdn {
-            return match (dn, pdn) {
+        if given != before {
+            return match (given, before) {
                 (None, Some(p)) => (format!("{p} removed their display name"), true),
-                (Some(d), None) => (format!("{} set their name to {d}", target), true),
+                (Some(d), None) => (format!("{} set their name to {d}", crate::model::short_name(&target)), true),
                 (Some(d), Some(p)) => (format!("{p} is now {d}"), true),
                 _ => (format!("{name} changed their name"), true),
             };

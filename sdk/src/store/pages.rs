@@ -30,7 +30,7 @@ use crate::timeline::{self, Facts};
 
 const BITS: u32 = 8;
 /// Changes with what a stored row looks like: pages made before are made again.
-const FORM: i64 = 1;
+const FORM: i64 = 2;
 
 pub const SCHEMA: &str = "
     CREATE TABLE pages (
@@ -80,9 +80,7 @@ const WHO: &str = "\u{E000}";
 
 impl People {
     fn who(&self, user: &str) -> (Option<String>, Option<String>, bool) {
-        let Some((name, avatar, membership)) = self.names.by_user.get(user) else { return (None, None, false) };
-        let others = name.as_ref().and_then(|n| self.names.counts.get(n)).copied().unwrap_or(0).saturating_sub(usize::from(membership == "join"));
-        (name.clone(), avatar.clone(), name.is_some() && others > 0)
+        self.names.who(user)
     }
 
     fn quote(&self, q: &mut Quote) {
@@ -625,12 +623,16 @@ impl Store {
 
     /// Pages of an older form of this are made again.
     pub(super) async fn index_form(&self) -> Result<()> {
-        if self.meta::<i64>("pages").await? == Some(FORM) {
+        let was = self.meta::<i64>("pages").await?;
+        if was == Some(FORM) {
             return Ok(());
         }
+        // Form 2 says what people without a name are called in the lines about them, and is otherwise the first: only pages with such lines are
+        // made again (`Shape::bytes`: notices are the third number). A page that waits for it is slow to read.
+        let which = if was == Some(1) { " AND (shape IS NULL OR substr(shape, 5, 2) <> x'0000')" } else { "" };
         let form = super::pack(&FORM)?;
         self.db.write(move |tx| {
-            tx.run("UPDATE pages SET fresh = 0 WHERE fresh = 1", ())?;
+            tx.run(&format!("UPDATE pages SET fresh = 0 WHERE fresh = 1{which}"), ())?;
             tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('pages', ?1)", [form])
         }).await?;
         Ok(())
@@ -754,32 +756,108 @@ mod tests {
             all[601] = event(601, json!({ "type": "m.room.topic", "state_key": "", "content": { "topic": "tea" } }));
             put(&s, all).await;
             while !s.index("@a:x", None, 8, false).await.unwrap().is_empty() {}
-            assert_eq!(page(&r, 0).await[3], "@a:x|number 3|false||");
-            assert_eq!(page(&r, 2).await[600 - 512], "@a:x|a reply|false||number 3");
+            assert_eq!(page(&r, 0).await[3], "a|number 3|false||");
+            assert_eq!(page(&r, 2).await[600 - 512], "a|a reply|false||number 3");
             // Later events change pages far above them, and what quotes those.
             put(&s, vec![
                 event(2048, json!({ "type": "m.reaction", "sender": "@b:x", "content": { "m.relates_to": { "rel_type": "m.annotation", "event_id": "$m3", "key": "👍" } } })),
                 event(2049, json!({ "type": "m.room.message", "content": { "msgtype": "m.text", "body": "* three", "m.new_content": { "msgtype": "m.text", "body": "three" }, "m.relates_to": { "rel_type": "m.replace", "event_id": "$m3" } } })),
             ]).await;
             for _ in 0..2 {
-                assert_eq!(page(&r, 0).await[3], "@a:x|three|true|👍1|");
-                assert_eq!(page(&r, 2).await[600 - 512], "@a:x|a reply|false||three");
+                assert_eq!(page(&r, 0).await[3], "a|three|true|👍1|");
+                assert_eq!(page(&r, 2).await[600 - 512], "a|a reply|false||three");
                 while !s.index("@a:x", None, 8, false).await.unwrap().is_empty() {}
             }
             // The reaction is taken back, and the edited message deleted.
             put(&s, vec![event(2050, json!({ "type": "m.room.redaction", "redacts": "$m2048", "content": {} }))]).await;
-            assert_eq!(page(&r, 0).await[3], "@a:x|three|true||");
+            assert_eq!(page(&r, 0).await[3], "a|three|true||");
             while !s.index("@a:x", None, 8, false).await.unwrap().is_empty() {}
             put(&s, vec![event(2051, json!({ "type": "m.room.redaction", "redacts": "$m3", "content": {} }))]).await;
-            assert_eq!(page(&r, 0).await[3], "@a:x|Deleted|false||");
-            assert_eq!(page(&r, 2).await[600 - 512], "@a:x|a reply|false||Deleted");
+            assert_eq!(page(&r, 0).await[3], "a|Deleted|false||");
+            assert_eq!(page(&r, 2).await[600 - 512], "a|a reply|false||Deleted");
             // Names are as they are now, also in what a notice says.
             let mut names = Names::default();
-            names.by_user.insert("@a:x".into(), (Some("Ada".into()), None, "join".into()));
+            names.by_user.insert("@a:x".into(), crate::model::Named { name: "Ada".into(), avatar: None, membership: "join".into(), ambiguous: false });
             r.meet(ROOM, Some(People { names: Arc::new(names), ..Default::default() }));
             assert_eq!(page(&r, 2).await[601 - 512], "Ada|Ada changed the topic to “tea”|false||");
             assert_eq!(r.find(ROOM.into(), Some("$m600".into()), 0).await.unwrap(), Some(2));
             assert_eq!(r.find(ROOM.into(), None, 1_640_000_000_000 + 700 * 150_000).await.unwrap(), Some(2));
+            s.close();
+            std::fs::remove_dir_all(dir).unwrap();
+        });
+    }
+
+    /// A new form has every page made again: what that takes, and what's read meanwhile.
+    /// `cargo test --lib pages::tests::a_new_form -- --ignored --nocapture`; ROOMS and EACH say how many.
+    #[test]
+    #[ignore = "a whole account"]
+    fn a_new_form() {
+        run(async {
+            use std::time::Instant;
+            let many = |name: &str, or: i64| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(or);
+            let (rooms, each) = (many("ROOMS", 200), many("EACH", 1024));
+            let dir = std::env::temp_dir().join(format!("chat-new-form-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let open = async || Store::open(dir.to_str().unwrap(), &[7; 32]).await.unwrap();
+            let s = open().await;
+            let room = |r: i64| format!("!{r}:x");
+            for r in 0..rooms {
+                let mut b = Batch::default();
+                for n in 0..each {
+                    let v = match n % 16 {
+                        // Who comes and goes is in one page of eight.
+                        3 if (n >> 8) % 8 == r % 8 || each < 2048 && (n >> 8) == 0 && r % 2 == 0 => json!({ "type": "m.room.member", "state_key": "@nameless:x", "sender": "@nameless:x", "content": { "membership": if n % 32 == 3 { "join" } else { "leave" } } }),
+                        5 => json!({ "type": "m.reaction", "sender": "@b:x", "content": { "m.relates_to": { "rel_type": "m.annotation", "event_id": format!("$m{}", n - 2), "key": "👍" } } }),
+                        7 => json!({ "type": "m.room.message", "content": { "msgtype": "m.image", "body": "IMG_2044.jpg", "url": "mxc://x/abcdefghijkl", "info": { "w": 1200, "h": 1600 } } }),
+                        _ => json!({ "type": "m.room.message", "content": { "msgtype": "m.text", "body": format!("message {n} of {r}, and some more words as people write them") } }),
+                    };
+                    b.event(&room(r), &event(n, v)).unwrap();
+                }
+                s.commit(b, false).await.unwrap();
+            }
+            while s.compact().await.unwrap() {}
+            while !s.index("@a:x", None, 8, true).await.unwrap().is_empty() {}
+            // The processor's time, whatever else this Mac is at.
+            let cpu = || {
+                let mut u: libc::rusage = unsafe { std::mem::zeroed() };
+                unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
+                let ms = |t: libc::timeval| t.tv_sec as f64 * 1e3 + f64::from(t.tv_usec) / 1e3;
+                ms(u.ru_utime) + ms(u.ru_stime)
+            };
+            let read = |s: &Store| {
+                let began = cpu();
+                let r = Reader::new(s, "@a:x");
+                let (mut all, mut took) = (Vec::new(), Vec::new());
+                for i in 0..512 {
+                    let t = Instant::now();
+                    all.push(r.pages(room(i % rooms), vec![i % (each >> 8).max(1)], false).wait().unwrap());
+                    took.push(t.elapsed().as_secs_f64() * 1e3);
+                }
+                took.sort_by(f64::total_cmp);
+                println!("  a page read: median {:.2} ms, slowest 1% {:.2} ms; {:.2} ms of processor each", took[256], took[506], (cpu() - began) / 512.0);
+                (all, r.table(room(0), i64::MAX, None, false).wait().unwrap())
+            };
+            println!("{rooms} chats of {each}, as they are");
+            let (before, table) = read(&s);
+            // As the engine before left it.
+            s.db.write(|tx| tx.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('pages', ?1)", [crate::store::pack(&(FORM - 1)).unwrap()])).await.unwrap();
+            s.close();
+            let t = Instant::now();
+            let s = open().await;
+            println!("opened with a new form in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+            let (stale, their) = read(&s);
+            assert!(stale == before, "a page that waits to be made again says the same meanwhile");
+            assert_eq!((their.len(), table.len()), (table.len(), their.len()), "and takes the same room");
+            let (t, mut pages, mut longest, began) = (Instant::now(), 0, 0f64, cpu());
+            loop {
+                let one = Instant::now();
+                let made = s.index("@a:x", None, 8, true).await.unwrap().len();
+                longest = longest.max(one.elapsed().as_secs_f64() * 1e3);
+                pages += made;
+                if made == 0 { break }
+            }
+            println!("{pages} pages made again in {:.2} s, eight at a time, which a message being stored waits for: {longest:.1} ms at most; {:.2} ms of processor a page", t.elapsed().as_secs_f64(), (cpu() - began) / f64::from(pages.max(1) as u32));
+            assert!(read(&s).0 == before);
             s.close();
             std::fs::remove_dir_all(dir).unwrap();
         });

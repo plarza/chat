@@ -81,18 +81,17 @@ pub fn encode(s: &str) -> String {
 /// The error a Matrix server answered with, from its status and body.
 pub fn server_error(status: u16, body: &[u8], retry_after: Option<&str>) -> Error {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-    let errcode = v.get("errcode").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let message = v
-        .get("error")
-        .and_then(Value::as_str)
-        .or_else(|| v.get("error_description").and_then(Value::as_str))
-        .unwrap_or_default()
-        .to_owned();
+    let text = |key: &str| v.get(key).and_then(Value::as_str);
+    // An account server's `error` is the code, and its words are in `error_description` (RFC 6749, 5.2); a homeserver's are in `error`.
+    let (errcode, message) = match (text("errcode"), text("error"), text("error_description")) {
+        (None, Some(code), said) if said.is_some() || !code.contains(' ') => (code, said),
+        (code, said, other) => (code.unwrap_or_default(), said.or(other)),
+    };
+    let (errcode, message) = (errcode.to_owned(), message.unwrap_or_default().to_owned());
     let retry_after_ms = v
         .get("retry_after_ms")
         .and_then(Value::as_u64)
         .or_else(|| retry_after.and_then(|s| s.trim().parse::<u64>().ok()).and_then(|s| s.checked_mul(1000)));
-    let errcode = if errcode.is_empty() { v.get("error").and_then(Value::as_str).filter(|_| message.is_empty()).unwrap_or_default().to_owned() } else { errcode };
     Error::Server { status, errcode, message, retry_after_ms, body: v }
 }
 
@@ -299,7 +298,8 @@ impl Api {
                     let soft = body.get("soft_logout").and_then(Value::as_bool).unwrap_or(false);
                     if !refreshed && self.session.borrow().refresh_token.is_some() {
                         refreshed = true;
-                        self.refresh(generation).await?;
+                        // Refused too, it's over as the server just said: for good only where it said so.
+                        self.refresh(generation, body.get("soft_logout") != Some(&Value::Bool(false))).await?;
                         continue;
                     }
                     self.signed_out.set(Some(soft));
@@ -324,13 +324,13 @@ impl Api {
             && let Some(at) = expires
             && rt::now_ms() + 60_000 > at
         {
-            self.refresh(self.generation.get()).await?;
+            self.refresh(self.generation.get(), true).await?;
         }
         Ok(())
     }
 
-    /// Swaps the refresh token for new tokens, once for everyone who met the old one.
-    async fn refresh(&self, seen: u64) -> Result<()> {
+    /// Swaps the refresh token for new tokens, once for everyone who met the old one. `soft`: how the session has ended if the server won't.
+    async fn refresh(&self, seen: u64, soft: bool) -> Result<()> {
         let _one = self.refreshing.lock().await;
         if self.generation.get() != seen {
             return Ok(());
@@ -378,8 +378,8 @@ impl Api {
                     // a malformed request) isn't the server saying so.
                     let refused = matches!(&e, Error::Server { errcode, .. } if matches!(errcode.as_str(), "invalid_grant" | "invalid_client" | "unauthorized_client" | "M_UNKNOWN_TOKEN"));
                     if res.status == 401 || refused {
-                        self.signed_out.set(Some(true));
-                        return Err(Error::SignedOut { soft: true });
+                        self.signed_out.set(Some(soft));
+                        return Err(Error::SignedOut { soft });
                     }
                     return Err(e);
                 }
@@ -404,8 +404,8 @@ impl Api {
                 if !(200..300).contains(&res.status) {
                     let e = server_error(res.status, &res.body, None);
                     if matches!(&e, Error::Server { errcode, .. } if errcode == "M_UNKNOWN_TOKEN" || errcode == "M_FORBIDDEN") {
-                        self.signed_out.set(Some(true));
-                        return Err(Error::SignedOut { soft: true });
+                        self.signed_out.set(Some(soft));
+                        return Err(Error::SignedOut { soft });
                     }
                     return Err(e);
                 }
@@ -455,5 +455,24 @@ impl Api {
             .await?;
         let response = http::Response::builder().status(res.status).body(res.body.as_slice()).map_err(|e| Error::invalid(e.to_string()))?;
         R::IncomingResponse::try_from_http_response(response).map_err(|e| Error::invalid(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whose_error_it_is() {
+        let read = |body: &str| match server_error(400, body.as_bytes(), None) {
+            Error::Server { errcode, message, .. } => (errcode, message),
+            _ => unreachable!(),
+        };
+        let is = |code: &str, said: &str| (code.to_owned(), said.to_owned());
+        assert_eq!(read(r#"{"errcode":"M_FORBIDDEN","error":"Not here"}"#), is("M_FORBIDDEN", "Not here"));
+        assert_eq!(read(r#"{"error":"invalid_grant","error_description":"The code is not valid"}"#), is("invalid_grant", "The code is not valid"));
+        assert_eq!(read(r#"{"error":"invalid_grant"}"#), is("invalid_grant", ""));
+        assert_eq!(read(r#"{"error":"Something broke"}"#), is("", "Something broke"));
+        assert_eq!(read("<html>"), is("", ""));
     }
 }

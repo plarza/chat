@@ -128,8 +128,9 @@ pub async fn open(prefix: &str, key: &[u8], live: bool) -> Result<Client> {
         runtime: Runtime::new(),
         api: Api::new(session.clone()),
         store,
-        olm,
+        olm: crate::client::Machine { first: olm, anew: Default::default() },
         feeds: Default::default(),
+        waits: keys.is_none().then(|| (prefix.to_owned(), zeroize::Zeroizing::new(*key))).into(),
         keys: keys.into(),
         me: session.user_id,
         device: session.device_id,
@@ -278,6 +279,27 @@ pub async fn shut(c: &Inner, prefix: &str) {
     }
     close(c);
     rt::let_go(prefix).await;
+}
+
+/// A browser's one worker has them.
+#[cfg(target_arch = "wasm32")]
+pub async fn take_keys(_: &Client) -> Result<bool> {
+    Ok(true)
+}
+
+/// Takes the encryption keys if whoever had them has left. Answers whether they're this process's now.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn take_keys(c: &Client) -> Result<bool> {
+    let Some((prefix, key)) = c.waits.borrow().clone() else { return Ok(c.keys.borrow().is_some()) };
+    let Some(lock) = rt::try_lock_file(&format!("{prefix}/engine.lock")) else { return Ok(false) };
+    let anew = machine(&prefix, &key, &c.api.session(), false).await?;
+    // Another request of this account may have been as quick.
+    if c.olm.anew.set(anew).is_ok() {
+        c.keys.replace(Some(lock));
+        c.waits.take();
+        let _ = c.olm.first.store().close().await;
+    }
+    Ok(true)
 }
 
 pub fn wake(c: &Client) {

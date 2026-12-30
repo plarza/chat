@@ -61,6 +61,7 @@ pub fn build(args: &[String]) -> Result<()> {
 
     for s in &slices {
         let built = target.join(s.triple).join("release/libchat_core.dylib");
+        whole(&built, &sdk.join("include").join(HEADER))?;
         let size = if s.framework.is_some() { framework(s, &built, sdk, &target)? } else { library(&built, &target, &ios)? };
         eprintln!("{}: {:.2} MB", s.name, size as f64 / 1048576.0);
     }
@@ -96,6 +97,22 @@ fn swap(from: &Path, to: &Path) -> Result<()> {
     }
     // There was none.
     fs::rename(&new, to).with_context(|| format!("writing {}", to.display()))
+}
+
+/// Whatever the header declares is in the library.
+fn whole(library: &Path, header: &Path) -> Result<()> {
+    let out = Command::new("nm").arg("-gU").arg(library).output().context("running nm")?;
+    let has: std::collections::HashSet<String> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split(" _").nth(1).map(str::to_owned)).collect();
+    let text = fs::read_to_string(header)?;
+    let declared = text.lines().filter_map(|l| l.split("//").next()).flat_map(|l| l.match_indices("chat_").map(move |(i, _)| &l[i..]));
+    let missing: std::collections::BTreeSet<&str> = declared
+        .filter_map(|l| l.split_once('(').map(|(name, _)| name))
+        .filter(|n| n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && !has.contains(*n))
+        .collect();
+    if !missing.is_empty() {
+        bail!("{HEADER} declares what sdk/src/capi.rs hasn't got: {missing:?}");
+    }
+    Ok(())
 }
 
 /// A program as started from a shell: `cargo xtask` names its own toolchain and compiler to what it starts, and under Forge puts the

@@ -6,7 +6,7 @@
 //! |---|---|---|
 //! | `rooms` | the chat list | whether it's all there |
 //! | `spaces` | the spaces you're in | |
-//! | `timeline:<room>`, `timeline:<room>|<thread root, pinned or at:event>` | its rows, of a room those after its pages | whether it's loading, what was read up to, its first live page, whether all of its history is here |
+//! | `timeline:<room>`, `timeline:<room>|<thread root or pinned>` | its rows, of a room those after its pages | whether it's loading, what was read up to, its first live page, whether all of its history is here |
 //! | `pages:<room>` | which pages of it changed since the last look | |
 //! | `session`, `crypto`, `verification`, `settings`, `history`, `typing:<room>` | one row: the state, as JSON | |
 //! | `events` | what happened since the last look, each a name and JSON | |

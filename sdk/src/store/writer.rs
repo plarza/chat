@@ -169,7 +169,18 @@ fn settle(tx: &Connection, codec: Option<&Codec>, room: i64, rows: &mut [Row]) -
             related.entry(target.clone()).or_default().push(ev);
         }
     }
-    let elsewhere = related.keys().filter(|id| !at.contains_key(*id)).cloned().collect();
+    let mut elsewhere: Vec<String> = related.keys().filter(|id| !at.contains_key(*id)).cloned().collect();
+    // An edit that comes here deleted already (sync marks it so as it reads the deletion): its message says what it said before.
+    for r in rows.iter().filter(|r| r.text.is_none() && r.v.windows(9).any(|w| w == b"m.replace")) {
+        if let Some(ev) = parsed(&r.v).filter(|e| e.redacted)
+            && let Ok(raw) = serde_json::from_str::<serde_json::Value>(&ev.rec.raw)
+            && raw["content"]["m.relates_to"]["rel_type"] == "m.replace"
+            && let Some(id) = raw["content"]["m.relates_to"]["event_id"].as_str()
+            && !at.contains_key(id)
+        {
+            elsewhere.push(id.to_owned());
+        }
+    }
     if tx.prepare_cached("SELECT 1 FROM message_links WHERE room=?1 LIMIT 1")?.exists([room])? {
         let mut waiting = tx.prepare_cached("SELECT 1 FROM message_links WHERE room=?1 AND target=?2 LIMIT 1")?;
         for r in rows.iter() {

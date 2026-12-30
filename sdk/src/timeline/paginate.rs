@@ -185,7 +185,7 @@ fn extend(events: &mut Vec<Ev>, page: Vec<EvRecord>, forward: bool) {
 /// A thread's replies, fetched (a page back from `from`).
 pub async fn thread_back(c: &Client, room: &str, root: &str, limit: u32) -> Result<bool> {
     let from = match c.threads.borrow().get(root) {
-        Some(t) if t.next.is_none() => return Ok(true),
+        Some(t) if t.asked && t.next.is_none() => return Ok(true),
         Some(t) => t.next.clone(),
         None => None,
     };
@@ -204,12 +204,17 @@ pub async fn thread_back(c: &Client, room: &str, root: &str, limit: u32) -> Resu
     let done = next.is_none();
     {
         let mut threads = c.threads.borrow_mut();
-        if let Some(t) = threads.get(root) && (t.next.is_none() || t.next != from) {
+        if let Some(t) = threads.get(root) && t.asked && (t.next.is_none() || t.next != from) {
             return Ok(t.next.is_none());
         }
         let t = threads.entry(root.to_owned()).or_default();
+        if !t.asked {
+            // There may be gaps between those that are stored: the server's are in order and whole.
+            t.events.clear();
+        }
         extend(&mut t.events, evs, false);
         t.next = next;
+        t.asked = true;
     }
     c.refresh(&BTreeSet::from([room.to_owned()]));
     Ok(done)
@@ -236,6 +241,8 @@ fn timeline_edit(e: &Event) -> bool {
 #[derive(Default)]
 pub struct ThreadPages {
     events: Vec<Ev>,
+    /// The server was asked, and `next` is what it said: before, these are only the replies that are stored.
+    asked: bool,
     next: Option<String>,
 }
 

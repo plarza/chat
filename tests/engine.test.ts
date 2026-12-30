@@ -416,41 +416,45 @@ test('a long chat comes back whole and in order, its newest last, across the hol
 	expect(said({ items: await e.chat(long) }, /^(before |after |last)/)).toEqual(sent);
 }, 900_000);
 
-test('leaving a search result cancels its pending window, even when reopened', async () => {
-	const requested = Promise.withResolvers<void>();
-	const resume = Promise.withResolvers<void>();
-	let calls = 0;
+test('a chat that is open while sync skips ahead never shows two messages as neighbours that aren’t', async () => {
+	const { account } = await import('../bench/matrix.ts');
+	const ana = await account('ana');
+	const gap = await ana.createRoom({ name: 'Gap' });
+	const sent: string[] = [];
+	const say = async (from: number, to: number) => {
+		for (let i = from; i < to; i++) sent.push(`line ${i}`), await ana.send(gap, { msgtype: 'm.text', body: `line ${i}` });
+	};
+	await say(0, 40);
+	let away = false;
 	const link = proxyLink(HS, 0, async (url) => {
-		if (!url.pathname.includes('/context/')) return;
-		const stale = ++calls === 1;
-		if (stale) {
-			requested.resolve();
-			await resume.promise;
-		}
-		return Response.json({ event: message('hit'), events_after: stale ? [] : [message('new')] });
+		if (away) return new Response(null, { status: 502 });
+		// What fills the gap takes its time.
+		if (url.pathname.endsWith('/messages')) await Bun.sleep(256);
 	});
 	const e = new Engine();
 	engines.push(e);
 	try {
 		await e.signIn(link.url, 'ana', PASSWORD);
-		await e.until('rooms', '"Read"');
-		const topic = `timeline:${readId}|at:$hit`;
-		const first = e.subscribe(topic);
-		await requested.promise;
-		await e.unsubscribe(topic);
+		const topic = `timeline:${gap}`;
+		await e.until('rooms', '"Gap"');
 		await e.subscribe(topic);
-		resume.resolve();
-		await first;
-		expect(said(e.timeline(topic), /./)).toEqual(['hit', 'new']);
+		await e.until(topic, '"line 39"');
+		await e.when(() => e.timeline(topic).whole || undefined, 'all of it');
+		away = true;
+		await say(40, 200);
+		const from = e.events.length;
+		away = false;
+		await e.until(topic, '"line 199"', 60_000);
+		await e.when(() => e.timeline(topic).whole || undefined, 'all of it again', 60_000);
+		for (const ev of e.events.slice(from)) if (ev.ev === topic) {
+			const shown = said(ev.data as TimelineState, /^line /), at = sent.indexOf(shown[0]);
+			expect(shown).toEqual(sent.slice(at, at + shown.length));
+		}
+		expect(said({ items: await e.chat(gap) }, /^line /)).toEqual(sent);
 	} finally {
-		resume.resolve();
 		link.stop();
 	}
-}, 60_000);
-
-function message(body: string) {
-	return { type: 'm.room.message', event_id: '$' + body, sender: '@ana:test.local', origin_server_ts: 1, content: { msgtype: 'm.text', body } };
-}
+}, 120_000);
 
 test('thread replies follow the server across pages, even when clocks disagree', async () => {
 	const { account } = await import('../bench/matrix.ts');
@@ -464,8 +468,8 @@ test('thread replies follow the server across pages, even when clocks disagree',
 	let rootRequests = 0;
 	const link = proxyLink(HS, 0, async (url) => {
 		if (decodeURIComponent(url.pathname).endsWith('/event/' + threadRoot)) rootRequests++;
-		// Keep the root out of local history. The thread must fetch it separately.
-		if (url.pathname.endsWith('/messages')) return Response.json({ chunk: [] });
+		// The chat's history is still on its way: the thread has to be asked for, and its root by itself.
+		if (/\/messages$|\/history/.test(url.pathname)) return new Response(null, { status: 502 });
 		if (!url.pathname.endsWith('/m.thread')) return;
 		const page = await ana.call<{ chunk: { content: { body: string }; origin_server_ts: number }[] }>('GET', url.pathname + url.search);
 		for (const event of page.chunk) {
@@ -483,7 +487,6 @@ test('thread replies follow the server across pages, even when clocks disagree',
 		await e.subscribe(topic);
 		await e.until(topic, '"reply 20"');
 		expect(rootRequests).toBeLessThanOrEqual(1);
-		for (let n = 0; n < 5; n++) if (await e.call('paginate', { roomId, threadRoot })) break;
 		expect(expected).toHaveLength(55);
 		await e.when(() => said(e.timeline(topic), /./).length === 56 || undefined, 'the whole thread', 20_000);
 		expect(said(e.timeline(topic), /./)).toEqual(['root', ...expected]);
@@ -529,8 +532,9 @@ test('over a slow link, a reaction shows at once and stays, and taken back, stay
 		await ana.subscribe(`timeline:${roomId}`);
 		await ana.call('send', { roomId, body: 'react to this' });
 		await ana.until(`timeline:${roomId}`, '"state":"sent"');
-		const target = await ana.search({ term: 'react to this', roomIds: [roomId], limit: 1 }).then((h) => h[0]?.eventId);
-		expect(target).toBeTruthy();
+		// Sync has brought it back, and it can be found.
+		const target = await ana.when(() => ana.timeline(`timeline:${roomId}`).items.find((i): i is TEvent => i.kind === 'event' && !i.isLocal && JSON.stringify(i.content).includes('react to this'))?.eventId, 'its own copy');
+		expect(await ana.search({ term: 'react to this', roomIds: [roomId], limit: 1 }).then((h) => h[0]?.eventId)).toBe(target!);
 
 		// Added: there in the next update, and in every one after, through the send and sync's copy.
 		let from = ana.events.length;
