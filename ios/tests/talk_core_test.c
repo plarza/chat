@@ -116,11 +116,11 @@ static Msg *msg_new(uint8_t who, uint8_t kind, int64_t at) {
   W.all[W.count] = (Msg){.at = at, .kind = kind, .who = who, .state = -1};
   return W.all + W.count++;
 }
-static void world(uint32_t n) {                               // five years up to now, whatever n
+static void world_until(uint32_t n, int64_t until) {           // five years, whatever n
   for (uint32_t i = 0; i < W.count; i++) free(W.all[i].text), free(W.all[i].txn), free(W.all[i].local);
   for (uint32_t i = 0; i < W.echo_count; i++) free(W.echoes[i].text), free(W.echoes[i].txn), free(W.echoes[i].local);
   W.count = W.echo_count = 0;
-  int64_t span = 5ll * 365 * 86400 * 1000, from = aza_now_ms() - span;
+  int64_t span = 5ll * 365 * 86400 * 1000, from = until - span;
   for (uint32_t i = 0; i < n; i++) {
     uint32_t h = (uint32_t)mixed(i + 1, 77);
     // Talked in bursts: eight in a few minutes, then nothing for long.
@@ -132,6 +132,7 @@ static void world(uint32_t n) {                               // five years up t
   for (int i = 0; i < 4; i++) W.readers[i] = -1;
   aza_clear(&W.did);
 }
+static void world(uint32_t n) { world_until(n, aza_now_ms()); }
 static void words_of(const Msg *m, uint32_t i, char out[256]) {
   if (m->text) snprintf(out, 256, "%s", m->text);
   else snprintf(out, 256, m->kind == SAID_EVENT ? "change %u" : "message %u says something of a usual length, and then a little more", i);
@@ -191,6 +192,7 @@ static struct ChatEngine it;
 static Asked *asked, **asked_end = &asked;
 static ChatWatch *watches;
 static bool stopping;
+static _Atomic uint64_t moves;                               // whatever it says or answers
 static pthread_t runs;
 
 static void page_moved(uint32_t i) {
@@ -347,6 +349,7 @@ static void *engine_runs(void *none) {
       ChatBytes *b = a->list ? members_now() : NULL;
       if (out) b = AZA_NEW(ChatBytes), b->holds = 1, aza_add_text(&b->b, out);
       pthread_mutex_unlock(&W.lock);
+      moves++;
       if (a->bytes.free) a->bytes.free(a->bytes.of);
       if (a->opened) a->opened(a->of, NULL, &it);
       if (a->done) a->done(a->of, problem ? &(ChatProblem){.message = problem} : NULL, b); else chat_bytes_drop(b);
@@ -371,7 +374,7 @@ static void *engine_runs(void *none) {
       }
       ChatBytes *b = done ? watch_next(w) : NULL;
       if (b) {
-        w->done = NULL, any = true;
+        w->done = NULL, any = true, moves++;
         pthread_mutex_unlock(&W.lock);
         done(of, NULL, b);
         pthread_mutex_lock(&W.lock);
@@ -700,7 +703,11 @@ static bool same_world(Talk *t, bool tells) {                 // with the lock
 
 // ==== checks =======================================================================================
 
-#define SOON(x) do { bool ok_ = false, last_ = false; for (double end_ = now_us() + 6e6; !ok_ && !last_;) { last_ = now_us() > end_; (void)last_; az_lock(); ok_ = (x); az_unlock(); if (!ok_) usleep(200); } \
+// Until it is so. It gives up once nothing was said, answered or drawn anew for half a minute: how long all of it takes is the Mac's business, which has others to serve. In
+// between it leaves the lock alone for twice as long as it had it. The last time `last_` is set: then it may say what is wrong.
+#define SOON(x) do { bool ok_ = false, last_ = false; uint64_t seen_ = moves + (uint64_t)wakes; for (double since_ = now_us(); !ok_ && !last_;) { \
+    uint64_t now_ = moves + (uint64_t)wakes; if (now_ != seen_) seen_ = now_, since_ = now_us(); \
+    last_ = now_us() - since_ > 3e7; (void)last_; az_lock(); double had_ = now_us(); ok_ = (x); had_ = now_us() - had_; az_unlock(); if (!ok_) usleep((useconds_t)(200 + 2 * had_)); } \
   if (!ok_) { fprintf(stderr, "%s:%d: never: %s\n", __FILE__, __LINE__, #x); abort(); } } while (0)
 static void world_say(uint8_t who, const char *text) {
   pthread_mutex_lock(&W.lock);
@@ -768,8 +775,58 @@ static void *draws(void *of) {                                // as an interface
   return NULL;
 }
 
-static void check_model(int updates) {
+// Two messages that aren't shown, each on another day than what is round it (the storm's seeds 75 and 168 with ORDER=sim). One of just after midnight, deleted, among those of
+// just before: that day isn't said again. And one that is the first of its day and the last of its page: the day is said, though that page shows nothing of it.
+static void days_go(uint32_t i, int64_t at, uint8_t who, bool deleted) {
+  Msg *m = W.all + i;
+  free(m->text);
+  *m = (Msg){.at = at, .kind = SAID_TEXT, .who = who, .deleted = deleted, .version = deleted, .state = -1};
+}
+static int days_said(Talk *t, int64_t page) {
+  int n, days = 0;
+  const Line *const *all = talk_lines(t, page, &n);
+  for (int i = 0; i < n; i++) days += all[i]->kind == LINE_DAY;
+  return days;
+}
+static void check_days(void) {
   world(1500);
+  const int64_t minute = 60000, day = 86400000, begins = day_starts(aza_now_ms() - 2000 * day);
+  for (uint32_t i = 0; i < 1500; i++) days_go(i, begins + 12 * 60 * minute + i * 1000, (uint8_t)(i % 3 + 1), false);   // all of it in one day
+  int64_t next = day_starts(begins + 36 * 60 * minute);
+  for (uint32_t i = 97; i < 1500; i++) W.all[i].at = next - 2 * minute + i * 10;
+  days_go(97, next - 3 * minute, 1, false), days_go(98, next + minute, 1, true), days_go(99, next - 2 * minute, 1, false);
+  for (uint32_t i = 255; i < 1500; i++) W.all[i].at = next + 60 * minute + i * 10;
+  days_go(255, next + 50 * minute, 2, true);
+  view_deleted = false;
+  Talk *t = opened();
+  SOON(same_world(t, last_));
+  az_lock();
+  int n;
+  const Line *const *all = talk_lines(t, 0, &n);
+  CHECK(days_said(t, 0) == 2 && all[0]->kind == LINE_DAY && all[n - 1]->kind == LINE_DAY && days_said(t, 1) == 0);
+  bool found = false;
+  for (int i = 1; i < n; i++) if (all[i]->kind == LINE_MESSAGE && !strcmp(all[i]->item->id, "$e99")) found = all[i]->grouped && !all[i - 1]->tail;
+  CHECK(found);                                               // it goes on from the one before, as if nothing were between them
+  talk_view(t, &(View){view_deleted = true, true, true, NULL, NULL});
+  az_unlock();
+  SOON(same_world(t, last_));                                 // seen, it says its day, and so does the one after it
+  az_lock();
+  CHECK(days_said(t, 0) == 4 && days_said(t, 1) == 0);
+  talk_view(t, &(View){view_deleted = false, true, true, NULL, NULL});
+  az_unlock();
+  SOON(same_world(t, last_));
+  pthread_mutex_lock(&W.lock);                                // it is back: the day is said where it stands
+  W.all[255].deleted = false, W.all[255].version++, page_moved(255), moved();
+  pthread_mutex_unlock(&W.lock);
+  SOON(same_world(t, last_) && days_said(t, 0) == 2 && days_said(t, 1) == 0);
+  view_deleted = true;
+  closed(t);
+  account_ends();
+}
+
+static void check_model(int updates) {
+  // Its hour is the seed's, not the clock's: what crosses midnight in it is the same whenever it is run.
+  world_until(1500, day_starts(aza_now_ms()) - (int64_t)(seed % 1440) * 60000);
   Talk *t = opened();
   SOON(same_world(t, last_));
   pthread_t drawer;
@@ -1140,22 +1197,30 @@ static void check_files_stay(void) {
   // The app only went away for a moment: the engine has nothing of a large one any more then either. While it still tries by itself, the file is left to it.
   az_lock();
   photo_bytes = 200 << 20;
+  char *asked = NULL;                                         // what it answers comes back with it
+  for (int i = t->rows->count; i-- && !asked;)
+    if (t->rows->of[i]->kind == ITEM_MESSAGE && t->rows->of[i]->m.event && t->rows->of[i]->m.can_reply) asked = strdup(t->rows->of[i]->m.event), draft_reply(d, t->rows->of[i]);
   draft_attach(d, photo("W0")), draft_send(d, t);
   photo_bytes = 9;
   az_unlock();
   SOON(ALL_WENT && locals_in(t) == 1);
   pthread_mutex_lock(&W.lock), W.echoes->bytes = 200 << 20, W.echoes->state = 2, moved(), pthread_mutex_unlock(&W.lock);
   SOON(({ const Item *i = t->rows->of[t->rows->count - 1]; i->m.failed && i->m.bytes == 200 << 20; }));
-  az_lock(), CHECK(!d->file_count && !d->reading), az_unlock();
+  az_lock(), CHECK(asked && !d->file_count && !d->reading && !d->reply), az_unlock();
   CHECK(kept_file("W0.jpg"));
   pthread_mutex_lock(&W.lock), W.echoes->state = 1, moved(), pthread_mutex_unlock(&W.lock);
   SOON(d->file_count == 1 && !d->reading && did("redact {") && !W.echo_count && busy_now == 0 && !kept_file("W0.jpg"));
-  az_lock(), draft_detach(d, 0), az_unlock();
+  az_lock(), CHECK(d->reply && same_text(d->reply->m.event, asked));
+  draft_detach(d, 0);                                         // and is still answered by what goes next
+  az_unlock();
   pthread_mutex_lock(&W.lock), aza_clear(&W.did), pthread_mutex_unlock(&W.lock);
 
   // One that was sent as the app ended, and one so large that the engine has nothing of it any more; a small one that failed it still has.
   az_lock();
+  const Item *again = aza_snap_hold(d->reply);
+  draft_reply(d, NULL);
   draft_attach(d, photo("W2")), draft_send(d, t);
+  draft_reply(d, again), aza_snap_drop(again);
   photo_bytes = 200 << 20;
   draft_attach(d, photo("W3")), draft_send(d, t);
   photo_bytes = 9;
@@ -1173,6 +1238,8 @@ static void check_files_stay(void) {
   pthread_mutex_unlock(&W.lock);
   t = opened();
   SOON((d = draft(ROOM, NULL), d->file_count == 1 && !d->reading));
+  az_lock(), CHECK(d->reply && same_text(d->reply->m.event, asked)), az_unlock();
+  free(asked);
   SOON(did("redact {") && W.echo_count == 1);
   SOON(busy_now == 0 && !kept_file("W2.jpg") && !kept_file("W3.jpg"));
   CHECK(kept_file("W4.jpg") && !strcmp(W.echoes->local, "W4"));
@@ -1430,6 +1497,7 @@ int main(int argc, char **argv) {
   RUN("files", check_files_stay());
   RUN("links", check_links());
   RUN("more", check_more());
+  RUN("days", check_days());
   RUN("model", check_model(argc > 1 && atoi(argv[1]) ? atoi(argv[1]) : 10000));
   return 0;
 }

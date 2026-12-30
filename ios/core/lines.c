@@ -97,7 +97,7 @@ typedef struct {
   AZA_LIST(const Item *) notices;
   int64_t day;                                                // begins then; INT64_MIN: none yet
   int64_t latest_day;
-  bool day_waits;
+  int64_t hid;                                                // the day of what isn't shown at the end of a page; INT64_MIN: the last one is shown
   const char *me;
   uint64_t mine;                                              // the last of yours
   int seen;
@@ -251,30 +251,43 @@ static Line message_line(Make *k, const Item *i, bool root) {
   return l;
 }
 
+static bool is_chosen(const Talk *t, const Message *m) { return m->event && same_text(m->event, t->revealed); }
+static bool is_hidden(const Talk *t, const Message *m) {
+  return !is_chosen(t, m) && !m->thread_count && ((m->said == SAID_EVENT && m->update && !t->updates) || (m->said == SAID_DELETED && !t->deleted));
+}
+static void day_put(Make *k, const Item *i) {                 // `i` is the first of it
+  uint64_t key = mixed((uint64_t)k->day, k->live ? 0xda1 : 0xda2);
+  if (k->day <= k->latest_day) key = mixed(key, made(i)->key);   // somebody's clock was wrong: that day comes twice
+  else k->latest_day = k->day;
+  line_put(k, (Line){.key = key, .kind = LINE_DAY, .text = day_of(k->day), .tail = true});
+}
+// The page ends with messages of another day that aren't shown, and the next one begins with one of that day that is. That page takes its day as said (item_put): so it is
+// said here, as the last line.
+static void day_ends(Make *k, const Item *after) {
+  if (k->hid == INT64_MIN || is_hidden(k->t, &after->m) || day_starts(after->at) != k->hid || k->hid == k->day) return;
+  k->who = NULL, k->day = k->hid;
+  day_put(k, after);
+}
 // One after the other. `beside`: it is on another page, and only says something about the one next to it.
 static void item_put(Make *k, const Item *i, bool beside) {
   Talk *t = k->t;
   const Message *m = &i->m;
-  // The day it is, also of what isn't shown.
-  if (k->day == INT64_MIN || i->at < k->day || i->at >= k->day + 20 * 3600 * 1000) {
-    int64_t day = day_starts(i->at);
-    if (day != k->day) {
-      if (!beside) notices_put(k), k->day_waits = true;
-      k->who = NULL;
-      k->day = day;
-    }
-  }
-  bool chosen = m->event && same_text(m->event, t->revealed), notice = m->said == SAID_EVENT;
+  bool chosen = is_chosen(t, m), notice = m->said == SAID_EVENT;
   if (t->kind == TALK_THREAD && same_text(m->event, t->root)) return;
-  if (!chosen && !m->thread_count && ((notice && m->update && !t->updates) || (m->said == SAID_DELETED && !t->deleted))) return;
-  if (beside && (notice || m->said == SAID_CALL)) return;
-  if (k->day_waits && !beside) {
-    k->day_waits = false;
-    uint64_t key = mixed((uint64_t)k->day, k->live ? 0xda1 : 0xda2);
-    if (k->day <= k->latest_day) key = mixed(key, made(i)->key);   // somebody's clock was wrong: that day comes twice
-    else k->latest_day = k->day;
-    line_put(k, (Line){.key = key, .kind = LINE_DAY, .text = day_of(k->day), .tail = true});
+  // Only what is shown says which day it is: clocks differ, and a message of just after midnight that is deleted among those of just before it would have the day said
+  // twice, with nothing between. But the last of the page before counts either way, for there is no telling here what is shown above it; day_ends puts that right there.
+  int64_t day = k->day == INT64_MIN || i->at < k->day || i->at >= k->day + 20 * 3600 * 1000 ? day_starts(i->at) : k->day;
+  if (is_hidden(t, m)) {
+    if (beside) k->day = day; else k->hid = day;
+    return;
   }
+  k->hid = INT64_MIN;
+  if (day != k->day) {
+    if (!beside) notices_put(k);
+    k->who = NULL, k->day = day;
+    if (!beside) day_put(k, i);
+  }
+  if (beside && (notice || m->said == SAID_CALL)) return;
   if (notice && !chosen) {
     k->who = NULL;
     AZA_PUSH(&k->notices, i);
@@ -317,7 +330,7 @@ static const Lines *made_of(Make *k, bool *thin) {
 }
 
 const Lines *lines_page(Talk *t, const Content *c, const Lines *was, bool *thin) {
-  Make k = {.t = t, .was = was, .day = INT64_MIN, .latest_day = INT64_MIN, .me = you()->id};
+  Make k = {.t = t, .was = was, .day = INT64_MIN, .latest_day = INT64_MIN, .hid = INT64_MIN, .me = you()->id};
   if (c->before) item_put(&k, c->before, true);
   for (int i = 0; i < c->count; i++) {
     item_put(&k, c->of[i], false);
@@ -325,6 +338,7 @@ const Lines *lines_page(Talk *t, const Content *c, const Lines *was, bool *thin)
   }
   if (c->after) {
     notices_put(&k);
+    day_ends(&k, c->after);
     item_put(&k, c->after, true);
   }
   return made_of(&k, thin);
@@ -363,7 +377,7 @@ static const Item *root_of(Talk *t) {
 }
 
 const Lines *lines_live(Talk *t, const Lines *was, bool *thin) {
-  Make k = {.t = t, .was = was, .day = INT64_MIN, .latest_day = INT64_MIN, .live = true, .me = you()->id};
+  Make k = {.t = t, .was = was, .day = INT64_MIN, .latest_day = INT64_MIN, .hid = INT64_MIN, .live = true, .me = you()->id};
   const Items *all = t->items;
   const Item *last = aza_snap_hold(pages_last(t)), *root = t->kind == TALK_THREAD ? root_of(t) : NULL;
   if (root) {
