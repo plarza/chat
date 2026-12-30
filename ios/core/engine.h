@@ -24,6 +24,9 @@ void ask_upload(ChatGiven bytes, const char *kind, Answered done, void *of);    
 void ask_send_file(const char *json, ChatGiven bytes, ChatGiven thumbnail, Answered done, void *of);  // json: OutgoingAttachment. `at` NULL: no thumbnail
 // While a Fetched is called with a problem (media.m asks): the server's status, or 0 where none came. A picture nobody can make small (400, 404, 415, 501) is fetched whole then.
 int ask_status(void);
+// Every `problem` here and in chat.h is these words. For whoever has the engine's own: "" when nobody waits for it any more.
+void problem_words(const ChatProblem *p, char *out, size_t size);
+bool problem_offline(const char *problem);                    // no answer came: it says nothing about what was asked
 // Media into a file as it arrives, for what plays before all of it is here: `got` with how much of it can be read by now, and of how much (0: not known), then `done`,
 // both without the lock. A problem: there is no file. Waits while the account is closed. For ask_cancel; ask_status holds for `done`.
 typedef void (*Arrives)(void *of, uint64_t so_far, uint64_t length);

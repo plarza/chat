@@ -64,9 +64,10 @@ static const char *some(AzaArena *a, const AzaJson *v) {
   AzaStr s = aza_json_str(v);
   return s.length ? aza_put_text(a, s) : NULL;
 }
+static bool quietly;                                          // what was asked last
 static void loaded(void *of, const char *problem, const AzaJson *answer) {
   if ((uint32_t)(uintptr_t)of != asked) return;
-  if (problem) return say_problem(problem);
+  if (problem) return quietly ? (void)0 : say_problem(problem);
   const AzaJson *from = aza_json_get(answer, "devices");
   AzaArena words = {};
   Device *all = AZA_PUTS(&words, Device, from ? from->count + 1 : 1);
@@ -87,7 +88,12 @@ static void loaded(void *of, const char *problem, const AzaJson *answer) {
 void devices_load(void) {
   static uint32_t each;
   asked = ++each;
+  quietly = false;
   ask_server("GET", "/_matrix/client/v3/devices", NULL, loaded, (void *)(uintptr_t)asked);
+}
+void devices_again(void) {
+  devices_load();
+  quietly = true;
 }
 static void renamed(void *of, const char *problem, const AzaJson *answer) {
   if (!problem || !is_mine(of)) return;
@@ -161,7 +167,9 @@ static void answered(void *of, const ChatProblem *problem, ChatBytes *answer) { 
   if (l->account != account) left(l, OUT_FAILED);
   else if (!problem) left(l, OUT_DONE);
   else if (!flows) {
-    say_problem(problem->network ? "Couldn’t reach your server. Check your connection" : problem->message && *problem->message ? problem->message : "That didn’t work");
+    char why[512];
+    problem_words(problem, why, sizeof why);
+    say_problem(why);
     left(l, OUT_FAILED);
   } else if (l->with_password) {                              // it was given, and it wasn't the one
     say_problem("That password isn’t right");

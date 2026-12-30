@@ -175,37 +175,6 @@ void ask_in_turn(const char *key, const char *method, const char *json, Answered
   if (first) turn_begins(t);
 }
 
-// ==== words ========================================================================================
-
-// What went wrong, said plainly: the server's own reason where it has one ("Wrong username or password"), its first line and no full stop. For what is asked while
-// there is no account; engine.c does it for the rest. "" when nobody waits for it any more.
-static void words_of(const ChatProblem *p, char *out, size_t size) {
-  if (p->cancelled) { *out = 0; return; }
-  if (p->network) { strlcpy(out, "Couldn’t reach your server. Check your connection", size); return; }
-  AzaStr all = aza_str(p->message ? p->message : ""), code = aza_str(p->code);
-  if (aza_starts(all, AZA_STR("M_"))) {
-    size_t n = 2;
-    while (n < all.length && ((all.at[n] >= 'A' && all.at[n] <= 'Z') || all.at[n] == '_')) n++;
-    if (n < all.length && all.at[n] == ':') all = aza_trim(aza_from(all, n + 1));
-  }
-  all = aza_trim(all);
-  AzaStr line = aza_split(&all, AZA_STR("\n"));
-  if (line.length > 128) {
-    line.length = 128;
-    while (line.length && (line.at[line.length] & 0xC0) == 0x80) line.length--;
-    snprintf(out, size, "%.*s…", AZA_ARG(line));
-    return;
-  }
-  if (aza_ends(line, AZA_STR("."))) line.length--;
-  const char *said = NULL;
-  if (aza_same(code, AZA_STR("M_NOT_FOUND"))) said = "That isn’t there any more";
-  else if (!line.length && aza_same(code, AZA_STR("M_FORBIDDEN"))) said = "You don’t have permission to do that here";
-  else if (!line.length && aza_same(code, AZA_STR("M_LIMIT_EXCEEDED"))) said = "Too many requests. Try again in a moment";
-  else if (!line.length) said = "That didn’t work";
-  if (said) strlcpy(out, said, size);
-  else snprintf(out, size, "%.*s", AZA_ARG(line));
-}
-
 // ==== held awake ===================================================================================
 
 static void awake(void) {
@@ -462,8 +431,7 @@ static void is_now(YouAre are, const char *why) {
 }
 static void could_not(const char *problem) {
   // Never signs you out by itself: a store that fails to open for a moment keeps your keys. Signing out is offered.
-  bool offline = problem && (strcasestr(problem, "reach") || strcasestr(problem, "connection"));
-  is_now(YOU_FAILED, offline ? "Can't reach the server" : "Chat couldn't open your chats");
+  is_now(YOU_FAILED, problem_offline(problem) ? "Can't reach the server" : "Chat couldn't open your chats");
 }
 static void sign_in_ends(const char *problem) {
   SignedIn done = S.signed_in;
@@ -699,7 +667,7 @@ static bool sign_in_is(const void *of) { return (uint32_t)(uintptr_t)of == S.sig
 static void signed_in(void *of, const ChatProblem *problem, ChatBytes *answer) {   // without the lock
   chat_bytes_drop(answer);
   char why[512];
-  if (problem) words_of(problem, why, sizeof why);
+  if (problem) problem_words(problem, why, sizeof why);
   az_lock();
   if (sign_in_is(of)) {
     if (problem) sign_in_fails(why);
@@ -736,7 +704,7 @@ static void page_known(void *of, const ChatProblem *problem, ChatBytes *answer) 
   size_t scheme = !text ? 0 : !strncasecmp(text, "https://", 8) ? 8 : !strncasecmp(text, "http://", 7) ? 7 : 0;
   bool good = scheme && text[scheme] && !strchr("/?#", text[scheme]);
   char why[512];
-  if (problem) words_of(problem, why, sizeof why);
+  if (problem) problem_words(problem, why, sizeof why);
   az_lock();
   if (!sign_in_is(of)) { if (!problem) chat_oauth_abort(); }
   else if (problem) sign_in_fails(why);

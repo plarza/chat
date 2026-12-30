@@ -164,7 +164,7 @@ enum { MOST = 2048 };
 typedef struct { char id[32], name[32], text[32]; int mode, unread, notifications, mentions, flags, membership, version; int64_t at; bool sending; } FakeRoom;
 static struct { FakeRoom rooms[MOST]; int count, version; char order[256], reactions[256]; int settings_version; char moved[32]; bool privacy[3]; } W;
 static AzaPool *mill;
-static _Atomic int refuse, slow_ms, open_fails, not_signed_in, server_gone, logouts, deleted, calls_seen, presence_now, presence_most, presence_asked, pushers, opens_seen;
+static _Atomic int open_offline, refuse, slow_ms, open_fails, not_signed_in, server_gone, logouts, deleted, calls_seen, presence_now, presence_most, presence_asked, pushers, opens_seen;
 static _Atomic bool session_there, signed_out_by_server;
 static char calls[1 << 16];                                   // their names, in order
 static pthread_mutex_t calls_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -222,7 +222,8 @@ static void opens(void *of) {
   opens_seen++;
   bool there = aza_exists(o->path);
   const char *why = open_fails ? "The disk is broken" : not_signed_in || (!there && !session_there) ? "Not signed in" : NULL;
-  if (why) { ChatProblem p = {.message = why}; o->done(o->of, &p, NULL); free(o); return; }
+  if (open_offline) why = "error sending request: dns error";
+  if (why) { ChatProblem p = {.message = why, .network = open_offline}; o->done(o->of, &p, NULL); free(o); return; }
   CHECK(aza_make_folders(o->path, NULL));
   session_there = false;
   ChatEngine *e = AZA_NEW(ChatEngine);
@@ -427,7 +428,7 @@ static void call_ends(void *of) {                             // the server has 
     if (live) look(live);
   }
   if (!strncmp(r->json, "{\"method\":\"GET\"", 15) && strstr(r->json, "/presence/")) presence_now--;
-  ChatProblem no = {.message = "You can’t do that", .code = "M_FORBIDDEN", .status = 403}, off = {.message = "gone", .network = true}, closed = {.message = "Cancelled", .cancelled = true};
+  ChatProblem no = {.message = "M_FORBIDDEN: You can’t do that.", .code = "M_FORBIDDEN", .status = 403}, off = {.message = "gone", .network = true}, closed = {.message = "Cancelled", .cancelled = true};
   const ChatProblem *p = r->e->closed ? &closed : server_gone ? &off : refuse && strcmp(r->method, "setActive") && strcmp(r->method, "editableSpaces") ? &no : NULL;
   r->done(r->of, p, !p && r->text ? bytes_new(aza_str(r->text)) : NULL);
   free(r->text), free(r->method), free(r->json), free(c);
@@ -572,6 +573,42 @@ static void sent(void) { fake("!r0")->sending = false, touched(fake("!r0")); }
 static void more(void) { FakeRoom r = W.rooms[W.count - 1]; memmove(W.rooms + 1, W.rooms, (size_t)(W.count - 1) * sizeof r); W.rooms[0] = r; W.rooms[0].unread++; touched(&W.rooms[0]); }
 static void agree(void) {}
 
+static void words_are(ChatProblem p, const char *right) {
+  char out[512];
+  problem_words(&p, out, sizeof out);
+  if (strcmp(out, right)) fprintf(stderr, "“%s” should be “%s”\n", out, right), abort();
+}
+#define OFFLINE "Couldn’t reach your server. Check your connection"
+static void test_words(void) {
+  words_are((ChatProblem){.message = "M_FORBIDDEN: Wrong username or password.", .code = "M_FORBIDDEN", .status = 403}, "Wrong username or password");
+  words_are((ChatProblem){.message = "M_FORBIDDEN", .code = "M_FORBIDDEN", .status = 403}, "You don’t have permission to do that here");   // as error.rs has it with no message
+  words_are((ChatProblem){.message = "M_FORBIDDEN: ", .code = "M_FORBIDDEN", .status = 403}, "You don’t have permission to do that here");
+  words_are((ChatProblem){.message = "M_LIMIT_EXCEEDED", .code = "M_LIMIT_EXCEEDED", .status = 429}, "Too many requests. Try again in a moment");
+  words_are((ChatProblem){.message = "Slow down", .code = "M_LIMIT_EXCEEDED", .status = 429}, "Slow down");
+  words_are((ChatProblem){.message = "Event not found", .code = "M_NOT_FOUND", .status = 404}, "That isn’t there any more");
+  words_are((ChatProblem){.message = "Upload over 50M", .code = "M_TOO_LARGE", .status = 413}, "That’s too big for your server");
+  words_are((ChatProblem){.message = "Request failed (413)", .code = "", .status = 413}, "That’s too big for your server");
+  words_are((ChatProblem){.message = "Access token has expired", .code = "M_UNKNOWN_TOKEN", .status = 401}, "Your server signed you out");
+  words_are((ChatProblem){.message = "Request failed (502)", .code = "", .status = 502}, "Your server has trouble right now. Try again in a moment");
+  words_are((ChatProblem){.message = "Request failed (504)", .code = "", .status = 504}, "Your server took too long. Try again in a moment");
+  words_are((ChatProblem){.message = "invalid_grant", .code = "invalid_grant", .status = 400}, "That didn’t work");
+  words_are((ChatProblem){.message = "Timed out", .network = true}, OFFLINE);
+  words_are((ChatProblem){.message = "error sending request for url (https://x.org/_matrix)", .network = true}, OFFLINE);
+  words_are((ChatProblem){.message = "Malformed data: expected value at line 1"}, "Your server’s answer couldn’t be read");
+  words_are((ChatProblem){.message = "Unknown room !a:x.org"}, "That chat isn’t there any more");
+  words_are((ChatProblem){.message = "The file has gone. Attach it again.\nmore"}, "The file has gone. Attach it again");
+  words_are((ChatProblem){.message = "Not signed in"}, "Not signed in");   // session.c asks for exactly this
+  words_are((ChatProblem){}, "That didn’t work");
+  words_are((ChatProblem){.message = "Cancelled", .cancelled = true}, "");
+  char all[512], most[512];                                   // 120 letters stay, one more is cut to 117 and a dot-dot-dot, never within a letter
+  *all = 0;
+  for (int i = 0; i < 120; i++) strcat(all, "é");
+  words_are((ChatProblem){.message = all}, all);
+  strcpy(most, all), most[117 * 2] = 0, strcat(most, "…"), strcat(all, "é");
+  words_are((ChatProblem){.message = all}, most);
+  CHECK(problem_offline(OFFLINE) && !problem_offline("Not signed in") && !problem_offline(NULL));
+}
+
 static void test_signing_in(void) {
   LOCKED(you_boot());
   UNTIL(you()->are == YOU_SIGNED_OUT);
@@ -649,6 +686,7 @@ static void test_rooms(void) {
   UNTIL(!strcmp(room("!r1")->latest.text, "newer"));
   LOCKED(CHECK(room("!r1")->favourite && room("!r1")->tells == TELLS_NOTHING));
   UNTIL(problems == 1);
+  LOCKED(CHECK(!strcmp(problem_said, "You can’t do that")));     // not its code
   LOCKED(CHECK(!room("!r1")->favourite && room("!r1")->tells == TELLS_NOTHING));   // each is taken back alone
   UNTIL(problems == 2);
   LOCKED(CHECK(room("!r1")->tells == TELLS_DEFAULT && badge == 3));
@@ -863,6 +901,10 @@ static void to_failed(void) {
   UNTIL(you()->are == YOU_FAILED && you()->why && !strcmp(you()->why, "Chat couldn't open your chats"));
   CHECK(in_chain() && folders() == 1);                        // nothing of it is lost
   open_fails = 0;
+  open_offline = 1;                                           // only the network is gone: not a word about his chats
+  LOCKED(you_boot());
+  UNTIL(you()->are == YOU_FAILED && !strcmp(you()->why, "Can't reach the server"));
+  open_offline = 0;
 }
 static void test_leaving(void) {
   to_failed();
@@ -1043,6 +1085,7 @@ int main(int argc, char **argv) {
   pthread_mutexattr_init(&a), pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE), pthread_mutex_init(&big, &a);
   snprintf(folder, sizeof folder, "%s/chat-session-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", getpid());
   mill = aza_pool_new("engine", 1), phone = aza_pool_new("phone", 1);
+  test_words();
   world(rooms_reset);
   test_signing_in(), fprintf(stderr, "signing_in\n");
   test_rooms(), fprintf(stderr, "rooms\n");

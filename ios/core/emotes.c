@@ -350,7 +350,11 @@ static void fresh_is(void *of, const ChatProblem *problem, ChatBytes *answer) { 
         ask("setAccountData", all, went, account_of(account_now()));
         free(json), free(all);
       }
-    } else if (q->to_edit) over(problem && problem->network ? "Couldn’t reach your server. Check your connection" : "Couldn’t read your emoji from the server");
+    } else if (q->to_edit) {
+      char why[512] = "";
+      if (problem) problem_words(problem, why, sizeof why);
+      over(problem_offline(why) ? why : "Couldn’t read your emoji from the server");
+    }
     else if (q->doc == DOC_USER && !docs[DOC_USER]) say_problem("Couldn’t load your emoji");
     aza_arena_free(&a);
   }
