@@ -5,7 +5,7 @@
 
 enum { BACK = IN_HEAD, WHO, FACE_, PINNED };
 enum { FEW = 32 };                                            // in a chat of no more it is said how many of them are here now
-static const float UNDER = 6, TAIL = 16;                      // room below the glass, and how far the ground fades out past that
+static const float UNDER = 6;                      // room below the glass, and how far the ground fades out past that
 
 // Two are drawn in a frame while one page goes over another.
 typedef struct {
@@ -85,10 +85,10 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   Head *h = head_of(t, id);
   int n = (int)(h - heads);
   bool thread = talk_root(t) != NULL, first = h->wide.at <= 0;
-  float high = maxf(30, sized(15) * 1.2f + 12), face_ = thread ? 0 : 54, under_y = safe.y + (thread ? 7 : 46);   // the name, over which the face lies a little
+  float high = maxf(32, sized(17) * 1.2f + 12), face_ = thread ? 0 : 60, under_y = safe.y + (thread ? 6 : 55);   // the name, over which the face lies a little
   float y = safe.y, x = MARGIN, m = y + BAR / 2, foot = under_y + high + UNDER;
   // Solid: messages go under it cleanly, none is half read behind the name.
-  kit_fade((Rect){0, 0, w, foot + TAIL}, theme.main, false);
+  kit_melt((Rect){0, 0, w, foot + 10}, safe.y, theme.main, false);
   az_behind((Rect){0, y - 8, w, foot - y + 16});
 
   int waiting = thread ? 0 : rooms_waiting(id);
@@ -122,16 +122,16 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   const char *name = thread ? "Thread" : r->name ? r->name : "", *under = under_name(h, r, thread);
   if (!under) under = "";
   float in = 1.2f * az_sprung(WHO, n), side_ = maxf(x + 0, w - right) + GAP;
-  TextStyle big = {.size = sized(15), .weight = 600, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER};
-  float sign = thread ? 0 : 12, has = minf(az_text_width(name, big), w - 2 * side_ - 28 - sign), wide = has + 28 + sign;
+  TextStyle big = {.size = sized(17), .weight = 640, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER};
+  float sign = thread ? 0 : 13, has = minf(az_text_width(name, big), w - 2 * side_ - 28 - sign), wide = has + 28 + sign;
   Rect pill = {w / 2 - wide / 2, under_y, wide, high};
   bar_piece(pill, WHO, n, alpha);
   big.max = has;
   az_text(w / 2 - sign / 2, under_y + high / 2 + big.size * .355f, name, big);
-  if (!thread) az_icon(AZ_RIGHT, pill.x + wide - 15, under_y + high / 2 + .5f, 9, fade(theme.subtle, alpha));
+  if (!thread) az_icon(AZ_RIGHT, pill.x + wide - 15.5f, under_y + high / 2, 10.5f, fade(theme.subtle, .7f * alpha));
   if (!thread) {
-    Rect p = {w / 2 - face_ / 2 + in, y - 4 + in, face_ - 2 * in, face_ - 2 * in};
-    az_shadow((Rect){p.x, p.y + 2, p.w, p.h}, p.w / 2, 5, fade(BLACK, .14f * alpha));
+    Rect p = {w / 2 - face_ / 2 + in, y + in, face_ - 2 * in, face_ - 2 * in};
+    az_shadow((Rect){p.x, p.y + 2, p.w, p.h}, p.w / 2, 4, fade(BLACK, .12f * alpha));
     avatar(p, r->face, r->name, r->dm && r->with ? r->with : r->id, alpha);
     if (r->dm && r->with) avatar_here(p, r->with, theme.main, alpha);
   }

@@ -599,6 +599,7 @@ static float ring_goes(void) {                                // which way: 1 fr
   for (int i = 0, n = spaces_top(&all); i < n; i++) if (place && !strcmp(place, all[i]->id)) on = i + 1;
   return on >= ring_at.at ? 1 : -1;
 }
+static Rect me_at;                                        // your picture
 static void draw_spaces(float y, float a) {
   const You *me = you();
   const char *name = me->name ? me->name : me->id ? me->id : "?", *place = at_space();
@@ -624,6 +625,7 @@ static void draw_spaces(float y, float a) {
   az_unclip();
   if (a > .5f) across_area(&strip, view, 10 + STEP * n - view.w);
 
+  me_at = flip((Rect){mx, m - side / 2, side, side});
   put_face((Rect){mx + in, m - side / 2 + in, side - 2 * in, side - 2 * in}, me->face, name, me->id ? me->id : "", false, a);
   float busy = maxf(clampf(syncs.at, 0, 1), clampf(away.at, 0, 1));   // a dot only while something isn't as it should be
   if (busy > .01f) {
@@ -824,8 +826,8 @@ static float bar_top(float *field) {
 }
 static void draw_bar(void) {
   float y, top = bar_top(&y), high = maxf(BAR, sized(16) + 26), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
-  kit_fade((Rect){0, top - 24, W, H - top + 24}, theme.main, true);
-  az_keyboard_rides((Rect){0, top - 24, W, y + high + 8 - top + 24}, 24, theme.main);    // the system moves it with the keyboard
+  kit_melt((Rect){0, top - 32, W, H - top + 32}, foot_at * .7f, theme.main, true);
+  az_keyboard_rides((Rect){0, top - 32, W, y + high + 8 - top + 32}, 32, theme.main);    // the system moves it with the keyboard
   az_behind((Rect){0, top, W, H - top});
   az_hot((Rect){0, top, W, H - top}, CH_GROUND, -1, NULL);     // no chat is touched through it
   if (v > .01f) {
@@ -854,7 +856,11 @@ static void draw_bar(void) {
 
 static float safe_top;
 static bool drawn;                                            // since the last step: it can be seen, if only beside a chat
-static float head_at(void) { return safe_top + mixf(strip_high(), 1, clampf(seek.at, 0, 1)); }
+static float head_at(void) { return safe_top + strip_high(); }   // the same while it is searched: what is there leaves, and nothing is pushed about
+bool my_face(Rect *r) {                                       // where your picture stands: the settings come out of it
+  if (!me_at.w || at_chat()) return false;
+  return *r = me_at, true;
+}
 
 static void draw_nothing(float top, float foot) {
   const char *place = at_space();
@@ -893,26 +899,29 @@ static void draw(void *of, float w, float h, Rect safe) {
   drawn = true;
   W = mirror_wide = w, H = h, safe_top = safe.y, foot_at = maxf(h - safe.y - safe.h, 0);
   look();
-  float field, foot = bar_top(&field), top = head_at(), s = clampf(seek.at, 0, 1);
+  float field, foot = bar_top(&field), top = head_at(), s = clampf(seek.at, 0, 1), high = safe.y + 8;
   put_fill((Rect){0, 0, w, h}, 0, theme.main);
-  Rect view = {0, top, w, h - top};
-  if (finds()) {
-    az_clip(view);
-    draw_found(top, foot, 1);
-    az_unclip();
-    az_scroll_area(&results, (Rect){0, top, w, foot - top}, 0);
-  } else {
+  // The page leaves where it stands, faster and faster and only a little, and what is found takes its place: neither pushes the other.
+  float gone = 1 - ease(s, 0, 1);
+  if (s < .99f) {
+    int card = s > .004f ? az_card_begin() : -1;
+    Rect view = {0, top, w, h - top};
     scroll.head = 0;
-    az_clip(view);
     draw_rows(top, h, 1);
     if (!list.count) draw_nothing(top, foot);
-    az_unclip();
-    az_scroll_area(&scroll, view, list.high + 8 + (h - foot) - view.h);
+    az_hot((Rect){0, 0, w, top}, CH_GROUND, -2, NULL);
+    kit_melt((Rect){0, 0, w, top + 16}, safe.y, theme.main, false);
+    draw_spaces(safe.y, 1);
+    if (card >= 0) az_card_end(card, (Rect){0, 0, w, h}, 0, 1, (Vec2){0, -64 * s * s}), put_fill((Rect){0, 0, w, h}, 0, fade(theme.main, 1 - gone));
+    if (s < .5f) az_scroll_area(&scroll, view, list.high + 8 + (h - foot) - view.h), az_keyboard_follows(view);
   }
-  az_keyboard_follows(view);
-  az_hot((Rect){0, 0, w, top}, CH_GROUND, -2, NULL);
-  kit_fade((Rect){0, 0, w, top + 8}, theme.main, false);       // nothing runs behind the clock or the spaces
-  if (s < .99f) draw_spaces(safe.y, 1 - s);
+  if (s > .5f) az_hot((Rect){0, 0, w, h}, CH_GROUND, -2, NULL);   // what has left isn't touched any more
+  if (finds()) {
+    draw_found(high, foot, ease(s, .4f, 1));
+    kit_melt((Rect){0, 0, w, safe.y + 24}, safe.y * .7f, theme.main, false);
+    az_scroll_area(&results, (Rect){0, high, w, foot - high}, 0);
+    az_keyboard_follows((Rect){0, high, w, h - high});
+  }
   draw_bar();
   make_ready();
 }

@@ -102,10 +102,11 @@ static const char *initial(const char *name) {
 static void face_draw(Rect r, float round, const char *face, const char *name, const char *id, float a) {
   if (a <= 0) return;
   if (face && *face && az_photo(say("face:%s", face), r, &(AzPhoto){.round = AZ_ROUND(round), .alpha = a})) return;
-  Color tint = face_tint(id);
-  az_fill(r, round, fade(tint, (theme.dark ? .32f : .18f) * a));
-  float size = r.w * .42f;                                    // of the picture, not of the text: it doesn't grow with that
-  az_text(r.x + r.w / 2, r.y + r.h / 2 + size * .355f, initial(name), (TextStyle){.size = size, .weight = 620, .color = fade(theme.dark ? tint : mix(tint, .4f, BLACK), a), .flags = TEXT_CENTER});
+  // Letters on a colour of their own, and never seen through: it may lie over something.
+  Color tint = face_tint(id), up = mix(tint, .52f, RGB(theme.dark ? 0x9aa3b8 : 0xc3cbdd)), down = mix(tint, .30f, RGB(theme.dark ? 0x4a5068 : 0x7d86a3));
+  az_gradient_corners(r, AZ_ROUND(round), fade(up, a), fade(down, a), 0, 1);
+  float size = r.w * .44f;                                    // of the picture, not of the text: it doesn't grow with that
+  az_text(r.x + r.w / 2, r.y + r.h / 2 + size * .355f, initial(name), (TextStyle){.size = size, .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER});
 }
 void avatar(Rect r, const char *face, const char *name, const char *id, float a) { face_draw(r, r.w / 2, face, name, id, a); }
 void avatar_space(Rect r, const char *face, const char *name, const char *id, float a) { face_draw(r, r.w * .3f, face, name, id, a); }
@@ -184,6 +185,12 @@ void kit_emoji(const char *key, float x, float y, float size, float a) {
   else emoji_draw(key, x, y, size, a);
 }
 
+void kit_melt(Rect r, float whole, Color c, bool up) {
+  if (az_text_seen) az_text_seen(NULL, (Rect){r.x, up ? r.y + r.h * .4f : r.y, r.w, r.h * .6f}, (TextStyle){});   // for tests: what lies under it isn't read any more
+  az_behind(r);
+  az_edge(r, 10, fade(c, 0), 0, up ? 1 : -1);
+  az_wash_out(r, whole, c, 1, up);
+}
 // The page's own ground behind a bar, and out of it over 24 points: as a curve and not a line, or its beginning is seen as an edge.
 void kit_fade(Rect r, Color c, bool up) {
   static const float LONG = 24;
@@ -248,7 +255,7 @@ float kit_bar(float w, const KitBar *b, float a) {
   static const float TOP = 16;
   float m = TOP + BAR / 2, high = TOP + BAR + 12, left = MARGIN, right = w - MARGIN;   // told from the left; `side` turns it round
   if (a <= 0) return high;
-  kit_fade((Rect){0, 0, w, high + 16}, fade(theme.main, a), false);
+  az_wash_out((Rect){0, 0, w, high + 24}, high * .4f, theme.main, a, false);
   if (b->back) round_button(side(0, w, left, BAR) + BAR / 2, m, text_right ? AZ_RIGHT : AZ_LEFT, 17, a, b->what + 1, "Back"), left += BAR + GAP;
   else if (b->close) round_button(side(0, w, left, BAR) + BAR / 2, m, AZ_X, 15, a, b->what, "Close"), left += BAR + GAP;
   if (b->done) {

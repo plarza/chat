@@ -756,7 +756,8 @@ static void draw_me(Rect r, float a, bool live) {
   else lit(r, SET_ME, 0, a);
   float m = banner ? r.y + 84 + sized(47) / 2 : r.y + r.h / 2, cy = banner ? r.y + 84 : m, x = r.x + 20 + 60 + 14, right = r.x + r.w - 40;
   if (banner) az_fill((Rect){r.x + 16, cy - 34, 68, 68}, 34, fade(theme.floating, a));   // the card's colour round it lifts it off the picture
-  avatar((Rect){r.x + 20, cy - 30, 60, 60}, y->face, y->name ? y->name : y->id ? y->id : "?", y->id ? y->id : "", a);
+  az_menu_lands = (Rect){r.x + 20, cy - 30, 60, 60};
+  avatar(az_menu_lands, y->face, y->name ? y->name : y->id ? y->id : "?", y->id ? y->id : "", a);
   TextStyle t = style(21, 700, theme.fg, a), u = style(14.5f, 430, theme.subtle, a);
   t.track = -.5f;
   t.max = u.max = right - x;
@@ -994,6 +995,7 @@ void settings_start(void) {
   az_menu_did = did;
   az_menu_drawn = draw_row;
   az_menu_pulls = pulled;
+  az_menu_from = my_face;
   when_front(came_back);
   ui_part(&(Part){.from = IN_SETTINGS, .act = act, .value = looks_value, .step = step});
   ui_typed("settings.name", typed_name);

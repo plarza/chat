@@ -78,6 +78,7 @@ void go_chat(const char *room, const char *event);            // over whatever i
 void go_thread(const char *room, const char *root);
 void go_back(void);
 void go_here(const char *event);                              // to that message in the conversation on the screen, a chat or a thread, which stays as it is
+bool my_face(Rect *r);                                        // where your picture stands on the home screen; false: it isn't there
 const char *at_chat(void);                                    // the one that is open, or NULL
 const char *at_space(void);                                   // NULL: all chats
 void go_space(const char *id);
@@ -151,6 +152,7 @@ void kit_badge(float right, float y, Badge b, float alpha);
 void kit_play(float x, float y, float size, float alpha);
 void kit_ring(float x, float y, float size, float part, float alpha);    // of an upload
 void kit_emoji(const char *key, float x, float y, float size, float alpha);   // in the middle: an emoji, or a picture by its mxc://
+void kit_melt(Rect r, float whole, Color c, bool up);                      // what scrolls under a bar at the screen's edge: softer and paler towards it, without an edge
 void kit_fade(Rect r, Color c, bool up);                      // a page's ground behind a bar, and out of it
 float kit_empty(float w, float y, AzIcon icon, const char *title, const char *text);
 typedef struct { const char *title; bool close, back; const char *done; bool can; int what; } KitBar;   // of a sheet: what, what + 1, what + 2: close, back, done

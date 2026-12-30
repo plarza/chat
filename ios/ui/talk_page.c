@@ -1279,7 +1279,7 @@ static float draws_bar(TalkPage *p, float w, float h, float bottom, float alpha)
   int at = place_of(p);
   float y = h - maxf(bottom, 12) - 52, m = y + 26, right = w - MARGIN - 4;
   Rect r = {MARGIN, y, w - 2 * MARGIN, 52};
-  kit_fade((Rect){0, y - 16, w, h - y + 16}, fade(theme.main, alpha), true);
+  az_wash_out((Rect){0, y - 32, w, h - y + 32}, 24, theme.main, alpha, true);
   az_behind((Rect){0, y - 8, w, 68});
   bar_glass(r, 26, alpha);
   bool live = alpha > .5f && (p->choosing || p->found);
@@ -1523,7 +1523,7 @@ void peek_draw(Peek *k, Rect r, float alpha) {
   az_fill((Rect){0, 0, r.w, r.h}, 0, fade(theme.main, alpha));
   p->w = r.w, p->h = r.h, p->head = 56;
   draw_list(p, (Rect){0, 0, r.w, r.h}, 56, 0);
-  kit_fade((Rect){0, 0, r.w, 64}, theme.main, false);
+  kit_melt((Rect){0, 0, r.w, 80}, 8, theme.main, false);
   if (c) {
     avatar((Rect){MARGIN, 12, 32, 32}, c->face, c->name, c->dm && c->with ? c->with : c->id, alpha);
     kit_text(MARGIN + 42, 28 + sized(16.5f) * .355f, c->name, 16.5f, 600, fade(theme.fg, alpha), r.w - MARGIN * 2 - 42);

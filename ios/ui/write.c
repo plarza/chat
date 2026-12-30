@@ -14,7 +14,7 @@ enum { FIELD = IN_WRITE, PLUS, FACES, SEND, STOP, DROP, QUOTED, UNQUOTE, TILE, U
 enum { SLOTS = 4, EACH = 4096, MOST_PHOTOS = 16, MOST_RECENT = 64, MOST_FOUND = 8, ROWS = 4 };
 static const float INSIDE = 17;                               // from the card's side to what is written
 static const float ICONS = 22, WORDS = 48;                    // the card's two columns: what can be touched is centred on the first, words begin at the second
-static const float TILE_SIDE = 72, TRAY = 82, TAIL = 24, OVER_KEYS = 8, ABOVE = 4;
+static const float TILE_SIDE = 72, TRAY = 82, TAIL = 32, OVER_KEYS = 8, ABOVE = 4;
 static const float LOCKS = 64, THROWS = 96;                   // points up and to the left while the microphone is held
 static const uint64_t HELD = 256;                             // ms: a shorter touch of the microphone is a tap
 
@@ -1013,7 +1013,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   Rect card = {x, y, wide, high};
 
   Color ground = theme.main;
-  kit_fade((Rect){0, y - TAIL, w_, h - y + TAIL}, ground, true);
+  kit_melt((Rect){0, y - TAIL, w_, h - y + TAIL}, foot * .7f, ground, true);
   if (w->panel.at > .004f) draw_panel(w, w_, h - foot, foot, safe_foot, alpha * clampf(w->panel.at * 2, 0, 1));
   az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, ground);   // the system moves it with the keyboard
   az_behind((Rect){0, y - 8, w_, high + 16});

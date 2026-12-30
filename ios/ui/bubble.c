@@ -221,24 +221,33 @@ static Piece voice(Make *b, float width) {
   return piece(b, from, w, 44);
 }
 
-// What it answers stands over it, as the bubble that was, only its outline: who said it, and how it began.
+// What it answers stands over it as it was, small and pale: the picture itself where it was one, else how it began. On the side of whoever said it.
 static Piece quote(Make *b, float width) {
   const Quote *q = b->m->reply;
   int from = b->n;
-  float picture = q->still ? 30 + 8 : 0, room = minf(width, 270) - 24 - picture;
-  Bit *box = put(b, P_BOX, C_STRIPE, 0, 0, 0, 0);
+  bool picture = q->still != NULL, plain = q->text && (!strcmp(q->text, "Photo") || !strcmp(q->text, "Video") || !strcmp(q->text, "Sticker"));
+  float y = 0, wide = 0;
+  if (picture) {
+    float w = 116, h = 116;
+    memset(put(b, P_STILL, C_INK, 0, 0, w, h)->round, 17, 4);
+    y = h, wide = w;
+    if (plain || !q->text || !*q->text) {
+      hot(b, HIT_QUOTE, 0, 0, wide, y);
+      return piece(b, from, wide, y);
+    }
+    y += 3;
+  }
+  float room = minf(width, 260) - 24;
+  Bit *box = put(b, P_BOX, C_STRIPE, 0, y, 0, 0);
   box->n = 4;
-  if (q->still) memset(put(b, P_STILL, C_INK, 12, 0, 30, 30)->round, 7, 4);
-  Bit *who = text(b, 12 + picture, 7, q->name && *q->name ? q->name : "Reply", (Style){12, 600, C_SUBTLE, .lines = 1}, room);
-  float w = who->w, first = who->h;
-  Bit *what = text(b, 12 + picture, 7 + first, q->ready || (q->text && *q->text) ? q->text : "An earlier message", (Style){14, 400, C_MUTED, .lines = 2}, room);
-  float h = maxf(first + what->h, q->still ? 30 : 0) + 14;
-  w = maxf(w, what->w);
-  float wide = 12 + picture + w + 12;
-  b->at[from].h = h, b->at[from].w = wide, memset(b->at[from].round, 17, 4);
-  if (q->still) b->at[from + 1].y = (h - 30) / 2;
-  hot(b, HIT_QUOTE, 0, 0, wide, h);
-  return piece(b, from, wide, h);
+  int at = b->n - 1;
+  Bit *what = text(b, 12, y + 7, q->ready || (q->text && *q->text) ? q->text : "An earlier message", (Style){13, 400, C_MUTED, .lines = 3}, room);
+  float h = maxf(what->h + 14, 30), w = maxf(what->w + 24, 48);
+  what->x = (w - what->w) / 2 < 12 ? 12 : (w - what->w) / 2, what->y = y + (h - what->h) / 2;
+  b->at[at].h = h, b->at[at].w = w, memset(b->at[at].round, 17, 4);
+  y += h, wide = maxf(wide, w);
+  hot(b, HIT_QUOTE, 0, 0, wide, y);
+  return piece(b, from, wide, y);
 }
 
 static Piece card(Make *b, float width) {
@@ -540,12 +549,19 @@ static Laid bubbled(Make *b) {
   bool faces = !b->mine && !l->dm;
   float left = MARGIN + (faces ? FACE + 8 : 0), most = b->mine ? width * .76f - MARGIN : minf(width - left - 36, width * .72f), y = l->grouped ? 3.5f : 10;
   if (l->highlighted) put(b, P_BOX, C_ACCENT, 0, l->grouped ? 0 : 4, width, 0)->part = part_of(.14f);
-  if (faces && !l->grouped) y += text(b, left + 14, y + 3, name_of(b->m), (Style){12, 400, C_SUBTLE, .lines = 1}, most)->h + 5;
-  if (b->m->reply) {
+  const Quote *q_ = b->m->reply;
+  if (faces && !l->grouped && !q_) y += text(b, left + 14, y + 3, name_of(b->m), (Style){12, 400, C_SUBTLE, .lines = 1}, most)->h + 5;
+  if (q_) {
+    // Who answers whom is said once, in words, over the two of them.
+    const char *me = you()->id, *to = me && q_->who && !strcmp(q_->who, me) ? "you" : q_->who && b->m->who && !strcmp(q_->who, b->m->who) ? b->mine ? "yourself" : "themselves" : q_->name && *q_->name ? q_->name : "a message";
+    const char *s = b->mine ? say("You replied to %s", !strcmp(to, "you") ? "yourself" : to) : l->dm ? say("Replied to %s", to) : say("%s replied to %s", name_of(b->m), to);
+    Bit *p = text(b, left + 14, y + 3, s, (Style){12, 400, C_SUBTLE, .lines = 1}, most);
+    if (b->mine) p->x = width - MARGIN - 6 - p->w;
+    y += p->h + 5;
     int from = b->n;
     Piece q = quote(b, most);
-    shift(b, from, b->n, b->mine ? width - MARGIN - q.w : left, y + 2);
-    y += q.h + 2 + 4;
+    shift(b, from, b->n, b->mine ? width - MARGIN - q.w : left, y + 1);
+    y += q.h + 1 + 4;
   }
   if (b->m->reaction_count > 0) y += (l->grouped || b->m->reply ? 22 : 16) + (pills_high(b) - 32);
   Laid out = {.from = b->n};
@@ -944,7 +960,8 @@ static void draw_parts(const Bubble *b, int from, int to, float x, float y, floa
       case P_FACE: draw_face(b, p, r, alpha, n); break;
       case P_PHOTO: draw_photo(b, p, r, alpha, n); break;
       case P_STILL:
-        az_photo(say("still:%s", b->line->item->m.reply->still), r, &(AzPhoto){.round = round_of(p), .alpha = alpha, .ground = shade(color(b, C_INK, 255), .1f)});
+        // The small one that lies on the phone at once, if it was ever seen; the picture itself otherwise.
+        az_photo(say("media:%s", b->line->item->m.reply->still), r, &(AzPhoto){.round = round_of(p), .alpha = .82f * alpha, .small = say("still:%s", b->line->item->m.reply->still), .ground = theme.raised});
         break;
       case P_CARD: {
         const LinkInfo *l = b->line->link;
