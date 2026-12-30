@@ -5,13 +5,15 @@
 #include "app.h"
 #include "media.h"
 #include <TargetConditionals.h>
+#include <stdio.h>
 #include <stdlib.h>
 
-enum { PICTURE = IN_VIEWER, CLOSE, GO_TO, SHARE, COPY, SAVE, SOUND, PLAY, LINE, AGAIN };
+enum { PICTURE = IN_VIEWER, CLOSE, GO_TO, SHARE, COPY, SAVE, SOUND, PLAY, LINE, AGAIN, MORE, AIR };
 static const float BETWEEN = 24;                              // two pictures beside each other
 static const float TWICE = .30f, NEAR = 44;                   // two touches are one, so soon and so near
 static const float MOST = 4, STEP = 2.5f;                     // how large it gets, or as large as its file is; what two touches make it, or as large as fills the screen
 static const float LETS = .75f;                               // pinched to less than this it is let go of
+static const float LEAP = 10, LEAPS = .6f;                    // seconds two touches at a side go; and in which another touch goes on
 static const float AWAY = 4;                                  // seconds until a video plays without anything over it
 
 typedef struct { float z, x, y; } Look;                       // how many times as large as it fits, and where its middle is, from the screen's
@@ -43,6 +45,14 @@ static struct {
   double to;
   float fine;
   Rect line;
+  float speed;                                                // stays while the viewer does, as `quiet` does
+  bool fast;                                                  // twice as fast, for as long as it is held
+  Spring fasts, leaps;
+  struct { int way, by; double at; } leap;                    // the last: to which side, how far with those before it, when
+  bool arriving;                                              // it was begun before all of it was here
+  Rect air, air_told;                                         // where the button for a television is drawn, and what the host was told of that
+  bool looks;                                                 // for one
+  float foot;                                                 // where what stands at the foot begins
 } v;
 static float W, H;
 static MediaFile *shared;                                     // what the share sheet still reads from: until the next
@@ -94,15 +104,19 @@ static bool settled(void) { return !v.going && v.card.in.at > .99f; }
 static void film_ends(void) {
   az_film_free(v.film), v.film = NULL;
   media_file_drop(v.file), v.file = NULL;
-  v.failed = v.scrubs = false;
+  v.failed = v.scrubs = v.fast = v.arriving = false;
+  v.leap.way = 0;
 }
+static bool heard(void) { return TARGET_OS_IPHONE && !v.quiet; }   // on a Mac there are only tests, and they make no sound
 static void film_starts(bool again) {
   film_ends();
   const Message *m = now_();
   if (!is_video(m) || !m->media.source) return;
   v.file = media_film(m->media.source, m->file, "video/mp4", again);
-  bool heard = TARGET_OS_IPHONE && !v.quiet;                  // on a Mac there are only tests, and they make no sound
-  v.film = az_film(media_film_key(v.file), false, !heard);
+  const char *key = media_film_key(v.file);
+  v.arriving = !media_film_coming(v.file).whole;
+  v.film = az_film(key, false, !heard());
+  az_film_speed(v.film, v.speed);
   v.plays = true;
   az_film_play(v.film, true);
 }
@@ -110,6 +124,68 @@ static void film_plays(bool on) {
   if (!v.film) return;
   v.plays = on, v.since = az_time();
   az_film_play(v.film, on);
+}
+
+// A television fetches it by itself, and can't from what the player here is handed piece by piece: once it is all here it goes on from the file.
+static void film_from_file(void) {
+  if (!v.film || !v.arriving || !media_film_coming(v.file).whole) return;
+  double at = az_film_now(v.film).at;
+  az_film_free(v.film);
+  v.arriving = false;
+  v.film = az_film(media_film_key(v.file), false, !heard());
+  az_film_speed(v.film, v.speed);
+  az_film_seek(v.film, at, true);
+  az_film_play(v.film, v.plays);
+}
+static void film_leaps(int way) {
+  AzFilmNow f = az_film_now(v.film);
+  if (!(f.length > 0)) return;
+  double t = az_time();
+  v.leap.by = v.leap.way == way && t - v.leap.at < LEAPS ? v.leap.by + (int)LEAP : (int)LEAP;
+  v.leap.way = way, v.leap.at = v.since = t;
+  az_film_seek(v.film, fmin(fmax(f.at + way * LEAP, 0), f.length), false);
+  if (v.plays) az_film_play(v.film, true);
+  az_felt(AZ_TICK);
+}
+
+// What there is to choose of a video, in one list: how fast, and of what it has several.
+static const float SPEEDS[] = {.5f, 1, 1.25f, 1.5f, 2};
+enum { SPEEDS_N = sizeof SPEEDS / sizeof *SPEEDS, TRACKS = 16 };
+static AzTracks tracks_of;
+static bool sound_in_list;                                    // on a narrow screen a television's button stands in its place
+static void sound_turns(void) { v.quiet = !v.quiet, az_film_quiet(v.film, !heard()); }
+static AzChoice track_at(int i) {
+  char names[TRACKS][48];
+  int on, n = az_film_tracks(v.film, tracks_of, names, TRACKS, &on), k = tracks_of == AZ_WORDS ? i - 1 : i;
+  return (AzChoice){.icon = AZ_NONE, .title = k < 0 || k >= n ? "Off" : say("%s", names[k]), .ticked = k == on};
+}
+static void track_did(int i) { az_film_track(v.film, tracks_of, tracks_of == AZ_WORDS ? i - 1 : i); }
+static int more_kind(int i) {                                 // of what stands after the speeds: 0 sounds, 1 words, 2 sound on and off, -1 nothing
+  for (int k = 0; k < 3; k++)
+    if ((k < 2 ? az_film_tracks(v.film, (AzTracks)k, NULL, 0, NULL) > 0 : sound_in_list) && !i--) return k;
+  return -1;
+}
+static AzChoice more_at(int i) {
+  if (i < SPEEDS_N) return (AzChoice){.icon = AZ_NONE, .title = SPEEDS[i] == 1 ? "Normal speed" : say("%g×", SPEEDS[i]), .ticked = SPEEDS[i] == v.speed};
+  int k = more_kind(i - SPEEDS_N);
+  if (k == 2) return (AzChoice){.icon = v.quiet ? AZ_LOUD : AZ_MUTE, .title = v.quiet ? "Sound on" : "Sound off"};
+  char names[TRACKS][48];
+  int on, n = az_film_tracks(v.film, k == 1 ? AZ_WORDS : AZ_SOUNDS, names, TRACKS, &on);
+  return (AzChoice){.icon = k == 1 ? AZ_MESSAGE_SQUARE_TEXT : AZ_AUDIO_LINES, .title = say("%s: %s", k == 1 ? "Subtitles" : "Language", on >= 0 && on < n ? names[on] : "Off")};
+}
+static void opens_more(void);
+static void more_did(int i) {
+  if (i < SPEEDS_N) return v.speed = SPEEDS[i], az_film_speed(v.film, v.speed);
+  int k = more_kind(i - SPEEDS_N);
+  if (k == 2) sound_turns();
+  if (k != 0 && k != 1) return;
+  tracks_of = k ? AZ_WORDS : AZ_SOUNDS;
+  open_choices(&(AzChoices){.title = k ? "Subtitles" : "Language", .count = (int)minf(az_film_tracks(v.film, tracks_of, NULL, 0, NULL), TRACKS) + k, .at = track_at, .did = track_did, .back = opens_more});
+}
+static void opens_more(void) {
+  int n = SPEEDS_N;
+  while (more_kind(n - SPEEDS_N) >= 0) n++;
+  open_choices(&(AzChoices){.title = "Playback", .count = n, .at = more_at, .did = more_did});
 }
 
 // ---- which one
@@ -167,9 +243,11 @@ static void shut(void) {
   lets_go();
   talk_close(v.talk);
   host_clock(true);
+  if (v.air_told.w > 0) host_route_button(0, 0, 0, W, NULL);
+  if (v.looks) host_routes(false);
   bool quiet = v.quiet;
   memset(&v, 0, sizeof v);
-  v.quiet = quiet;
+  v.quiet = quiet, v.speed = 1;
   ui_over(NULL);
   az_wake();
 }
@@ -189,7 +267,7 @@ static void picture(const Message *m, Rect r, const AzPhoto *how) {
   const char *still = still_of(m);
   p.blur = m->thumb.blur ? m->thumb.blur : m->media.blur;
   if (is_video(m)) {
-    if (m == now_() && v.film && az_film_draw(v.film, r, how)) return;
+    if (m == now_() && v.film && !az_film_now(v.film).elsewhere && az_film_draw(v.film, r, how)) return;
     if (!still) return (void)(p.blur ? az_photo("", r, &p) : false);
     p.small = say("still:%s", still);
     az_photo(say("media:%s", still), r, &p);
@@ -200,6 +278,7 @@ static void picture(const Message *m, Rect r, const AzPhoto *how) {
   az_photo(whole_of(m) ? whole_of(m) : "", r, &p);
 }
 
+static const char *whose(const Message *m) { return m->name ? m->name : short_name(m->who); }
 static const char *when_(const Message *m) {
   const char *at = moment_of(m->at);
   return v.count > 1 ? say("%s · %d of %d", at, v.at + 1, v.count) : at;
@@ -247,17 +326,70 @@ static void chrome_draws(Rect safe, float a) {
   az_gradient((Rect){0, H - high, W, high}, 0, fade(BLACK, 0), fade(BLACK, .6f * a), 0, 1);
   if (words > 0) az_paragraph_short(MARGIN, y - (video ? 48 : 0) - words, W - 2 * MARGIN, m->text, say_, step, 4);
   if (video && v.film) line_draws(y - 46, a);
+  v.foot = H - high + 24;
   float x = MARGIN + 22, m_ = y + 22;
   az_glass_button(x, m_, 22, AZ_SHARE, 18, a, SHARE, "Share");
   az_glass_button(W - x, m_, 22, AZ_DOWNLOAD, 18, a, SAVE, "Save to Photos");
   if (video) {
-    az_glass_button(W - x - 44 - 12, m_, 22, v.quiet ? AZ_MUTE : AZ_LOUD, 18, a, SOUND, v.quiet ? "Sound on" : "Sound off");
+    // A television's button is only there where one is, and then the others stand closer, or, on a narrow screen, the sound goes into the list.
+    bool air = v.film && host_route() && media_film_coming(v.file).whole;
+    float apart = air ? 48 : 56, at = W - x - apart;
+    sound_in_list = air && at - apart - 22 < W / 2 + 26;
+    if (!sound_in_list) az_glass_button(at, m_, 22, v.quiet ? AZ_MUTE : AZ_LOUD, 18, a, SOUND, v.quiet ? "Sound on" : "Sound off"), at -= apart;
+    if (air) {
+      az_glass_button(at, m_, 22, AZ_AIRPLAY, 18, a, AIR, "AirPlay");
+      if (can) v.air = (Rect){at - 22, y, 44, 44};
+    }
+    if (v.speed == 1) az_glass_button(x + 56, m_, 22, AZ_MORE, 18, a, MORE, "Playback");
+    else {                                                    // what is unlike usual is seen
+      Rect r = {x + 56 - 22, y, 44, 44};
+      TextStyle by = {.size = 13, .weight = 650, .color = fade(WHITE, a * (1 - .3f * az_press(MORE, 0))), .flags = TEXT_CENTER | TEXT_DIGITS};
+      az_panel(r, 22, a);
+      az_text(x + 56, m_ + by.size * .355f, say("%g×", v.speed), by);
+      az_hot(r, MORE, 0, say("Playback, %g times as fast", v.speed));
+    }
     bool on = v.plays && !az_film_now(v.film).ended;
     float in = az_press(PLAY, 0);
     az_play_or_pause(on, W / 2, m_, 26 * (1 - .12f * in), fade(WHITE, a * (1 - .3f * in)));
-    az_hot((Rect){W / 2 - 32, y, 64, 44}, PLAY, 0, on ? "Pause" : "Play");
+    az_hot((Rect){W / 2 - 26, y, 52, 44}, PLAY, 0, on ? "Pause" : "Play");
   } else az_glass_button(W - x - 44 - 12, m_, 22, AZ_COPY, 18, a, COPY, "Copy");
   if (!can) az_unmark(mark);
+}
+
+// What a video says of itself while it plays: its words, that it is held to go faster, how far it leapt, and that it plays elsewhere.
+static void film_says(Rect safe, float a) {
+  AzFilmNow f = az_film_now(v.film);
+  char words[512];
+  float foot = mixf(H - maxf(H - safe.y - safe.h, 24), v.foot - 8, clampf(v.shown.at, 0, 1));
+  if (az_film_words(v.film, words, sizeof words)) {
+    float wide = minf(W - 2 * MARGIN - 24, 480), high = kit_words(0, 0, wide, words, 17, 600, (Color){}, true), widest = 0;
+    for (const char *l = words; *l;) {                        // its ground is as wide as what is written on it
+      char line[512];
+      size_t n = strcspn(l, "\n");
+      snprintf(line, sizeof line, "%.*s", (int)n, l);
+      widest = maxf(widest, az_text_width(line, (TextStyle){.size = sized(17), .weight = 600}));
+      l += n + (l[n] == '\n');
+    }
+    widest = minf(widest, wide);
+    az_fill((Rect){(W - widest) / 2 - 12, foot - high - 12, widest + 24, high + 12}, 12, fade(BLACK, .6f * a));
+    kit_words((W - wide) / 2, foot - high - 6, wide, words, 17, 600, fade(WHITE, a), true);
+  }
+  if (f.elsewhere) {
+    az_icon(AZ_AIRPLAY, W / 2, H / 2 - 16, 36, fade(WHITE, a));
+    az_text(W / 2, H / 2 + 28, "On the television", (TextStyle){.size = sized(15), .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER});
+  }
+  float fast = clampf(v.fasts.at, 0, 1) * a, leap = clampf(v.leaps.at, 0, 1) * a;
+  if (fast > .004f) {
+    az_panel((Rect){W / 2 - 28, safe.y + 68, 56, 32}, 16, fast);
+    az_text(W / 2, safe.y + 84 + 5, say("%g×", maxf(2, v.speed)), (TextStyle){.size = 15, .weight = 650, .color = fade(WHITE, fast), .flags = TEXT_CENTER});
+  }
+  if (leap > .004f) {
+    float x = v.leap.way < 0 ? W / 6 : W * 5 / 6;
+    x = clampf(x, MARGIN + 36, W - MARGIN - 36);
+    az_panel((Rect){x - 36, H / 2 - 36, 72, 72}, 36, leap);
+    az_icon(v.leap.way < 0 ? AZ_ROTATE_CCW : AZ_ROTATE_CW, x, H / 2 - 10, 22, fade(WHITE, leap));
+    az_text(x, H / 2 + 18, say("%d s", v.leap.by), (TextStyle){.size = 13, .weight = 600, .color = fade(WHITE, leap), .flags = TEXT_CENTER | TEXT_DIGITS});
+  }
 }
 
 // Those beside it are here before they are swiped to.
@@ -273,6 +405,7 @@ static void wants_beside(void) {
 }
 static void draws(float w, float h, Rect safe) {
   if (W != w || H != h) W = w, H = h, looks_at(v.z.to, v.x.to, v.y.to);
+  v.air = (Rect){};
   if (!v.on) return;
   AzMark mark = az_mark();
   if (!v.going) az_cover(false);
@@ -318,7 +451,7 @@ static void draws(float w, float h, Rect safe) {
   picture(m, p, &how);
   if (v.going) return az_unmark(mark);                        // what lies under it can be touched already
 
-  az_hot((Rect){0, 0, w, h}, PICTURE, v.at, say("%s from %s, %s", is_video(m) ? "Video" : "Photo", m->name ? m->name : short_name(m->who), when_(m)));
+  az_hot((Rect){0, 0, w, h}, PICTURE, 0, say("%s from %s, %s", is_video(m) ? "Video" : "Photo", whose(m), moment_of(m->at)));   // which of how many is its value
   const char *whole = whole_of(m);
   bool broke = is_video(m) ? v.failed : whole && az_photo_failed(whole);
   if (settled() && broke) {
@@ -330,6 +463,8 @@ static void draws(float w, float h, Rect safe) {
   }
   float a = clampf(v.shown.at, 0, 1) * in * (1 - clampf(away * 8, 0, 1)) * (1 - small);
   if (a > .004f) chrome_draws(safe, a);
+  else v.foot = H - maxf(h - safe.y - safe.h, 24);
+  if (v.film && settled()) film_says(safe, in * (1 - clampf(away * 8, 0, 1)));
 }
 
 static void draw(float w, float h, Rect safe) {
@@ -352,6 +487,15 @@ static bool step(float dt, double t) {
     moving |= az_moves(&v.side, dt, AZ_FEEL_SHEET);
     for (Spring *s = &v.z; !v.pinched && s <= &v.y; s++) moving |= az_moves(s, dt, AZ_FEEL_ROW);   // z, x, y: one after the other
   }
+  if (v.fast && !az_hand_down()) v.fast = false, az_film_speed(v.film, v.speed), v.since = t;
+  v.fasts.to = v.fast;
+  v.leaps.to = v.leap.way && t - v.leap.at < LEAPS;
+  if (v.leaps.to > 0) az_wake_in((float)(LEAPS - (t - v.leap.at)) + .01f);
+  moving |= az_moves(&v.fasts, dt, AZ_FEEL_QUICK), moving |= az_moves(&v.leaps, dt, AZ_FEEL_QUICK);
+  if (az_choices_are_open()) v.since = t;
+  if (v.looks != (v.film && !v.going)) v.looks = !v.looks, host_routes(v.looks);
+  Rect air = v.going || az_choices_are_open() || az_card_away(&v.card, H) > .01f ? (Rect){} : v.air;
+  if (memcmp(&air, &v.air_told, sizeof air)) v.air_told = air, host_route_button(air.x, air.y, air.w, W, film_from_file);
   if (v.film) {
     AzFilmNow f = az_film_now(v.film);
     if (f.failed || media_film_coming(v.file).problem) v.failed = true;
@@ -480,8 +624,16 @@ static void act(AzHot h, float x, float y) {
   v.since = az_time();
   switch (h.what) {
   case PICTURE: {
+    if (v.fast) break;                                        // it was held, and is let go of
+    int side = !is_video(m) || !v.film ? 0 : x < W / 3 ? -1 : x > W * 2 / 3 ? 1 : 0;
+    bool goes_on = side && v.leap.way == side && az_time() - v.leap.at < LEAPS;
     bool twice = az_time() - v.tapped < TWICE && hypotf(x - v.tapped_at.x, y - v.tapped_at.y) < NEAR;
-    v.tapped = twice ? 0 : az_time(), v.tapped_at = (Vec2){x, y};
+    v.tapped = twice || goes_on ? 0 : az_time(), v.tapped_at = (Vec2){x, y};
+    if (side && (twice || goes_on)) {                         // at a side of a video they go back and on, each further touch as far again
+      if (!goes_on) v.chrome = v.chrome_was;
+      film_leaps(side);
+      break;
+    }
     if (!twice) {                                             // it answers at once, and is taken back if another touch follows
       v.chrome_was = v.chrome, v.chrome = !v.chrome;
       break;
@@ -508,7 +660,9 @@ static void act(AzHot h, float x, float y) {
   case SHARE: media_file(m->media.source, m->file, is_video(m) ? "video/mp4" : NULL, false, shares, NULL); break;
   case COPY: host_copy_picture(m->media.source); break;
   case SAVE: host_save(m->media.source, is_video(m), m->file); break;
-  case SOUND: v.quiet = !v.quiet, az_film_quiet(v.film, v.quiet || !TARGET_OS_IPHONE); break;
+  case SOUND: sound_turns(); break;
+  case MORE: opens_more(); break;
+  case AIR: host_route_ask(); break;
   case PLAY: film_plays(!(v.plays && !az_film_now(v.film).ended)); break;
   case AGAIN:
     if (is_video(m)) film_starts(true);
@@ -519,6 +673,12 @@ static void act(AzHot h, float x, float y) {
 static AzValue value(int what, int n) {
   (void)n;
   AzValue out = {};
+  if (what == PICTURE) {                                      // the next and the one before, as a finger that swipes goes to
+    if (!v.on || v.count < 2) return out;
+    out.kind = AZ_SLIDER;
+    az_copy_text(out.text, sizeof out.text, say("%s %d of %d", is_video(now_()) ? "Video" : "Photo", v.at + 1, v.count));
+    return out;
+  }
   if (what != LINE) return attachment_value(what);
   AzFilmNow f = az_film_now(v.film);
   out.kind = AZ_SLIDER;
@@ -527,8 +687,23 @@ static AzValue value(int what, int n) {
 }
 static void nudge(int what, int n, int by) {
   (void)n;
-  if (what == LINE && v.film) az_film_seek(v.film, fmin(fmax(az_film_now(v.film).at + by * 5, 0), az_film_now(v.film).length), true);
-  if (what == PICTURE && v.at + by >= 0 && v.at + by < v.count) turns(by), v.side = (Spring){};
+  if (what == LINE && v.film) az_film_seek(v.film, fmin(fmax(az_film_now(v.film).at + by * LEAP, 0), az_film_now(v.film).length), true);
+  if (what == PICTURE && settled() && v.at + by >= 0 && v.at + by < v.count) turns(by), v.side = (Spring){};
+}
+static bool hold(AzHot h) {
+  if (h.what != PICTURE || !v.film || !settled() || !v.plays || az_film_now(v.film).ended || !az_film_now(v.film).ready) return false;
+  v.fast = true;
+  az_film_speed(v.film, maxf(2, v.speed));
+  az_felt(AZ_TICK);
+  return true;
+}
+static int actions(int what, int n, const char **names, int most) {
+  if (what != PICTURE || !v.film || most < 2) return 0;
+  names[0] = "10 seconds back", names[1] = "10 seconds on";
+  return 2;
+}
+static void acted(int what, int n, int i) {
+  if (what == PICTURE && v.film) film_leaps(i ? 1 : -1);
 }
 static uint64_t which(int what, int n) { return (void)what, (void)n, v.on && v.count ? aza_hash(aza_str(id_of(v.items[v.at]))) : 0; }
 
@@ -550,6 +725,7 @@ void open_viewer(Talk *t, const Item *i, Rect from, AzCorners round, bool (*wher
   az_wake();
 }
 void viewer_start(void) {
-  ui_part(&(Part){.from = IN_VIEWER, .act = act, .grab = grab, .which = which, .value = value, .nudge = nudge, .step = step});
+  ui_part(&(Part){.from = IN_VIEWER, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .nudge = nudge, .step = step, .actions = actions, .acted = acted});
+  v.speed = 1;
   when_ended(shut);
 }

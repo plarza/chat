@@ -6,6 +6,7 @@
 #import <MapKit/MapKit.h>
 #import <Network/Network.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import "stranger.h"
 #if TARGET_OS_IPHONE
 #import <Photos/Photos.h>
 #import <UIKit/UIKit.h>
@@ -281,19 +282,19 @@ static AVURLAsset *film_asset(NSString *key) {                // the engine's fi
   MediaFile *f = files;
   while (f && strcmp(f->key, key.UTF8String)) f = f->next;
   if (f) media_file_hold(f);
-  AVURLAsset *a = nil;
-  if (f && f->here) a = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:@(f->path)] options:nil], media_file_drop(f);
-  else if (f) {
-    Coming *c = [Coming new];
+  Coming *c = f && !f->here ? [Coming new] : nil;
+  if (c) {                                                    // it hears of what arrives from here on, before anything is asked of it
     c->_file = f, c->_asked = [NSMutableArray new];
     c->_queue = dispatch_queue_create("films.arrive", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
-    a = [AVURLAsset URLAssetWithURL:[NSURL URLWithString:@"arriving://film/film.mp4"] options:nil];
-    [a.resourceLoader setDelegate:c queue:c->_queue];
-    objc_setAssociatedObject(a, "coming", c, OBJC_ASSOCIATION_RETAIN);   // it holds its delegate weakly
     if (!comings) comings = [NSHashTable weakObjectsHashTable];
     [comings addObject:c];
   }
-  az_unlock();
+  az_unlock();                                                // the system's media may keep whoever asks it waiting: never with the lock
+  if (!f) return nil;
+  AVURLAsset *a = [AVURLAsset URLAssetWithURL:c ? [NSURL URLWithString:@"arriving://film/film.mp4"] : [NSURL fileURLWithPath:@(f->path)] options:nil];
+  if (!c) return media_file_drop(f), a;
+  [a.resourceLoader setDelegate:c queue:c->_queue];
+  objc_setAssociatedObject(a, "coming", c, OBJC_ASSOCIATION_RETAIN);   // it holds its delegate weakly
   return a;
 }
 
@@ -354,14 +355,7 @@ static void dropped(void *of) { chat_bytes_drop(of); }
 typedef struct { AzWanted *w; char *source; unsigned account; bool small, again; } Want;
 static void want_ends(Want *q) { free(q->source), free(q); }
 static bool never(int status) { return status >= 400 && status < 500 && status != 401 && status != 408 && status != 429; }   // it won't be another time either
-static bool reads_as_picture(const ChatBytes *b) {
-  CFDataRef d = CFDataCreateWithBytesNoCopy(NULL, chat_bytes_at(b), (CFIndex)chat_bytes_length(b), kCFAllocatorNull);
-  CGImageSourceRef s = CGImageSourceCreateWithData(d, NULL);
-  bool ok = s && CGImageSourceGetType(s) && CGImageSourceGetCount(s);
-  if (s) CFRelease(s);
-  CFRelease(d);
-  return ok;
-}
+static bool reads_as_picture(const ChatBytes *b) { return az_stranger_reads(chat_bytes_at(b), chat_bytes_length(b)); }
 static void fetched(void *of, const char *problem, ChatBytes *bytes, const char *kind) {
   (void)kind;
   Want *q = of;
@@ -519,13 +513,7 @@ static void find(const char *key, int pixels, AzWanted *w) {
 
 uint8_t *media_shrink(const uint8_t *picture, size_t length, size_t *out_length) {
   @autoreleasepool {
-    CFDataRef d = CFDataCreateWithBytesNoCopy(NULL, picture, (CFIndex)length, kCFAllocatorNull);
-    CGImageSourceRef s = CGImageSourceCreateWithData(d, NULL);
-    CGImageRef i = s ? CGImageSourceCreateThumbnailAtIndex(s, 0, (__bridge CFDictionaryRef)@{
-      (id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
-      (id)kCGImageSourceShouldCacheImmediately: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @256}) : NULL;
-    if (s) CFRelease(s);
-    CFRelease(d);
+    CGImageRef i = az_stranger_small(picture, length, 256);   // nobody asked for it, and a stranger sent it: it is weighed first
     if (!i) return NULL;
     // A sticker or a drawing without a ground keeps it so.
     CGImageAlphaInfo a = CGImageGetAlphaInfo(i);

@@ -1,6 +1,7 @@
 // Chat on this Mac without a window: the real core and interface on a made-up account (fake.c), drawn into pictures.
 //   chat run OUT 'COMMAND; COMMAND; …'    goes through it as somebody would, see `commands` below. OUT is a folder for its pictures
 //   chat shots OUT                        every screen, light and dark (shots.txt)
+//   chat check viewer                    goes through the viewer and holds it to what it does
 //   chat bench [emoji]                    what a frame costs while things move
 //   chat robot [N]                        opens everything there is and holds it to what every app promises
 //   chat play N [SEED]                    N random things a person could do, for the sanitizers to watch
@@ -15,8 +16,16 @@
 #include "robot.h"
 #include "photo_host.h"
 #undef Rect
-#include "fake.h"
 #include "host_test.h"
+#ifdef CHAT_REAL                                              // real.sh: a real engine and a real server, and the time on the wall
+#include "yours.h"
+#define fake_settle() ((void)0)
+#define fake_signed_in false
+#define PACE() usleep(7600)
+#else
+#include "fake.h"
+#define PACE() ((void)0)
+#endif
 
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
@@ -65,13 +74,14 @@ static bool frame(float dt, bool show, id<MTLTexture> to, double *cpu, double *g
 }
 static void run(double seconds) {                             // time passes; what the engine answers meanwhile is taken in
   for (int n = (int)ceil(seconds * 120); n > 0; n--) {
-    frame(1 / 120.f, n == 1, nil, NULL, NULL);
+    frame(1 / 120.f, n == 1, nil, NULL, NULL), PACE();
     if (n % 16 == 1) fake_settle();
   }
 }
 static void rest(double most) {                               // until nothing moves
   for (int n = 0; n < most * 120; n++) {
     bool more = frame(1 / 120.f, false, nil, NULL, NULL);
+    PACE();
     if (n % 16 == 0) fake_settle();
     if (!more && n > 24) break;
   }
@@ -97,7 +107,8 @@ static void draws_into(NSString *name) {                      // the next frame,
   CFRelease(d), CGImageRelease(image), CGContextRelease(c), CGColorSpaceRelease(rgb), free(p);
 }
 
-static void touch(AzPhase phase, float x, float y) { az_lock(), app.touch(phase, x, y, now), az_unlock(); }
+static float at_x, at_y;                                      // where the finger is
+static void touch(AzPhase phase, float x, float y) { at_x = x, at_y = y, az_lock(), app.touch(phase, x, y, now), az_unlock(); }
 static const AzHot *named(const char *name, int nth) {        // whose name it is, or else begins with it, or has it in it
   frame(0, false, nil, NULL, NULL);
   int n;
@@ -136,7 +147,10 @@ static const char *commands =
     "size W H K | dark | light | text SCALE | rows | bubbles | go ROOM [EVENT] | thread ROOM ROOT | settings [PAGE] | info ROOM | back | wait S | rest | tap WHAT | touch WHAT (doesn't wait) | twice WHAT | hold WHAT [S] | drop | drag X Y DX DY S | pull … (not let go)\n"
     "type TEXT | keys HIGH | shot NAME | film NAME FRAMES EVERY | grows NAME FRAMES TEXT (each frame from when it is typed) | list (all that can be touched) | say ROOM WHO TEXT | as ROOM JSON | react ROOM BACK WHO KEY | typing ROOM WHO | offline | online | state TOPIC JSON | fail METHOD WORDS\n"
     "real S (as a clock on the wall has it: films) | sharp PIXELS KEY (a picture that is seen has come, and so large) | attach ROOM PATH | gives PATH PATH … (what the pickers, the camera and the last photos have) | pinch X Y SCALE | spread X Y SCALE (not let go)\n"
-    "did (what the engine was asked) | still (Reduce Motion) | WHAT is a name, a name#n, or X,Y";
+    "did (what the engine was asked) | asked WORDS (waits until it was) | still (Reduce Motion) | WHAT is a name, a name#n, or X,Y";
+#ifdef CHAT_REAL
+#include "real.inc"
+#endif
 static void attached(void *of, Attachment *a) {
   if (a) draft_attach(of, a);
   else printf("that file can't be read\n"), wrong++;
@@ -160,11 +174,16 @@ static void does(NSString *line) {
   else if (IS("back")) az_lock(), az_back(), az_unlock(), rest(2);
   else if (IS("wait")) run(num(1));
   else if (IS("rest")) rest(4);
+  else if (IS("field")) {                                     // the field of one line that is written in: where a phone lays its own over it, and whether it may
+    frame(0, false, nil, NULL, NULL);
+    const AzLine *l = az_line_now();
+    printf("%s, kind %d: %s%s%s at %.1f %.1f, %.0f wide, seen %.0f %.0f %.0f %.0f\n", az_typing() ? az_typing_id() : "(none)", az_typing_kind(), l->drawn ? "drawn" : "not drawn", l->open ? ", open" : "", l->covered ? ", COVERED" : "", l->x, l->y, l->wide, l->cut.x, l->cut.y, l->cut.w, l->cut.h);
+  }
   else if (IS("tap")) { if (at(rest_of, &x, &y)) tap(x, y), rest(2); }
   else if (IS("touch")) { if (at(rest_of, &x, &y)) tap(x, y); }   // and nothing after it: for a film
   else if (IS("twice")) { if (at(rest_of, &x, &y)) tap(x, y), run(.08), tap(x, y), run(.1); }
   else if (IS("hold")) { NSString *what = w.count > 2 && w.lastObject.floatValue > 0 ? [[w subarrayWithRange:NSMakeRange(1, w.count - 2)] componentsJoinedByString:@" "] : from(1); if (at(what.UTF8String, &x, &y)) touch(AZ_TOUCH, x, y), run(w.lastObject.floatValue > 0 ? w.lastObject.floatValue : .8); }
-  else if (IS("drop")) touch(AZ_UP, 0, 0), rest(2);
+  else if (IS("drop")) touch(AZ_UP, at_x, at_y), rest(2);
   else if (IS("drag") || IS("pull")) drag(num(1), num(2), num(3), num(4), w.count > 5 ? num(5) : .2f, IS("drag"));
   else if (IS("type")) {
     az_lock();
@@ -183,7 +202,11 @@ static void does(NSString *line) {
     int n;
     const AzHot *all = az_hots(&n);
     for (int i = az_hots_above(); i < n; i++) printf("%5d %4d  %4.0f %4.0f %4.0f %4.0f  %s\n", all[i].what, all[i].n, all[i].r.x, all[i].r.y, all[i].r.w, all[i].r.h, all[i].label ?: "(no name)");
-  } else if (IS("say")) fake_say(w[1].UTF8String, w[2].UTF8String, from(3).UTF8String), fake_settle(), run(.05);
+  }
+#ifdef CHAT_REAL
+  else if (real_does(c, w, from)) {}
+#else
+  else if (IS("say")) fake_say(w[1].UTF8String, w[2].UTF8String, from(3).UTF8String), fake_settle(), run(.05);
   else if (IS("as")) fake_say_as(w[1].UTF8String, from(2).UTF8String), fake_settle(), run(.05);
   else if (IS("react")) fake_react(w[1].UTF8String, (int)num(2), w[3].UTF8String, w[4].UTF8String), fake_settle(), run(.05);
   else if (IS("typing")) fake_typing(w[1].UTF8String, w[2].UTF8String, true), fake_settle(), run(.05);
@@ -191,11 +214,16 @@ static void does(NSString *line) {
   else if (IS("state")) fake_state(w[1].UTF8String, from(2).UTF8String), fake_settle(), run(.05);
   else if (IS("fail")) fake_fail(w[1].UTF8String, from(2).UTF8String);
   else if (IS("did")) printf("%s", fake_did), fake_did_clear();
+#endif
   else if (IS("grows")) {                                     // NAME FRAMES TEXT: the field has it, and each frame from then on
     const char *t = from(3).UTF8String;
     int n = (int)strlen(t);
     az_lock(), az_editor_text("write", t, n, n), az_editor_changed("write", t, n, n), az_unlock();
     for (int i = 0; i < (int)num(2); i++) draws_into([NSString stringWithFormat:@"%@-%03d", w[1], i]);
+  }
+  else if (IS("asked")) {                                     // what is made on other threads takes as long as the machine lets it
+    for (int i = 0; i < 4096 && !strstr(fake_did, rest_of); i++) frame(1 / 120.f, false, nil, NULL, NULL), fake_settle(), usleep(8000);
+    if (!strstr(fake_did, rest_of)) printf("the engine was never asked “%s”\n", rest_of), wrong++;
   }
   else if (IS("still")) az_still = true;
   else if (IS("gives")) { for (host_gives_count = 0; host_gives_count + 1 < (int)w.count && host_gives_count < 16; host_gives_count++) host_gives[host_gives_count] = strdup(w[host_gives_count + 1].UTF8String); }
@@ -237,6 +265,112 @@ static void begin(void) {                                     // signed in, the 
 }
 
 // ---- what a frame costs
+
+// What a hand does in the viewer, and what comes of it. FAKE_IMAGES has the engine's tests/words.mp4 beside the pictures: forty seconds, no sound, and words.
+#ifndef CHAT_REAL                                              // these know the made-up account
+#define HOLDS(what, ...) do { if (!(what)) wrong++, printf("%d: %s   ", __LINE__, #what), printf("" __VA_ARGS__), puts(""); } while (0)
+static bool there(const char *name) { return named(name, 0) != NULL; }
+static AzValue value_of(const char *name) {
+  const AzHot *h = named(name, 0);
+  return h ? app.value(h->what, h->n) : (AzValue){};
+}
+static double stands(void) {                                  // where the video is, in seconds
+  int m = 0, s = 0;
+  sscanf(value_of("Position").text, "%d:%d", &m, &s);
+  return m * 60 + s;
+}
+static char seen_with[2][256];                                // what is looked for among all that is written, and what was
+static void sees(const char *s, AzRect r, TextStyle t) { if (s && *seen_with[0] && !strncmp(s, seen_with[0], strlen(seen_with[0]))) snprintf(seen_with[1], sizeof seen_with[1], "%s", s); }
+static const char *written_with(const char *begins) {
+  snprintf(seen_with[0], sizeof seen_with[0], "%s", begins), *seen_with[1] = 0;
+  void (*was)(const char *, AzRect, TextStyle) = az_text_seen;
+  az_text_seen = sees;
+  frame(0, false, nil, NULL, NULL);
+  az_text_seen = was;
+  return seen_with[1];
+}
+static void touched(const char *name) { float x, y; if (at(name, &x, &y)) tap(x, y), rest(2); }
+static void viewer_check(void) {
+  begin();
+  az_lock(), go_chat("!math-general:example.org", NULL), az_unlock(), rest(2);
+  touched("Open the photo");
+  HOLDS(!strcmp(value_of("Photo from").text, "Photo 5 of 5") && value_of("Photo from").kind == AZ_SLIDER, "%s", value_of("Photo from").text);
+  const AzHot *h = named("Photo from", 0);
+  int what = h ? h->what : 0, n = h ? h->n : 0;
+  for (int i = 0; i < 2; i++) az_lock(), app.nudge(what, n, -1), az_unlock(), rest(1);
+  HOLDS(!strcmp(value_of("Photo from").text, "Photo 3 of 5") && named("Photo from", 0)->n == n, "%s", value_of("Photo from").text);
+  for (int i = 0; i < 9; i++) az_lock(), app.nudge(what, n, 1), az_unlock(), rest(1);
+  HOLDS(!strcmp(value_of("Photo from").text, "Photo 5 of 5"), "%s", value_of("Photo from").text);
+  HOLDS(!there("Playback") && !there("AirPlay") && !app.actions(what, n, (const char *[4]){}, 4), "a photo has nothing of a video's");
+  tap(360, 430), run(.05), tap(360, 430), rest(2);            // twice at a side: a photo is made larger
+  HOLDS(!there("Close"));
+  az_lock(), az_back(), az_unlock(), rest(2);
+
+  fake_say_as("!quantum:example.org", "{\"who\":\"kai\",\"kind\":\"video\",\"file\":\"words.mp4\",\"source\":\"mxc://demo/words.mp4\",\"thumb\":\"mxc://demo/lorenz.png\",\"w\":64,\"h\":64,\"lasts\":40000}");
+  az_lock(), go_chat("!quantum:example.org", NULL), az_unlock(), rest(2);
+  if (there("Jump to the latest")) touched("Jump to the latest");
+  host_forget_all();
+  touched("Open the video");
+  HOLDS(strstr(host_did, "routes 1"), "%s", host_did);
+  for (int i = 0; i < 40 && !strstr(value_of("Position").text, "0:40"); i++) does(@"real .25");
+  HOLDS(strstr(value_of("Position").text, " of 0:40"), "%s", value_of("Position").text);
+  touched("Pause");
+  double from = stands();
+  bool bars = there("Close");
+  tap(360, 430), run(.05), tap(360, 430), does(@"real .3");
+  HOLDS(fabs(stands() - from - 10) <= 1 && there("Close") == bars, "from %g to %g", from, stands());
+  run(.8);
+  tap(360, 430), run(.05), tap(360, 430), run(.05), tap(360, 430), does(@"real .3");   // a third touch goes on
+  HOLDS(fabs(stands() - from - 30) <= 1, "from %g to %g", from, stands());
+  run(.8);
+  tap(40, 430), run(.05), tap(40, 430), does(@"real .3");
+  HOLDS(fabs(stands() - from - 20) <= 1, "from %g to %g", from, stands());
+  const char *does_[4];
+  h = named("Video from", 0);
+  HOLDS(h && app.actions(h->what, h->n, does_, 4) == 2 && !strcmp(does_[0], "10 seconds back"));
+  if (h) az_lock(), app.acted(h->what, h->n, 0), az_unlock(), does(@"real .3");
+  HOLDS(fabs(stands() - from - 10) <= 1, "from %g to %g", from, stands());
+  run(.8);
+
+  touched("Playback");                                        // its list: the speeds, and what it has several of
+  HOLDS(there("Normal speed") && there("2×") && !there("Language: ") && there("Subtitles: Off") && !there("Sound off"));
+  touched("1.5×");
+  HOLDS(there("Playback, 1.5 times as fast"));
+  touched("Playback"), touched("Normal speed");
+  touched("Playback"), touched("Subtitles: ");
+  HOLDS(there("Off") && there("English"));
+  touched("English");
+  touched("Play#0"), does(@"real 1.5");                       // the sentence that is said there, though it had begun before
+  out = [NSString stringWithFormat:@"%@", @(getenv("OUT") ?: "/tmp/viewer_check")];
+  char words[256] = "";
+  for (int i = 0; i < 64 && !*words; i++) frame(1 / 60.f, true, nil, NULL, NULL), usleep(8000), snprintf(words, sizeof words, "%s", written_with("Words "));
+  HOLDS(!strcmp(words, "Words 3"), "“%s” at %g", words, stands());
+  save(@"words");
+  if (!there("Position")) tap(200, 300), rest(1);
+  from = stands();
+  double t = CACurrentMediaTime();
+  touch(AZ_TOUCH, 200, 430), run(.4);                         // held: twice as fast, until it is let go of
+  double held = CACurrentMediaTime();
+  does(@"real 4"), save(@"fast");
+  double by = (stands() - from) / (CACurrentMediaTime() - t);
+  touch(AZ_UP, 200, 430), run(.1);
+  HOLDS(by > 1.5 && by < 2.4 && held - t < 2, "%.2f times", by);
+  HOLDS(there("Close"), "letting go is no touch");
+
+  HOLDS(!there("AirPlay"));                                   // only where there is a television
+  host_television = true, host_forget_all(), rest(1);
+  HOLDS(there("AirPlay") && there("Sound off") && strstr(host_did, "route button "), "%s", host_did);
+  save(@"television");
+  W = 320, H = 568, rest(1);
+  HOLDS(there("AirPlay") && !there("Sound off"));
+  touched("Playback");
+  HOLDS(there("Sound off"));
+  az_lock(), az_back(), az_unlock(), rest(1);
+  W = 402, H = 874, host_forget_all();
+  touched("Close"), rest(2);
+  HOLDS(strstr(host_did, "routes 0") && strstr(host_did, "route button 0 0 0"), "%s", host_did);
+  printf("%d wrong\n", wrong);
+}
 
 static int by_size(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
 static size_t memory(void) {
@@ -368,6 +502,8 @@ static void play(int n, int seed) {
   }
 }
 
+#endif
+
 int main(int argc, char **argv) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -382,13 +518,19 @@ int main(int argc, char **argv) {
     gpu = az_gpu(dev, [here stringByAppendingPathComponent:@"build"], (AzRoom){1, 1, 1});
     az_gpu_ready(gpu, MTLPixelFormatBGRA8Unorm);
     const char *how = argc > 1 ? argv[1] : "";
+#ifdef CHAT_REAL
+    if (!strcmp(how, "serve") && argc > 2) out = @(argv[2]), serves();
+    else printf("chat-real serve OUT; what it is told comes line by line. Beside the others:\n%s\n", real_commands);
+#else
     if (!strcmp(how, "run") && argc > 3) out = @(argv[2]), begin(), script(@(argv[3]));
     else if (!strcmp(how, "shots") && argc > 2) out = @(argv[2]), begin(), script([NSString stringWithContentsOfFile:@"ios/tests/shots.txt" encoding:NSUTF8StringEncoding error:NULL]);
+    else if (!strcmp(how, "check") && argc > 2 && !strcmp(argv[2], "viewer")) viewer_check();
     else if (!strcmp(how, "bench") && argc > 2 && !strcmp(argv[2], "viewer")) viewer_bench();
     else if (!strcmp(how, "bench")) argc > 2 && !strcmp(argv[2], "emoji") ? bench_emoji() : benches();
     else if (!strcmp(how, "robot")) return robot(argc > 2 ? atoi(argv[2]) : 256, argc > 3 ? atoi(argv[3]) : -1);
     else if (!strcmp(how, "play") && argc > 2) play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7);
     else printf("%s\n", commands);
+#endif
   }
   return wrong > 0;
 }

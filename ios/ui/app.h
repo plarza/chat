@@ -98,7 +98,11 @@ bool sign_step(float dt);
 // A line laid out (bubble.c): made on any thread, never changes, drawn in whatever the theme is then.
 typedef struct Bubble Bubble;
 typedef struct { bool rows; float width, text; bool right; } BubbleLook;   // text: text_scale; right: the phone's language runs from the right, and all stands on its other side
+// Not in a frame for a message of more than WORDS_AT_ONCE bytes: those are laid out on another thread before their row comes in. An ordinary one takes microseconds; a long one
+// whose words the system sets for the first time, slanted or in Arabic or Thai, takes several frames, though it is cut.
+enum { WORDS_AT_ONCE = 1 << 10 };
 Bubble *bubble_new(const Line *l, BubbleLook k);
+Bubble *bubble_hold(Bubble *b);                               // counted: so many drops
 void bubble_drop(Bubble *b);
 float bubble_high(const Bubble *b);
 float bubble_guess(const PageTall *p, BubbleLook k, bool dm);

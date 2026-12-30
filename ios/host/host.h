@@ -5,8 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-void host_open(const char *url);
+void host_open(const char *url);                              // the web, mail and a number at once; another app's address only after asking, with all of it shown
 void host_copy(const char *text);
+void host_copy_secret(const char *text);                      // a recovery key: gone from the clipboard after a quarter of an hour
 void host_copy_picture(const char *source);                   // a message's
 void host_share(const char *text_or_path);
 void host_save(const char *source, bool video, const char *name);   // to the photo library; says what came of it
@@ -27,8 +28,9 @@ const char *host_icon_now(void);
 void host_light(int which);                                   // 0 as the system, 1 light, 2 dark: the keyboard and the clock follow
 void host_suggest(const char *room, const char *name, const char *face_path, bool dm);   // the share sheet and Siri know who you write to
 void host_forget(const char *room);                           // NULL: all
-typedef struct { const char *room, *text; const char *const *files; int file_count; } HostShared;
-extern void (*host_shared)(const HostShared *s);              // the share sheet left something; true when it was taken over is up to who is called: files are ours then
+// Files are ours then. `taken`, with the lock and once, when all of it is in a draft that is kept, or was thrown away by hand: until then it is brought again with the next start.
+typedef struct { const char *room, *text; const char *const *files; int file_count; void (*taken)(void *of); void *of; } HostShared;
+extern void (*host_shared)(const HostShared *s);              // the share sheet left something
 extern void (*host_opened)(const char *room, const char *event);   // a notification, a link, a suggestion
 extern const char *(*host_on_screen)(void);                   // the chat that is looked at: nothing is said of it
 
@@ -55,3 +57,8 @@ void host_ask_photos(void (*may)(void *of, bool yes), void *of);   // for host_r
 void host_clear(const char *room);                            // its notifications go: it has been read
 void host_clock(bool shown);                                  // the clock and all beside it: the viewer hides them with its own bars
 bool host_push_sandbox(void);                                 // this build's tokens are from Apple's sandbox: it was signed for development, whatever it was built as
+// ---- a video on a television (route.m), for the viewer
+void host_routes(bool look);                                  // whether there is one is looked for from now on, or no more: it costs, so only while a video is seen
+bool host_route(void);                                        // there is another place to play it. At once
+void host_route_button(float x, float y, float size, float wide, void (*opens)(void));   // the system's own button, unseen, over the one drawn there on a page so wide; size 0: none. `opens` with the lock, as it asks which
+void host_route_ask(void);                                    // the same for a screen reader, which finds the one that is drawn

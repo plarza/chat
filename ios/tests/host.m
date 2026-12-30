@@ -12,6 +12,7 @@ char host_did[4096];
 const char *host_gives[16];
 const char *host_scans, *host_signs = "network.aza.chat:/oauth/callback?code=made-up&state=made-up", *host_colors = "#3366ff";
 int host_gives_count, host_may = 1;
+size_t host_scans_length;
 double host_left = 32;
 
 void (*host_shared)(const HostShared *);
@@ -20,10 +21,13 @@ const char *(*host_on_screen)(void);
 
 static NSLock *lock;
 static NSMutableDictionary *items;
+static NSString *items_at;
 static dispatch_queue_t later;                                // answers come after what was asked has returned, one after the other
 __attribute__((constructor)) static void begin(void) {
   lock = [NSLock new];
   items = [NSMutableDictionary dictionary];
+  const char *store = getenv("CHAT_STORE");                   // real.sh: a folder that is still there the next time, and what the Keychain held with it
+  if (store) items_at = [@(store) stringByAppendingPathComponent:@"keychain.plist"], [items addEntriesFromDictionary:[NSDictionary dictionaryWithContentsOfFile:items_at] ?: @{}];
   later = dispatch_queue_create("host", DISPATCH_QUEUE_SERIAL);
 }
 static void did(const char *format, ...) {
@@ -76,6 +80,7 @@ static void give(int most, void (*each)(void *, const char *, const char *, bool
 
 void host_open(const char *url) { did("open %s", OR(url)); }
 void host_copy(const char *text) { did("copy %s", OR(text)); }
+void host_copy_secret(const char *text) { did("copy secret"); }
 void host_copy_picture(const char *source) { did("copy picture %s", OR(source)); }
 void host_share(const char *what) { did("share %s", OR(what)); }
 void host_save(const char *source, bool video, const char *name) { did("save %s %s %s", video ? "video" : "photo", OR(source), OR(name)); }
@@ -94,7 +99,7 @@ void host_pick_picture(void (*got)(void *, const char *), void *of) {
 }
 void host_scan(void (*got)(void *, const void *, size_t), void *of) {
   did("scan");
-  answer(^{ got(of, host_scans, host_scans ? strlen(host_scans) : 0); });
+  answer(^{ got(of, host_scans, !host_scans ? 0 : host_scans_length ? host_scans_length : strlen(host_scans)); });
 }
 void host_web_sign_in(const char *url, const char *scheme, void (*got)(void *, const char *, const char *), void *of) {
   did("sign in %s", OR(url));
@@ -113,6 +118,12 @@ void host_icon(const char *name) {
 const char *host_icon_now(void) { return icon; }
 void host_light(int which) { did("light %d", which); }
 void host_clock(bool shown) { did("clock %d", shown); }
+bool host_television;
+static bool looks_for;
+void host_routes(bool look) { looks_for = look, did("routes %d", look); }
+bool host_route(void) { return looks_for && host_television; }
+void host_route_button(float x, float y, float size, float wide, void (*opens)(void)) { did("route button %g %g %g", x, y, size); }
+void host_route_ask(void) { did("route ask"); }
 void host_suggest(const char *room, const char *name, const char *face, bool dm) { did("suggest %s", OR(room)); }
 void host_forget(const char *room) { did("forget %s", OR(room)); }
 void host_clear(const char *room) { did("clear %s", OR(room)); }
@@ -153,12 +164,14 @@ Keychain keychain_get(const char *name, char **json) {
 Keychain keychain_set(const char *name, const char *json) {
   [lock lock];
   items[@(name)] = @(json);
+  if (items_at) [items writeToFile:items_at atomically:YES];
   [lock unlock];
   return KEYCHAIN_OK;
 }
 Keychain keychain_delete(const char *name) {
   [lock lock];
   [items removeObjectForKey:@(name)];
+  if (items_at) [items writeToFile:items_at atomically:YES];
   [lock unlock];
   return KEYCHAIN_OK;
 }
@@ -167,6 +180,7 @@ const char *host_folder(void) {
   static const char *folder;
   static dispatch_once_t once;
   dispatch_once(&once, ^{
+    if (getenv("CHAT_STORE")) return (void)(folder = getenv("CHAT_STORE"));
     NSString *f = [NSTemporaryDirectory() stringByAppendingFormat:@"chat-test-%d", getpid()];
     [NSFileManager.defaultManager createDirectoryAtPath:f withIntermediateDirectories:YES attributes:nil error:NULL];
     folder = strdup(f.UTF8String);

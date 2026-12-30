@@ -1,7 +1,8 @@
 // Voice messages: one plays at a time, one is recorded.
 //
 // What is seen of it, where it stands and whether it goes, is a few numbers and the clock, read with the lock in any frame. The system's sound has a thread of its own
-// here (`its`), for it may take its time; it is told what to do and only ever says that it is through, or was cut off.
+// here (`its`), for it may take its time, and has been seen to never answer; it is told what to do and only ever says that it is through, or was cut off. Nothing is
+// asked of it with the lock held.
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #if TARGET_OS_IPHONE
@@ -277,6 +278,7 @@ static void plays(void) {                                     // with the lock, 
 static void rests(void) {
   if (!v.source) return;
   v.from = at_now(), v.playing = false;
+  if (!v.ready) return;                                       // it is still on its way here, and is to come all the same
   unsigned turn = ++v.turn;
   dispatch_async(its(), ^{ sounds(false, 0, 1, turn); });
   told();
@@ -301,19 +303,22 @@ static void came(void *of, const char *problem, MediaFile *file) {
     AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:NULL];
     p.enableRate = YES;
     p.delegate = ear;
-    [p prepareToPlay];
+#if TARGET_OS_IPHONE
+    [p prepareToPlay];                                        // on a Mac there are only tests, and this alone waits for its sound
+#endif
     double lasts = p.duration;
+    AVAudioPlayer *was = nil;
     az_lock();
     if (c.turn == v.turn && v.source) {
       if (lasts > 0) {
-        [player stop];
-        player = p;
+        was = player, player = p;
         double *part = left_of(v.source, false);
         v.length = lasts, v.ready = true, v.from = part ? *part * lasts : 0, v.since = clock_now();
         if (v.playing) plays();
       } else leaves(), told(), say_problem("This voice message can’t be played");
     }
     az_unlock();
+    [was stop];
     az_wake();
   });
 }
@@ -386,6 +391,7 @@ static bool next_of(char **source, char **event) {
   return found;
 }
 static void says_end(unsigned turn) {                         // on `its`
+  bool over = false;
   az_lock();
   if (turn == v.turn && v.source && v.playing) {
     char *source = NULL, *event = NULL, *chat = v.room ? strdup(v.room) : NULL;
@@ -393,19 +399,19 @@ static void says_end(unsigned turn) {                         // on `its`
     v.from = 0, v.since = clock_now(), v.playing = false;     // heard to its end it stands at its beginning again
     leaves();
     if (more) *left_of(source, true) = 0, voice_play(source, chat, event);
-    else hushed(), told();
+    else over = true, told();
     free(source), free(event), free(chat);
   }
   az_unlock();
+  if (over) hushed();
   az_wake();
 }
 
 // What the lock screen shows, and what can be done there.
 static void told(void) {
 #if TARGET_OS_IPHONE
-  static bool once;
-  if (!once) {
-    once = true;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ dispatch_async(its(), ^{
     MPRemoteCommandCenter *c = MPRemoteCommandCenter.sharedCommandCenter;
     MPRemoteCommandHandlerStatus (^does)(void (^)(void)) = ^(void (^what)(void)) {
       az_lock();
@@ -431,7 +437,7 @@ static void told(void) {
       float by = ((MPChangePlaybackRateCommandEvent *)e).playbackRate;
       return does(^{ voice_speed(by); });
     }];
-  }
+  }); });
   NSDictionary *info = nil;
   if (v.source && v.ready) {
     const Chat *in = v.room ? room(v.room) : NULL;
@@ -562,14 +568,14 @@ void voice_record(void) {
   m.on = true, m.refused = false, m.lasts = 0, m.loud = 0;
   unsigned turn = ++m.turn;
 #if TARGET_OS_IPHONE
-  [AVAudioApplication requestRecordPermissionWithCompletionHandler:^(BOOL granted) {
+  dispatch_async(its(), ^{ [AVAudioApplication requestRecordPermissionWithCompletionHandler:^(BOOL granted) {
     if (granted) return dispatch_async(its(), ^{ records(turn); });
     az_lock();
     if (m.turn == turn) m.on = false, m.refused = true;
     say_problem("Allow Chat to use the microphone in Settings");
     az_unlock();
     az_wake();
-  }];
+  }]; });
 #else
   dispatch_async(its(), ^{ records(turn); });
 #endif
