@@ -245,7 +245,9 @@ static Piece quote(Make *b, float width) {
   float h = maxf(what->h + 14, 30), w = maxf(what->w + 24, 48);
   what->x = (w - what->w) / 2 < 12 ? 12 : (w - what->w) / 2, what->y = y + (h - what->h) / 2;
   b->at[at].h = h, b->at[at].w = w, memset(b->at[at].round, 17, 4);
+  float still = wide;
   y += h, wide = maxf(wide, w);
+  if (b->mine) b->at[from].x += picture ? wide - still : 0, shift(b, at, b->n, wide - w, 0);   // on yours both end where the bubble does
   hot(b, HIT_QUOTE, 0, 0, wide, y);
   return piece(b, from, wide, y);
 }

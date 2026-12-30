@@ -6,6 +6,10 @@
 
 <p align="center"><img src="docs/showcase.webp" alt="The chat list and a conversation on web and iPhone"></p>
 
+On iPhone every screen is written in C and drawn by [aza's own engine](https://git.aza.network/aza/ui):
+its glass, its springs, and nothing between a finger and what it moves. The web app is Svelte today;
+[`web/`](web/) is the iPhone app itself in Chrome, which will take its place.
+
 Open a chat, read its latest messages or search back to the first one. Chat keeps an encrypted
 copy on each device. Search works offline for messages the device has already read and decrypted.
 
@@ -27,6 +31,25 @@ For a real account, use a homeserver with simplified sliding sync (MSC4186).
 `index.html` and cache `_app/immutable/` indefinitely. Pass `/_matrix/*` on the page's own
 address to the homeserver too: Chat notices, checks that it's the account's own server, and goes
 that way, so the browser stops asking leave (a CORS preflight) before each request.
+
+## The iPhone app in Chrome
+
+```sh
+web/make.sh                # needs Zig; prints the folder to serve
+```
+
+The screens in `ios/ui` and all they know in `ios/core`, compiled to WebAssembly (1 MB compressed) and drawn
+with WebGPU. What iOS does for the phone the page does here:
+
+| | |
+|---|---|
+| `shim/` | The few headers of Apple's that the C includes, answered by Chrome: dates, languages, letters |
+| `system.c` | Work without threads: each piece is done between two frames |
+| `host.c`, `host.js` | What `ios/host` is on a phone: opening, copying, what is kept, files |
+
+So far it shows the chat list of the tests' made-up account. Still to come: a layout for a wide window, a mouse and
+a keyboard, the engine with a real account, attachments, voice messages, films, GIFs and notifications. Until
+then chat.aza.network is the app in `src/`.
 
 ## How a message gets to the screen
 
@@ -76,15 +99,19 @@ The web module in `src/lib/core/` is checked in. Rebuild after changing Rust.
 
 ```sh
 (cd sdk && cargo xtask web)            # or bun run core
-(cd sdk && cargo xtask apple --dev)    # the Swift package, in ios/Core
+(cd sdk && cargo xtask apple)          # the iPhone app's framework, in ios/build
 (cd sdk && cargo test --lib)
 tests/remote.sh engine order keys      # the engine against a homeserver of its own, on azalab-1
 (cd bench && bun install)
 bun run check
 bun run test
+ios/tests/build.sh && ios/tests/all.sh # the iPhone app on this Mac, without a phone
+ios/scripts/deploy.sh                  # onto the iPhone
 ```
 
-The builds are aza-build's (`sdk/xtask`). Pass `--dev` to either for development. The
+A push to `main` releases the web app by itself.
+
+The web build is aza-build's (`sdk/xtask`); `--dev` makes one for development. The
 [push gateway](push/) is a crate of its own.
 
 The [tests](tests/) use Chrome or Playwright Chromium. Server tests start isolated vmhs

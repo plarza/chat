@@ -43,6 +43,27 @@
 		box-shadow: 0 0 0 1.5px #3a3a42, 0 24px 48px -16px rgb(0 0 0 / 0.45), 0 8px 20px -8px rgb(0 0 0 / 0.3);
 	}
 	.phone img { display: block; width: 100%; border-radius: 45px; }
+	.phone::before {
+		content: '9:41';
+		position: absolute;
+		z-index: 1;
+		left: 46px;
+		top: 24px;
+		font: 600 13px/1 -apple-system, sans-serif;
+		color: #000;
+	}
+	.phone::after {
+		content: '';
+		position: absolute;
+		z-index: 1;
+		left: 50%;
+		top: 17px;
+		width: 92px;
+		height: 27px;
+		margin-left: -46px;
+		border-radius: 14px;
+		background: #000;
+	}
 	.one { left: 1028px; top: 230px; }
 	.two { left: 1310px; top: 120px; }
 </style>

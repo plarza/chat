@@ -89,7 +89,7 @@ test('reopening a room normally does not repeat the last search jump', async () 
 	await row('paradoxes').click();
 	await page.locator('article[data-event-id]', { hasText: 'Fine. One box.' }).waitFor({ timeout: 3000 });
 	expect(await page.getByText('Jump to present').count()).toBe(0);
-	expect(await page.getByText('Couldn’t load that message').count()).toBe(0);
+	expect(await page.getByText('That message isn’t in this chat any more').count()).toBe(0);
 }, 90_000);
 
 test('an unavailable message leaves the open chat in place', async () => {
@@ -101,7 +101,7 @@ test('an unavailable message leaves the open chat in place', async () => {
 		const { ui } = await import('/src/lib/client/state.svelte.ts' as string);
 		ui.jump(ui.roomId, '$missing');
 	});
-	await page.getByText('Couldn’t load that message').waitFor({ timeout: 3000 });
+	await page.getByText('That message isn’t in this chat any more').waitFor({ timeout: 3000 });
 	expect(await message.isVisible()).toBe(true);
 }, 90_000);
 
