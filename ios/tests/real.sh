@@ -2,7 +2,7 @@
 # Chat whole on this Mac, without a window, on a real homeserver with real encryption: build/mac/chat-real is everything tests/build.sh makes, but with the engine itself
 # (build/mac/libchat_engine.dylib, from `cargo xtask apple --only mac` in sdk/) where fake.c is otherwise. real.ts plays it: a homeserver of its own, and several of these.
 #   tests/real.sh built          only builds it. Prints its path. SAN=address,undefined: under that, here and below; the engine itself isn't
-#   tests/real.sh [STEP…]        goes through real.ts's steps, or those: talks verifying recovery identity leaving search network long. KEEP=folder: its pictures stay there. ONLY=words: just the parts of a step with those in their name
+#   tests/real.sh [STEP…]        goes through real.ts's steps, or those: talks verifying recovery identity leaving softly network search days voice web names long. KEEP=folder: its pictures stay there. ONLY=words: just the parts of a step with those in their name
 # Never a real account: each has a store, a Keychain and preferences of its own in a temporary folder.
 set -eu
 cd "$(dirname "$0")/.."

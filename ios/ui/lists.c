@@ -342,7 +342,7 @@ static void days_draw(void *of, float w, float h, Rect safe) {
     }
   }
   az_unclip();
-  const char *title = "Go to a day";
+  const char *title = "Choose a day";
   kit_text((w - az_text_width(title, (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f, title, 17, 600, theme.fg, w);
   az_head((Rect){0, 16, w, BAR}, title);
   for (int i = 0; i < 7; i++)
