@@ -1,5 +1,6 @@
 // The head of a conversation: pieces of glass over it. What is pinned, who it is with, and searching it. The way back is a finger to the right, anywhere.
 #include "bars.h"
+#include "info.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -129,7 +130,7 @@ static void act(AzHot hot, float x, float y) {
   if (hot.n < 0 || hot.n >= 4 || !*heads[hot.n].room) return;
   Head *h = heads + hot.n;
   if (hot.what == SEARCH_) open_room_search(h->room);
-  else if ((hot.what == WHO || hot.what == FACE_) && !talk_root(h->of)) open_info(h->room);
+  else if ((hot.what == WHO || hot.what == FACE_) && !talk_root(h->of)) detail_beside() ? detail_close() : open_info(h->room);   // beside it, the same touch puts it away
   else if (hot.what == PINNED) open_pinned(h->room);
 }
 void head_start(void) {

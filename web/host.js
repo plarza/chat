@@ -5,6 +5,13 @@ const FORMS = { time: { hour: 'numeric', minute: '2-digit' }, EEE: { weekday: 's
 const made = {}, IS = [/\p{Alphabetic}/u, /\p{White_Space}/u, /\p{Case_Ignorable}/u, /\p{Cased}/u]
 const week = () => { try { return (new Intl.Locale(INTL).getWeekInfo?.() ?? new Intl.Locale(INTL).weekInfo).firstDay % 7 + 1 } catch { return 2 } }
 
+// What a keyboard does by itself in the app; true: it was one of those.
+export function key(e, core) {
+  const command = /Mac/.test(navigator.userAgent) ? e.metaKey : e.ctrlKey, k = e.key.toLowerCase()
+  const which = command && !e.altKey ? k === 'k' ? e.shiftKey ? 2 : 0 : e.shiftKey ? -1 : { f: 1, ',': 3, i: 4 }[k] ?? -1 : e.altKey && !command ? { arrowdown: 5, arrowup: 6 }[k] ?? -1 : -1
+  return which >= 0 && !!core.web_shortcut(which)
+}
+
 export function host({ core, text, wake }) {
   const memory = () => new Uint8Array(core().memory.buffer), view = () => new DataView(core().memory.buffer)
   const say = (s, to, size) => { const b = encode(s).slice(0, size - 1); memory().set(b, to); memory()[to + b.length] = 0 }

@@ -514,7 +514,10 @@ static void draw_row(const Row *row, float y, float a, int n) {
   if (row->kind == ROW_INVITE) return draw_invite(&it, at, a, n);
   float by = n >= 0 ? swiped_by(it.chat, n, at) : 0;
   at.x += by;
-  if (n >= 0 && !by) row_ground(at, CH_ROW, n, a);            // pulled aside it isn't pressed: nothing grey goes along
+  bool open = ui_beside() && at_chat() && !strcmp(at_chat(), it.chat->id);   // the one that stands beside the list
+  float is = az_raised(CH_ROW, n, open);
+  if (n >= 0 && is > .004f) put_fill(at, minf(at.h / 2, 38), fade(theme.active, a * is));
+  if (n >= 0 && !by && !open) row_ground(at, CH_ROW, n, a);   // pulled aside it isn't pressed: nothing grey goes along
   draw_chat(it.chat, NULL, at, a, n < 0 ? 0 : CH_ROW, n);
 }
 
@@ -1194,6 +1197,19 @@ static void act(AzHot h, float x, float y) {
   case CH_SIFT: sifter_act(&sifter, h.n); break;
   }
 }
+bool chats_seeks(void) { return about_to_search(); }
+void chats_seek_ends(void) { ends_search(); }
+void chats_seek(void) { az_type_as(FIELD, query, false, AZ_FIELD_SEARCH), az_wake(); }
+void chats_step(int by) {
+  int at = -1, to = -1;
+  for (int i = 0; at_chat() && i < list.count && at < 0; i++)
+    if (list.rows[i].kind == ROW_CHAT && !strcmp(list.rows[i].chat->id, at_chat())) at = i;
+  for (int i = at < 0 ? (by > 0 ? 0 : list.count - 1) : at + by; i >= 0 && i < list.count && to < 0; i += by)
+    if (list.rows[i].kind == ROW_CHAT) to = i;
+  if (to < 0) return;
+  az_scroll_show(&scroll, list.rows[to].y - list.rows[to].high, list.rows[to].y + 2 * list.rows[to].high);
+  go_chat(list.rows[to].chat->id, NULL);
+}
 static bool hold(AzHot h) {
   if (h.what == CH_SPACE) return hold_space(space_at(h.n));
   const Chat *r = h.what == CH_ROW ? row_chat(h.n) : NULL;
@@ -1274,7 +1290,7 @@ static bool step(float dt, double now) {
   if (!warmed && rooms_loaded()) warmed = true, talk_warm();
   if (warmed && !rooms_loaded()) warmed = false;
   // Going into a chat ends the writing. The spaces would unfold and push the list down beside the chat that comes: that waits until nobody sees it.
-  bool seeks = about_to_search(), goes = !seeks && seek.to > 0 && at_chat();
+  bool seeks = about_to_search(), goes = !seeks && seek.to > 0 && at_chat() && !ui_beside();
   if (!goes || !drawn) {
     seek.to = seeks;
     verify.to = asks_to_verify() && !seeks;

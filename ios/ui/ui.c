@@ -1,12 +1,13 @@
 // The whole of it: which screen there is, the pages on each other with the list of chats first, what lies over them, and who is told of a touch.
 #include "talk_page.h"
 #include "info.h"
+#include "chats.h"
 #include "media.h"
 #include <stdio.h>
 #include <stdlib.h>
 
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
-enum { AGAIN = IN_ROOT, LEAVE };
+enum { AGAIN = IN_ROOT, LEAVE, DIVIDES };
 
 float text_scale = 1;
 bool text_right;
@@ -73,6 +74,22 @@ static void went_gone(void *of) {
   if (g->p.gone) g->p.gone(g->p.of);
   free(g);
 }
+// ---- side by side
+bool ui_mouse;
+static const float ROOM = 760, LIST = 320, LIST_LEAST = 264, LIST_MOST = 448, TALK_LEAST = 408;   // from ROOM on there is room for both
+static float list_wide, side;                                 // as it was pulled to, 0: never; and as wide as it stands now, 0: they lie on each other
+bool ui_beside(void) { return side > 0; }
+static float side_in(float w) { return ui_mouse && w >= ROOM ? clampf(list_wide > 0 ? list_wide : LIST, LIST_LEAST, minf(LIST_MOST, w - TALK_LEAST)) : 0; }
+static void nothing_draw(float w, float h, Rect safe) {
+  az_fill((Rect){0, 0, w, h}, 0, theme.main);
+  if (rooms_loaded()) az_icon(AZ_MESSAGES_SQUARE, w / 2, h / 2, 56, fade(theme.subtle, .35f));
+}
+static void divides(const AzHand *h) {
+  list_wide = clampf(h->x, LIST_LEAST, LIST_MOST);
+  if (h->phase == AZ_UP) keep_set_text("listWide", say("%d", (int)list_wide));
+  az_wake();
+}
+
 static AzPage went(AzPage p, bool first) {
   Went *g = aza_alloc(sizeof *g);
   *g = (Went){p, first};
@@ -103,6 +120,8 @@ void go_chat(const char *room_, const char *event) {
   if (!room_ || !stack) return;
   if (!app_there()) return waits_for(room_, event);
   char *id = strdup(room_), *at = event ? strdup(event) : NULL;   // they may lie in what goes away now
+  bool tells = ui_beside() && detail_beside();                // what stands beside a chat is of the one that is there
+  if (tells) detail_shut();
   all_away();
   void *top = on_top();
   if (top && !talk_page_root(top) && !strcmp(talk_page_room(top), id)) {
@@ -114,6 +133,7 @@ void go_chat(const char *room_, const char *event) {
     az_stack_pop(stack, 1, true);
     az_stack_push(stack, went(talk_page_new(id, NULL, at), false), quiet);
   }
+  if (tells) open_info(id), detail_quiet();
   free(id), free(at);
   az_wake();
 }
@@ -298,7 +318,15 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   case NOTHING: break;
   case SIGN: sign_draw(w, h, safe); break;
   case FAILURE: failure_draw(w, h); break;
-  case CHATS: az_stack_draw(stack, w, h, safe); break;
+  case CHATS:
+    side = side_in(w);
+    if (side > 0) safe.y += 12, safe.h -= 12;                 // a window has no clock over what it shows
+    az_stack_beside(stack, side, nothing_draw);
+    az_stack_draw(stack, w - (side > 0 ? detail_takes(w - side - TALK_LEAST) : 0), h, safe);
+    if (side <= 0) break;
+    az_fill((Rect){side - .5f, 0, .5f, h}, 0, theme.line_strong);
+    az_hot((Rect){side - 4, 0, 8, h}, DIVIDES, 0, "");
+    break;
   }
   detail_draw(w, h, safe);
   az_sheets_draw(w, h, safe);
@@ -355,7 +383,9 @@ static bool step(float dt, double now) {
 
 static int layers(AzLayer *out, int most) {
   int n = 0;
-  for (int k = 1; shows == CHATS && k < az_stack_count(stack) && n < most; k++) out[n++] = (AzLayer){"Chat", one_back, NULL, false};
+  if (shows == CHATS && ui_beside() && chats_seeks() && n < most) out[n++] = (AzLayer){"Search", chats_seek_ends, NULL, false};
+  for (int k = ui_beside() ? 2 : 1; shows == CHATS && k < az_stack_count(stack) && n < most; k++)   // beside the list a chat isn't over anything
+    out[n++] = (AzLayer){"Chat", one_back, NULL, false};
   n += detail_layers(out + n, most - n);
   n += az_sheets_layers(out + n, most - n);
   if (over.back && n < most) out[n++] = (AzLayer){over.name, over.back, NULL, false};
@@ -385,6 +415,7 @@ static bool hold(AzHot h) {
   return p && p->hold && p->hold(h);
 }
 static AzGrab grab(const AzHand *h) {
+  if (h->on.what == DIVIDES) return divides;
   AzGrab over_it = over.draw ? NULL : detail_grab(h);
   if (over_it) return over_it;
   bool pages = shows == CHATS && !over.draw && !az_sheets() && !detail_is_open() && az_stack_count(stack) > 1;
@@ -419,6 +450,42 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
   if (over.pinch) over.pinch(phase, scale, x, y);
 }
 
+// The keys, where there are any. Letters typed anywhere are written into the chat that is open.
+static bool key(int k, bool command) {
+  AzLayer all[32];
+  int pages = az_stack_count(stack) - (ui_beside() ? 2 : 1) + (detail_beside() ? 1 : 0) + (ui_beside() && chats_seeks());
+  if (k != '?' || command || shows != CHATS || !on_top() || az_layers(all, COUNT(all)) > pages) return false;
+  write_focus(true);
+  return true;
+}
+bool ui_key(UiKey k) {
+  if (shows != CHATS || over.draw) return false;
+  if (k == KEY_SETTINGS) return az_menu_is_open() ? az_menu_close() : (all_away(), open_settings(NULL)), true;
+  AzLayer all[32];
+  bool under = az_layers(all, COUNT(all)) > az_stack_count(stack) - (ui_beside() ? 2 : 1) + (detail_beside() ? 1 : 0) + (ui_beside() && chats_seeks());
+  if (under && k != KEY_SEEK) return false;
+  void *top = on_top();
+  switch (k) {
+  case KEY_SEEK:
+    all_away();
+    if (!ui_beside()) while (az_stack_count(stack) > 1) one_back();
+    chats_seek();
+    break;
+  case KEY_FIND: if (!top) return false; open_room_search(talk_page_room(top)); break;
+  case KEY_NEW: open_new_chat(); break;
+  case KEY_DETAILS: if (!top) return false; detail_is_open() ? detail_close() : open_info(talk_page_room(top)); break;
+  case KEY_NEXT: chats_step(1); break;
+  case KEY_BEFORE: chats_step(-1); break;
+  case KEY_SETTINGS: break;
+  }
+  az_wake();
+  return true;
+}
+int ui_points(const AzHot *h) {
+  if (side > 0 && h && h->what == DIVIDES) return 4;
+  return h && h->what == HIT_LINK ? 1 : h && (h->what == CH_FIELD) ? 2 : 0;
+}
+
 // ==== all of it ====================================================================================
 
 AzApp ui_open(void) {
@@ -436,8 +503,9 @@ AzApp ui_open(void) {
   ui_close();
   theme_start();
   own(&place, keep_text("place"));
+  list_wide = keep_text("listWide") ? (float)atoi(keep_text("listWide")) : 0;
   stack = az_stack_new(went(chats_page(), true));
-  return az_stage((AzStage){.step = step, .draw = draw, .layers = layers, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .nudge = nudge, .actions = actions, .acted = acted, .pinch = pinch, .held = .256f});   // it shows after half of that
+  return az_stage((AzStage){.step = step, .draw = draw, .layers = layers, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .nudge = nudge, .actions = actions, .acted = acted, .pinch = pinch, .key = key, .wide = ui_mouse, .held = .256f});   // it shows after half of that
 }
 void ui_close(void) {
   if (!stack) return;

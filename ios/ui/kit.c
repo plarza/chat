@@ -254,7 +254,9 @@ float kit_head(float w, float y, AzIcon icon, const char *title, const char *tex
 
 // ---- a sheet's bar
 
-void kit_grabber(float w) { az_fill((Rect){w / 2 - 18, 6, 36, 5}, 2.5f, fade(theme.fg, .2f)); }
+void kit_grabber(float w) {
+  if (!az_window()) az_fill((Rect){w / 2 - 18, 6, 36, 5}, 2.5f, fade(theme.fg, .2f));   // a mouse has nothing to take it by
+}
 float kit_bar(float w, const KitBar *b, float a) {
   static const float TOP = 16;
   float m = TOP + BAR / 2, high = TOP + BAR + 12, left = MARGIN, right = w - MARGIN;   // told from the left; `side` turns it round

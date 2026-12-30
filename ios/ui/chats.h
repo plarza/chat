@@ -45,6 +45,10 @@ static inline TextStyle set(float size, float weight, Color c) { return (TextSty
 typedef struct { const char *words; const char *const (*emotes)[2]; int emote_count; float size, weight; int lines; float width; Color ink, lit; } Marked;
 AzRich *marked(const char *text, const Marked *m);            // the cache's: for this frame
 
+bool chats_seeks(void);                                       // something is looked for
+void chats_seek_ends(void);
+void chats_seek(void);                                        // what is written is looked for
+void chats_step(int by);                                      // to the chat so many rows further down the list than the one that is open
 float hit_high(void);
 void hit_draw(const Hit *h, const char *words, bool where, Rect r, float alpha, int what, int n);   // where: it says in which chat
 float chat_line_high(void);                                   // of a chat in a picker

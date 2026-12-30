@@ -39,10 +39,18 @@ static bool finds(void) {                                     // where it came f
   }
   return true;
 }
+static const float BESIDE = 344;
+static bool over;                                             // there is no room beside the conversation: it lies over that
 static void writing_ends(void) { az_typing_ends(), az_editor_focus(NULL, false); }
 
 bool detail_is_open(void) { return d.on && !d.leaves; }
-bool detail_out(const char *room) { return d.on && d.from == FROM_HEAD && !az_still && !strcmp(room, d.room); }
+bool detail_beside(void) { return detail_is_open() && ui_beside(); }
+float detail_takes(float room) {
+  over = room < BESIDE;
+  return d.on && !over ? roundf(BESIDE * in_()) : 0;
+}
+void detail_quiet(void) { if (d.on) d.card.in = d.card.tall = (Spring){1, 1, 0}; }
+bool detail_out(const char *room) { return d.on && !ui_beside() && d.from == FROM_HEAD && !az_still && !strcmp(room, d.room); }
 bool detail_turns(const char *room) {                         // caught on its way out: it turns round there
   if (!d.on || d.from != FROM_HEAD || strcmp(room, d.room)) return false;
   d.leaves = false, az_card_open(&d.card), az_wake();
@@ -170,6 +178,21 @@ static void pages_draw(float w, float h, Rect safe) {
 }
 void detail_draw(float w, float h, Rect safe) {
   if (!d.on) return;
+  if (ui_beside()) {                                          // in from the window's side
+    float x = roundf(w - BESIDE * in_());
+    W = BESIDE, H = h, d.flies = false;
+    AzMark before = az_mark();
+    if (over && !d.leaves) az_cover(true);
+    if (over) az_shadow((Rect){x, 0, BESIDE, h}, 0, 32, fade(BLACK, .24f * in_()));
+    az_pane_begin((Rect){x, 0, BESIDE, h});
+    az_fill((Rect){0, 0, BESIDE, h}, 0, detail_ground());
+    az_hot((Rect){0, 0, BESIDE, h}, IN_KIT, 0, "");
+    pages_draw(BESIDE, h, safe);
+    az_pane_end();
+    az_fill((Rect){x - .5f, 0, .5f, h}, 0, theme.line_strong);
+    if (d.leaves) az_unmark(before);
+    return;
+  }
   if (W != w || H != h) W = w, H = h;
   Rect all = {0, 0, w, h};
   Color ground = detail_ground();

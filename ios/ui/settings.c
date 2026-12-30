@@ -917,7 +917,7 @@ static void draw_foot(Rect r, const char *what, float a, bool live) {
   if (!f.id) return;
   // Clear of the foot, or of the keyboard; where the page is longer than the screen it comes after everything else.
   float keys = az_keyboard(), rests = mixf(OFF, keys + 16, clampf((keys - 34) / 64, 0, 1)), high = (f.first ? FILLS : 0) + (f.second ? 44 + (f.first ? GAP : 0) : 0);
-  float y = maxf(r.y + 24, screen_high - rests - high), x = r.x - MARGIN + OFF, w = r.w + 2 * MARGIN - 2 * OFF;
+  float y = maxf(r.y + 24, az_menu_size().y - rests - high), x = r.x - MARGIN + OFF, w = r.w + 2 * MARGIN - 2 * OFF;
   if (f.first) kit_pill((Rect){x, y, w, FILLS}, AZ_NONE, f.first, f.kind, f.can, a, live ? SET_FOOT : 0, i << 1), y += FILLS + GAP;
   if (!f.second) return;
   bool red = !strcmp(f.does, "signout.out");

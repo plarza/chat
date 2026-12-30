@@ -37,6 +37,9 @@ void detail_push(AzPage p);                                   // another page on
 void detail_back(void);                                       // one page back; from the first, all of it goes
 void detail_close(void);
 void detail_shut(void);                                       // at once
+bool detail_beside(void);                                     // it stands beside the conversation, as it does in a window
+float detail_takes(float room);                               // so much of the window's width it has just now, where the conversation can spare that much; else it lies over it
+void detail_quiet(void);                                      // it is there at once, as if it had been
 bool detail_is_open(void);                                    // and not on its way out
 const void *detail_top(void);                                 // `of` of the page that is seen, or NULL
 // The parts of its pages. A page draws what is on it, then the bar; the ways out are drawn over all of them.

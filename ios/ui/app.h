@@ -14,6 +14,12 @@
 #include "lift.h"
 
 AzApp ui_open(void);                                          // what the host shows
+// In a window with a mouse the list stands beside the conversation wherever there is room for both, and what is told about a chat on the other side of it.
+extern bool ui_mouse;                                         // the host has one: said before ui_open
+typedef enum { KEY_SEEK, KEY_FIND, KEY_NEW, KEY_SETTINGS, KEY_DETAILS, KEY_NEXT, KEY_BEFORE } UiKey;
+bool ui_key(UiKey k);                                         // of a keyboard; false: not now
+bool ui_beside(void);                                         // the list and a conversation are both there just now
+int ui_points(const AzHot *h);                                // what the mouse looks like there: 0 an arrow, 1 a hand, 2 what stands in words, 4 what pulls to the sides
 void ui_close(void);
 
 // ==== colours (theme.c) ============================================================================

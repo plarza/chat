@@ -448,7 +448,7 @@ static void info_draw(void *of, float w, float h, Rect safe) {
 }
 
 void open_info(const char *id) {
-  if (!room(id) || detail_turns(id)) return;
+  if (!room(id) || (!ui_beside() && detail_turns(id))) return;
   detail_shut();                                              // another one, still on its way out
   Info *i = AZA_NEW(Info);
   az_copy_text(i->room, sizeof i->room, id);

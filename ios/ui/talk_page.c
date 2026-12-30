@@ -42,7 +42,7 @@ struct TalkPage {
   char named[32];
   int refs;
   bool gone, peek, dm;
-  float w, h, head, foot, cover;                              // foot: with the keyboard, which covered `cover` then
+  float x, w, h, head, foot, cover;                              // foot: with the keyboard, which covered `cover` then
   bool opened, looked, current, covered, looks_at, grows;
   double opened_at;
   // where it goes
@@ -331,22 +331,52 @@ static void draws_day(TalkPage *p) {
   az_text(r.x + r.w / 2, at.y + high / 2 + style.size * .355f, s, style);
   if (alpha > .5f) az_hot((Rect){at.x - 8, at.y - 8, at.w + 16, maxf(44, high + 16)}, HIT_DAY, n, say("%s, choose a day", s));
 }
+// A line is never laid out wider than WIDEST_LINE: what a wide window has over that lies beside it, and as it is pulled wider nothing is laid out anew.
+static const float WIDEST_LINE = 720;
+static float aside(const TalkPage *p, const Line *l) {
+  float free = p->w - p->look.width;
+  if (free <= 0 || p->look.rows) return 0;
+  return l->kind != LINE_MESSAGE && l->kind != LINE_TYPING ? free / 2 : (l->kind == LINE_MESSAGE && l->item && l->item->m.mine) != text_right ? free : 0;
+}
 static void its_went(void *of, uint64_t key, Rect r, float alpha) {   // it was deleted: seen until its room has closed
   int n = find_row(((TalkPage *)of)->id, key);
   if (n < 0) return;
   AzMark m = az_mark();
-  bubble_draw(rows[n].bubble, r.x, r.y, alpha, n);
+  bubble_draw(rows[n].bubble, r.x + aside(of, rows[n].line), r.y, alpha, n);
   az_unmark(m);
+}
+// What a mouse rests on says when it was sent, and offers what is done most, beside it.
+static void under_mouse(TalkPage *p, Row *q, int n, float x, Rect r, float alpha) {
+  const Message *m = &q->line->item->m;
+  float a = az_raised(HIT_ANSWER, n, held_key() ? held_key() == q->key : az_over((Rect){0, r.y, p->w, r.h})) * alpha;
+  if (a < .01f || m->said == SAID_DELETED) return;
+  Rect b = bubble_lift(q->bubble, NULL);
+  bool left = (m->mine && !p->look.rows) != text_right;       // of it
+  float side = left ? x + b.x - 8 : x + b.x + b.w + 8, y = r.y + b.y + b.h / 2, way = left ? -1 : 1;
+  static const struct { AzIcon icon; int what; const char *name; } all[] = {{AZ_REPLY, HIT_ANSWER, "Reply"}, {AZ_SMILE, HIT_MORE, "React, and more"}};
+  for (int i = 0; i < 2; i++) {
+    if (!i && !m->can_reply) continue;
+    float cx = side + way * 15;
+    Rect at = {cx - 15, y - 15, 30, 30};
+    float on = az_over(at) ? 1 : 0;
+    az_fill(at, 15, fade(theme.active, (.0f + on + .4f * az_press(all[i].what, n)) * a));
+    az_icon(all[i].icon, cx, y, 16, fade(mix(theme.subtle, on, theme.fg), a));
+    az_hot(at, all[i].what, n, all[i].name);
+    side += way * 32;
+  }
+  TextStyle t = {.size = sized(12), .weight = 500, .color = fade(theme.subtle, a), .flags = TEXT_DIGITS | (left ? TEXT_RIGHT : 0)};
+  az_text(side + way * 6, y + t.size * .355f, time_of(q->line->item->at), t);
 }
 static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
   TalkPage *p = of;
   const Line *l = line_at(p, page, row);
   if (!l) return;
+  r.x += aside(p, l), r.w = p->look.width;
   Row *q = row_of(p, page, l, NULL);
   int n = (int)(q - rows);
   q->at = r;
   if (fabsf(r.h - bubble_high(q->bubble)) > .5f) row_remade(p, page), az_more();   // it was guessed, and is seen already
-  if ((held_key() && held_key() == q->key) || p->flight.key == q->key) return;   // it is up, or on its way here
+  if ((held_key() && held_key() == q->key && !az_window()) || p->flight.key == q->key) return;   // it is up, or on its way here
   float x = r.x, in = clampf(p->chooses.at, 0, 1);
   bool can = in > 0 && can_choose(l);
   if (p->swipe.what && p->swipe.n == n && p->swipe.key == q->key) {
@@ -386,6 +416,7 @@ static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
   }
 drawn:
   chooses_words(p, q, x, r.y);
+  if (az_window() && l->kind == LINE_MESSAGE && l->item && !p->choosing && !p->peek) under_mouse(p, q, n, x, r, alpha);
   if (in <= 0) return;
   if (can) {
     bool on = chosen_at(p, q->key) >= 0;
@@ -1003,7 +1034,7 @@ static bool where(void *of, const Item *i, Rect *r) {         // of a photo, for
       if (strcmp(part_item(l, k)->id, i->id)) continue;
       AzCorners round;
       *r = bubble_photo(rows[n].bubble, k, &round);
-      r->x += at.x, r->y += at.y;
+      r->x += at.x + aside(p, l) + p->x, r->y += at.y;
       return r->w > 0;
     }
   }
@@ -1031,8 +1062,14 @@ static void reads_who(TalkPage *p, const Line *l) {
   if (!l->latest_mine) memcpy(who, m->readers, (size_t)n * sizeof *who);
   if (n > 0) open_readers(who, n);
 }
+static bool holds(TalkPage *p, Row *q, int what, float x, float y, const AzHand *hand);
 static void act(AzHot h, float x, float y) {
   if (h.what >= HIT_LISTED) return h.what == HIT_LISTED ? held_act(h.n) : lists_act(h, x, y);
+  if (h.what == HIT_ANSWER || h.what == HIT_MORE) {
+    Row *q = touched(h.n);
+    if (q && q->line->item) h.what == HIT_ANSWER ? answers(q->on, q->line->item) : (void)holds(q->on, q, HIT_ROW, x, y, NULL);
+    return;
+  }
   if (h.what >= HIT_DOWN && h.what <= HIT_FOUND) {
     TalkPage *p = h.what == HIT_CANCEL || h.what == HIT_DOWN || h.what == HIT_DAY ? (h.n >= 0 && h.n < PAGES ? open_[h.n] : NULL) : h.n >> 8 < PAGES ? open_[h.n >> 8] : NULL;
     if (!alive(p)) return;
@@ -1052,6 +1089,7 @@ static void act(AzHot h, float x, float y) {
   TalkPage *p = q->on;
   const Line *l = q->line;
   const Message *m = l->item ? &l->item->m : NULL;
+  x -= p->x, h.r.x -= p->x;
   int part = bubble_part(q->bubble, h.what, x - q->at.x, y - q->at.y);
   if (h.what == HIT_CHOOSE) return chooses(p, l, chosen_at(p, q->key) < 0);
   if (h.what == HIT_RUN) return talk_unfold(p->talk, l->key), az_felt(AZ_TICK);
@@ -1063,7 +1101,7 @@ static void act(AzHot h, float x, float y) {
     const Item *i = part_item(l, part);
     AzCorners round;
     Rect r = bubble_photo(q->bubble, maxf(part, 0), &round);
-    open_viewer(p->talk, i, (Rect){r.x + q->at.x, r.y + q->at.y, r.w, r.h}, round, where, p);
+    open_viewer(p->talk, i, (Rect){r.x + q->at.x + p->x, r.y + q->at.y, r.w, r.h}, round, where, p);
     break;
   }
   case HIT_FILE: host_look(m->media.source, m->file, NULL); break;
@@ -1105,13 +1143,14 @@ static bool lies_at(void *of, uint64_t key, int photo, Rect *r) {
   Rect at;
   if (n < 0 || !az_long_where(p->list, key, &at)) return false;
   *r = photo < 0 ? bubble_lift(rows[n].bubble, NULL) : bubble_photo(rows[n].bubble, photo, NULL);
-  r->x += at.x, r->y += at.y;
+  r->x += at.x + aside(p, rows[n].line) + p->x, r->y += at.y;
   return true;
 }
 static bool holds(TalkPage *p, Row *q, int what, float x, float y, const AzHand *hand) {
   const Line *l = q->line;
   if (p->choosing || p->peek || l->kind != LINE_MESSAGE || !l->item) return false;
   const Message *m = &l->item->m;
+  x -= p->x;
   if (what == HIT_REACTION) {                                 // held, it says who
     int part = bubble_part(q->bubble, what, x - q->at.x, y - q->at.y);
     if (part >= 0 && part < m->reaction_count) return az_felt(AZ_GRAB), open_reactors(p->room, m->reactions + part), true;
@@ -1123,7 +1162,7 @@ static bool holds(TalkPage *p, Row *q, int what, float x, float y, const AzHand 
     int part = bubble_part(q->bubble, HIT_MEDIA, x - q->at.x, y - q->at.y);
     if (part >= 0 && part < l->photo_count) h.item = l->photos[part], h.photo = part, h.at = bubble_photo(q->bubble, part, &h.round);
   }
-  h.at.x += q->at.x, h.at.y += q->at.y;
+  h.at.x += q->at.x + p->x, h.at.y += q->at.y;
   held_open(&h, hand);
   return true;
 }
@@ -1161,7 +1200,10 @@ static bool hold(AzHot h) {
   Row *q = h.what < HIT_CHOOSE ? touched(h.n) : NULL;
   if (!q) return false;
   Vec2 f;
-  if (!az_finger(&f)) return holds(q->on, q, h.what, h.r.x + h.r.w / 2, h.r.y + h.r.h / 2, NULL);   // a mouse, or a screen reader
+  if (!az_finger(&f)) {                                       // a mouse, or a screen reader
+    Vec2 m = az_mouse();
+    return holds(q->on, q, h.what, m.x >= 0 ? m.x : h.r.x + h.r.w / 2, m.x >= 0 ? m.y : h.r.y + h.r.h / 2, NULL);
+  }
   return holds(q->on, q, h.what, f.x, f.y, &(AzHand){.phase = AZ_TOUCH, .on = h, .x0 = f.x, .y0 = f.y, .x = f.x, .y = f.y});
 }
 
@@ -1203,17 +1245,18 @@ static AzGrab grab(const AzHand *h) {
   Row *q = what >= HIT_ROW && what <= HIT_CHOOSE ? touched(h->on.n) : NULL;
   if (!q || q->on->peek) return NULL;
   TalkPage *p = q->on;
+  float x0 = h->x0 - p->x;
   if (h->way == AZ_AT_ONCE) return p->touch = h->on, NULL;
   hand_ = (typeof(hand_)){.p = p, .row = q, .source = hand_.source};
-  if (what == HIT_CHOOSE) return (h->way == AZ_UPWARD || h->way == AZ_DOWNWARD) && (text_right ? h->x0 > p->w - 64 : h->x0 < 64) ? slides : NULL;
+  if (what == HIT_CHOOSE) return (h->way == AZ_UPWARD || h->way == AZ_DOWNWARD) && (text_right ? x0 > p->w - 64 : x0 < 64) ? slides : NULL;
   if (h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD) {
     const Message *m = q->line->item ? &q->line->item->m : NULL;
     if (what == HIT_WAVE && m) return put_text(&hand_.source, m->media.source), hand_.wave = h->on.r, scrubs;
     bool right = h->way == AZ_RIGHTWARD;
     // The times come from where they stand, the edge itself; from anywhere where a finger that way means nothing else.
-    bool from_edge = text_right ? h->x0 < EDGE : h->x0 > p->w - EDGE;
+    bool from_edge = text_right ? x0 < EDGE : x0 > p->w - EDGE;
     if (right == text_right && (from_edge || !prefs.swipe_to_reply || replies_right() == !text_right)) return p->tapped_key = 0, shows_times;
-    if (!m || !prefs.swipe_to_reply || right != replies_right() || !m->can_reply || (text_right ? !right && h->x0 > p->w - 28 : right && h->x0 < 28)) return NULL;   // the edge is for going back
+    if (!m || !prefs.swipe_to_reply || right != replies_right() || !m->can_reply || (text_right ? !right && x0 > p->w - 28 : right && x0 < 28)) return NULL;   // the edge is for going back
     p->tapped_key = 0;
     return pulls_aside;
   }
@@ -1339,7 +1382,7 @@ static void says_looked_at(TalkPage *p) {
 static struct { TalkPage *last; int count; double at; } drew;
 static void draw_list(TalkPage *p, Rect view, float head, float foot) {
   if (framed != az_time()) framed = az_time(), frame++;
-  looks_new(p, view.w);
+  looks_new(p, minf(view.w, WIDEST_LINE));
   if (p->flight.key && az_time() - p->flight.since >= FLIES) p->flight.key = 0;   // from this frame on its row draws it again
   sync(p);
   az_long_draw(p->list, view, head + TOP, foot + FOOT);
@@ -1359,6 +1402,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   TalkPage *p = of;
   double t = az_time();
   if (drew.at != t) drew = (typeof(drew)){.at = t};
+  p->x = az_pane_at().x;
   drew.last = p, drew.count++;
   p->covered = az_covered();
   float bottom = h - safe.y - safe.h, cover = maxf(az_keyboard(), bottom);
@@ -1430,7 +1474,7 @@ static bool step(void *of, float dt) {
   p->bar.to = p->choosing || p->found;
   p->chooses.to = p->choosing;
   moving |= az_moves(&p->down, dt, AZ_FEEL_QUICK);
-  if (!az_hand_down()) p->times.to = 0;
+  if (!az_hand_down() && !az_window()) p->times.to = 0;
   moving |= az_moves(&p->times, dt, AZ_FEEL_ROW);
   moving |= az_moves(&p->bar, dt, AZ_FEEL_QUICK);
   moving |= az_moves(&p->chooses, dt, AZ_FEEL_ROW);
