@@ -31,6 +31,11 @@ extern void (*host_shared)(const HostShared *s);              // the share sheet
 extern void (*host_opened)(const char *room, const char *event);   // a notification, a link, a suggestion
 extern const char *(*host_on_screen)(void);                   // the chat that is looked at: nothing is said of it
 
+// The last photos, for the row over the composer: without a right to them there are none, and the picker is what there is. `count` below 0: he hasn't been asked.
+void host_recent_photos(int most, void (*got)(void *of, const char *const *ids, int count), void *of);
+void host_take_recent(const char *id, void (*got)(void *of, const char *path, const char *name), void *of);   // photo.h shows them as "recent:<id>"
+void host_camera(void (*got)(void *of, const char *path, const char *name), void *of);                      // NULL: given up
+
 // ---- the Keychain: the same items the app before had
 typedef enum { KEYCHAIN_OK, KEYCHAIN_NONE, KEYCHAIN_LOCKED, KEYCHAIN_FAILED } Keychain;
 Keychain keychain_get(const char *name, char **json);         // may wait; from malloc

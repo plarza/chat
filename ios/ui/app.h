@@ -96,7 +96,7 @@ float bubble_high(const Bubble *b);
 float bubble_guess(const PageTall *p, BubbleLook k, bool dm);
 void bubble_look_name(BubbleLook k, char out[32]);
 // What in it can be touched: IN_TALK + one of these, n being the row's number on the screen. bubble_part says which reaction, photo or link it was.
-enum { HIT_ROW = IN_TALK, HIT_QUOTE, HIT_MEDIA, HIT_FILE, HIT_CARD, HIT_THREAD, HIT_RETRY, HIT_READERS, HIT_RUN, HIT_REACTION, HIT_LINK, HIT_FACE };
+enum { HIT_ROW = IN_TALK, HIT_QUOTE, HIT_MEDIA, HIT_FILE, HIT_CARD, HIT_THREAD, HIT_RETRY, HIT_READERS, HIT_RUN, HIT_REACTION, HIT_LINK, HIT_FACE, HIT_VOICE, HIT_WAVE, HIT_SPEED };
 void bubble_draw(const Bubble *b, float x, float y, float alpha, int n);
 int bubble_part(const Bubble *b, int what, float x, float y);  // within it; -1: none
 Rect bubble_lift(const Bubble *b, AzCorners *round);          // what comes up when it is held
