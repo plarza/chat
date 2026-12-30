@@ -315,6 +315,10 @@ static void bench_emoji(void) {
     usleep(16000);
   }
   printf("%-34s %.2f ms with the frame it is answered in, worst %.2f; %d pictures came later\n", "the emoji, a letter typed", sum / 92, worst, late);
+}
+static void viewer_bench(void) {
+  begin();
+  float x, y;
   az_lock(), go_chat("!math-general:example.org", NULL), az_unlock(), rest(2);
   if (!at("Open the photo", &x, &y)) return;
   touch(AZ_TOUCH, x, y), touch(AZ_UP, x, y);
@@ -379,6 +383,7 @@ int main(int argc, char **argv) {
     const char *how = argc > 1 ? argv[1] : "";
     if (!strcmp(how, "run") && argc > 3) out = @(argv[2]), begin(), script(@(argv[3]));
     else if (!strcmp(how, "shots") && argc > 2) out = @(argv[2]), begin(), script([NSString stringWithContentsOfFile:@"ios/tests/shots.txt" encoding:NSUTF8StringEncoding error:NULL]);
+    else if (!strcmp(how, "bench") && argc > 2 && !strcmp(argv[2], "viewer")) viewer_bench();
     else if (!strcmp(how, "bench")) argc > 2 && !strcmp(argv[2], "emoji") ? bench_emoji() : benches();
     else if (!strcmp(how, "robot")) return robot(argc > 2 ? atoi(argv[2]) : 256);
     else if (!strcmp(how, "play") && argc > 2) play(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 7);

@@ -22,3 +22,11 @@ typedef void (*Fetched)(void *of, const char *problem, ChatBytes *bytes, const c
 void ask_media(const char *source, uint32_t side, bool animated, bool again, Fetched done, void *of);
 void ask_upload(ChatGiven bytes, const char *kind, Answered done, void *of);                          // the answer: a text, the mxc:// address
 void ask_send_file(const char *json, ChatGiven bytes, ChatGiven thumbnail, Answered done, void *of);  // json: OutgoingAttachment. `at` NULL: no thumbnail
+// While a Fetched is called with a problem (media.m asks): the server's status, or 0 where none came. A picture nobody can make small (400, 404, 415, 501) is fetched whole then.
+int ask_status(void);
+// Media into a file as it arrives, for what plays before all of it is here: `got` with how much of it can be read by now, and of how much (0: not known), then `done`,
+// both without the lock. A problem: there is no file. Waits while the account is closed. For ask_cancel; ask_status holds for `done`.
+typedef void (*Arrives)(void *of, uint64_t so_far, uint64_t length);
+typedef void (*Arrived)(void *of, const char *problem);
+uint64_t ask_media_to(const char *source, const char *path, Arrives got, Arrived done, void *of);
+void ask_cancel(uint64_t ask);                                // `done` comes all the same, with a problem

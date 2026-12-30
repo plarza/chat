@@ -12,3 +12,5 @@ typedef struct { bool on, refused; double lasts; float loud; const uint8_t *wave
 void voice_record(void);                                      // asks for the microphone the first time
 VoiceMade voice_made(void);
 void voice_record_end(bool keep, void (*made)(void *of, Attachment *a), void *of);   // an ATTACH_VOICE that can be listened to, sent or thrown away
+double voice_left(const char *source);                        // 0 to 1: where one stands that doesn't play now; it goes on from there. Also of the one that does
+// Its length and place go on by the clock: whoever draws one that plays asks for the next frame.
