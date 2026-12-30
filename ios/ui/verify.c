@@ -230,7 +230,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   az_scroll_area(&scroll, (Rect){0, SHEET_HEAD - 8, w, foot - SHEET_HEAD + 8}, over);
   if (over > scroll.at) az_wash_out((Rect){0, foot - 32, w, 32}, 4, sheet_ground(), clampf((over - scroll.at) / 16, 0, 1), true);
   foot_draw(w, foot, k, live);
-  sheet_bar(w, NULL, 0, 0, scroll.at, VER_CLOSE);
+  sheet_bar(w, NULL, 0, scroll.at);
 }
 
 // ==== what is done =================================================================================
@@ -275,7 +275,6 @@ static void scanned(void *of, const void *bytes, size_t length) {
 static void scans(void) { host_scan(scanned, NULL); }
 static void act(AzHot h, float x, float y) {
   const Trust *t = trust();
-  if (h.what == VER_CLOSE) return az_sheet_close();
   if ((h.what != VER_DO && h.what != VER_ELSE) || !up) return;
   bool first = h.what == VER_DO;
   if (now.step != t->step || (now.waits && az_time() - since < SETTLES && (first || t->step != TRUST_ASKED))) return;

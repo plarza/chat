@@ -8,7 +8,7 @@
 enum { ROWS = 2048, HASHED = 4096, PAGES = 16, LEFT = 32, SOON = 16, GLIDES = 64, BATCH = 16, MANY = 256, SEEN = 128, WANTS = 64 };
 static const float TOP = 8, FOOT = 8;                         // clear of the bars at its ends
 static const float REPLIES = 55, LANE = 64;                   // points a message is pulled to answer it; the room its sign has
-static const float TIMES = 64;                                // how far the page is pulled aside for them
+static const float EDGE = 32, TIMES = 64;                                // how far the page is pulled aside for them
 static const float FLIES = .64f, LANDS = .05f;                // a message on its way out of the field; and until its bubble is there
 static const float FLASHES = 1.5f, TWICE = .30f;
 static const double WAITS = 16;                               // for a message that is still on its way to a new phone
@@ -356,7 +356,7 @@ static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
       az_fill((Rect){side - 17 * scale, y - 17 * scale, 34 * scale, 34 * scale}, 17 * scale, fade(mix(theme.active, full, theme.accent), part * alpha));
       az_icon(AZ_REPLY_FILL, side, y, 18 * scale, fade(mix(theme.fg, full, theme.accent_fg), part * alpha));
     }
-    x += by;
+    x += 64 * tanhf(by / 64);                                 // with the finger, and then less and less: nothing is pushed off the screen by it
   }
   float seen = p->times.at;
   if (seen > .5f && l->kind == LINE_MESSAGE && l->item) {
@@ -1199,7 +1199,9 @@ static AzGrab grab(const AzHand *h) {
     const Message *m = q->line->item ? &q->line->item->m : NULL;
     if (what == HIT_WAVE && m) return put_text(&hand_.source, m->media.source), hand_.wave = h->on.r, scrubs;
     bool right = h->way == AZ_RIGHTWARD;
-    if (right == text_right && (!prefs.swipe_to_reply || replies_right() == !text_right)) return p->tapped_key = 0, shows_times;
+    // The times come from where they stand, the edge itself; from anywhere where a finger that way means nothing else.
+    bool from_edge = text_right ? h->x0 < EDGE : h->x0 > p->w - EDGE;
+    if (right == text_right && (from_edge || !prefs.swipe_to_reply || replies_right() == !text_right)) return p->tapped_key = 0, shows_times;
     if (!m || !prefs.swipe_to_reply || right != replies_right() || !m->can_reply || (text_right ? !right && h->x0 > p->w - 28 : right && h->x0 < 28)) return NULL;   // the edge is for going back
     p->tapped_key = 0;
     return pulls_aside;

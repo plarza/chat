@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-enum { SE_SLOT = EM_SET, SE_ADD, SE_FIELD, SE_CLEAR, SE_ONE, SE_LEAVE, SE_NAME, SE_USE, SE_DELETE, SE_SAVE, SE_BAR };
+enum { SE_SLOT = EM_SET, SE_ADD, SE_FIELD, SE_CLEAR, SE_ONE, SE_LEAVE, SE_NAME, SE_USE, SE_DELETE, SE_SAVE };
 #define FIND "emoji.mine"
 #define NAME "emoji.name"
 enum { SLOTS = 4, SEARCHED = 32, KEEPS = 1 << 20, SMALL = 256, PLAIN = 512 };   // SEARCHED: more than so many and there is a field to find one; KEEPS: bytes a moving picture may have; SMALL: what others are made; PLAIN: the side up to which a PNG is as it is
@@ -207,7 +207,7 @@ static float sheet_at(float w, float a, float foot_) {        // gives back how 
   bool is_taken = taken(code), can = *code && (new || (!is_taken && !as_it_was(emotes_mine(), code)));
   Color page = theme.main;
   theme.main = theme.sunken;                                  // what goes under the bar melts into this ground, not a conversation's
-  KitBar bar = {.title = new ? "New emoji" : "Edit emoji", .close = true, .what = SE_BAR};
+  KitBar bar = {.title = new ? "New emoji" : "Edit emoji"};
   float wide = w - 2 * MARGIN, y = kit_bar(w, &bar, 0) + 4 - (a > 0 ? sheet_list.at : 0);
   if (a > 0) picture(new ? say("file:%s", its.path) : its.url, (Rect){(w - LARGE) / 2, y, LARGE, LARGE}, 12, a);
   y += LARGE + 24;
@@ -488,9 +488,6 @@ void emoji_settings_act(AzHot h) {
   }
   case SE_DELETE: return asks_to_delete(its.code, true);
   case SE_SAVE: return saves();
-  case SE_BAR:
-    az_type_end();
-    return az_sheet_close();
   }
 }
 uint64_t emoji_settings_which(int what, int n) {

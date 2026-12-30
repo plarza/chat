@@ -434,16 +434,14 @@ static void info_draw(void *of, float w, float h, Rect safe) {
   float small = detail_gone(&i->scroll, named - safe.y - 26);
   detail_name_gone(small);
   az_scroll_area(&i->scroll, (Rect){0, 0, w, h}, y + i->scroll.at + 20 + maxf(h - safe.y - safe.h, 16) - h);
-  TextStyle edit = {.size = sized(17), .weight = 500, .color = theme.fg, .flags = TEXT_CENTER};
-  float side = can ? maxf(az_text_width("Edit", edit) + 32, BAR) : 0;
+  float side = can ? BAR : 0;
   detail_bar(r->name, &i->scroll, small, side, w, safe);
   if (can) {
-    float high = BAR;
-    Rect b = {x, safe.y + 4, side, high};
+    Rect b = {w - MARGIN - BAR, safe.y + 4, BAR, BAR};
     float by = 1.5f * az_sprung(EDITS, 0);
-    az_behind((Rect){x - 8, safe.y - 4, side + 16, 60});
-    az_panel((Rect){b.x + by, b.y + by, b.w - 2 * by, b.h - 2 * by}, high / 2, 1);
-    az_text(b.x + side / 2, words_at(b.y + high / 2, 17), "Edit", edit);
+    az_behind((Rect){b.x - 8, safe.y - 4, BAR + 16, 60});
+    az_panel((Rect){b.x + by, b.y + by, b.w - 2 * by, b.h - 2 * by}, BAR / 2 - by, 1);
+    az_icon(AZ_PENCIL, b.x + BAR / 2, b.y + BAR / 2, 18, theme.fg);
     az_hot(b, EDITS, 0, "Edit");
   }
   kit_ground = (Color){};
@@ -772,8 +770,6 @@ static void reads(int k) {
   else az_ask(&(AzAsk){.title = "Let anyone read it?", .text = "Anyone can read what’s said from now on, without joining.", .yes = "Let anyone read", .no = "Cancel", .did = opened, .of = (void *)1});
 }
 static void act(AzHot h, float x, float y) {
-  if (h.what == DETAIL_CLOSE) return detail_close();
-  if (h.what == DETAIL_BACK) return detail_back();
   if (h.what >= IN_MEMBER) return member_act(h.what, h.n);
   Info *i = now;
   const Chat *r = i ? room(i->room) : NULL;

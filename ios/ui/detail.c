@@ -144,7 +144,7 @@ void detail_bar(const char *title, const AzScroll *s, float shown, float side, f
   float down = ease(s ? s->at / 24 : 0, 0, 1);
   if (down > .004f) az_wash_out((Rect){0, 0, w, safe.y + 98}, safe.y + 34, detail_ground(), down, false);
   if (shown <= .004f || !title) return;
-  TextStyle t = {.size = sized(17), .weight = 600, .color = fade(theme.fg, shown), .flags = TEXT_CENTER, .max = w - 2 * (MARGIN + maxf(side, BAR) + 12)};
+  TextStyle t = {.size = sized(17), .weight = 600, .color = fade(theme.fg, shown), .flags = TEXT_CENTER, .max = w - 2 * (MARGIN + (side > 0 ? side + 12 : 0))};
   while (t.size > 13 && az_text_width(title, t) > t.max) t.size -= .5f;
   az_text(w / 2, safe.y + 26 + t.size * .355f, title, t);
   if (shown > .5f) az_head((Rect){(w - t.max) / 2, safe.y + 4, t.max, BAR}, title);
@@ -153,13 +153,6 @@ void detail_name_gone(float shown) { d.small = shown; }
 
 // ==== a frame ======================================================================================
 
-static float back_there(void) {                               // how much of the button back is there: it stays where it is while pages come and go under it
-  int n = az_stack_count(stack);
-  bool moves = az_stack_moves(stack);
-  if (!moves) d.settled = n;
-  int most = n > d.settled ? n : d.settled;
-  return most > 2 ? 1 : most == 2 ? moves ? az_stack_in(stack) : n == 2 : 0;
-}
 // The picture on its way: where the head has it, or where the page has it wherever the finger has that.
 static void picture_flies(void) {
   float far = az_card_away(&d.card, H), k = 1 - .40f * far, x = d.card.fx + d.card.x.at - k * d.card.fx, y = d.card.fy + d.card.y.at - k * d.card.fy, in = d.card.in.at, tall = d.card.tall.at;
@@ -174,11 +167,6 @@ static void picture_flies(void) {
 }
 static void pages_draw(float w, float h, Rect safe) {
   az_stack_draw(stack, w, h, safe);
-  if (d.leaves && in_() < .5f) return;                        // hardly any of it is left to see
-  float back = back_there();
-  az_behind((Rect){0, safe.y - 4, w, 60});
-  az_glass_button(w - MARGIN - 22, safe.y + 26, 22, AZ_CLEAR, 14, 1, DETAIL_CLOSE, "Close");
-  if (back > .5f) az_glass_button(MARGIN + 22, safe.y + 26, 22, AZ_LEFT, 18, ease(back, .5f, 1), DETAIL_BACK, "Back");
 }
 void detail_draw(float w, float h, Rect safe) {
   if (!d.on) return;

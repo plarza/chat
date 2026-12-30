@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { PICTURE = IN_VIEWER, CLOSE, GO_TO, SHARE, COPY, SAVE, SOUND, PLAY, LINE, AGAIN, MORE, AIR };
+enum { PICTURE = IN_VIEWER, GO_TO, SHARE, COPY, SAVE, SOUND, PLAY, LINE, AGAIN, MORE, AIR };
 static const float BETWEEN = 24;                              // two pictures beside each other
 static const float TWICE = .30f, NEAR = 44;                   // two touches are one, so soon and so near
 static const float MOST = 4, STEP = 2.5f;                     // how large it gets, or as large as its file is; what two touches make it, or as large as fills the screen
@@ -312,8 +312,7 @@ static void chrome_draws(Rect safe, float a) {
   AzMark mark = az_mark();
   float top = safe.y + 4, foot = H - safe.y - safe.h;
   az_gradient((Rect){0, 0, W, safe.y + 78}, 0, fade(BLACK, .55f * a), fade(BLACK, 0), 0, 1);
-  az_glass_button(W - MARGIN - 22, top + 22, 22, AZ_CLEAR, 14, a, CLOSE, "Close");
-  float room = W - 2 * (MARGIN + 44 + 12);
+  float room = W - 2 * MARGIN;
   TextStyle name = {.size = sized(15), .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER, .max = room}, when = {.size = sized(12), .weight = 400, .color = fade(WHITE, .7f * a), .flags = TEXT_CENTER | TEXT_DIGITS, .max = room};
   az_text(W / 2, top + 19, m->name ? m->name : short_name(m->who), name);
   az_text(W / 2, top + 19 + sized(12) + 5, when_(m), when);
@@ -655,7 +654,6 @@ static void act(AzHot h, float x, float y) {
     v.chrome = false;
     break;
   }
-  case CLOSE: goes_back(); break;
   case GO_TO: {
     char *room_ = strdup(talk_room(v.talk)), *event = strdup(m->event);
     goes_back();

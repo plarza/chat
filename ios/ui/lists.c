@@ -38,7 +38,7 @@ static void people_draw(void *of, float w, float h, Rect safe) {
     az_hot((Rect){x, y, wide, row}, HIT_CARD_OF, 1 << 16 | i, *when ? say("%s, %s", q->name, when) : q->name);
   }
   az_scroll_area(&p->scroll, (Rect){0, top, w, h - top}, p->count * row + 24 + bottom - (h - top));
-  sheet_bar(w, p->title, 1, 0, p->scroll.at, HIT_CLOSES);
+  sheet_bar(w, p->title, 1, p->scroll.at);
   if (p->key) kit_emoji(p->key, w - MARGIN - 22, SHEET_PAD + 22, 32, 1);
 }
 static People *shown_people;
@@ -209,7 +209,7 @@ static void pins_draw(void *of, float w, float h, Rect safe) {
   }
   if (!p->count && talk_ready(p->talk)) kit_empty(w, SHEET_HEAD + 40, AZ_PIN, "Nothing pinned", NULL);
   az_scroll_area(&p->scroll, (Rect){0, SHEET_HEAD, w, h - SHEET_HEAD}, all + 24 + bottom - (h - SHEET_HEAD));
-  sheet_bar(w, p->count > 1 ? say("%d pinned messages", p->count) : "Pinned message", 1, 0, p->scroll.at, HIT_CLOSES);
+  sheet_bar(w, p->count > 1 ? say("%d pinned messages", p->count) : "Pinned message", 1, p->scroll.at);
 }
 static void pins_gone(void *of) {
   Pins *p = of;
@@ -343,7 +343,7 @@ static void days_draw(void *of, float w, float h, Rect safe) {
   az_wash_out((Rect){0, 0, w, LETTERS + 24}, LETTERS - 8, sheet_ground(), 1, false);   // the letters stay, and the days melt under them
   for (int i = 0; i < 7; i++)
     az_text(MARGIN + (w - 2 * MARGIN) / 7 * (i + .5f), LETTERS - 10, d->letters[i], (TextStyle){.size = sized(13), .weight = 600, .color = theme.subtle, .flags = TEXT_CENTER});
-  sheet_bar(w, "Go to a day", 1, 0, 0, HIT_CLOSES);
+  sheet_bar(w, "Go to a day", 1, 0);
   az_scroll_area(&d->scroll, (Rect){0, LETTERS, w, view}, end);
 }
 static void days_gone(void *of) {
@@ -366,7 +366,6 @@ void open_days(Talk *t, int64_t at, void (*went)(void *of, int64_t day), void *o
 // ==== touched ======================================================================================
 
 void lists_act(AzHot h, float x, float y) {
-  if (h.what == HIT_CLOSES) return az_sheet_close();
   if (h.what == HIT_CARD_OF && h.n >> 16) {                   // somebody who has read it, or reacted
     int i = h.n & 0xffff;
     if (shown_people && i < shown_people->count && at_chat()) open_member(at_chat(), shown_people->who[i].id);

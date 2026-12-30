@@ -211,7 +211,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   az_keyboard_follows(view);
   sheet_melt(w, top - 8, at.scroll.at);
   sheet_find(w, FIELD, at.query, "Search", PK_FIELD, PK_CLEAR);
-  sheet_bar(w, at.why == PICK_SHARE ? "Share to" : at.why == PICK_FORWARD ? at.item_count > 1 ? say("Forward %d messages", at.item_count) : "Forward to" : say("Add to %s", s ? s->name : "space"), 1, 0, 0, PK_BAR);
+  sheet_bar(w, at.why == PICK_SHARE ? "Share to" : at.why == PICK_FORWARD ? at.item_count > 1 ? say("Forward %d messages", at.item_count) : "Forward to" : say("Add to %s", s ? s->name : "space"), 1, 0);
   size_t n = at.to.count;
   if (n) az_copy_text(at.does, sizeof at.does, n == 1 ? say("Send to %s", at.to.items[0]->name) : say("Send to %d chats", (int)n));   // as it goes down it says what it said
   sheet_do(w, h, safe, at.does, n && !at.out, at.rise.at, PK_BAR + 2);
@@ -274,7 +274,6 @@ static void picks(int n) {
 void pick_act(AzHot h) {
   if (!at.why) return;
   switch (h.what) {
-  case PK_BAR: az_sheet_close(); break;
   case PK_BAR + 2: send_all(); break;
   case PK_FIELD: az_type_as(FIELD, at.query, false, AZ_FIELD_SEARCH); break;
   case PK_CLEAR:

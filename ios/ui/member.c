@@ -242,7 +242,7 @@ static void member_draw(void *of, float w, float h, Rect safe) {
     if (!m->sheet) az_wash_out((Rect){0, pill - 40, w, h - pill + 40}, h - pill - 25, ground, 1, true);
     kit_pill((Rect){at.side, pill, w - 2 * at.side, PILL_HIGH}, AZ_NONE, "Message", PILL_FIRST, !m->writes, 1, WRITE_TO, 0);
   }
-  if (m->sheet) mirror_wide = w, sheet_bar(w, NULL, 0, 0, m->scroll.at, OUT);
+  if (m->sheet) mirror_wide = w, sheet_bar(w, NULL, 0, m->scroll.at);
   else {
     float small = detail_gone(&m->scroll, named - safe.y - 26);
     if (m->first) detail_name_gone(small);

@@ -18,7 +18,7 @@ enum {
   FACE = 32, ROW_FACE = 38, PAD = 14, EDGE = 0, ROWS_LEFT = MARGIN + ROW_FACE + 12,
   BIG = 20, SMALL = 6, INNER = 4,                     // corners: a bubble's, where two of one person meet, and a picture's within a bubble
   WIDEST = 280, TALLEST = 340, READS = 520,                   // a picture's most; and how wide a row of words may be to be read with ease
-  READERS = 5, FINGER = 36, LAID = 5,                         // LAID: another number when heights are: those that were kept are measured again
+  READERS = 5, FINGER = 36, LAID = 6,                         // LAID: another number when heights are: those that were kept are measured again
 };
 
 // ---- parts
@@ -34,7 +34,7 @@ typedef struct {
   float x, y, w, h;
   AzRich *words;
 } Bit;
-enum { FACE_SENDER = 255, FACE_THREAD = 254 };                // else one of the readers, or of those who type
+enum { FACE_SENDER = 255, FACE_THREAD = 254, FACE_QUOTED = 253 };                // else one of the readers, or of those who type
 
 struct Bubble {
   _Atomic int holds;
@@ -549,15 +549,13 @@ static Laid bubbled(Make *b) {
   const Quote *q_ = b->m->reply;
   if (faces && !l->grouped && !q_) y += text(b, left + 14, y + 3, name_of(b->m), (Style){12, 400, C_SUBTLE, .lines = 1}, most)->h + 5;
   if (q_) {
-    // Who answers whom is said once, in words, over the two of them.
-    const char *me = you()->id, *to = me && q_->who && !strcmp(q_->who, me) ? "you" : q_->who && b->m->who && !strcmp(q_->who, b->m->who) ? b->mine ? "yourself" : "themselves" : q_->name && *q_->name ? q_->name : "a message";
-    const char *s = b->mine ? say("You replied to %s", !strcmp(to, "you") ? "yourself" : to) : l->dm ? say("Replied to %s", to) : say("%s replied to %s", name_of(b->m), to);
-    Bit *p = text(b, left + 14, y + 3, s, (Style){12, 400, C_SUBTLE, .lines = 1}, most);
-    if (b->mine) p->x = width - MARGIN - 6 - p->w;
-    y += p->h + 5;
+    // Whose it was their picture says, small beside it; who answers stands at the bubble under it, as ever.
+    enum { SIDE = 20 };
     int from = b->n;
-    Piece q = quote(b, most);
-    shift(b, from, b->n, b->mine ? width - MARGIN - q.w : left, y + 1);
+    Piece q = quote(b, most - SIDE - 6);
+    float x = b->mine ? width - MARGIN - q.w : left + SIDE + 6;
+    shift(b, from, b->n, x, y + 1);
+    put(b, P_FACE, 0, x - SIDE - 6, y + 1 + q.h - SIDE, SIDE, SIDE)->n = FACE_QUOTED;
     y += q.h + 1 + 4;
   }
   Laid out = {.from = b->n};
@@ -838,7 +836,8 @@ static void draw_voice(const Bubble *b, const Bit *p, Rect r, float alpha, int n
 static void draw_face(const Bubble *b, const Bit *p, Rect r, float alpha, int n) {
   const Line *l = b->line;
   const char *face, *name, *who;
-  if (p->n == FACE_SENDER) face = l->item->m.face, name = l->item->m.name, who = l->item->m.who, alpha *= 1 - .3f * pressed(HIT_FACE, n, r);
+  if (p->n == FACE_QUOTED) { const Quote *q = l->item->m.reply; face = q->face, name = q->name, who = q->who ? q->who : "?"; }
+  else if (p->n == FACE_SENDER) face = l->item->m.face, name = l->item->m.name, who = l->item->m.who, alpha *= 1 - .3f * pressed(HIT_FACE, n, r);
   else {
     const Reader *one = p->n == FACE_THREAD ? &l->item->m.thread_who : l->kind == LINE_TYPING ? l->typing + p->n : l->item->m.readers + p->n;
     face = one->face, name = one->name, who = one->who;

@@ -31,7 +31,6 @@ char *json_one(const char *text);                             // a text alone, a
 char *state_path(const char *room, const char *type);         // to be freed
 
 // ---- a page of its own over the conversation, that comes out of what was touched and goes back into it (detail.c)
-enum { DETAIL_CLOSE = IN_INFO + 500, DETAIL_BACK };
 void detail_open(AzPage first, bool head, const char *room, void (*picture)(void *of, Rect r, float alpha));   // `head`: out of that chat's; else out of what was touched last. `picture`: draws the one that travels
 bool detail_turns(const char *room);                          // it was on its way back into that chat's head, and turns round
 void detail_push(AzPage p);                                   // another page on it, from the side

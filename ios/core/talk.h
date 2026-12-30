@@ -30,8 +30,7 @@ typedef struct { int count; const Line *of[]; } Lines;        // counted
 typedef struct {                                              // how rows are read. Without the lock
   const char *root;                                           // of a thread: what answers it needn't say so
   const Folk *folk;
-  const void *const *near;                                    // items that are there already, for the faces in them
-  size_t near_count;
+  const RowsShown *near;                                      // items that are there already, for the faces in them: as they are at that moment, for they move as rows come
   bool wants;                                                 // somebody in it isn't known by name: the members are needed
 } Reading;
 const void *item_read(const Rows *r, uint32_t row, void *reading);   // as rows_apply calls it

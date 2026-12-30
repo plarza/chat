@@ -153,8 +153,9 @@ extern float bar_tall;                                        // how high the ba
 void kit_melt(Rect r, float whole, Color c, bool up);                      // what scrolls under a bar at the screen's edge: softer and paler towards it, without an edge
 void kit_fade(Rect r, Color c, bool up);                      // a page's ground behind a bar, and out of it
 float kit_empty(float w, float y, AzIcon icon, const char *title, const char *text);
-typedef struct { const char *title; bool close, back; const char *done; bool can; int what; } KitBar;   // of a sheet: what, what + 1, what + 2: close, back, done
+typedef struct { const char *title, *done; bool can; int what; } KitBar;   // of a sheet; what: done
 float kit_bar(float w, const KitBar *b, float alpha);
+void kit_grabber(float w);                                    // of a sheet: what says that it can be taken away by hand
 typedef struct { AzIcon icon; const char *title, *detail, *value; bool on, toggle, go, red, off, last; int what, n; const char *face, *face_id; } KitRow;   // icon AZ_NONE: none
 float kit_row(float x, float y, float w, const KitRow *r, float alpha);
 extern Color kit_ground;                                      // of the groups on a page that has light behind it; a 0: as ever

@@ -65,7 +65,7 @@ static void draw(void *of, float w, float h, Rect safe) {
     az_unclip();
   }
   az_scroll_area(&a->scroll, (Rect){0, top, w, h - top}, maxf(top + 4 + high + bottom - h, 0));
-  sheet_bar(w, who(&a->item->m), 1, 0, a->scroll.at, WHOLE_CLOSE);
+  sheet_bar(w, who(&a->item->m), 1, a->scroll.at);
   az_behind(flip((Rect){w - MARGIN - BAR - 8, SHEET_PAD - 8, BAR + 16, BAR + 16}));
   az_glass_button(flip_x(w - MARGIN - 22), SHEET_PAD + 22, 22, AZ_COPY, 18, 1, WHOLE_COPY, "Copy");
 }

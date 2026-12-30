@@ -24,18 +24,16 @@ static inline float sheet_words(float x, float y, float w, const char *text, flo
   return kit_words(x + (w - most) / 2, y, most, text, size, weight, c, true);
 }
 
-// ---- the head: what has scrolled that far melts away under it. `turned`: from the × to the way back, one going before the other comes
-static inline void sheet_bar(float w, const char *title, float titled, float turned, float scrolled, int what) {
+// ---- the head: what has scrolled that far melts away under it. No button: a finger down or to the right is the way out, and the grabber says so
+static inline void sheet_bar(float w, const char *title, float titled, float scrolled) {
   az_wash_out((Rect){0, 0, w, SHEET_HEAD + 24}, SHEET_HEAD * .5f, sheet_ground(), clampf(scrolled / 16, 0, 1), false);
-  float m = SHEET_PAD + BAR / 2, x = MARGIN + BAR / 2, k = clampf(fabsf(turned * 2 - 1), 0, 1);
-  bool back = turned > .5f;
-  az_behind(flip((Rect){MARGIN - 8, SHEET_PAD - 8, BAR + 16, BAR + 16}));
-  az_glass_button(flip_x(x), m, BAR / 2, back ? text_right ? AZ_RIGHT : AZ_LEFT : AZ_CLEAR, (back ? 18 : 14) * mixf(.5f, 1, k), 1, back ? what + 1 : what, back ? "Back" : "Close");
+  kit_grabber(w);
+  float m = SHEET_PAD + BAR / 2;
   if (!title || titled <= 0) return;
-  TextStyle t = {.size = sized(17), .weight = 600, .color = fade(theme.fg, titled), .flags = TEXT_CENTER, .max = w - 2 * (MARGIN + BAR + GAP)};
+  TextStyle t = {.size = sized(17), .weight = 600, .color = fade(theme.fg, titled), .flags = TEXT_CENTER, .max = w - 2 * MARGIN};
   while (t.size > 13 && az_text_width(title, t) > t.max) t.size -= .5f;
   az_text(w / 2, m + t.size * .355f, title, t);
-  if (titled > .5f) az_head((Rect){MARGIN + BAR + GAP, SHEET_PAD, t.max, BAR}, title);
+  if (titled > .5f) az_head((Rect){MARGIN, SHEET_PAD, t.max, BAR}, title);
 }
 
 // ---- the foot: the one thing to do, where the thumb is. `in`: how far it has come up
@@ -59,7 +57,7 @@ static inline float sheet_find_high(void) { return maxf(BAR, sized(17) + 27); }
 static inline void sheet_find(float w, const char *id, const char *text, const char *hint, int what, int ends) {
   float high = sheet_find_high(), m = SHEET_HEAD + high / 2, x = MARGIN + SHEET_PAD, tx = x + 28, right = w - MARGIN - (*text ? 44 : SHEET_PAD), foot = m + sized(17) * .355f;
   put_fill((Rect){MARGIN, SHEET_HEAD, w - 2 * MARGIN, high}, high / 2, sheet_card());
-  put_icon(AZ_SEARCH, x + 9, m, 17, theme.subtle);
+  put_icon(AZ_SEARCH, x + 9, m, 17 + az_press(what, 0), mix(theme.subtle, az_press(what, 0), theme.fg));
   TextStyle t = set(17, 400, theme.fg);
   t.max = right - tx;
   bool typing = az_typing_is(id);

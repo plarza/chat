@@ -10,7 +10,7 @@ Calm, native, exact: the elegance of Messages, not a copy of it, and nothing of 
 
 - **A conversation and the list** stand on the page's colour (`theme.main`). **Everything else** (settings, details, somebody, pickers) is a grouped page: ground `az_menu_ground` (light F2F2F7, dark black or, on a sheet, 1C1C1E), cards `az_menu_group` (light white, dark 1C1C1E, or 2C2C2E on a sheet) with corners of `CORNER`.
 - **Edges.** What scrolls under a bar melts: `kit_melt` / `az_wash_out`, a straight wash of 80 to 100 with no line, and it is still there behind the glass. Never an opaque band with an end.
-- **Glass** only for what floats over something that scrolls. Never glass on a card.
+- **Glass** only for what floats over something that scrolls. Never glass on a card. It is the system's own: no colour of ours over it and no line round it.
 - Nothing see-through lies on anything: pictures and letters are opaque.
 
 ## Lines
@@ -38,6 +38,8 @@ What can't be undone asks once, in a sheet (`open_choices` / `ask_…`) that com
 
 - Every spring is the engine's (`AZ_FEEL_*`, `feel.h`). No curve, delay or number of one's own.
 - **Things come out of what was touched and go back into it** (`AzCard`, `lift.h`); a picture that is in both places is one picture that travels.
+- **The way out is a finger**, to the right or down, anywhere. No menu, sheet or page has a ✕ or a button back; a sheet has a grabber.
+- In a chat: to the left answers, to the right leaves, and from the right edge to the left shows the times.
 - Under a finger all the way, caught at any moment, left at the finger's speed. Leaves past a quarter of the way or with a flick.
 - Nothing crosses: what goes, fades where it stands, and what comes takes its place.
 - One sign turns into another in place (+ turns 45° into ×), never two faded over each other half way.

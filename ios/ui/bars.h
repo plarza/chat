@@ -9,8 +9,7 @@ static inline float bar_round(float high) { return high <= 76 ? high / 2 : mixf(
 static inline void bar_glass(Rect r, float round, float alpha) {
   if (alpha <= .004f) return;
   if (alpha < .4f) az_fill(r, round, fade(theme.floating, .9f * alpha));   // glass can't fade: what comes or goes is its colour alone
-  else az_glass(r, round, (Glass){.kind = theme.dark ? GLASS_DARK : GLASS_LIGHT, .tint = fade(theme.floating, theme.dark ? .62f : .70f)});
-  az_stroke(r, round, .5f, fade(theme.line, alpha));
+  else az_glass(r, round, (Glass){.kind = theme.dark ? GLASS_DARK : GLASS_LIGHT, .tint = theme.dark ? (Color){} : (Color){0, 0, 0, .014f}});   // as the system's is: no colour of ours over it and no line round it, or nothing is seen through it and its rim has no light
 }
 // The same as something to touch: it gives a little under the finger.
 static inline Rect bar_piece(Rect r, int what, int n, float alpha) {

@@ -116,7 +116,7 @@ void keep_set_json(const char *name, const char *json) {
 
 // ---- how the app behaves
 
-Prefs prefs = {.swipe_to_reply = true, .reply_rightwards = true, .double_tap = true, .swipe_back = true, .haptics = true, .deleted = true, .updates = true, .previews = true};
+Prefs prefs = {.swipe_to_reply = true, .double_tap = true, .swipe_back = true, .haptics = true, .deleted = true, .updates = true, .previews = true};
 
 static const struct { const char *name; size_t at; } switches[] = {
   {"swipeToReply", offsetof(Prefs, swipe_to_reply)}, {"doubleTapToReact", offsetof(Prefs, double_tap)}, {"swipeBackAnywhere", offsetof(Prefs, swipe_back)},
@@ -128,8 +128,8 @@ static bool *in(Prefs *p, size_t i) { return (bool *)((char *)p + switches[i].at
 
 void prefs_load(void) {
   for (size_t i = 0; i < sizeof switches / sizeof *switches; i++) *in(&prefs, i) = keep_bool(switches[i].name, *in(&prefs, i));
-  const char *way = keep_text("replyDirection");
-  prefs.reply_rightwards = !way || !strcmp(way, "right");
+  const char *way = keep_text("replyWay");
+  prefs.reply_rightwards = way && !strcmp(way, "right");
   saved = prefs;
 }
 
@@ -137,7 +137,7 @@ void prefs_save(void) {
   for (size_t i = 0; i < sizeof switches / sizeof *switches; i++) {
     if (*in(&prefs, i) != *in(&saved, i)) keep_set_bool(switches[i].name, *in(&prefs, i));
   }
-  if (prefs.reply_rightwards != saved.reply_rightwards) keep_set_text("replyDirection", prefs.reply_rightwards ? "right" : "left");
+  if (prefs.reply_rightwards != saved.reply_rightwards) keep_set_text("replyWay", prefs.reply_rightwards ? "right" : "left");
   saved = prefs;
 }
 
@@ -150,7 +150,7 @@ int main(void) {
     testing = [[NSUserDefaults alloc] initWithSuiteName:name];
     // As the SwiftUI app left them.
     [testing setObject:@NO forKey:@"swipeToReply"];
-    [testing setObject:@"right" forKey:@"replyDirection"];
+    [testing setObject:@"right" forKey:@"replyWay"];
     [testing setObject:@YES forKey:@"linkPreviewsEncrypted"];
     [testing setObject:@{@"!a:b|$c": @"half “written” \\ / 👍🏽\nthing"} forKey:@"drafts"];
     [testing setObject:@{@"👍": @12} forKey:@"emoji.usage"];
@@ -160,14 +160,14 @@ int main(void) {
     // Only what is changed is written: the rest goes on following what is usual.
     prefs.haptics = false, prefs.reply_rightwards = false;
     prefs_save();
-    assert([[testing objectForKey:@"haptics"] isEqual:@NO] && [[testing objectForKey:@"replyDirection"] isEqual:@"left"] && ![testing objectForKey:@"showDeleted"]);
+    assert([[testing objectForKey:@"haptics"] isEqual:@NO] && [[testing objectForKey:@"replyWay"] isEqual:@"left"] && ![testing objectForKey:@"showDeleted"]);
 
     AzaArena arena = {};
     const AzaJson *drafts = keep_json(&arena, "drafts");
     assert(drafts && aza_same(aza_json_str(aza_json_get(drafts, "!a:b|$c")), AZA_STR("half “written” \\ / 👍🏽\nthing")));
     assert(aza_json_int(aza_json_get(keep_json(&arena, "emoji.usage"), "👍"), 0) == 12);
     assert(aza_same(aza_json_str(aza_json_at(keep_json(&arena, "emoji.recent"), 1)), AZA_STR("❤️")));
-    assert(!keep_json(&arena, "replyDirection") && !keep_json(&arena, "nothing"));
+    assert(!keep_json(&arena, "replyWay") && !keep_json(&arena, "nothing"));
     aza_arena_free(&arena);
 
     // What the SwiftUI app would read back, by its own casts.

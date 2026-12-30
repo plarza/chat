@@ -125,6 +125,7 @@ static void came(void *of, const char *problem, const Member *m, int n) {
 }
 static void draw(void *of, float w, float h, Rect safe);
 static bool step(void *of, float dt);
+static bool to_one(void *of);
 static void open_with(const char *room, const char *typed_) {
   if (at.turn && !at.leaves) return;
   if (at.turn) gone((void *)(uintptr_t)at.turn);
@@ -134,7 +135,7 @@ static void open_with(const char *room, const char *typed_) {
   at.people = directory_new();
   looks_for(typed_ ? typed_ : "");
   if (room) members(room, came, (void *)(uintptr_t)at.turn);
-  az_sheet_open((AzSheetPage){.name = room ? "Add people" : "New chat", .draw = draw, .step = step, .gone = gone, .back = leaves, .of = (void *)(uintptr_t)at.turn});
+  az_sheet_open((AzSheetPage){.name = room ? "Add people" : "New chat", .draw = draw, .step = step, .gone = gone, .back = leaves, .step_back = to_one, .of = (void *)(uintptr_t)at.turn});
 }
 void open_new_chat(void) { open_with(NULL, NULL); }
 void open_add_people(const char *room) { open_with(room, NULL); }
@@ -439,7 +440,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   sheet_melt(w, top - 8, at.scroll.at);
   sheet_find(w, FIELD, at.query, "Name or @address", NC_FIELD, NC_CLEAR);
   bool turns = !at.room;
-  sheet_bar(w, at.room ? "Add people" : g > .5f ? "New group" : "New chat", turns ? fabsf(g * 2 - 1) : 1, turns ? g : 0, 0, NC_BAR);
+  sheet_bar(w, at.room ? "Add people" : g > .5f ? "New group" : "New chat", turns ? fabsf(g * 2 - 1) : 1, 0);
   const char *does = at.room ? n == 1 ? say("Add %s", chosen(0)->name) : say("Add %d people", n) : n > 1 ? "Start group" : "Start chat";
   if (n) az_copy_text(at_foot, sizeof at_foot, does);         // what it says as it goes down is what it said
   sheet_do(w, h, safe, at_foot, n && !at.busy, at.rise.at, NC_BAR + 2);
@@ -448,15 +449,15 @@ static void draw(void *of, float w, float h, Rect safe) {
 
 // ---- touch
 
+static bool to_one(void *of) {                                // back from a group to one: whoever was picked for it isn't any more
+  if (at.room || !at.several) return false;
+  for (int i = 0; i < at.pick_count; i++) unpick(i);
+  return at.several = false, true;
+}
 void newchat_act(AzHot h) {
   const Listing *l;
   if (!at.turn) return;
   switch (h.what) {
-  case NC_BAR: az_sheet_close(); break;
-  case NC_BAR + 1:                                            // back to one: whoever was picked for the group isn't any more
-    for (int i = 0; i < at.pick_count; i++) unpick(i);
-    at.several = false;
-    break;
   case NC_BAR + 2: start(); break;
   case NC_GROUP: at.several = true, az_felt(AZ_TICK); break;
   case NC_FIELD: az_type_as(FIELD, at.query, false, AZ_FIELD_ADDRESS); break;

@@ -52,6 +52,7 @@ static void touch_once(const char *name) {                    // and nothing aft
   Rect r;
   az_lock();
   if (find(name, &r)) app.touch(AZ_TOUCH, r.x + r.w / 2, r.y + r.h / 2, now), app.touch(AZ_UP, r.x + r.w / 2, r.y + r.h / 2, now + .03);
+  else if (!strcmp(name, "Back") || !strcmp(name, "Close")) az_back();   // by hand it is a finger to the right
   else bad++, printf("nothing is called “%s”\n", name);
   az_unlock();
   frame();

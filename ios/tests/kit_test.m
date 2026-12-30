@@ -106,7 +106,7 @@ static void draw(float w, float h, float scale, double t, AzRect safe) {
     rows(y);
   } else if (page == 1) {
     kit_words(16, 96, w - 32, "The conversation under the bar goes on here, and fades out before it is read through what stands on it.", 16.5f, 400, theme.fg, false);
-    KitBar bar = {.title = "Share with", .close = true, .done = "Send", .can = true, .what = 30};
+    KitBar bar = {.title = "Share with", .done = "Send", .can = true, .what = 30};
     kit_bar(w, &bar, 1);
     float y = kit_empty(w, 200, AZ_MESSAGES_SQUARE, "No chats yet", "Whoever writes to you, or whom you write to, is found here.");
     kit_pill((AzRect){w / 2 - 60, y, 120, 44}, AZ_NONE, "New chat", PILL, true, 1, 3, 0);

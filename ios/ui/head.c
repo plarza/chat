@@ -1,9 +1,9 @@
-// The head of a conversation: pieces of glass over it. Back, with how many chats wait; who it is with, and whether they are here; search; what is pinned.
+// The head of a conversation: pieces of glass over it. What is pinned, who it is with, and searching it. The way back is a finger to the right, anywhere.
 #include "bars.h"
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { BACK = IN_HEAD, WHO, FACE_, PINNED };
+enum { SEARCH_ = IN_HEAD, WHO, FACE_, PINNED };
 enum { FEW = 32 };                                            // in a chat of no more it is said how many of them are here now
 static const float UNDER = 6;                      // room below the glass, and how far the ground fades out past that
 
@@ -12,7 +12,6 @@ typedef struct {
   const Talk *of;
   char room[256];
   double seen;
-  Spring wide, pins;                                          // of the button back; of the one for pins, 0 away, 1 there
   AzTurning under;
   char **others;                                              // who else is in a small chat
   int other_count, asked;                                     // asked: when it had so many members
@@ -82,7 +81,7 @@ static void round_button(float x, float y, AzIcon icon, float in, int what, int 
   float size = BAR * mixf(.6f, 1, in), a = clampf(in, 0, 1) * alpha;
   if (a < .01f) return;
   bar_piece((Rect){x + (BAR - size) / 2, y + (BAR - size) / 2, size, size}, what, n, a);
-  az_icon(icon, x + BAR / 2, y + BAR / 2, 16 * mixf(.6f, 1, in), fade(theme.muted, a));
+  az_icon(icon, x + BAR / 2, y + BAR / 2, 19 * mixf(.6f, 1, in), fade(theme.fg, a));
   if (in > .5f) az_hot((Rect){x, y, BAR, BAR}, what, n, name);
 }
 
@@ -91,44 +90,21 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   const Chat *r = room(id);
   Head *h = head_of(t, id);
   int n = (int)(h - heads);
-  bool thread = talk_root(t) != NULL, first = h->wide.at <= 0;
+  bool thread = talk_root(t) != NULL;
   float high = maxf(32, sized(17) * 1.2f + 12), face_ = thread ? 0 : 60, under_y = safe.y + (thread ? 6 : 55);   // the name, over which the face lies a little
-  float y = safe.y, x = MARGIN, m = y + BAR / 2, foot = under_y + high + UNDER;
+  float y = safe.y, foot = under_y + high + UNDER;
   // Solid: messages go under it cleanly, none is half read behind the name.
   kit_melt((Rect){0, 0, w, foot + 10}, safe.y, theme.main, false);
   az_behind((Rect){0, y - 8, w, foot - y + 16});
 
-  int waiting = thread ? 0 : rooms_waiting(id);
-  char count[8] = "";
-  if (waiting > 99) strcpy(count, "99+");
-  else if (waiting) snprintf(count, sizeof count, "%d", waiting);
-  TextStyle digits = {.size = sized(15), .weight = 600, .flags = TEXT_DIGITS, .color = fade(theme.accent, alpha)};
-  h->wide.to = waiting ? 12 + 11 + 6 + az_text_width(count, digits) + 14 : BAR;
-  if (first) h->wide.at = h->wide.to;
-  Rect back = {x, m - BAR / 2, h->wide.at, BAR};
-  bar_piece(back, BACK, n, alpha);
-  az_icon(AZ_LEFT, waiting ? x + 12 + 5.5f : x + back.w / 2 - 1, m, 19, fade(theme.fg, alpha));
-  if (waiting) {
-    az_clip(back);
-    az_text(x + 29, m + sized(5.4f), count, digits);
-    az_unclip();
-  }
-  az_hot(back, BACK, n, !waiting ? "Back" : waiting == 1 ? "Back, 1 chat waiting" : say("Back, %d chats waiting", waiting));
-  x += back.w + GAP;
-
-  // What is pinned on the right. Whoever it is with in the middle, as in a picture frame: a face, and the name under it.
-  h->pins.to = !thread && r && r->pinned_count > 0;
-  if (first) h->pins.at = h->pins.to;
-  float right = w - MARGIN, pins = clampf(h->pins.at, 0, 1);
   if (!r) return foot;
-  if (pins > .01f) {
-    const char *title = r->pinned_count > 1 ? say("%d pinned messages", r->pinned_count) : "Pinned message";
-    round_button(right - BAR, m - BAR / 2, AZ_PINS, h->pins.at, PINNED, n, title, alpha);
-    right -= (BAR + GAP) * pins;
+  if (!thread && !r->invite) {
+    round_button(MARGIN, y, AZ_PINS, 1, PINNED, n, r->pinned_count > 1 ? say("%d pinned messages", r->pinned_count) : r->pinned_count ? "Pinned message" : "Pinned messages, none", alpha);
+    round_button(w - MARGIN - BAR, y, AZ_SEARCH, 1, SEARCH_, n, "Search messages", alpha);
   }
   const char *name = thread ? "Thread" : r->name ? r->name : "", *under = under_name(h, r, thread);
   if (!under) under = "";
-  float in = 1.2f * az_sprung(WHO, n), side_ = maxf(x + 0, w - right) + GAP;
+  float in = 1.2f * az_sprung(WHO, n), side_ = MARGIN + (thread ? 0 : BAR + GAP);
   TextStyle big = {.size = sized(17), .weight = 640, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER};
   float sign = thread ? 0 : 13, has = minf(az_text_width(name, big), w - 2 * side_ - 28 - sign), wide = has + 28 + sign;
   Rect pill = {w / 2 - wide / 2, under_y, wide, high};
@@ -149,23 +125,14 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   return foot;
 }
 
-static bool step(float dt, double now) {
-  bool moving = false;
-  for (Head *h = heads; h < heads + 4; h++) {
-    if (!h->of || now - h->seen > 1) continue;
-    moving |= az_moves(&h->wide, dt, AZ_FEEL_QUICK);
-    moving |= az_moves(&h->pins, dt, AZ_FEEL_QUICK);
-  }
-  return moving;
-}
 static void act(AzHot hot, float x, float y) {
   if (hot.n < 0 || hot.n >= 4 || !*heads[hot.n].room) return;
   Head *h = heads + hot.n;
-  if (hot.what == BACK) go_back();
+  if (hot.what == SEARCH_) open_room_search(h->room);
   else if ((hot.what == WHO || hot.what == FACE_) && !talk_root(h->of)) open_info(h->room);
   else if (hot.what == PINNED) open_pinned(h->room);
 }
 void head_start(void) {
-  ui_part(&(Part){.from = IN_HEAD, .act = act, .step = step});
+  ui_part(&(Part){.from = IN_HEAD, .act = act});
   when_ended(ended);
 }

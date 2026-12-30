@@ -153,13 +153,16 @@ void rows_apply(RowsShown *s, const RowsChange *c, const void *(*make)(const Row
       }
       case ROWS_INSERT: {
         if (!e.count) break;
+        const void **made = aza_alloc_many(e.count, sizeof *made);   // while the list is whole: what is made may look at it
+        for (uint32_t k = 0; k < e.count; k++) made[k] = make(&c->rows, e.row + k, of);
         if (s->room - s->count < e.count) {
           size_t room = s->room * 2 > s->count + e.count ? s->room * 2 : s->count + e.count;
           s->items = aza_grow(s->items, aza_times(room, sizeof *s->items));
           s->room = room;
         }
         memmove(s->items + at + e.count, s->items + at, (s->count - at) * sizeof *s->items);
-        for (uint32_t k = 0; k < e.count; k++) s->items[at + k] = make(&c->rows, e.row + k, of);
+        memcpy(s->items + at, made, e.count * sizeof *made);
+        free(made);
         s->count += e.count;
         break;
       }

@@ -16,7 +16,7 @@ bool peek_step(Peek *p, float dt);
 void peek_free(Peek *p);
 
 // ==== between talk_page.c, held.c, lists.c and burst.c =============================================
-enum { HIT_CHOOSE = IN_TALK + 64, HIT_DOWN, HIT_DAY, HIT_CANCEL, HIT_MANY, HIT_FOUND, HIT_LISTED = IN_TALK + 128, HIT_CARD_OF, HIT_CALENDAR, HIT_CLOSES };
+enum { HIT_CHOOSE = IN_TALK + 64, HIT_DOWN, HIT_DAY, HIT_CANCEL, HIT_MANY, HIT_FOUND, HIT_LISTED = IN_TALK + 128, HIT_CARD_OF, HIT_CALENDAR };
 
 // ---- held.c: a message that is held, and what can be done with it
 typedef enum { DO_REPLY, DO_THREAD, DO_COPY, DO_FORWARD, DO_EDIT, DO_SELECT, DO_COPY_PHOTO, DO_SAVE, DO_PIN, DO_UNPIN, DO_LINK, DO_SEVERAL, DO_RETRY, DO_DELETE, DO_REACT, DO_MORE, DO_OTHERS } Do;   // OTHERS: what is done seldom, asked for by itself

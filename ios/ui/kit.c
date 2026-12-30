@@ -254,22 +254,16 @@ float kit_head(float w, float y, AzIcon icon, const char *title, const char *tex
 
 // ---- a sheet's bar
 
-static void round_button(float x, float y, AzIcon icon, float size, float a, int what, const char *name) {
-  float in = az_sprung(what, 0), r = BAR / 2 * (1 - .06f * in);
-  az_fill((Rect){x - r, y - r, 2 * r, 2 * r}, r, fade(theme.fg, ((theme.dark ? .11f : .065f) + .08f * az_press(what, 0)) * a));
-  az_icon(icon, x, y, size, fade(theme.fg, a));
-  if (a > .5f) az_hot((Rect){x - BAR / 2, y - BAR / 2, BAR, BAR}, what, 0, name);
-}
+void kit_grabber(float w) { az_fill((Rect){w / 2 - 18, 6, 36, 5}, 2.5f, fade(theme.fg, .2f)); }
 float kit_bar(float w, const KitBar *b, float a) {
   static const float TOP = 16;
   float m = TOP + BAR / 2, high = TOP + BAR + 12, left = MARGIN, right = w - MARGIN;   // told from the left; `side` turns it round
   if (a <= 0) return high;
   az_wash_out((Rect){0, 0, w, high + 24}, high * .4f, theme.main, a, false);
-  if (b->back) round_button(side(0, w, left, BAR) + BAR / 2, m, text_right ? AZ_RIGHT : AZ_LEFT, 17, a, b->what + 1, "Back"), left += BAR + GAP;
-  else if (b->close) round_button(side(0, w, left, BAR) + BAR / 2, m, AZ_X, 15, a, b->what, "Close"), left += BAR + GAP;
+  kit_grabber(w);
   if (b->done) {
     float wide = az_text_width(b->done, style(15, 600, theme.fg, 0)) + 36;
-    kit_pill((Rect){side(0, w, right - wide, wide), m - BAR / 2, wide, BAR}, AZ_NONE, b->done, PILL_FIRST, b->can, a, b->what + 2, 0);
+    kit_pill((Rect){side(0, w, right - wide, wide), m - BAR / 2, wide, BAR}, AZ_NONE, b->done, PILL_FIRST, b->can, a, b->what, 0);
     right -= wide + GAP;
   }
   if (!b->title) return high;

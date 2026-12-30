@@ -264,7 +264,7 @@ static void live_changed(void *of, RowsUpdate u, bool first) {
   RowsChange c;
   while (rows_next(&u, &c)) {
     if (c.view == 0) {
-      how.near = f->rows.items, how.near_count = f->rows.count;
+      how.near = &f->rows;
       rows_apply(&f->rows, &c, item_read, aza_snap_drop, &how);
     } else if (c.view == 1 && c.rows.count) {
       free(f->read);

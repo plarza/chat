@@ -138,8 +138,8 @@ static const Known *known(const Folk *f, uint64_t user) {
 static AzaStr face_near(const Reading *how, const Rows *r, AzaStr who) {
   for (uint32_t i = r->count; i--;)
     if (!rows_int(r, i, 1) && !rows_null(r, i, 8) && aza_same(rows_str(r, i, 6), who)) return rows_str(r, i, 8);
-  for (size_t i = how->near_count; i--;) {
-    const Item *o = how->near[i];
+  for (size_t i = how->near ? how->near->count : 0; i--;) {
+    const Item *o = how->near->items[i];
     if (o->kind == ITEM_MESSAGE && o->m.face && aza_same(aza_str(o->m.who), who)) return aza_str(o->m.face);
   }
   const Known *k = known(how->folk, aza_hash(who) | 1);
@@ -254,6 +254,13 @@ static void message_in(Put *p, const Rows *r, uint32_t n, Reading *how, Made *o)
   if (all.count && !(how->root && aza_same(rows_str(&all, 0, 0), aza_str(how->root)))) {
     Quote q;
     const Quote *at = quote_in(p, &all, &q);
+    AzaStr whose = rows_str(&all, 0, 2);
+    if (whose.length) {                                       // looked for on both passes: what it takes is counted on the first
+      AzaStr face = face_near(how, r, whose);
+      how->wants |= !face.at && !how->folk;
+      const char *kept = filled(p, face);
+      if (at) ((Quote *)at)->face = kept;
+    }
     m->reply = at ? at : &(const Quote){};
   }
   m->thread_count = (int)rows_int(r, n, 27);
@@ -358,7 +365,7 @@ static void copy_in(Put *p, const char *id, ItemKind kind, const Message *f, con
   m->reactions = reactions, m->readers = readers;
   if (f->reply) {
     Quote *q = space(p, sizeof *q), one = *f->reply;
-    one.event = text(p, one.event), one.who = text(p, one.who), one.name = text(p, one.name), one.text = text(p, one.text), one.still = text(p, one.still);
+    one.event = text(p, one.event), one.who = text(p, one.who), one.name = text(p, one.name), one.text = text(p, one.text), one.still = text(p, one.still), one.face = text(p, one.face);
     if (q) *q = one;
     m->reply = q;
   }
@@ -465,7 +472,7 @@ bool message_same(const Message *a, const Message *b, bool look) {
   for (int i = 0; i < a->reader_count; i++) if (!same_reader(a->readers + i, b->readers + i, look)) return false;
   if (a->reply) {
     const Quote *x = a->reply, *y = b->reply;
-    if (x->ready != y->ready || x->w != y->w || x->h != y->h || !same_text(x->event, y->event) || !same_text(x->who, y->who) || !same_text(x->name, y->name) || !same_text(x->text, y->text) || !same_text(x->still, y->still)) return false;
+    if (x->ready != y->ready || x->w != y->w || x->h != y->h || !same_text(x->event, y->event) || !same_text(x->who, y->who) || !same_text(x->name, y->name) || !same_text(x->text, y->text) || !same_text(x->still, y->still) || !same_text(x->face, y->face)) return false;
   }
   return same_texts(a->answers, b->answers, a->answer_count) && (!a->wave_count || !memcmp(a->wave, b->wave, (size_t)a->wave_count));
 }

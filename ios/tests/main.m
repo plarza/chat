@@ -128,6 +128,7 @@ static bool at(const char *what, float *x, float *y) {        // "120,400", or a
   int nth = mark && mark[1] >= '0' && mark[1] <= '9' ? atoi(mark + 1) : 0;
   if (nth || (mark && mark[1] == '0')) *mark = 0;
   const AzHot *h = named(name, nth);
+  if (!h && (!strcmp(name, "Close") || !strcmp(name, "Back"))) return az_lock(), az_back(), az_unlock(), false;   // by hand it is a finger to the right
   if (!h) return printf("nothing here is called “%s”\n", what), wrong++, false;
   *x = h->r.x + h->r.w / 2, *y = h->r.y + h->r.h / 2;
   return true;
@@ -303,7 +304,7 @@ static void viewer_check(void) {
   HOLDS(!strcmp(value_of("Photo from").text, "Photo 5 of 5"), "%s", value_of("Photo from").text);
   HOLDS(!there("Playback") && !there("AirPlay") && !app.actions(what, n, (const char *[4]){}, 4), "a photo has nothing of a video's");
   tap(360, 430), run(.05), tap(360, 430), rest(2);            // twice at a side: a photo is made larger
-  HOLDS(!there("Close"));
+  HOLDS(!there("Share"));
   az_lock(), az_back(), az_unlock(), rest(2);
 
   fake_say_as("!quantum:example.org", "{\"who\":\"kai\",\"kind\":\"video\",\"file\":\"words.mp4\",\"source\":\"mxc://demo/words.mp4\",\"thumb\":\"mxc://demo/lorenz.png\",\"w\":64,\"h\":64,\"lasts\":40000}");
@@ -317,9 +318,9 @@ static void viewer_check(void) {
   HOLDS(strstr(value_of("Position").text, " of 0:40"), "%s", value_of("Position").text);
   touched("Pause");
   double from = stands();
-  bool bars = there("Close");
+  bool bars = there("Share");
   tap(360, 430), run(.05), tap(360, 430), does(@"real .3");
-  HOLDS(fabs(stands() - from - 10) <= 1 && there("Close") == bars, "from %g to %g", from, stands());
+  HOLDS(fabs(stands() - from - 10) <= 1 && there("Share") == bars, "from %g to %g", from, stands());
   run(.8);
   tap(360, 430), run(.05), tap(360, 430), run(.05), tap(360, 430), does(@"real .3");   // a third touch goes on
   HOLDS(fabs(stands() - from - 30) <= 1, "from %g to %g", from, stands());
@@ -356,7 +357,7 @@ static void viewer_check(void) {
   double by = (stands() - from) / (CACurrentMediaTime() - t);
   touch(AZ_UP, 200, 430), run(.1);
   HOLDS(by > 1.5 && by < 2.4 && held - t < 2, "%.2f times", by);
-  HOLDS(there("Close"), "letting go is no touch");
+  HOLDS(there("Share"), "letting go is no touch");
 
   HOLDS(!there("AirPlay"));                                   // only where there is a television
   host_television = true, host_forget_all(), rest(1);
@@ -368,7 +369,7 @@ static void viewer_check(void) {
   HOLDS(there("Sound off"));
   az_lock(), az_back(), az_unlock(), rest(1);
   W = 402, H = 874, host_forget_all();
-  touched("Close"), rest(2);
+  az_lock(), az_back(), az_unlock(), rest(2);
   HOLDS(strstr(host_did, "routes 0") && strstr(host_did, "route button 0 0 0"), "%s", host_did);
   printf("%d wrong\n", wrong);
 }

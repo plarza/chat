@@ -89,7 +89,7 @@ void row_ground(Rect r, int what, int n, float alpha) {
 void look_field(Rect r, const char *id, const char *text, const char *hint, float alpha, int what, int ends) {
   put_piece(r, az_typing_is(id) ? 0 : what, 0, alpha);
   float m = r.y + r.h / 2, x = r.x + 14, tx = x + 27, foot = m + sized(17) * .352f, right = r.x + r.w - (ends && *text ? 44 : 14);
-  put_icon(AZ_SEARCH, x + 9, m, 16.5f + az_press(what, 0), fade(mix(theme.muted, az_press(what, 0), theme.fg), alpha));
+  put_icon(AZ_SEARCH, x + 9, m, 17 + az_press(what, 0), fade(theme.fg, alpha));
   TextStyle t = set(17, 400, fade(theme.fg, alpha));
   t.max = right - tx;
   bool typing = az_typing_is(id);
@@ -512,8 +512,9 @@ static void draw_row(const Row *row, float y, float a, int n) {
   Row it = *row;
   if (now) it.chat = now;
   if (row->kind == ROW_INVITE) return draw_invite(&it, at, a, n);
-  if (n >= 0) at.x += swiped_by(it.chat, n, at);
-  if (n >= 0) row_ground(at, CH_ROW, n, a);
+  float by = n >= 0 ? swiped_by(it.chat, n, at) : 0;
+  at.x += by;
+  if (n >= 0 && !by) row_ground(at, CH_ROW, n, a);            // pulled aside it isn't pressed: nothing grey goes along
   draw_chat(it.chat, NULL, at, a, n < 0 ? 0 : CH_ROW, n);
 }
 
@@ -777,8 +778,9 @@ static void draw_found(float top, float foot, float a) {
     if (y > foot || y + row < top) continue;
     const Chat *now = room(fits.is[i]->id);
     Rect at = {SIDE, y, W - 2 * SIDE, row};
-    at.x += swiped_by(now ? now : fits.is[i], i, at);
-    row_ground(at, CH_ROW, i, a);
+    float by = swiped_by(now ? now : fits.is[i], i, at);
+    at.x += by;
+    if (!by) row_ground(at, CH_ROW, i, a);
     draw_chat(now ? now : fits.is[i], term(), at, a, CH_ROW, i);
   }
   if (left) {
@@ -821,13 +823,13 @@ static bool asks_to_verify(void) { return you()->verified == 0; }
 static Spring verify;                                         // it comes and goes
 static Stands bar_;                                            // where the bar at the foot stands
 static float bar_top(float *field) {
-  float below = maxf(az_keyboard(), foot_at), high = maxf(BAR, sized(17) + 27);
+  float below = maxf(az_keyboard(), foot_at), high = maxf(48, sized(17) + 31);
   bar_ = kit_stands(below, foot_at);
   *field = H - below - bar_.over - high;
   return *field - 8 - clampf(verify.at, 0, 1) * 54 - clampf(seek.at, 0, 1) * (sifter_high() + 4);
 }
 static void draw_bar(void) {
-  float y, top = bar_top(&y), high = maxf(BAR, sized(17) + 27), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
+  float y, top = bar_top(&y), high = maxf(48, sized(17) + 31), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
   kit_melt((Rect){0, top - 32, W, H - top + 32}, foot_at * .7f, theme.main, true);
   az_keyboard_rides((Rect){0, top - 32, W, y + high + bar_.over - top + 32}, 32, theme.main);    // the system moves it with the keyboard
   az_behind((Rect){0, top, W, H - top});
@@ -844,13 +846,13 @@ static void draw_bar(void) {
   }
   if (s > .01f) sifter_draw(&sifter, term(), y - 4 - sifter_high(), W, ease(s, .5f, 1), CH_SIFT);   // once the last of the rows is out of its way
   const char *place = space_name(at_space());
-  look_field((Rect){bar_.side, y, W - 2 * bar_.side - BAR - 8, high}, FIELD, query, place ? say("Search %s", place) : "Search", 1, CH_FIELD, 0);
-  float x = W - bar_.side - BAR, m = y + high / 2;
+  look_field((Rect){bar_.side, y, W - 2 * bar_.side - high - 8, high}, FIELD, query, place ? say("Search %s", place) : "Search", 1, CH_FIELD, 0);
+  float x = W - bar_.side - high, m = y + high / 2;
   int what = about_to_search() ? CH_ENDS : CH_NEW;
-  put_piece((Rect){x, m - BAR / 2, BAR, BAR}, what, 0, 1);
-  if (s < .99f) put_icon(AZ_SQUARE_PEN, x + BAR / 2, m - 1, 17.5f * mixf(1, .6f, s), fade(theme.fg, 1 - s));
-  if (s > .01f) put_icon(AZ_X, x + BAR / 2, m, 15 * mixf(.6f, 1, s), fade(theme.fg, s));
-  put_hot((Rect){x, m - BAR / 2, BAR, BAR}, what, 0, what == CH_NEW ? "New chat" : "Stop searching");
+  put_piece((Rect){x, m - high / 2, high, high}, what, 0, 1);
+  if (s < .99f) put_icon(AZ_SQUARE_PEN, x + high / 2, m - 1, 17.5f * mixf(1, .6f, s), fade(theme.fg, 1 - s));
+  if (s > .01f) put_icon(AZ_X, x + high / 2, m, 15 * mixf(.6f, 1, s), fade(theme.fg, s));
+  put_hot((Rect){x, m - high / 2, high, high}, what, 0, what == CH_NEW ? "New chat" : "Stop searching");
   az_keyboard_ridden();
 }
 

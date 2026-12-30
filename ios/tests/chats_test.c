@@ -64,6 +64,7 @@ static void tells(void) {                                    // what is there, w
 }
 static bool tap(const char *name) {
   Rect r = place(name);
+  if (r.w <= 0 && (!strcmp(name, "Back") || !strcmp(name, "Close"))) return az_lock(), az_back(), az_unlock(), rest(), true;   // by hand it is a finger to the right
   if (r.w <= 0) return printf("nothing here is called “%s”\n", name), bad++, false;
   touch(AZ_TOUCH, r.x + r.w / 2, r.y + r.h / 2);
   for (int i = 0; i < 6; i++) frame(NULL);

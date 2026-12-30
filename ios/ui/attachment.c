@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { CLOSE = IN_VIEWER + 64, ORIGINAL = CLOSE + 4, STRIP, PLACE, ALL };
+enum { ORIGINAL = IN_VIEWER + 68, STRIP, PLACE, ALL };
 static const float TALLEST = 360, APART = 20, UNNAMED = 2.048f;
 
 typedef struct {
@@ -194,7 +194,7 @@ static void draw(void *of, float w, float h, Rect safe) {
     s->scroll.head = HEAD;
     az_scroll_area(&s->scroll, (Rect){0, 0, w, h}, maxf(p.y + s->scroll.at + maxf(h - safe.y - safe.h, 0) - h, 0));
   }
-  sheet_bar(w, NULL, 0, 0, s->scroll.at, CLOSE);
+  sheet_bar(w, NULL, 0, s->scroll.at);
 }
 static bool step(void *of, float dt) {
   Info *s = of;
@@ -223,11 +223,10 @@ static void gone(void *of) {
 }
 
 bool attachment_act(int what) {                               // viewer.c passes on what is ours in the range they share
-  if (what < CLOSE || !shown) return false;
+  if (what < ORIGINAL || !shown) return false;
   Attachment *a = its(shown);
-  if (what == CLOSE) shown = NULL, az_sheet_close();
-  else if (!a) return true;
-  else if (what == ORIGINAL) a->original = !a->original, az_felt(AZ_TICK);
+  if (!a) return true;
+  if (what == ORIGINAL) a->original = !a->original, az_felt(AZ_TICK);
   else if (what == STRIP) a->strip = !a->strip, az_felt(AZ_TICK);
   else if (what == PLACE) host_open(say("https://maps.apple.com/?ll=%.6f,%.6f", a->lat, a->lon));
   else if (what == ALL) shown->all = !shown->all;
