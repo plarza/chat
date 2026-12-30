@@ -5,7 +5,7 @@
 #include "task.h"
 #include <stdlib.h>
 
-enum { ROWS = 2048, HASHED = 4096, PAGES = 16, LEFT = 32, SOON = 16, GLIDES = 64, BATCH = 16, MANY = 256, SEEN = 128 };
+enum { ROWS = 2048, HASHED = 4096, PAGES = 16, LEFT = 32, SOON = 16, GLIDES = 64, BATCH = 16, MANY = 256, SEEN = 128, WANTS = 64 };
 static const float TOP = 8, FOOT = 8;                         // clear of the bars at its ends
 static const float REPLIES = 55, LANE = 64;                   // points a message is pulled to answer it; the room its sign has
 static const float FLIES = .30f, LANDS = .12f;                // a message on its way out of the field; and until its bubble is there
@@ -24,6 +24,7 @@ typedef struct {
   int64_t page;
   uint32_t used;
   int next;                                                   // of the same hash, + 1
+  const Line *newer;                                          // what it is by now, being laid out on the other thread; until then it is shown as it was
 } Row;
 static Row rows[ROWS];
 static int heads[HASHED], clock_;
@@ -50,6 +51,13 @@ struct TalkPage {
   bool has_back, at_end;
   // what came
   uint64_t newest;
+  const Line **live;                                          // of what is live, all that the list has: a long message that comes is laid out first, and what comes after it waits
+  int live_count;
+  int64_t remade[8];                                          // pages with a row that has been laid out anew since
+  int remade_count;
+  bool jumps, quietly;                                        // it goes elsewhere: this frame may take what it needs. quietly: how what waits came
+  uint64_t at_once;                                           // yours, sent just now: it stands there in the next frame, however long it is
+  uint64_t draft;                                             // the long text that is being written, laid out as it is typed
   New *fresh;
   int fresh_count, fresh_room;
   uint64_t from_new;                                          // everything after this line counts as new, if it isn't seen as it opens
@@ -80,7 +88,7 @@ static TalkPage *open_[PAGES];
 static struct { uint64_t talk, newest; AzSpot spot; } left_[LEFT];
 static int left_next;
 static struct { char *room; Search *s; int at; } handed;      // a search for a chat that isn't open yet
-static AzaSignal *work;
+static AzaSignal *work, *soon;                                // for the thread that lays all pages out, and the one whose work is waited for
 
 static bool alive(const TalkPage *p) {
   for (int i = 0; i < PAGES; i++)
@@ -115,15 +123,38 @@ static void empty_row(Row *r) {
   while (*at && *at != me) at = &rows[*at - 1].next;
   if (*at) *at = r->next;
   bubble_drop(r->bubble);
-  aza_snap_drop(r->line);
+  aza_snap_drop(r->line), aza_snap_drop(r->newer);
   *r = (Row){};
 }
 static bool looks_same(BubbleLook a, BubbleLook b) { return a.rows == b.rows && a.width == b.width && a.text == b.text && a.right == b.right; }
 static bool fits(const Row *r, const Line *l, BubbleLook k) { return looks_same(r->look, k) && (r->line == l || line_same(r->line, l)); }
+// More words than are laid out while a frame is drawn: it can take several frames' time, in writing whose words the system has to set one by one.
+static bool is_long(const Line *l) {
+  const Message *m = l->kind == LINE_MESSAGE && l->item ? &l->item->m : NULL;
+  return m && ((m->text && strnlen(m->text, WORDS_AT_ONCE + 1) > WORDS_AT_ONCE) || (m->html && strnlen(m->html, WORDS_AT_ONCE + 1) > WORDS_AT_ONCE));
+}
+static struct { TalkPage *p; int64_t page; const Line *line; } wants[WANTS];   // long ones nothing is there of yet, the first asked for first
+static int want_count;
+static void wants_line(TalkPage *p, int64_t page, const Line *l) {
+  for (int i = 0; i < want_count; i++)
+    if (wants[i].p == p && wants[i].line->key == l->key) {
+      if (wants[i].line != l) aza_snap_drop(wants[i].line), wants[i].line = aza_snap_hold(l);
+      return;
+    }
+  if (want_count == WANTS) return;                            // it is asked for again
+  wants[want_count++] = (typeof(*wants)){p, page, aza_snap_hold(l)};
+  aza_raise(soon);
+}
 // `made`: a bubble that was laid out elsewhere already, or NULL.
 static Row *row_of(TalkPage *p, int64_t page, const Line *l, Bubble *made) {
   int i = find_row(p->id, l->key);
   Row *r = i < 0 ? NULL : rows + i;
+  if (r && !made && !fits(r, l, p->look) && looks_same(r->look, p->look) && is_long(l)) {   // as it was, for the few frames until it is what it became
+    if (r->newer != l) aza_snap_drop(r->newer), r->newer = aza_snap_hold(l);
+    r->on = p, r->page = page, r->used = frame;
+    wants_line(p, page, l);
+    return r;
+  }
   if (r && fits(r, l, p->look)) {
     if (r->line != l) aza_snap_drop(r->line), r->line = aza_snap_hold(l);
     if (made) bubble_drop(made);
@@ -141,6 +172,7 @@ static Row *row_of(TalkPage *p, int64_t page, const Line *l, Bubble *made) {
     } else bubble_drop(r->bubble), aza_snap_drop(r->line);
     r->line = aza_snap_hold(l), r->bubble = made, r->look = p->look;
   }
+  if (r->newer && (r->newer == l || line_same(r->newer, l))) aza_snap_drop(r->newer), r->newer = NULL;
   r->on = p, r->page = page, r->used = frame;
   return r;
 }
@@ -150,9 +182,10 @@ static Row *touched(int n) { return n >= 0 && n < ROWS && rows[n].line && alive(
 
 static int its_pages(void *of) { return talk_pages(((TalkPage *)of)->talk); }
 static int64_t its_page(void *of, int i) { return talk_page(((TalkPage *)of)->talk, i); }
+static const Line *const *lines_of(TalkPage *p, int64_t page, int *n) { return page == LIVE ? *n = p->live_count, p->live : talk_lines(p->talk, page, n); }
 static const Line *line_at(TalkPage *p, int64_t page, int row) {
   int n;
-  const Line *const *l = talk_lines(p->talk, page, &n);
+  const Line *const *l = lines_of(p, page, &n);
   return row >= 0 && row < n ? l[row] : NULL;
 }
 static void all_changed(TalkPage *p, bool quiet) {
@@ -170,11 +203,17 @@ static void looks_now(TalkPage *p, float w) {
   bubble_look_name(k, p->named);
   p->laid_count = 0, p->measured = LIVE, p->all_measured = false;
 }
+static void row_remade(TalkPage *p, int64_t page) {           // the list asks again how high its rows are
+  for (int i = 0; i < p->remade_count; i++)
+    if (p->remade[i] == page || p->remade[i] < 0) return;
+  if (p->remade_count == sizeof p->remade / sizeof *p->remade) p->remade_count = 0, page = -1;   // all of them
+  p->remade[p->remade_count++] = page;
+}
 static float its_tall(void *of, int64_t page, float w) {
   TalkPage *p = of;
   if (page == LIVE) {
     int n;
-    return talk_lines(p->talk, page, &n), n * 56.f;
+    return lines_of(p, page, &n), n * 56.f;
   }
   PageTall t = talk_page_tall(p->talk, page, p->named);
   return t.known ? t.tall : bubble_guess(&t, p->look, p->dm);
@@ -191,26 +230,37 @@ static void looks_new(TalkPage *p, float w) {                 // another width, 
 }
 static int its_rows(void *of, int64_t page) {
   int n;
-  return talk_lines(((TalkPage *)of)->talk, page, &n), n;
+  return lines_of(of, page, &n), n;
 }
 static uint64_t its_key(void *of, int64_t page, int row) {
   const Line *l = line_at(of, page, row);
   return l ? l->key : 0;
 }
+static float long_guess(const Line *l, BubbleLook k) {
+  const char *s = l->item->m.text ? l->item->m.text : "";
+  size_t n = strnlen(s, WORDS_SHOWN), letters = 0;
+  for (size_t i = 0; i < n; i++) letters += (s[i] & 0xc0) != 0x80;
+  float em = 16.5f * k.text;
+  return ceilf(letters * .5f * em / maxf(k.width - 125, 80)) * em * 1.22f + 32;
+}
 static float its_high(void *of, int64_t page, int row, float w) {
-  const Line *l = line_at(of, page, row);
-  return l ? bubble_high(row_of(of, page, l, NULL)->bubble) : 0;
+  TalkPage *p = of;
+  const Line *l = line_at(p, page, row);
+  if (!l) return 0;
+  // A long one that is further on is guessed until the other thread has it: it isn't seen yet, and nothing that is moves by it.
+  if (!p->jumps && p->looked && l->key != p->at_once && find_row(p->id, l->key) < 0 && is_long(l)) return wants_line(p, page, l), long_guess(l, p->look);
+  return bubble_high(row_of(p, page, l, NULL)->bubble);
 }
 static void its_near(void *of, int64_t from, int64_t to) {
   TalkPage *p = of;
   if (p->near_from == from && p->near_to == to) return;
   p->near_from = from, p->near_to = to;
   talk_near(p->talk, from, to);
-  aza_raise(work);
+  aza_raise(soon);
 }
 static int64_t time_at(TalkPage *p, int64_t page, int row) {  // of a day's line or a notice: of what comes after it
   int n;
-  const Line *const *l = talk_lines(p->talk, page, &n);
+  const Line *const *l = lines_of(p, page, &n);
   for (int i = maxf(row, 0); i < n; i++)
     if (l[i]->item) return l[i]->item->at;
   for (int i = n; i--;)
@@ -284,6 +334,7 @@ static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
   Row *q = row_of(p, page, l, NULL);
   int n = (int)(q - rows);
   q->at = r;
+  if (fabsf(r.h - bubble_high(q->bubble)) > .5f) row_remade(p, page), az_more();   // it was guessed, and is seen already
   if ((held_key() && held_key() == q->key) || p->flight.key == q->key) return;   // it is up, or on its way here
   float x = r.x, in = clampf(p->chooses.at, 0, 1);
   bool can = in > 0 && can_choose(l);
@@ -321,6 +372,12 @@ static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
   if (p->choosing) az_hot(r, HIT_CHOOSE, n, can ? say("%s, %s", chosen_at(p, q->key) >= 0 ? "Chosen" : "Not chosen", bubble_spoken(q->bubble)) : NULL);   // over all that is on it
 }
 
+static int index_of(const Line *const *l, int n, uint64_t key) {
+  while (n--)
+    if (l[n]->key == key) return n;
+  return -1;
+}
+
 // ==== going somewhere ==============================================================================
 
 static void view_now(TalkPage *p) {
@@ -335,6 +392,7 @@ static void to_latest(TalkPage *p) {
   put_text(&p->jump, NULL), put_text(&p->lit, NULL);
   forget_new(p);
   p->has_back = false;
+  p->jumps = true;
   az_long_end(p->list, glides(p));
 }
 static void lights(TalkPage *p, const char *event) {
@@ -356,7 +414,7 @@ static bool is_near(TalkPage *p, int64_t page, uint64_t key) {   // within a few
       int rows_, first = i == at ? row : way > 0 ? 0 : -1;
       int64_t its = talk_page(p->talk, i);
       if (way < 0 ? its < page : its > page) break;
-      const Line *const *l = talk_lines(p->talk, its, &rows_);
+      const Line *const *l = lines_of(p, its, &rows_);
       if (first < 0) first = rows_ - 1;
       for (int k = first; k >= 0 && k < rows_ && left-- > 0; k += way)
         if (l[k]->key == key) return true;
@@ -364,6 +422,7 @@ static bool is_near(TalkPage *p, int64_t page, uint64_t key) {   // within a few
   return false;
 }
 static void shows(TalkPage *p, int64_t page, uint64_t key, AzAt at) {
+  p->jumps = true;
   if (glides(p) && !is_near(p, page, key) && !p->has_back) p->back = az_long_spot(p->list), p->has_back = true;
   az_long_show(p->list, page, key, at, glides(p));
 }
@@ -386,6 +445,9 @@ static void jumps(TalkPage *p) {
     put_text(&p->jump, NULL);
     return say_problem("That message isn’t in this chat any more");
   }
+  int live;
+  const Line *const *given = lines_of(p, LIVE, &live);
+  if (page == LIVE && index_of(given, live, key) < 0) return;   // it comes in a moment
   char *to = p->jump;
   p->jump = NULL;
   put_text(&p->shown, to);
@@ -404,6 +466,7 @@ void talk_page_go(void *of, const char *event) {
 }
 static void goes_down(TalkPage *p) {                          // back to where you were, then to what names you, then to the latest
   int at = -1;
+  p->jumps = true;
   for (int i = 0; i < p->fresh_count && at < 0; i++)
     if (p->fresh[i].mention) at = i;
   if (p->has_back) {
@@ -413,7 +476,7 @@ static void goes_down(TalkPage *p) {                          // back to where y
     uint64_t key = p->fresh[at].key;
     memmove(p->fresh + at, p->fresh + at + 1, (size_t)(--p->fresh_count - at) * sizeof *p->fresh);
     int n;
-    const Line *const *l = talk_lines(p->talk, LIVE, &n);
+    const Line *const *l = lines_of(p, LIVE, &n);
     for (int i = 0; i < n; i++)
       if (l[i]->key == key && l[i]->item) lights(p, l[i]->item->m.event);
     az_long_show(p->list, LIVE, key, AZ_AT_MIDDLE, glides(p));
@@ -430,17 +493,12 @@ static void arrived(TalkPage *p, const Line *const *l, int from, int n) {
     p->fresh[p->fresh_count++] = (New){l[i]->key, l[i]->for_you};
   }
 }
-static int index_of(const Line *const *l, int n, uint64_t key) {
-  while (n--)
-    if (l[n]->key == key) return n;
-  return -1;
-}
 static void seen_now(TalkPage *p) {                           // what has come into sight isn't new any more
   if (!p->fresh_count) return;
   AzSeen seen[SEEN];
   int k = az_long_seen(p->list, seen, SEEN), n, kept = 0;
   if (!k || seen[k - 1].page != LIVE) return;
-  const Line *const *l = talk_lines(p->talk, LIVE, &n);
+  const Line *const *l = lines_of(p, LIVE, &n);
   for (int i = 0; i < p->fresh_count; i++)
     if (index_of(l, n, p->fresh[i].key) > seen[k - 1].row) p->fresh[kept++] = p->fresh[i];
   p->fresh_count = kept;
@@ -451,10 +509,10 @@ static int last_said(const Line *const *l, int n) {
 }
 static void opens(TalkPage *p) {
   if (p->opened || !talk_ready(p->talk)) return;
-  p->opened = true;
+  p->opened = p->jumps = true;
   p->opened_at = az_time();
   int n;
-  const Line *const *l = talk_lines(p->talk, LIVE, &n);
+  const Line *const *l = lines_of(p, LIVE, &n);
   int last = last_said(l, n);
   p->newest = last >= 0 ? l[last]->key : 0;                   // what comes after this is new
   if (p->jump) return;
@@ -477,13 +535,48 @@ static void takes_off(TalkPage *p, const Line *l) {
   write_words_at(&from);
   p->flight = (typeof(p->flight)){l->key, took_off = az_time(), from};
 }
+// What the list is given of what is live: all of it, but a long message that comes only once it is laid out. Then its row comes in whole, some milliseconds later, and
+// those after it wait for it. True: there is another line, or one less.
+static bool takes_in(TalkPage *p, bool quiet, bool changed) {
+  int n, m = 0;
+  const Line *const *l = talk_lines(p->talk, LIVE, &n);
+  const Line **now = aza_alloc_many((size_t)n + 1, sizeof *now);
+  bool first = !p->looked || !p->opened, waits = false, other = false;
+  for (int i = 0, near = 0; i < n; i++) {
+    int at = near < p->live_count && p->live[near]->key == l[i]->key ? near : index_of(p->live, p->live_count, l[i]->key);
+    if (at >= 0) near = at + 1;
+    if (!first && at < 0 && says(l[i])) {
+      const Message *of = l[i]->item ? &l[i]->item->m : NULL;
+      bool own = of && of->mine && (of->sending || of->txn), much = is_long(l[i]);
+      int there = much ? find_row(p->id, l[i]->key) : -1;
+      bool laid = there >= 0 && looks_same(rows[there].look, p->look);
+      if (own && much) p->at_once = l[i]->key;
+      if (much && !own && !laid) {
+        wants_line(p, LIVE, l[i]);
+        while (!waits && m && (now[m - 1]->kind == LINE_DAY || now[m - 1]->kind == LINE_NEW) && index_of(p->live, p->live_count, now[m - 1]->key) < 0) aza_snap_drop(now[--m]);   // its day comes with it
+        waits = true;
+      }
+      if (waits && !own) continue;
+    }
+    other |= at != m;
+    now[m++] = aza_snap_hold(l[i]);
+  }
+  other |= m != p->live_count;
+  if (waits && changed) p->quietly = quiet;
+  for (int i = 0; i < p->live_count; i++) aza_snap_drop(p->live[i]);
+  free(p->live);
+  p->live = now, p->live_count = m;
+  return other;
+}
 static void sync(TalkPage *p) {
   view_now(p);
   int64_t changed[64];
   bool quiet = false;
   int n = talk_changes(p->talk, changed, 64, &quiet), count;
-  if (n) {
-    const Line *const *l = talk_lines(p->talk, LIVE, &count);
+  bool other = takes_in(p, quiet, n > 0), told = false;
+  if (!n) quiet = p->quietly;
+  if (n || other || p->remade_count) {
+    const Line *const *l = lines_of(p, LIVE, &count);
     int last = last_said(l, count);
     uint64_t was = p->newest;
     p->newest = last >= 0 ? l[last]->key : 0;
@@ -491,6 +584,7 @@ static void sync(TalkPage *p) {
     bool sent = p->opened && m && m->mine && (m->sending || m->txn) && p->newest != was;   // written here; it may have gone out already
     bool moves = p->looked && p->opened && !az_still && !quiet && (p->at_end || sent);
     for (int i = 0; i < n; i++) {
+      told |= changed[i] < 0 || changed[i] == LIVE;
       if (changed[i] >= 0) {
         az_long_changed(p->list, changed[i], changed[i] != LIVE || !moves);
         p->all_measured = false, p->measured = LIVE;          // it isn't as tall as it was, maybe
@@ -501,29 +595,35 @@ static void sync(TalkPage *p) {
       all_changed(p, !moves);
       p->laid_count = 0, p->all_measured = false, p->measured = LIVE;
     }
+    if (other && !told) az_long_changed(p->list, LIVE, !moves);
+    for (int i = 0; i < p->remade_count; i++)
+      if (p->remade[i] < 0) all_changed(p, true); else az_long_changed(p->list, p->remade[i], p->remade[i] != LIVE || !moves);
+    p->remade_count = 0;
     if (sent && p->looked && !az_still) takes_off(p, l[last]);
     if (sent && !p->at_end) to_latest(p);
     else if (p->opened && !p->at_end && was && p->newest != was) {
       int from = index_of(l, count, was);
       if (from >= 0) arrived(p, l, from + 1, count);
     }
-    aza_raise(work);
+    aza_raise(work), aza_raise(soon);
   }
   opens(p);
   jumps(p);
 }
 
 // ==== laid out ahead ===============================================================================
-// One thread for all of it: first the pages that will be wanted soon, then, once nothing moves, every page there is, so that how far it is to any day is known and not
-// guessed. That is done once for a chat and a width: talk.c keeps it.
+// One thread for what is waited for: long messages, then the pages that will be wanted soon. Another, for nobody, lays out every page there is once nothing moves, so that
+// how far it is to any day is known and not guessed. That is done once for a chat and a width: talk.c keeps it.
 
+void talk_hold(Talk *t), talk_drop(Talk *t);                  // core/talk.h: for as long as something is under way for it
 static void let_go(TalkPage *p);
 static bool lays_page(TalkPage *p, int64_t page) {            // with the lock; gives it back meanwhile
   BubbleLook k = p->look;
-  p->refs++;
+  Talk *t = p->talk;
+  p->refs++, talk_hold(t);                                    // the page may be left meanwhile, which closes the chat at once
   az_unlock();
   int n = 0;
-  const Line **l = talk_lines_quietly(p->talk, page, &n);
+  const Line **l = talk_lines_quietly(t, page, &n);
   Bubble *made[BATCH];
   for (int i = 0; i < n; i += BATCH) {
     int all = n - i < BATCH ? n - i : BATCH;
@@ -537,7 +637,7 @@ static bool lays_page(TalkPage *p, int64_t page) {            // with the lock; 
   }
   if (l) lines_free(l, n);
   az_lock();
-  let_go(p);
+  talk_drop(t), let_go(p);
   return true;
 }
 static bool lays_ahead(TalkPage *p) {
@@ -564,11 +664,12 @@ static bool measures(TalkPage *p) {
   BubbleLook k = p->look;
   char named[32];
   memcpy(named, p->named, sizeof named);
-  p->refs++;
+  Talk *t = p->talk;
+  p->refs++, talk_hold(t);
   for (int i = 0; i < n && p->rests && !p->gone && looks_same(k, p->look); i++) {
     az_unlock();
     int count = 0;
-    const Line **l = talk_lines_quietly(p->talk, some[i], &count);
+    const Line **l = talk_lines_quietly(t, some[i], &count);
     float tall = 0;
     for (int j = 0; j < count; j++) {
       Bubble *b = bubble_new(l[j], k);
@@ -583,17 +684,62 @@ static bool measures(TalkPage *p) {
     talk_measured(p->talk, some[i], tall, named);
     az_long_known(p->list, some[i], tall);
   }
-  let_go(p);
+  talk_drop(t), let_go(p);
+  return true;
+}
+static bool lays_long(void) {                                 // the first of those that are wanted
+  if (!want_count) return false;
+  auto w = wants[0];
+  memmove(wants, wants + 1, (size_t)--want_count * sizeof *wants);
+  TalkPage *p = w.p;
+  BubbleLook k = p->look;
+  int at = find_row(p->id, w.line->key);
+  if (at < 0 || !fits(rows + at, w.line, k)) {
+    p->refs++;
+    az_unlock();
+    Bubble *b = bubble_new(w.line, k);
+    az_lock();
+    if (!p->gone && looks_same(k, p->look)) row_of(p, w.page, w.line, b); else bubble_drop(b);
+    row_remade(p, w.page);
+    let_go(p);
+  } else row_remade(p, w.page);
+  aza_snap_drop(w.line);
+  az_wake();
+  return true;
+}
+// A long text is laid out while it is typed, and thrown away: the system keeps the words it has set, and as it is sent it is there in a frame.
+static struct { char *text; BubbleLook look; } typed;
+static void is_typed(TalkPage *p, const char *s) {
+  if (strnlen(s, WORDS_AT_ONCE + 1) <= WORDS_AT_ONCE) return;
+  uint64_t is = aza_hash(aza_str(s));
+  if (is == p->draft) return;
+  p->draft = is;
+  put_text(&typed.text, s);
+  typed.look = p->look;
+  aza_raise(soon);
+}
+static bool lays_typed(void) {
+  if (!typed.text) return false;
+  auto t = typed;
+  typed.text = NULL;
+  az_unlock();
+  Item i = {.id = "", .kind = ITEM_MESSAGE, .m = {.who = "", .name = "", .text = t.text, .said = SAID_TEXT, .mine = true, .gone = -1}};
+  Line *l = aza_snap_new(sizeof *l, NULL);
+  *l = (Line){.kind = LINE_MESSAGE, .item = &i, .tail = true};
+  bubble_drop(bubble_new(l, t.look));
+  aza_snap_drop(l);
+  free(t.text);
+  az_lock();
   return true;
 }
 static void works(void *of) {
+  bool first = of;                                            // the one that is waited for
   for (;;) {
-    aza_wait(work, NULL, AZA_FOREVER);
+    aza_wait(first ? soon : work, NULL, AZA_FOREVER);
     az_lock();
     for (bool more = true; more;) {
-      more = false;
-      for (int i = 0; i < PAGES && !more; i++) more = open_[i] && lays_ahead(open_[i]);
-      for (int i = 0; i < PAGES && !more; i++) more = open_[i] && measures(open_[i]);
+      more = first && (lays_long() || lays_typed());
+      for (int i = 0; i < PAGES && !more; i++) more = open_[i] && (first ? lays_ahead(open_[i]) : measures(open_[i]));
       if (!more) break;
       az_unlock();                                            // whoever draws goes first
       az_lock();
@@ -803,6 +949,7 @@ static void follows(TalkPage *p, const char *url) {
   else open_address(url);
   aza_free(&b);
 }
+static void follows_there(void *of, const char *url) { if (alive(of)) follows(of, url); }   // from a sheet: the page may be gone
 static const Item *part_item(const Line *l, int i) { return l->photo_count ? i >= 0 && i < l->photo_count ? l->photos[i] : l->photos[0] : l->item; }
 static bool where(void *of, const Item *i, Rect *r) {         // of a photo, for the viewer to go back into
   TalkPage *p = of;
@@ -881,6 +1028,7 @@ static void act(AzHot h, float x, float y) {
   case HIT_FILE: host_look(m->media.source, m->file, NULL); break;
   case HIT_CARD: if (l->link) follows(p, l->link->url); break;
   case HIT_LINK: follows(p, bubble_link(q->bubble, part)); break;
+  case HIT_ALL: open_whole(l->item, p->w, follows_there, p); break;
   case HIT_THREAD: if (m->event) go_thread(p->room, m->event); break;
   case HIT_RETRY: talk_retry(p->talk, l->item), az_felt(AZ_TICK); break;
   case HIT_READERS: reads_who(p, l); break;
@@ -927,7 +1075,7 @@ static bool holds(TalkPage *p, Row *q, int what, float x, float y, const AzHand 
     int part = bubble_part(q->bubble, what, x - q->at.x, y - q->at.y);
     if (part >= 0 && part < m->reaction_count) return az_felt(AZ_GRAB), open_reactors(p->room, m->reactions + part), true;
   }
-  Held h = {.line = l, .item = l->item, .photo = -1, .look = p->look, .in_thread = p->root, .can_pin = p->can_pin, .did = performs, .where = lies_at, .of = p};
+  Held h = {.line = l, .bubble = q->bubble, .item = l->item, .photo = -1, .look = p->look, .in_thread = p->root, .can_pin = p->can_pin, .did = performs, .where = lies_at, .of = p};
   h.at = bubble_lift(q->bubble, &h.round);
   if (h.at.w <= 0) return false;
   if (l->photo_count) {                                       // one photo of several: the one under the finger
@@ -1022,7 +1170,11 @@ static uint64_t which(int what, int n) {
   Row *q = what <= HIT_CHOOSE ? touched(n) : NULL;
   return q ? q->key : 0;
 }
-static AzValue value(int what, int n) { return (AzValue){.kind = AZ_BUTTON, .on = what == HIT_CHOOSE && touched(n) && chosen_at(rows[n].on, rows[n].key) >= 0}; }
+static AzValue value(int what, int n) {
+  const Row *q = what == HIT_ROW || what == HIT_CHOOSE ? touched(n) : NULL;
+  bool heads = what == HIT_ROW && q && (q->line->kind == LINE_DAY || q->line->kind == LINE_NEW);   // whoever listens goes from day to day by these
+  return (AzValue){.kind = heads ? AZ_HEADED : AZ_BUTTON, .on = what == HIT_CHOOSE && q && chosen_at(q->on, q->key) >= 0};
+}
 
 // ==== a frame ======================================================================================
 
@@ -1128,7 +1280,7 @@ static void looks_ahead(TalkPage *p) {                        // a few rows on, 
   for (int way = -1; way <= 1; way += 2) {
     AzSeen from = seen[way < 0 ? 0 : n - 1];
     int count;
-    const Line *const *l = talk_lines(p->talk, from.page, &count);
+    const Line *const *l = lines_of(p, from.page, &count);
     for (int i = from.row + way, k = 0; i >= 0 && i < count && k < SOON; i += way, k++) {
       int at = find_row(p->id, l[i]->key);
       if (at >= 0) bubble_soon(rows[at].bubble);
@@ -1148,10 +1300,11 @@ static void draw_list(TalkPage *p, Rect view, float head, float foot) {
   if (p->flight.key && az_time() - p->flight.since >= FLIES) p->flight.key = 0;   // from this frame on its row draws it again
   sync(p);
   az_long_draw(p->list, view, head + TOP, foot + FOOT);
+  p->jumps = false;
   bool end = az_long_at_end(p->list);
   if (p->from_new) {
     int n;
-    const Line *const *l = talk_lines(p->talk, LIVE, &n);
+    const Line *const *l = lines_of(p, LIVE, &n);
     if (!end) forget_new(p), arrived(p, l, p->from_new == 1 ? 0 : index_of(l, n, p->from_new) + 1, n);
     p->from_new = 0;
   }
@@ -1201,6 +1354,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   if (bar > 0) high = mixf(high, draws_bar(p, w, h, bottom, bar), bar);
   p->grows = fabsf(high - thought) > .01f;
   p->foot = high, p->cover = cover;
+  if (writes) is_typed(p, draft_text(d));
   flies(p);
   p->head = head_draw(p->talk, w, safe, 1);
   burst_draw();
@@ -1243,9 +1397,10 @@ static bool step(void *of, float dt) {
 static void let_go(TalkPage *p) {
   if (--p->refs) return;
   az_long_free(p->list);
-  talk_close(p->talk);
   if (p->found) search_free(p->found);
   if (p->rich) az_rich_drop(p->rich);
+  for (int i = 0; i < p->live_count; i++) aza_snap_drop(p->live[i]);
+  free(p->live);
   free(p->fresh), free(p->jump), free(p->lit), free(p->shown), free(p->room), free(p->root), free(p);
 }
 static void gone(void *of) {
@@ -1260,10 +1415,13 @@ static void gone(void *of) {
   if (p->rich) az_choose_end();
   ends_choosing(p);
   p->gone = true;
+  for (int i = want_count; i--;)
+    if (wants[i].p == p) aza_snap_drop(wants[i].line), memmove(wants + i, wants + i + 1, (size_t)(--want_count - i) * sizeof *wants);
   for (int i = 0; i < PAGES; i++)
     if (open_[i] == p) open_[i] = NULL;
   for (int i = 0; i < ROWS; i++)
     if (rows[i].on == p) rows[i].on = NULL;                   // what was laid out stays, for when it is opened again
+  talk_close(p->talk);
   let_go(p);
 }
 static void may_pin(void *of, const char *problem, const AzaJson *answer) {
@@ -1326,7 +1484,7 @@ void peek_draw(Peek *k, Rect r, float alpha) {
   kit_fade((Rect){0, 0, r.w, 64}, theme.main, false);
   if (c) {
     avatar((Rect){MARGIN, 12, 32, 32}, c->face, c->name, c->dm && c->with ? c->with : c->id, alpha);
-    kit_text(MARGIN + 42, 28 + sized(16.5f) * .355f, c->name, sized(16.5f), 600, fade(theme.fg, alpha), r.w - MARGIN * 2 - 42);
+    kit_text(MARGIN + 42, 28 + sized(16.5f) * .355f, c->name, 16.5f, 600, fade(theme.fg, alpha), r.w - MARGIN * 2 - 42);
   }
   az_card_end(card, r, CORNER, 1, (Vec2){r.x, r.y});
   az_unmark(before);
@@ -1345,7 +1503,10 @@ static bool step_all(float dt, double now) {
   return held_step(dt) || moving;
 }
 void talk_start(void) {
-  if (!work) work = aza_signal_new(), aza_thread_new("chat.layout", AZA_BACKGROUND, works, NULL);
+  if (!work) {
+    work = aza_signal_new(), soon = aza_signal_new();
+    aza_thread_new("chat.layout", AZA_BACKGROUND, works, NULL), aza_thread_new("chat.layout.soon", AZA_QUICK, works, soon);
+  }
   ui_part(&(Part){.from = IN_TALK, .act = act, .hold = hold, .grab = grab, .which = which, .value = value, .step = step_all, .actions = actions, .acted = acted});
   when_ended(ended);
 }

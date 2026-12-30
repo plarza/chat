@@ -24,6 +24,7 @@ typedef struct {
   const Line *line;
   const Item *item;                                           // the message, or the photo of several
   int photo;                                                  // which; -1: all of it
+  Bubble *bubble;                                             // of the line
   BubbleLook look;
   Rect at;                                                    // where it lies on the screen, and its corners
   AzCorners round;

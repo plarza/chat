@@ -757,7 +757,7 @@ static void draw_quote(Writing *w, float x, float y, float wide, float alpha) {
   const char *title = w->corrects ? "Editing" : m->mine ? "Replying to yourself" : say("Replying to %s", m->name ? m->name : short_name(m->who));
   field_text(left, mid - sized(3), title, 13, 600, fade(theme.accent, alpha), right - left);
   field_text(left, mid + sized(13), message_words(m, words, sizeof words), 13, 400, fade(theme.subtle, alpha), right - left);
-  if (alpha > .5f && m->event && !*w->root) az_hot((Rect){left, y, right - left, high}, QUOTED, N(w, 0), title);
+  if (alpha > .5f && m->event) az_hot((Rect){left, y, right - left, high}, QUOTED, N(w, 0), title);
   float cx = x + wide - 22, small = 1.5f * az_sprung(UNQUOTE, N(w, 0));
   az_fill((Rect){cx - 14 + small, mid - 14 + small, 28 - 2 * small, 28 - 2 * small}, 14, fade(theme.sunken, alpha));
   az_icon(AZ_X, cx, mid, 11, fade(theme.subtle, alpha));
@@ -1013,6 +1013,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
 
   kit_fade((Rect){0, y - TAIL, w_, h - y + TAIL}, theme.main, true);
   if (w->panel.at > .004f) draw_panel(w, w_, h - foot, foot, safe_foot, alpha * clampf(w->panel.at * 2, 0, 1));
+  az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, theme.main);   // the system moves it with the keyboard
   az_behind((Rect){x - 8, y - 8, wide + 16, high + 16});
   bar_glass(card, bar_round(high), alpha);
   az_hot(card, FIELD, N(w, 0), w->hint);                      // anywhere on it that is nothing else is the field
@@ -1070,6 +1071,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   }
   if (!dead) az_hot((Rect){cx - 22, bottom - line, 44, line}, SEND, N(w, 0), d->edit ? "Save" : can || records ? "Send" : "Record a voice message");
   az_unclip();
+  az_keyboard_ridden();
   if (held) draw_lock(cx, mid - 24, alpha);
   return high + OVER_KEYS + ABOVE + foot;
 }
@@ -1153,7 +1155,7 @@ static void act(AzHot h, float x, float y) {
     case STOP: mic_ends(true, false); break;
     case DROP: az_felt(AZ_TICK), mic_ends(false, false); break;
     case QUOTED:
-      if (w->target && w->target->m.event) go_chat(w->room, w->target->m.event);
+      if (w->target) go_here(w->target->m.event);
       break;
     case UNQUOTE: cancel(w); break;
     case TILE:
