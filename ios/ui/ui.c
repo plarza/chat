@@ -393,20 +393,17 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
 
 // ==== all of it ====================================================================================
 
-// What isn't written yet is left out.
-#define STARTS(f) do { extern typeof(f) f __attribute__((weak_import)); if (f) f(); } while (0)
 AzApp ui_open(void) {
   static bool once;
   if (!once) {
     once = true;
     format_start();
-    STARTS(media_start);
+    media_start();
     az_on_text = on_text;
     host_opened = opened, host_shared = shared, host_on_screen = on_screen;
     when_open(began);
     when_ended(ended);
-    STARTS(chats_start); STARTS(talk_start); STARTS(write_start); STARTS(head_start); STARTS(info_start);
-    STARTS(emoji_start); STARTS(viewer_start); STARTS(settings_start); STARTS(sign_start); STARTS(verify_start);
+    chats_start(), talk_start(), write_start(), head_start(), info_start(), emoji_start(), viewer_start(), settings_start(), sign_start(), verify_start();
   }
   ui_close();
   theme_start();
