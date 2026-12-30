@@ -257,6 +257,7 @@ static void live_changed(void *of, RowsUpdate u, bool first) {
   const Items *was = fresh ? aza_snap_hold(t->rows) : NULL;
   az_unlock();
 
+  drafts_read();
   Reading how = {.root = t->root, .folk = f->folk};
   if (first) rows_clear(&f->rows, aza_snap_drop);
   int64_t from = f->from;
@@ -323,7 +324,7 @@ static void live_changed(void *of, RowsUpdate u, bool first) {
         if (!t->pages[at].content) page_keep(t, t->pages + at, left), left = NULL;
       }
     }
-    if (t->kind != TALK_PINNED) locals_meet(t, t->rows);
+    if (t->kind != TALK_PINNED) locals_meet(t, t->rows), drafts_meet(t, t->rows);
     talk_show(t, !begins && !first);
     if (begins) warm_looks(t);
   }

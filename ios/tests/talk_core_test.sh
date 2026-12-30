@@ -15,6 +15,6 @@ fi
 TALK_TMP=$(mktemp -d); export TALK_TMP
 trap 'rm -rf "$TALK_TMP"' EXIT
 if [ "${1:-}" = side ]; then                                  # every check, side by side, and the storm of updates with four chances: side UPDATES
-  for c in "places 1" "sending 1" "drafts 1" "more 1" "model 1" "model 2" "model 3" "model 4"; do "$P" "$2" $c & all="${all:-} $!"; done
+  for c in "places 1" "sending 1" "deleting 1" "drafts 1" "people 1" "files 1" "links 1" "more 1" "model 1" "model 2" "model 3" "model 4"; do d=$TALK_TMP/$(echo $c | tr " " -); mkdir -p "$d"; TALK_TMP=$d "$P" "$2" $c & all="${all:-} $!"; done
   bad=0; for one in $all; do wait "$one" || bad=1; done; exit $bad
 else "$P" "$@"; fi

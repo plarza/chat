@@ -16,7 +16,8 @@ typedef struct {
   Job *job;                                                   // NULL: the engine has taken it
   const char *file;                                           // which attachment, while there is a job
   int since;                                                  // how many times the engine has spoken after it had taken this
-  bool gone;                                                  // deleted while it was made ready: it isn't shown, and is taken back as soon as the engine has it
+  bool gone;                                                  // deleted while it was made ready: it isn't shown, and doesn't go. If the engine had it already, it is taken back
+  Talk *opens;                                                // for that: the chat, if nobody else has it open
 } Local;
 typedef struct Outbox {
   char *room, *root;
@@ -40,7 +41,7 @@ void words_free(Words *w) {
   *w = (Words){};
 }
 static void job_free(Job *j) {
-  for (int i = 0; i < j->file_count; i++) draft_file_gone(j->files[i]), attach_free(j->files[i]);
+  for (int i = 0; i < j->file_count; i++) attach_free(j->files[i]);   // some are left only as the account ends: draft.c says what stays of them
   words_free(&j->words);
   let_go(j->reply);
   free(j->files), free(j->says), free(j->names), free(j->url), free(j->body), free(j->mime);
@@ -128,10 +129,12 @@ void locals_meet(Talk *t, const Items *rows) {
     Local *l = b->locals.items + i;
     const Item *met = NULL;
     for (int k = rows->count; k-- && !met;) if (rows->of[k]->kind == ITEM_MESSAGE && made(rows->of[k])->key == l->key) met = rows->of[k];
+    Talk *opens = met ? l->opens : NULL;
     if (met && l->gone) talk_delete(t, met);
     // Taken long ago and still not among them: it is somewhere else by now, or was taken back. What was on its way as it was taken may say nothing of it yet.
     if (met || (l->since && l->since++ >= 2)) local_gone(b, i);
     else i++;
+    if (opens) talk_close(opens);
   }
 }
 static void local_taken(Outbox *b, uint64_t key) {            // the engine has it
@@ -140,7 +143,10 @@ static void local_taken(Outbox *b, uint64_t key) {            // the engine has 
     Local *l = b->locals.items + i;
     if (l->key != key) continue;
     l->job = NULL;
-    if (l->gone) return;                                      // until its row is there
+    if (l->gone) {                                            // until its row is there, which says what it is called
+      if (!t || !t->feed) l->opens = talk_open(b->room, b->root ? TALK_THREAD : TALK_ROOM, b->root);
+      return;
+    }
     l->since = 1;
     bool here = !t || !t->feed;
     for (int k = t && t->rows ? t->rows->count : 0; k-- && !here;) here = made(t->rows->of[k])->key == key;
@@ -237,7 +243,7 @@ static void job_shows(Outbox *b, Job *j) {
 static void ended(void) {
   for (size_t i = 0; i < boxes.count; i++) {
     Outbox *b = boxes.items[i];
-    for (size_t k = 0; k < b->locals.count; k++) let_go(b->locals.items[k].item);
+    for (size_t k = 0; k < b->locals.count; k++) let_go(b->locals.items[k].item), talk_close(b->locals.items[k].opens);
     for (Job *j = b->first, *next; j; j = next) {
       next = j->next;
       busy(-1);
@@ -263,15 +269,14 @@ static bool still_there(Job *j) {
   job_free(j);
   return false;
 }
-static void file_out(Job *j, int f) {
-  draft_file_gone(j->files[f]);
+static void file_out(Job *j, int f, bool went) {
+  if (went) draft_file_went(j->box->room, j->box->root, j->files[f]); else draft_file_gone(j->files[f]);
   attach_free(j->files[f]);
   memmove(j->files + f, j->files + f + 1, (size_t)(--j->file_count - f) * sizeof *j->files);
   if (!f) j->begun = true;                                    // the words were its
 }
 static void job_fails(Job *j, const char *problem) {
   Outbox *b = j->box;
-  for (size_t i = 0; i < b->locals.count; i++) if (b->locals.items[i].job == j && b->locals.items[i].gone && j->file_count) { file_out(j, 0); break; }   // nobody wants that one back
   locals_back(b, j);
   draft_back(b->room, b->root, j);
   job_ends(j);
@@ -298,6 +303,21 @@ static void words_taken(void *of, const char *problem, const AzaJson *answer) {
 // ---- files
 
 static void files_go(Job *j);
+// Whether what is next was deleted meanwhile: it is thrown away here, and nothing of it has left the phone. True: nothing else is left of the job, which is over.
+static bool thrown_away(Job *j) {
+  Outbox *b = j->box;
+  while (j->kind == JOB_FILES && j->file_count && j->files[0]->unwanted) {
+    uint64_t key = key_local(j->files[0]->id);
+    for (size_t i = 0; i < b->locals.count; i++) if (b->locals.items[i].key == key) { local_gone(b, i); break; }
+    file_out(j, 0, false);
+  }
+  if (j->kind == JOB_GIF ? !j->unwanted : j->file_count) return false;
+  locals_back(b, j);
+  job_ends(j);
+  job_free(j);
+  goes_on(b);
+  return true;
+}
 static void limit_came(void *of, const char *problem, const AzaJson *config) {
   Job *j = of;
   if (!still_there(j)) return;
@@ -314,9 +334,9 @@ static void bridged_came(void *of, const char *problem, const AzaJson *is) {
 static void file_gone(void *of, const char *problem) {
   Job *j = of;
   if (!still_there(j)) return;
-  if (problem) return job_fails(j, problem);
+  if (problem) return j->files[0]->unwanted ? files_go(j) : job_fails(j, problem);
   uint64_t key = key_local(j->files[0]->id);
-  file_out(j, 0);
+  file_out(j, 0, !j->files[0]->unwanted);
   if (!j->file_count) return job_done(j, key);
   local_taken(j->box, key);
   drafts_flush();
@@ -325,14 +345,14 @@ static void file_gone(void *of, const char *problem) {
 static void gif_sent(void *of, const char *problem, const AzaJson *answer) {
   Job *j = of;
   if (!still_there(j)) return;
-  if (problem) return job_fails(j, problem);
+  if (problem) return j->unwanted ? (void)thrown_away(j) : job_fails(j, problem);
   job_done(j, key_local(j->id));
 }
 static void gif_let_go(void *of) { media_bytes_drop(of); }
 static void gif_came(void *of, const char *problem, const MediaBytes *bytes) {   // without the lock
   Job *j = of;
   az_lock();
-  if (still_there(j)) {
+  if (still_there(j) && !thrown_away(j)) {
     size_t n = bytes ? media_bytes_length(bytes) : 0;
     char why[512] = "";
     if (!bytes) snprintf(why, sizeof why, "%s", problem ? problem : "Couldn’t download the GIF");
@@ -354,6 +374,7 @@ static void gif_came(void *of, const char *problem, const MediaBytes *bytes) {  
   az_unlock();
 }
 static void files_go(Job *j) {
+  if (thrown_away(j)) return;
   Outbox *b = j->box;
   if (!b->limit && j->limit_asked < 2) {                      // an older server has it in another place
     j->asked = true;
@@ -509,14 +530,17 @@ void talk_delete_many(Talk *t, const Item *const *items, int n) {
   for (int k = 0; k < n; k++) {
     const Item *i = items[k];
     Local *l = i->m.event ? NULL : local_with(box, i);
-    if (l && being_made(l) && !i->m.txn) {                    // it can't be stopped any more, only taken back
+    if (l && being_made(l) && !i->m.txn) {                    // whoever is at it stops before its next step
       l->gone = true;
+      if (l->job->kind == JOB_FILES) l->job->files[0]->unwanted = true, draft_file_gone(l->job->files[0]);
+      else l->job->unwanted = true;
+      drafts_flush();
       shows(box);
       continue;
     }
     if (l && !being_made(l)) {                                // it hasn't gone anywhere yet
       Job *j = l->job;
-      for (int f = 0; f < j->file_count && j->kind == JOB_FILES; f++) if (key_local(j->files[f]->id) == l->key) { file_out(j, f); break; }
+      for (int f = 0; f < j->file_count && j->kind == JOB_FILES; f++) if (key_local(j->files[f]->id) == l->key) { file_out(j, f, false); break; }
       local_gone(box, (size_t)(l - box->locals.items));
       if (j->kind != JOB_FILES || !j->file_count) {
         bool runs = box->runs;

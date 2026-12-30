@@ -869,8 +869,7 @@ static void ended(void) {
   R.shape++, R.badges++;
   publish();
   R.badged = -1;                                              // the next account's is said whatever it is
-  host_forget(NULL);
-  run_aside(faces_go, NULL);
+  if (!you_keeps()) host_forget(NULL), run_aside(faces_go, NULL);
   seen();
 }
 void rooms_start(void) {

@@ -4,11 +4,15 @@
 //   talk_core_test N check S  one of them, with N updates and another chance
 //   talk_core_test bench      what the brief asks to be measured, on a million messages of five years
 #ifdef TEST_TALK
+#define Rect MacRect                                          // the system has one of its own
+#include <CoreFoundation/CoreFoundation.h>
+#undef Rect
 #include "talk.h"
 #include "attach.h"
 #include "feel.h"
 #include "media.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <malloc/malloc.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -88,7 +92,8 @@ typedef struct {
   bool deleted, update, thread;
   uint32_t version;
   char *text, *txn, *local;                                   // text NULL: made of its number
-  int state;                                                  // -1: the server's
+  int state;                                                  // -1: the server's; 0: going, 1: failed, 3: sent
+  int64_t bytes;
 } Msg;
 static struct {
   pthread_mutex_t lock;
@@ -99,6 +104,7 @@ static struct {
   uint32_t echo_count;
   int64_t read, readers[4];                                   // whose receipt is where; -1
   bool typing;
+  bool held;                                                  // nothing that is asked is answered
   bool no_txn;                                                // the server's copies come without the transaction
   char *fail;
   double *tall;
@@ -122,7 +128,7 @@ static void world(uint32_t n) {                               // five years up t
     Msg *m = msg_new((h >> 8) % 7 < 4 ? (h >> 8) % 7 % 4 : (i >> 2) & 3, h % 11 == 0 ? SAID_IMAGE : h % 23 == 0 ? SAID_EVENT : SAID_TEXT, at);
     m->update = m->kind == SAID_EVENT && h & 4096;
   }
-  W.read = -1;
+  W.read = -1, W.typing = W.no_txn = W.held = false;          // whatever another check left
   for (int i = 0; i < 4; i++) W.readers[i] = -1;
   aza_clear(&W.did);
 }
@@ -138,13 +144,13 @@ static void row_put(Out *o, const Msg *m, uint32_t i, bool echo) {
   uint8_t kind = m->deleted ? SAID_DELETED : m->kind;
   put_s(o, id), put_i(o, 0), put_i(o, m->at);
   put_i(o, (!m->who) | (m->version && !m->deleted ? 2 : 0) | (!m->who ? 4 : 0) | (echo ? 0 : 8) | (m->state >= 0 ? 32 : 0) | (m->update ? 128 : 0));
-  put_s(o, echo ? NULL : event), put_s(o, m->txn), put_s(o, people[m->who]), put_s(o, names[m->who]), put_s(o, NULL);
+  put_s(o, echo && m->state != 3 ? NULL : event), put_s(o, m->txn), put_s(o, people[m->who]), put_s(o, names[m->who]), put_s(o, NULL);
   put_i(o, kind), put_s(o, kind == SAID_IMAGE ? NULL : kind == SAID_DELETED ? NULL : text), put_s(o, NULL);
   if (kind == SAID_IMAGE) {
     char source[128];
     if (m->local) snprintf(source, sizeof source, "{\"local\":\"%s\"}", m->local);
     else snprintf(source, sizeof source, "{\"url\":\"mxc://example.org/%u\"}", i);
-    put_s(o, "photo.avif"), put_s(o, source), put_n(o, 1), put_s(o, "image/avif"), put_i(o, 1000), put_i(o, 640), put_i(o, 480), put_n(o, 2);
+    put_s(o, "photo.avif"), put_s(o, source), put_n(o, 1), put_s(o, "image/avif"), put_i(o, m->bytes ? m->bytes : 1000), put_i(o, 640), put_i(o, 480), put_n(o, 2);
   } else put_n(o, 9);
   put_n(o, 2);
   if (m->reacted) {
@@ -333,7 +339,7 @@ static ChatBytes *members_now(void) {
 static void *engine_runs(void *none) {
   pthread_mutex_lock(&W.lock);
   while (!stopping) {
-    if (asked) {
+    if (asked && !W.held) {
       Asked *a = asked;
       if (!(asked = a->next)) asked_end = &asked;
       const char *problem = NULL;
@@ -494,6 +500,8 @@ void az_felt(AzFelt what) {}
 void az_copy_text(char *out, size_t size, const char *s) { strlcpy(out, s, size); }
 static You me = {.are = YOU_READY, .id = ME, .name = "Jules", .receipts = true, .typing = true};
 const You *you(void) { return &me; }
+static bool keeps;
+bool you_keeps(void) { return keeps; }
 static AZA_LIST(void *) at_end;
 void when_open(void (*f)(void)) {}
 void when_ended(void (*f)(void)) { AZA_PUSH(&at_end, (void *)f); }
@@ -525,8 +533,11 @@ const char *short_name(const char *user) { return "someone"; }
 const char *emote_named(const char *room, const char *code, int length) { return length == 5 && !strncmp(code, "party", 5) ? "mxc://example.org/party" : NULL; }
 const char *host_folder(void) { return getenv("TALK_TMP"); }
 
+static int64_t photo_bytes = 9;
+enum { AWAY = 1, LET_GO = 2 };                                // Attachment.small_w, here: attach_send is at it; and nobody else has it any more
 static Attachment *photo(const char *id) {
   Attachment *a = AZA_NEW(Attachment);
+  a->bytes = photo_bytes;
   a->kind = ATTACH_IMAGE, a->name = "photo.jpg", a->mime = "image/jpeg", a->w = 640, a->h = 480;
   snprintf(a->id, sizeof a->id, "%s", id);
   static char paths[64][32];
@@ -540,7 +551,10 @@ static Attachment *photo(const char *id) {
   return a;
 }
 static _Atomic int freed;
-void attach_free(Attachment *a) { freed++; free((char *)a->path); free(a); }
+void attach_free(Attachment *a) {
+  if (a->small_w == AWAY) { a->small_w = LET_GO; return; }
+  freed++, free((char *)a->path), free(a);
+}
 Attachment *attach_voice(const char *path, int64_t lasts, const uint8_t *wave, int count) { return NULL; }
 double attach_made(const char *id) { return -1; }
 void attach_file(const char *path, const char *name, bool movable, void (*done)(void *, Attachment *), void *of) {
@@ -549,7 +563,7 @@ void attach_file(const char *path, const char *name, bool movable, void (*done)(
   snprintf(id, sizeof id, "back-%d", n++);
   done(of, aza_exists(path) ? photo(id) : NULL);
 }
-typedef struct { char id[40]; char *caption; void (*gone)(void *, const char *); void *of; } Sent;
+typedef struct { Attachment *a; char id[40]; char *caption; void (*gone)(void *, const char *); void *of; } Sent;
 static _Atomic int slow_ms;
 static void file_done(void *of, const char *problem, const AzaJson *a) { Sent *s = of; s->gone(s->of, problem); free(s->caption), free(s); }
 static void file_made(void *of) {
@@ -559,12 +573,18 @@ static void file_made(void *of) {
   aza_json_open(&o), aza_json_key(&o, "localId"), aza_json_put_text(&o, s->id);
   if (s->caption) aza_json_key(&o, "caption"), aza_json_put_text(&o, s->caption);
   aza_json_close(&o);
-  ask("file", b.at, file_done, s);
+  az_lock();                                                  // as attach.m does it
+  bool gone = s->a->unwanted, alone = s->a->small_w == LET_GO;
+  s->a->small_w = 0;
+  if (alone) attach_free(s->a);
+  if (gone) file_done(s, "", NULL); else ask("file", b.at, file_done, s);
+  az_unlock();
   aza_free(&b);
 }
 void attach_send(Attachment *a, const char *room, const char *root, const char *reply, const char *caption, const char *const (*emotes)[2], int n, bool bridged, int64_t limit, void (*gone)(void *, const char *), void *of) {
   Sent *s = AZA_NEW(Sent);
   CHECK(limit == 1048576);
+  s->a = a, a->small_w = AWAY;
   strcpy(s->id, a->id), s->caption = aza_text(aza_str(caption)), s->gone = gone, s->of = of;
   aza_run_later(talk_pool(), (uint32_t)slow_ms, file_made, s);
 }
@@ -694,7 +714,8 @@ static void confirm(void) {                                   // the server's co
   memmove(W.echoes, W.echoes + 1, --W.echo_count * sizeof *W.echoes);
   Msg *m = msg_new(0, e.kind, e.at);
   free(e.local);
-  m->text = e.text, m->txn = e.txn;
+  m->text = e.text, m->txn = W.no_txn ? NULL : e.txn;
+  if (W.no_txn) free(e.txn);
 }
 static bool did(const char *what) {
   pthread_mutex_lock(&W.lock);
@@ -832,9 +853,19 @@ static void check_sending(void) {
   const Line *const *all = talk_lines(t, LIVE, &n);
   CHECK(all[n - 1]->key == key);
   az_unlock();
-  // The server's copy, and then one that has lost its transaction: the same row all along.
+  // The server's copy comes: the same row.
   pthread_mutex_lock(&W.lock), confirm(), moved(), pthread_mutex_unlock(&W.lock);
   SOON((all = talk_lines(t, LIVE, &n), all[n - 1]->key == key && !all[n - 1]->item->m.sending && all[n - 1]->item->m.event));
+
+  // Another is sent, has its event's id, and its copy comes without the transaction it was sent with: the same row all along.
+  az_lock(), draft_set(d, "one more", 8, 8), draft_send(d, t), key = line_saying(t, "one more")->key, az_unlock();
+  SOON(!locals_of(ROOM, NULL) && busy_now == 0);
+  pthread_mutex_lock(&W.lock), W.echoes->state = 3, W.no_txn = true, moved(), pthread_mutex_unlock(&W.lock);
+  SOON((l = line_saying(t, "one more")) && l->item->m.event && l->item->m.txn);
+  az_lock(), CHECK(line_saying(t, "one more")->key == key), az_unlock();
+  pthread_mutex_lock(&W.lock), confirm(), W.no_txn = false, moved(), pthread_mutex_unlock(&W.lock);
+  SOON((l = line_saying(t, "one more")) && !l->item->m.txn);
+  az_lock(), CHECK(line_saying(t, "one more")->key == key), az_unlock();
 
   // A photo that takes long, and words behind it: both stand there at once, in order; and photos keep their line when the engine names them.
   slow_ms = 64;
@@ -876,7 +907,7 @@ static void check_sending(void) {
   az_unlock();
   SOON(d->file_count == 1);
   az_lock();
-  CHECK(!strcmp(draft_text(d), "not this\nsince") && d->reply && d->from == 14 && !line_saying(t, "not this") && busy_now == 0);
+  CHECK(!strcmp(draft_text(d), "not this\nsince") && d->reply && d->from == 14 && !line_saying(t, "not this"));
   draft_detach(d, 0);
   draft_reply(d, NULL);
 
@@ -902,33 +933,125 @@ static void check_sending(void) {
   az_unlock();
   SOON(did("sendSticker {") && did("\"filename\":\"a cat.webp\"") && busy_now == 0);
 
-  // Deleted while it still waits behind another.
-  slow_ms = 64;
-  az_lock();
-  draft_set(d, "", 0, 0);
-  draft_attach(d, photo("P4"));
-  draft_send(d, t);
-  draft_set(d, "never", 5, 5);
-  draft_send(d, t);
-  l = line_saying(t, "never");
-  talk_delete(t, l->item);
-  CHECK(!line_saying(t, "never"));
-  all = talk_lines(t, LIVE, &n);
-  talk_delete(t, all[n - 1]->photo_count ? all[n - 1]->photos[all[n - 1]->photo_count - 1] : all[n - 1]->item);   // and one that is being made ready
-  az_unlock();
-  SOON(busy_now == 0 && did("redact {"));
-  CHECK(!did("never"));
   closed(t);
   account_ends();
 }
+
+#define ALL_WENT (busy_now == 0 && !locals_of(ROOM, NULL))
+static bool nothing_left(const char *id) { return !did("file {") && !did("redact {") && !did(id); }
+static void hold(bool on) { pthread_mutex_lock(&W.lock), W.held = on, moved(), pthread_mutex_unlock(&W.lock); }
+static void check_deleting(void) {
+  world(600);
+  Talk *t = opened();
+  int n;
+  // While it is asked how much the server takes: he is offline, say.
+  hold(true);
+  az_lock();
+  Draft *d = draft(ROOM, NULL);
+  draft_attach(d, photo("X1")), draft_attach(d, photo("X2"));
+  draft_set(d, "the words were its", 0, 0);
+  draft_send(d, t);
+  draft_set(d, "never", 5, 5), draft_send(d, t);              // and words that wait behind it
+  const Line *const *all = talk_lines(t, LIVE, &n);
+  CHECK(all[n - 2]->photo_count == 2);
+  talk_delete(t, all[n - 2]->photos[0]);
+  talk_delete(t, line_saying(t, "never")->item);
+  all = talk_lines(t, LIVE, &n);
+  CHECK(all[n - 1]->item->m.sending && !all[n - 1]->photo_count && !strcmp(all[n - 1]->item->m.media.source, "attach:X2") && !line_saying(t, "never"));
+  talk_delete(t, all[n - 1]->item);
+  az_unlock();
+  hold(false);
+  SOON(ALL_WENT);
+  CHECK(nothing_left("X") && !did("never") && !did("the words were its"));
+  // While it is made ready; the one after it goes.
+  slow_ms = 64;
+  az_lock();
+  draft_attach(d, photo("Y1")), draft_attach(d, photo("Z2"));
+  draft_send(d, t);
+  az_unlock();
+  usleep(16000);
+  az_lock();
+  all = talk_lines(t, LIVE, &n);
+  talk_delete(t, all[n - 1]->photo_count ? all[n - 1]->photos[0] : all[n - 1]->item);
+  az_unlock();
+  SOON(ALL_WENT && did("Z2"));
+  CHECK(!did("Y1") && !did("redact {"));
+  slow_ms = 0;
+  closed(t);
+  account_ends();                                             // so that the limit is asked for again
+  SOON(busy_now == 0);
+  // A GIF.
+  world(600);
+  t = opened();
+  hold(true);
+  az_lock();
+  d = draft(ROOM, NULL);
+  draft_send_gif(d, t, "https://example.org/x.webp", "a cat", 100, 50);
+  all = talk_lines(t, LIVE, &n);
+  talk_delete(t, all[n - 1]->item);
+  az_unlock();
+  hold(false);
+  SOON(ALL_WENT);
+  CHECK(nothing_left("cat"));
+  // It was just handed to the engine, and the chat is closed: then it is taken back, without anybody opening the chat.
+  slow_ms = 256;
+  az_lock();
+  draft_attach(d, photo("V1")), draft_send(d, t);
+  all = talk_lines(t, LIVE, &n);
+  const Item *v = aza_snap_hold(all[n - 1]->item);
+  az_unlock();
+  usleep(64000);                                              // what is asked first is answered by now
+  hold(true);
+  usleep(400000);
+  az_lock(), talk_delete(t, v), talk_close(t), az_unlock();
+  hold(false);
+  SOON(busy_now == 0 && did("file {") && did("redact {"));
+  aza_snap_drop(v);
+  slow_ms = 0;
+  account_ends();
+  SOON(busy_now == 0);
+}
+
+// ---- drafts
+
+static bool kept_file(const char *name) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/drafts/%s", host_folder(), name);
+  return aza_exists(path);
+}
+static bool words_have(const char *what) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/drafts/words", host_folder());
+  AzaBuf b = {};
+  bool yes = aza_exists(path) && aza_read_file(&b, path, NULL) && aza_find(aza_all(&b), aza_str(what)) >= 0;
+  aza_free(&b);
+  return yes;
+}
+static int class_of(const char *path) {                       // how it is protected; -1: this Mac doesn't say
+  int f = open(path, O_RDONLY), is = f < 0 ? -1 : fcntl(f, F_GETPROTECTIONCLASS);
+  if (f >= 0) close(f);
+  return is;
+}
+static void ends(bool soft) { keeps = soft, account_ends(), keeps = false; }
+static bool says(const char *text) { return !strcmp(draft_text(draft(ROOM, NULL)), text); }
 
 static void check_drafts(void) {
   world(300);
   free(kept_json[0]), free(kept_json[1]), kept_json[1] = NULL;
   kept_json[0] = strdup("{\"" ROOM "\":\"from the app before\",\"" ROOM "|$root\":\"in a thread\"}");
+  me.id = NULL;                                               // the account is still opening
   az_lock();
   Draft *d = draft(ROOM, NULL);
-  CHECK(!strcmp(draft_text(d), "from the app before") && d->from == 19 && !strcmp(draft_text(draft(ROOM, "$root")), "in a thread"));
+  CHECK(!*draft_text(d));
+  draft_set(d, "written early", 13, 13);
+  drafts_flush();
+  CHECK(!words_have("drafts") && busy_now == 0);              // nothing is written over what wasn't read
+  me.id = ME;
+  CHECK(draft(ROOM, NULL) == d && !strcmp(draft_text(d), "from the app before\nwritten early") && d->from == 33);
+  CHECK(!strcmp(draft_text(draft(ROOM, "$root")), "in a thread"));
+  az_unlock();
+  SOON(!kept_json[0] && words_have("in a thread"));           // moved, and gone from where they were
+  az_lock();
   Message m = {.event = "$e7", .who = "@mira:example.org", .name = "Mira", .said = SAID_TEXT, .text = "a question"};
   const Item *i = item_new("$e7", ITEM_MESSAGE, &m, NULL, 0);
   draft_reply(d, i);
@@ -937,26 +1060,138 @@ static void check_drafts(void) {
   draft_set(d, "for @Mira é", 4, 6);
   draft_attach(d, photo("D1"));
   drafts_flush();
-  CHECK(strstr(kept_json[0], "for @Mira é"));
-  char *a = strdup(kept_json[0]), *b = strdup(kept_json[1]);
   az_unlock();
-  usleep(20000);                                              // its clone
-  account_ends();                                             // the app ends here and begins anew: what was kept is all there is
-  CHECK(!kept_json[0]);
-  char *path = NULL;
-  asprintf(&path, "%s/drafts/D1.jpg", host_folder());
-  for (int k = 0; k < 1000 && aza_exists(path); k++) usleep(100);
-  aza_write_file(path, AZA_STR("a picture"), NULL);
-  free(path);
-  kept_json[0] = a, kept_json[1] = b;
+  ends(true);                                                 // as when the app ends: what is on the disk is all there is
+  SOON(words_have("for @Mira é") && busy_now == 0 && kept_file("D1.jpg"));
+  // Out of backups, and shut until the phone is first unlocked.
+  char path[1024];
+  snprintf(path, sizeof path, "%s/drafts", host_folder());
+  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), true);
+  CFBooleanRef out = NULL;
+  CHECK(CFURLCopyResourcePropertyForKey(url, kCFURLIsExcludedFromBackupKey, &out, NULL) && out == kCFBooleanTrue);
+  CFRelease(url);
+  int is = class_of(path);
+  printf("protection as this Mac says it: folder %d", is);
+  strlcat(path, "/words", sizeof path);
+  printf(", words %d", class_of(path));
+  strcpy(strrchr(path, '/'), "/D1.jpg");
+  printf(", a file %d (3 is until the first unlock)\n", class_of(path));
+  CHECK(is != 3 || class_of(path) == 3);
+  SOON((d = draft(ROOM, NULL), !d->reading && d->file_count == 1));
   az_lock();
-  d = draft(ROOM, NULL);
+  CHECK(says("for @Mira é") && d->from == 4 && d->to == 6 && d->reply && !strcmp(d->reply->m.text, "a question") && d->mention_count == 1);
   az_unlock();
-  SOON(!d->reading && d->file_count == 1);
+  ends(false);
+  SOON(busy_now == 0);
+  CHECK(!kept_file("words") && !kept_file(""));
+}
+
+static void check_people(void) {
+  static const char *const other = "@bo:example.org";
+  world(300);
+  SOON(busy_now == 0);
+  az_lock(), draft_set(draft(ROOM, NULL), "of the first", 0, 0), draft_attach(draft(ROOM, NULL), photo("A1")), drafts_flush(), az_unlock();
+  ends(true);
+  SOON(busy_now == 0);
+  me.id = other;
+  az_lock(), CHECK(says("") && !draft(ROOM, NULL)->file_count), az_unlock();
+  az_lock(), draft_set(draft(ROOM, NULL), "of the second", 0, 0), draft_attach(draft(ROOM, NULL), photo("B1")), drafts_flush(), az_unlock();
+  ends(true);
+  SOON(busy_now == 0 && words_have("of the first") && words_have("of the second") && kept_file("A1.jpg") && kept_file("B1.jpg"));
+  me.id = ME;
+  SOON(says("of the first") && draft(ROOM, NULL)->file_count == 1);
+  SOON(busy_now == 0 && kept_file("B1.jpg"));
+  ends(true);
+  SOON(busy_now == 0);
+  me.id = other;
+  SOON(says("of the second") && draft(ROOM, NULL)->file_count == 1);
+  ends(false);                                                // they sign out themselves: theirs goes, the other's stays
+  SOON(busy_now == 0);
+  CHECK(!words_have("of the second") && words_have("of the first"));
+  me.id = ME;
+  SOON(says("of the first") && draft(ROOM, NULL)->file_count == 1);
+  ends(true);
+  SOON(busy_now == 0 && words_have("of the first"));
+  me.id = NULL;                                               // the app was started again, and is told to forget an account it never opened
+  ends(false);
+  SOON(busy_now == 0);
+  CHECK(!kept_file("words") && !kept_file(""));
+  me.id = ME;
+}
+
+// The copy of a file stays until its event has an id: also over the app's end, and what the engine couldn't keep is there again.
+static int locals_in(Talk *t) {
+  int k = 0;
+  for (int i = 0; t->rows && i < t->rows->count; i++) k += made(t->rows->of[i])->local != 0;
+  return k;
+}
+static void check_files_stay(void) {
+  world(300);
+  Talk *t = opened();
   az_lock();
-  CHECK(!strcmp(draft_text(d), "for @Mira é") && d->from == 4 && d->to == 6 && d->reply && !strcmp(d->reply->m.text, "a question") && d->mention_count == 1);
+  Draft *d = draft(ROOM, NULL);
+  draft_attach(d, photo("W1")), draft_send(d, t);
   az_unlock();
-  account_ends();
+  SOON(ALL_WENT && locals_in(t) == 1 && words_have("\"txn\":") && kept_file("W1.jpg"));
+  pthread_mutex_lock(&W.lock), W.echoes->state = 3, moved(), pthread_mutex_unlock(&W.lock);
+  SOON(!kept_file("W1.jpg"));
+  pthread_mutex_lock(&W.lock), confirm(), moved(), pthread_mutex_unlock(&W.lock);
+
+  // One that was sent as the app ended, and one so large that the engine has nothing of it any more; a small one that failed it still has.
+  az_lock();
+  draft_attach(d, photo("W2")), draft_send(d, t);
+  photo_bytes = 200 << 20;
+  draft_attach(d, photo("W3")), draft_send(d, t);
+  photo_bytes = 9;
+  draft_attach(d, photo("W4")), draft_send(d, t);
+  az_unlock();
+  SOON(ALL_WENT && locals_in(t) == 3);
+  closed(t);
+  az_lock(), drafts_flush(), az_unlock();
+  ends(true);
+  SOON(busy_now == 0);
+  CHECK(kept_file("W2.jpg") && kept_file("W3.jpg") && kept_file("W4.jpg"));
+  pthread_mutex_lock(&W.lock);
+  confirm();
+  W.echoes[0].state = W.echoes[1].state = 1, W.echoes[0].bytes = 200 << 20;
+  pthread_mutex_unlock(&W.lock);
+  t = opened();
+  SOON((d = draft(ROOM, NULL), d->file_count == 1 && !d->reading));
+  SOON(did("redact {") && W.echo_count == 1);
+  SOON(busy_now == 0 && !kept_file("W2.jpg") && !kept_file("W3.jpg"));
+  CHECK(kept_file("W4.jpg") && !strcmp(W.echoes->local, "W4"));
+  closed(t);
+  ends(false);
+  SOON(busy_now == 0);
+}
+
+static void check_links(void) {
+  static const char *const worst[] = {"http:///", "https://?", "http://matrix.to/", "http://", "https://.", "http://)", "https://matrix.to", "http", "http://(", "https://matrix.to."};
+  enum { ROOM_FOR = 1 << 16 };
+  char *text = malloc(ROOM_FOR + 1);
+  int length;
+  for (size_t i = 0; i < sizeof worst / sizeof *worst; i++) {
+    size_t n = strlen(worst[i]);
+    for (size_t k = 0; k < ROOM_FOR; k++) text[k] = worst[i][k % n];
+    text[ROOM_FOR] = 0;
+    double best = 1e9;
+    for (int k = 0; k < 4; k++) {
+      double x = now_us();
+      first_link(text, &length);
+      x = now_us() - x;
+      best = x < best ? x : best;
+    }
+    printf("64 KB of %s: %.0f us\n", worst[i], best);
+    CHECK(best < 32000);
+  }
+  free(text);
+#define FINDS(text, link) do { const char *t_ = text, *l_ = link, *at_ = first_link(t_, &length); CHECK(l_ ? at_ && (size_t)length == strlen(l_) && !strncmp(at_, l_, strlen(l_)) : !at_); } while (0)
+  FINDS("http:///https://a.b/c, so", "https://a.b/c");
+  FINDS("https://matrix.to/#/@m:s and https://a.b/(c)", "https://a.b/(c)");
+  FINDS("[M](https://matrix.to/#/@m:s),[x](https://a.b)", "https://a.b");
+  FINDS("https://matrix.to. (http://a.b).", "http://a.b");
+  FINDS("https://matrix.tools/x", "https://matrix.tools/x");
+  FINDS("xhttp://a.b http://...", NULL);
 }
 
 static void check_places(void) {
@@ -1173,7 +1408,11 @@ int main(int argc, char **argv) {
   if (argc > 1 && !strcmp(argv[1], "bench")) return bench(), 0;
   RUN("places", check_places());
   RUN("sending", check_sending());
+  RUN("deleting", check_deleting());
   RUN("drafts", check_drafts());
+  RUN("people", check_people());
+  RUN("files", check_files_stay());
+  RUN("links", check_links());
   RUN("more", check_more());
   RUN("model", check_model(argc > 1 && atoi(argv[1]) ? atoi(argv[1]) : 10000));
   return 0;

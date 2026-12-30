@@ -185,6 +185,7 @@ static void give_back(ChatGiven *g) {
 }
 static void free_ask(Ask *a) {
   give_back(&a->bytes), give_back(&a->small);
+  if (a->json) aza_wipe(a->json, strlen(a->json));            // a recovery key, a password: only the engine knows which
   free(a->method), free(a->json), free(a->path), free(a->why), free(a);
 }
 

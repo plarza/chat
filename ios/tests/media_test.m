@@ -16,6 +16,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -409,8 +410,14 @@ static void of_attachments(void) {
   int sw, sh;
   IS(film_read(in(@"went.mp4"), "went.mp4", &f, in(@"went.jpg"), &sw, &sh) && f.w == 540 && f.h == 960 && llabs(f.lasts - 1000) < 64, "%dx%d %lld", f.w, f.h, f.lasts);
 #endif
-  // Let go of while it is still being sent: it goes all the same.
+  // Deleted while it is made ready: nothing of it is handed over.
   int n = went;
+  NSUInteger given = outbox.count;
+  az_lock(), attach_send(a, "!r:s", NULL, NULL, NULL, NULL, 0, true, 0, goes, NULL), a->unwanted = true, az_unlock();
+  IS(until(^bool { return went > n; }, 60) && !*why && outbox.count == given);
+  a->unwanted = false;
+  // Let go of while it is still being sent: it goes all the same.
+  n = went;
   az_lock(), attach_send(a, "!r:s", "$root", NULL, NULL, NULL, 0, true, 0, goes, NULL), attach_free(a), az_unlock();
   IS(until(^bool { return went > n; }, 60) && !*why && [outbox.lastObject[@"threadRoot"] isEqual:@"$root"]);
 
@@ -547,6 +554,40 @@ static void of_films(void) {
   IS(!az_film_asset(@"coming:0x1") && !az_film_asset(@"/a/file.mp4"));
 }
 
+// A system that never answers, as this Mac's sound once did for minutes: nobody who draws may wait with it.
+static dispatch_semaphore_t never;
+static bool deaf;
+static id (*opens_)(id, SEL, NSURL *, NSError **);
+static id opens_never(id me, SEL s, NSURL *u, NSError **e) {
+  if (deaf) dispatch_semaphore_wait(never, DISPATCH_TIME_FOREVER);
+  return opens_(me, s, u, e);
+}
+static void of_silence(void) {
+  never = dispatch_semaphore_create(0), deaf = true;
+  Method m = class_getInstanceMethod(AVAudioPlayer.class, @selector(initWithContentsOfURL:error:));
+  opens_ = (typeof(opens_))method_setImplementation(m, (IMP)opens_never);
+  double from = CFAbsoluteTimeGetCurrent(), worst = 0;
+  for (int i = 0; i < 256; i++) {
+    double t = CFAbsoluteTimeGetCurrent();
+    az_lock();
+    const char *one = i / 64 & 1 ? "mxc://s/200/200" : "mxc://s/200/201";
+    if (i % 32 == 0) voice_play(one, "!r:s", "$a");
+    if (i % 32 == 9) voice_seek(one, .5);
+    if (i % 32 == 17) voice_speed(1.5f);
+    if (i % 32 == 25) voice_pause();
+    voice_now(), voice_left(one), voice_made();
+    az_unlock();
+    worst = fmax(worst, CFAbsoluteTimeGetCurrent() - t);
+    usleep(2000);
+  }
+  IS(worst < .25 && CFAbsoluteTimeGetCurrent() - from < 8, "%.3f s", worst);
+  IS(!voice_now().ready, "it can't be");
+  deaf = false;
+  for (int i = 0; i < 16; i++) dispatch_semaphore_signal(never);
+  az_lock(), voice_play("mxc://s/200/200", "!r:s", "$a"), az_unlock();   // and as it answers again all goes on
+  IS(until(^bool { return !voice_now().source || !voice_now().playing || voice_now().ready; }, 10));
+}
+
 static void of_voices(void) {
   // A tone, written, read by the system, and as long as it was, to the sample.
   float *s = malloc(sizeof(float) * 100000);
@@ -648,8 +689,8 @@ int main(int n, char **v) {
       return aza_remove_tree(dir.UTF8String), 0;
     }
     // Each stands by itself: media_test.sh has them go at the same time.
-    const struct { const char *name; void (*of)(void); } parts[] = {{"pictures", of_pictures}, {"attachments", of_attachments}, {"names", of_names}, {"films", of_films}, {"voices", of_voices}};
-    for (int i = 0; i < 5; i++)
+    const struct { const char *name; void (*of)(void); } parts[] = {{"pictures", of_pictures}, {"attachments", of_attachments}, {"names", of_names}, {"films", of_films}, {"voices", of_voices}, {"silence", of_silence}};
+    for (int i = 0; i < 6; i++)
       if (n < 2 || !strcmp(v[1], parts[i].name)) puts(parts[i].name), makes(i < 2, i == 1 || i == 3), parts[i].of();
     aza_remove_tree(dir.UTF8String);
     printf("%d wrong\n", wrong);

@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+static const char BEFORE[] = "account.before", UNREAD[] = "account.unread";   // a list of such, whose stores wait for who they belong to; one that couldn't be read
 static const char ITEM[] = "account";                         // in the Keychain: {"folder":"chat/<UUID>","key":"<32 bytes, base64>"}, as the notifications read it
 static const char REDIRECT[] = "network.aza.chat:/oauth/callback", SCHEME[] = "network.aza.chat", PAGE[] = "https://chat.aza.network";
 static const char PRIVACY[] = "network.aza.chat.privacy";
@@ -28,6 +29,11 @@ typedef enum { NO_ACCOUNT, OPENING, SAVING, HERE } Stands;
 typedef enum { STAYS, SENDS, SAYS } Leaving;                  // away: what is going out goes, the server hears it, and then the files are closed
 typedef struct { bool receipts, typing, presence; } Privacy;
 typedef void (*SignedIn)(void *of, const char *problem);
+
+// An account as the Keychain has it: where its store lies, the key to it, and whose it is, so that it is found again when they come back. The app before didn't write
+// the last three down: they are added when it opens.
+typedef struct { char *folder, *user, *device, *homeserver; uint8_t key[32]; } Place;
+typedef AZA_LIST(Place) Places;
 
 typedef struct Turn {
   struct Turn *next;
@@ -42,9 +48,13 @@ static struct {
   You you;
   uint32_t account;
   Stands stands;
-  char *folder;                                               // the account's, below host_folder(); also while it can't be opened, so that it can be signed out of
-  uint8_t key[32];
-  bool fresh;                                                 // it was signed in to just now and isn't in the Keychain yet
+  Place at;                                                   // the account; also while it can't be opened, so that it can be signed out of
+  bool fresh, old;                                            // it was signed in to just now and isn't in the Keychain yet; old: into a store that was here
+  Place again;                                                // nobody is signed in, but this one was, and everything of theirs is here. It is the Keychain's
+  Places before;                                              // those before it that are still here, the latest last
+  Place on;                                                   // the one a sign-in that is under way goes on with
+  char *server, *rather;                                      // the homeserver that was found last; who a sign-in is for, once that is known and it has to be done again
+  bool keeps, safe;                                           // while when_ended is told: nothing is to be deleted; all the keys here are in the backup
   bool reading, out_after;                                    // the Keychain is being read; and you signed out meanwhile
   bool unlocking;
   int ending;                                                 // accounts that are over, whose files aren't gone yet
@@ -56,6 +66,7 @@ static struct {
   bool retrying;
   int out;
   int work;                                                   // open though the app is away: a notification is answered
+  bool late;                                                  // iOS's time is up: nothing is waited for any more
   int told;                                                   // what the server was told: -1 nothing, 0 away, 1 here
   uint32_t telling;
   bool heard;
@@ -87,9 +98,10 @@ __attribute__((constructor)) static void make_threads(void) {   // neither start
 }
 
 static void settle(void);
-static void over(bool tell, bool kept);
+static void over(bool tell, bool kept, bool keeps);
 
 const You *you(void) { return &S.you; }
+bool you_keeps(void) { return S.keeps; }
 uint32_t account_now(void) { return S.account; }
 bool in_front(void) { return S.front; }
 void when_open(void (*f)(void)) { AZA_PUSH(&opens, f); }
@@ -175,6 +187,135 @@ void ask_in_turn(const char *key, const char *method, const char *json, Answered
   if (first) turn_begins(t);
 }
 
+// ==== whose store is where =========================================================================
+
+static char *text_of(AzaStr s) { return s.length ? aza_text(s) : NULL; }
+static void place_free(Place *p) {
+  aza_wipe(p->key, sizeof p->key);
+  free(p->folder), free(p->user), free(p->device), free(p->homeserver);
+  *p = (Place){};
+}
+static Place place_copy(const Place *p) {
+  Place c = {aza_text(aza_str(p->folder)), aza_text(aza_str(p->user)), aza_text(aza_str(p->device)), aza_text(aza_str(p->homeserver)), {}};
+  memcpy(c.key, p->key, sizeof c.key);
+  return c;
+}
+static bool place_read(const AzaJson *o, Place *out) {
+  AzaStr where = aza_json_str(aza_json_get(o, "folder"));
+  AzaBuf bytes = {};
+  bool ok = where.length && aza_from_base64(&bytes, aza_json_str(aza_json_get(o, "key")), AZA_BASE64) && bytes.length == 32;
+  if (ok) {
+    *out = (Place){aza_text(where), text_of(aza_json_str(aza_json_get(o, "user"))), text_of(aza_json_str(aza_json_get(o, "device"))), text_of(aza_json_str(aza_json_get(o, "homeserver"))), {}};
+    memcpy(out->key, bytes.at, 32);
+  }
+  if (bytes.at) aza_wipe(bytes.at, bytes.length);
+  aza_free(&bytes);
+  return ok;
+}
+static void place_write(AzaJsonOut *out, const Place *p) {
+  AzaBuf key = {};
+  aza_add_base64(&key, aza_bytes(p->key, 32), AZA_BASE64);
+  aza_json_open(out);
+  aza_json_key(out, "folder"), aza_json_put_text(out, p->folder);
+  aza_json_key(out, "key"), aza_json_put_text(out, key.at);
+  if (p->user) aza_json_key(out, "user"), aza_json_put_text(out, p->user);
+  if (p->device) aza_json_key(out, "device"), aza_json_put_text(out, p->device);
+  if (p->homeserver) aza_json_key(out, "homeserver"), aza_json_put_text(out, p->homeserver);
+  aza_json_close(out);
+  aza_wipe(key.at, key.length);
+  aza_free(&key);
+}
+static void places_free(Places *l) {
+  for (size_t i = 0; i < l->count; i++) place_free(&l->items[i]);
+  free(l->items);
+  *l = (Places){};
+}
+static bool places_drop(Places *l, const char *folder) {      // whether it was there
+  for (size_t i = 0; i < l->count; i++) if (!strcmp(l->items[i].folder, folder)) {
+    place_free(&l->items[i]);
+    memmove(l->items + i, l->items + i + 1, (--l->count - i) * sizeof *l->items);
+    return true;
+  }
+  return false;
+}
+
+// These wait for the Keychain: only aside.
+static void secret_free(char *json) {
+  if (json) aza_wipe(json, strlen(json));
+  free(json);
+}
+static bool set_aside(const char *json) {                     // what can't be read isn't thrown away either
+  return keychain_set(UNREAD, json) == KEYCHAIN_OK;
+}
+static bool item_write(const Place *p) {
+  AzaBuf b = {};
+  place_write(&(AzaJsonOut){.buf = &b}, p);
+  bool ok = keychain_set(ITEM, b.at) == KEYCHAIN_OK;
+  aza_wipe(b.at, b.length), aza_free(&b);
+  return ok;
+}
+static bool places_read(Places *out) {                        // false: there may be some, but they can't be read now
+  char *json = NULL;
+  Keychain how = keychain_get(BEFORE, &json);
+  bool ok = how == KEYCHAIN_NONE || how == KEYCHAIN_OK;
+  if (how == KEYCHAIN_OK) {
+    AzaArena arena = {};
+    const AzaJson *all = aza_json_read(&arena, aza_str(json), NULL);
+    Place p;
+    AZA_EACH(o, all) if (place_read(o, &p)) AZA_PUSH(out, p);
+    if (!aza_json_is(all, AZA_LISTED) || out->count != all->count) ok = set_aside(json);
+    aza_arena_free(&arena);
+  }
+  secret_free(json);
+  return ok;
+}
+static bool places_write(const Places *l) {
+  if (!l->count) return keychain_delete(BEFORE) == KEYCHAIN_OK;
+  AzaBuf b = {};
+  AzaJsonOut out = {.buf = &b};
+  aza_json_open_list(&out);
+  for (size_t i = 0; i < l->count; i++) place_write(&out, &l->items[i]);
+  aza_json_close_list(&out);
+  bool ok = keychain_set(BEFORE, b.at) == KEYCHAIN_OK;
+  aza_wipe(b.at, b.length), aza_free(&b);
+  return ok;
+}
+
+static bool same_server(const char *a, const char *b) {
+  size_t n = strlen(a), m = strlen(b);
+  while (n && a[n - 1] == '/') n--;
+  while (m && b[m - 1] == '/') m--;
+  return n == m && !strncasecmp(a, b, n);
+}
+static bool names(const char *id, const char *typed) {        // "mira", "@mira" and "@mira:x.org" are all her
+  if (*typed == '@') typed++;
+  if (*id == '@') id++;
+  size_t n = strchr(typed, ':') ? strlen(id) : strcspn(id, ":");
+  return strlen(typed) == n && !strncasecmp(typed, id, n);
+}
+// Who a sign-in at the server that was found goes on as: only as the device it was does an account open its store again. `typed` NULL: that isn't known before, and
+// if it is somebody else in the end, that store stays shut.
+static const Place *place_for(const char *user, bool (*is)(const char *id, const char *typed)) {
+  for (size_t i = 0; i <= S.before.count; i++) {
+    const Place *p = i ? &S.before.items[S.before.count - i] : &S.again;
+    if (p->folder && p->user && p->device && p->homeserver && S.server && same_server(p->homeserver, S.server) && (!user || is(p->user, user))) return p;
+  }
+  return NULL;
+}
+static bool same_id(const char *a, const char *b) { return !strcmp(a, b); }
+static void choose(const char *typed) {
+  place_free(&S.on);
+  const Place *p = typed ? place_for(typed, names) : NULL;
+  if (!p && S.rather) p = place_for(S.rather, same_id);
+  if (!p && !typed) p = place_for(NULL, NULL);
+  if (p) S.on = place_copy(p);
+}
+static void show_again(void) {
+  set_text(&S.you.again, aza_str(S.again.user));
+  set_text(&S.you.again_server, aza_str(S.again.homeserver));
+  if (!S.again.folder) S.you.ended = false;
+}
+
 // ==== held awake ===================================================================================
 
 static void awake(void) {
@@ -247,7 +388,7 @@ static void opened_again(void *of, const char *problem) {
 
 static void settle(void) {
   if (S.stands != HERE || S.moving) { awake(); return; }
-  if (S.front || S.work > 0) {
+  if (S.front || (S.work > 0 && !S.late)) {
     if (S.leaving != STAYS) S.leaving = STAYS, S.leave_turn++;
     if (!S.paused) {
       if (S.front) tell_here(true);
@@ -259,8 +400,9 @@ static void settle(void) {
   } else if (!S.paused) {
     awake();                                                  // before it is asked how long that may last
     uint64_t now = aza_ticks_ms();
+    if (S.late) S.until = now;
     if (S.leaving == STAYS) {
-      double left = host_time_left() - SPARE_S;
+      double left = S.late ? 0 : host_time_left() - SPARE_S;
       S.until = now + (uint64_t)((left < 0 ? 0 : left > MOST_S ? MOST_S : left) * 1000);
       S.leaving = SENDS;
       tell_here(false);
@@ -288,6 +430,12 @@ void busy(int by) {
 
 void you_work(int by) {
   S.work += by;
+  if (by > 0) S.late = false;
+  settle();
+}
+void you_out_of_time(void) {
+  if (S.front) return;
+  S.late = true;
   settle();
 }
 
@@ -295,6 +443,7 @@ static void push_say(void);
 void you_front(bool on) {
   if (S.front == on) return;
   S.front = on;
+  S.late = false;
   if (!on && S.retrying) S.retrying = false, S.retry_turn++;
   for (size_t i = 0; i < fronts.count; i++) fronts.items[i](on);
   if (on && S.stands == HERE && !S.paused && !S.moving) engine_wake();
@@ -333,17 +482,30 @@ static void crypto_said(void *of, const AzaJson *s) {
   S.you.verified = !v.length || aza_same(v, AZA_STR("unknown")) ? -1 : aza_same(v, AZA_STR("verified"));
   S.you.recovery = aza_same(r, AZA_STR("enabled")) ? RECOVERY_ON : aza_same(r, AZA_STR("disabled")) ? RECOVERY_OFF : aza_same(r, AZA_STR("incomplete")) ? RECOVERY_INCOMPLETE : RECOVERY_UNKNOWN;
   S.you.other_devices = aza_json_is_null(others) ? -1 : aza_json_true(others);
+  const AzaJson *keys = aza_json_get(s, "keys");
+  int64_t total = aza_json_int(aza_json_get(keys, "total"), -1), backed = aza_json_int(aza_json_get(keys, "backedUp"), 0);
+  S.safe = total == 0 || (total > 0 && backed >= total && S.you.recovery == RECOVERY_ON);
   az_wake();
 }
 static void happened(void *of, RowsUpdate u, bool first) {    // without the lock
-  bool gone = false;
+  bool gone = false, soft = false;
   RowsChange c;
-  while (rows_next(&u, &c)) for (uint32_t i = 0; i < c.rows.count; i++) gone |= aza_same(rows_str(&c.rows, i, 0), AZA_STR("signedOut"));
+  while (rows_next(&u, &c)) for (uint32_t i = 0; i < c.rows.count; i++) {
+    if (!aza_same(rows_str(&c.rows, i, 0), AZA_STR("signedOut"))) continue;
+    AzaArena arena = {};
+    const AzaJson *how = aza_json_read(&arena, rows_str(&c.rows, i, 1), NULL);
+    gone = true, soft |= !aza_json_is(aza_json_get(how, "soft"), AZA_FALSE);   // one that doesn't say deletes nothing
+    aza_arena_free(&arena);
+  }
   if (!gone) return;
   az_lock();
   if (account_is(of) && S.stands == HERE) {
-    over(false, true);
-    say_problem("Your server signed you out");
+    // Soft: only the session is over, and everything is still theirs. For good: what is also at the server goes; if this phone has the only key to something, or
+    // something is still to go out, that isn't for a server to decide.
+    bool asks = soft || !S.safe || S.out > 0;
+    over(false, true, asks);
+    if (asks) S.you.ended = !soft;
+    else say_problem("Your server signed you out");
   }
   az_unlock();
 }
@@ -451,6 +613,10 @@ static void ready(void) {
     set_text(&S.you.device, aza_str(chat_device(e)));
     set_text(&S.you.homeserver, aza_str(chat_homeserver(e)));
   }
+  place_free(&S.again), place_free(&S.on);
+  free(S.rather), S.rather = NULL;
+  show_again();
+  S.old = S.safe = false;
   is_now(YOU_READY, NULL);
   S.follows[0] = follow_state("settings", settings_said, account_of(n));
   S.follows[1] = follow_state("session", session_said, account_of(n));
@@ -465,37 +631,64 @@ static void ready(void) {
   if (S.account == n) settle();
 }
 
-typedef struct { uint32_t account; char *folder; uint8_t key[32]; } Kept;
-static void kept_free(Kept *k) {
-  aza_wipe(k->key, sizeof k->key);
-  free(k->folder);
-  free(k);
-}
+// Written down in the Keychain. It holds one account, and the key to any other store is nowhere else: so whoever is there already is moved to the list before
+// they are written over, and nothing goes on if that fails.
+typedef struct { uint32_t account; bool only_names; Place at; } Kept;   // only_names: it is there already, and whose it is is added
 static void save_it(void *of) {
   Kept *k = of;
-  AzaBuf key = {}, b = {};
-  aza_add_base64(&key, aza_bytes(k->key, 32), AZA_BASE64);
-  AzaJsonOut out = {.buf = &b};
-  aza_json_open(&out);
-  aza_json_key(&out, "folder"), aza_json_put_text(&out, k->folder);
-  aza_json_key(&out, "key"), aza_json_put_text(&out, key.at);
-  aza_json_close(&out);
-  bool ok = keychain_set(ITEM, b.at) == KEYCHAIN_OK;
-  aza_wipe(key.at, key.length), aza_wipe(b.at, b.length);
-  aza_free(&key), aza_free(&b);
+  char *was = NULL;
+  Keychain how = keychain_get(ITEM, &was);
+  AzaArena arena = {};
+  Place old = {};
+  Places before = {};
+  bool ok = how == KEYCHAIN_OK || how == KEYCHAIN_NONE, listed = false;
+  if (how == KEYCHAIN_OK && !place_read(aza_json_read(&arena, aza_str(was), NULL), &old)) ok = set_aside(was);
+  aza_arena_free(&arena);
+  bool same = old.folder && !strcmp(old.folder, k->at.folder);
+  if (k->only_names) {
+    if (same) item_write(&k->at);                             // else it is gone meanwhile
+  } else {
+    listed = places_read(&before);
+    ok &= listed;
+    if (ok && old.folder && !same) {
+      places_drop(&before, old.folder);
+      Place moved = place_copy(&old);
+      AZA_PUSH(&before, moved);
+      ok = places_write(&before);
+    }
+    ok = (ok && item_write(&k->at)) || same;
+    if (ok && listed && places_drop(&before, k->at.folder)) places_write(&before);   // twice is no harm: what the item says counts
+  }
   az_lock();
-  if (k->account == S.account && S.stands == SAVING) {
-    if (ok) ready();
-    else {
+  if (!k->only_names) {
+    bool wanted = k->account == S.account && S.stands == SAVING;
+    if (!wanted && ok) {                                      // given up meanwhile: as it was
+      if (was && !same) keychain_set(ITEM, was);
+      else if (!was) keychain_delete(ITEM);
+      if (old.folder) places_drop(&before, old.folder);
+    }
+    if (listed) {
+      places_free(&S.before);
+      S.before = before, before = (Places){};
+    }
+    if (wanted && ok) ready();
+    else if (wanted) {
       // An account that would be gone with the next start is none: better said now than found out then.
       SignedIn done = S.signed_in;
       S.signed_in = NULL;
-      over(true, false);
+      over(!S.old, false, S.old);
       if (done) done(S.signed_in_of, "Chat couldn’t access the saved account");
     }
   }
   az_unlock();
-  kept_free(k);
+  places_free(&before), place_free(&old), place_free(&k->at);
+  secret_free(was);
+  free(k);
+}
+static void save(bool only_names) {
+  Kept *k = AZA_NEW(Kept);
+  *k = (Kept){S.account, only_names, place_copy(&S.at)};
+  aza_run(files, save_it, k);
 }
 
 static void store_gone(void *of, const ChatProblem *problem, ChatBytes *answer) {   // without the lock
@@ -505,46 +698,84 @@ static void store_gone(void *of, const ChatProblem *problem, ChatBytes *answer) 
   awake();
   az_unlock();
 }
+static void files_closed(void *path, const char *problem);
 static void delete_store(char *path) {                        // S.ending counts it already
   chat_delete_stores(path, store_gone, NULL);
   free(path);
 }
 
+static void open_it(bool fresh);
+static void place_new(void) {
+  uint8_t id[16];
+  aza_random(id, sizeof id);
+  id[6] = (id[6] & 15) | 0x40, id[8] = (id[8] & 63) | 0x80;
+  AzaBuf b = {};
+  aza_add_text(&b, "chat/");
+  for (int i = 0; i < 16; i++) aza_add_format(&b, "%s%02X", i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", id[i]);
+  place_free(&S.at);
+  S.at.folder = b.at;
+  aza_random(S.at.key, sizeof S.at.key);
+}
+static bool whose_is(char **at, const char *now) {            // whether that wasn't written down
+  if (!now || (*at && !strcmp(*at, now))) return false;
+  free(*at);
+  *at = aza_text(aza_str(now));
+  return true;
+}
 static void opened(void *of, const char *problem) {
   if (!account_is(of) || S.stands != OPENING) return;
   if (!problem) {
-    if (!S.fresh) { ready(); return; }
-    S.stands = SAVING;                                        // kept only once its store is open, and nothing is shown before it is kept
-    Kept *k = AZA_NEW(Kept);
-    k->account = S.account;
-    k->folder = aza_text(aza_str(S.folder));
-    memcpy(k->key, S.key, 32);
-    aza_run(files, save_it, k);
+    ChatEngine *e = engine_now();
+    bool news = false;
+    if (e) {
+      news = whose_is(&S.at.user, chat_user(e));
+      news |= whose_is(&S.at.device, chat_device(e));
+      news |= whose_is(&S.at.homeserver, chat_homeserver(e));
+    }
+    if (S.fresh) {
+      S.stands = SAVING;                                      // kept only once its store is open, and nothing is shown before it is kept
+      save(false);
+      return;
+    }
+    if (news) save(true);
+    ready();
     return;
   }
   aza_log("the account didn't open");
   S.stands = NO_ACCOUNT;
   S.account++;
+  if (S.fresh && S.old && aza_starts(aza_str(problem), AZA_STR("This store belongs to another"))) {
+    // It is somebody else who signed in, or another device (sdk/src/account.rs). Nothing of that store was touched; the sign-in waits for one of its own.
+    S.old = false;
+    place_new();
+    open_it(true);
+    return;
+  }
   if (S.fresh) {
-    S.ending++;
-    delete_store(path_of(S.folder));
-    free(S.folder), S.folder = NULL;
-    S.fresh = false;
+    if (!S.old) {
+      S.ending++;
+      delete_store(path_of(S.at.folder));
+    }
+    place_free(&S.at);
+    S.fresh = S.old = false;
     is_now(YOU_SIGNED_OUT, NULL);
     sign_in_ends(problem);
-  } else if (!strcmp(problem, "Not signed in")) {             // its encryption keys may still be there: nothing is deleted
-    free(S.folder), S.folder = NULL;
+  } else if (!strcmp(problem, "Not signed in")) {             // its messages and encryption keys may still be there: nothing is deleted, and it waits for them
+    place_free(&S.again);
+    if (S.at.user) S.again = S.at, S.at = (Place){};
+    else place_free(&S.at);                                   // the Keychain still has it
+    show_again();
     is_now(YOU_SIGNED_OUT, NULL);
   } else could_not(problem);
   awake();
 }
-static void open_it(bool fresh) {                             // S.folder and S.key
+static void open_it(bool fresh) {                             // S.at
   S.account++;
   S.stands = OPENING;
   S.fresh = fresh;
-  char *path = path_of(S.folder);
+  char *path = path_of(S.at.folder);
   awake();                                                    // before its files are open, not after
-  engine_open(path, S.key, true, opened, account_of(S.account));
+  engine_open(path, S.at.key, true, opened, account_of(S.account));
   free(path);
 }
 
@@ -553,21 +784,6 @@ static void open_it(bool fresh) {                             // S.folder and S.
 static void unlocked(void) {
   S.unlocking = false;
   you_boot();
-}
-static bool read_it(const char *json, char **folder, uint8_t key[32]) {
-  AzaArena arena = {};
-  const AzaJson *all = aza_json_read(&arena, aza_str(json), NULL);
-  AzaStr where = aza_json_str(aza_json_get(all, "folder"));
-  AzaBuf bytes = {};
-  bool ok = where.length && aza_from_base64(&bytes, aza_json_str(aza_json_get(all, "key")), AZA_BASE64) && bytes.length == 32;
-  if (ok) {
-    *folder = aza_text(where);
-    memcpy(key, bytes.at, 32);
-  }
-  if (bytes.at) aza_wipe(bytes.at, bytes.length);
-  aza_free(&bytes);
-  aza_arena_free(&arena);
-  return ok;
 }
 static void read_keychain(void *of) {
   char *json = NULL;
@@ -582,24 +798,27 @@ static void read_keychain(void *of) {
     if (!listens) host_when_unlocked(unlocked);
     how = keychain_get(ITEM, &json);
   }
-  char *folder = NULL;
-  uint8_t key[32] = {};
-  bool ok = how == KEYCHAIN_OK && json && read_it(json, &folder, key);
-  if (json) aza_wipe(json, strlen(json));
-  free(json);
+  Place at = {};
+  Places before = {};
+  AzaArena arena = {};
+  bool ok = how == KEYCHAIN_OK && json && place_read(aza_json_read(&arena, aza_str(json), NULL), &at);
+  aza_arena_free(&arena);
+  secret_free(json);
+  if (how != KEYCHAIN_LOCKED && places_read(&before) && ok) places_drop(&before, at.folder);
   az_lock();
+  places_free(&S.before);
+  S.before = before;
   S.reading = false;
   bool out = S.out_after;
   S.out_after = false;
   if (S.stands == NO_ACCOUNT) {
     if (ok) {
-      free(S.folder);
-      S.folder = folder, folder = NULL;
-      memcpy(S.key, key, 32);
+      place_free(&S.at);
+      S.at = at, at = (Place){};
     }
     if (out) {
       if (ok) open_it(false);                                 // only from an open one can the server be told
-      over(true, true);
+      over(true, true, false);
     } else if (ok) {
       is_now(YOU_OPENING, NULL);
       open_it(false);
@@ -607,8 +826,7 @@ static void read_keychain(void *of) {
     else if (how != KEYCHAIN_LOCKED) could_not(NULL);
   }
   az_unlock();
-  free(folder);
-  aza_wipe(key, sizeof key);
+  place_free(&at);
 }
 void you_boot(void) {
   static bool once;
@@ -633,6 +851,7 @@ static void server_found(void *of, const ChatProblem *problem, ChatBytes *answer
   else if (!how.oauth && !how.password) snprintf(why, sizeof why, "%.200s has no sign-in this app supports", f->server);
   az_lock();
   bool late = f->turn != S.finding || (problem && problem->cancelled);
+  if (!late) free(S.server), S.server = text_of(aza_json_str(aza_json_get(d, "homeserver")));
   f->found(f->of, late ? "" : *why ? why : NULL, how);
   az_unlock();
   aza_arena_free(&arena);
@@ -664,27 +883,42 @@ static void sign_in_fails(const char *problem) {
 }
 static bool sign_in_is(const void *of) { return (uint32_t)(uintptr_t)of == S.signing && S.signed_in && S.stands == NO_ACCOUNT; }
 
+// It was somebody else than was thought, whose store is here too, and opens only for the device they had. This session is given back, and the next goes on as that.
+static void not_as_this(const char *user) {
+  free(S.rather), S.rather = aza_text(aza_str(user));
+  char *path;
+  place_new();
+  path = path_of(S.at.folder);
+  S.ending++;
+  awake();
+  engine_open(path, S.at.key, false, NULL, NULL);
+  engine_end(true, files_closed, path);
+  place_free(&S.at);
+  AzaBuf why = {};
+  aza_add_format(&why, "Sign in once more as %s: your messages from before are still here", user);
+  sign_in_fails(why.at);
+  aza_free(&why);
+}
 static void signed_in(void *of, const ChatProblem *problem, ChatBytes *answer) {   // without the lock
+  AzaArena arena = {};
+  const AzaJson *who = answer ? aza_json_read(&arena, aza_bytes(chat_bytes_at(answer), chat_bytes_length(answer)), NULL) : NULL;
+  const char *user = aza_json_str(aza_json_get(who, "userId")).at, *device = aza_json_str(aza_json_get(who, "deviceId")).at;
   chat_bytes_drop(answer);
   char why[512];
   if (problem) problem_words(problem, why, sizeof why);
   az_lock();
   if (sign_in_is(of)) {
     if (problem) sign_in_fails(why);
+    else if (user && (!S.on.user || strcmp(S.on.user, user)) && place_for(user, same_id)) not_as_this(user);
     else {
-      uint8_t id[16];
-      aza_random(id, sizeof id);
-      id[6] = (id[6] & 15) | 0x40, id[8] = (id[8] & 63) | 0x80;
-      AzaBuf b = {};
-      aza_add_text(&b, "chat/");
-      for (int i = 0; i < 16; i++) aza_add_format(&b, "%s%02X", i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", id[i]);
-      free(S.folder);
-      S.folder = b.at;
-      aza_random(S.key, sizeof S.key);
+      S.old = S.on.folder && (!user || !strcmp(S.on.user, user)) && (!device || !strcmp(S.on.device, device));
+      if (S.old) place_free(&S.at), S.at = place_copy(&S.on);
+      else place_new();
       open_it(true);                                          // behind the account before it, which may still be telling its server
     }
   }
   az_unlock();
+  aza_arena_free(&arena);
 }
 static void page_done(void *of, const char *callback, const char *problem) {
   if (!sign_in_is(of)) return;
@@ -717,13 +951,18 @@ static void page_known(void *of, const ChatProblem *problem, ChatBytes *answer) 
   chat_bytes_drop(answer);
 }
 void sign_in_web(void (*done)(void *, const char *), void *of) {
-  if (sign_in_begins(done, of)) chat_oauth_start(REDIRECT, PAGE, "Chat", page_known, account_of(S.signing));
+  if (!sign_in_begins(done, of)) return;
+  choose(NULL);
+  if (S.on.device) chat_oauth_start_on(REDIRECT, PAGE, "Chat", S.on.device, page_known, account_of(S.signing));
+  else chat_oauth_start(REDIRECT, PAGE, "Chat", page_known, account_of(S.signing));
 }
 void sign_in_password(const char *user, const char *password, void (*done)(void *, const char *), void *of) {
   if (!sign_in_begins(done, of)) return;
   is_now(YOU_SIGNING_IN, NULL);
   char *name = aza_text(aza_trim(aza_str(user ? user : "")));
-  chat_password(name, password ? password : "", "Chat on iPhone", signed_in, account_of(S.signing));
+  choose(name ? name : "");
+  if (S.on.device) chat_password_on(name, password ? password : "", "Chat on iPhone", S.on.device, signed_in, account_of(S.signing));
+  else chat_password(name, password ? password : "", "Chat on iPhone", signed_in, account_of(S.signing));
   free(name);
 }
 
@@ -740,34 +979,45 @@ static void forget_it(void *of) {
 }
 static void files_closed(void *path, const char *problem) { delete_store(path); }   // the engine did it if it told the server; what isn't there any more is no trouble
 
+static void only_closed(void *of, const char *problem) {
+  S.ending--;
+  awake();
+}
+
 // The account is over. What you see is gone at once, and its key from the Keychain; the server may take seconds, and then the files go. `tell` it to the server;
-// `kept`: it is in the Keychain.
-static void over(bool tell, bool kept) {
+// `kept`: it is in the Keychain. `keeps`: only the session is over. The files are closed and stay, with the key, and they are asked to sign in again.
+static void over(bool tell, bool kept, bool keeps) {
   uint32_t n = ++S.account;
+  bool fresh = S.fresh;
   S.stands = NO_ACCOUNT;
   S.leave_turn++, S.retry_turn++, S.telling++;
   S.leaving = STAYS;
-  S.paused = S.moving = S.retrying = S.fresh = S.push_due = false;
+  S.paused = S.moving = S.retrying = S.fresh = S.old = S.push_due = false;
   S.wanting = 0;
+  S.keeps = keeps || fresh;                                   // one that never opened had nothing here: what lies there is somebody else's
+  if (keeps) drafts_flush();                                  // before anybody forgets what is being written, or waits to go out
   Turn *turns = S.turns;
   S.turns = NULL;
   for (int i = 0; i < 4; i++) unfollow_soon(S.follows[i]), S.follows[i] = NULL;
-  let_go(S.you.id), let_go(S.you.device), let_go(S.you.homeserver), let_go(S.you.name), let_go(S.you.face);
-  S.you = (You){.verified = -1, .other_devices = -1};
-  is_now(YOU_SIGNED_OUT, NULL);
+  let_go(S.you.id), let_go(S.you.device), let_go(S.you.homeserver), let_go(S.you.name), let_go(S.you.face), let_go(S.you.again), let_go(S.you.again_server);
+  S.you = (You){.verified = -1, .other_devices = -1, .ended = S.you.ended};
 
-  if (kept) aza_run(files, forget_it, account_of(n));
-  if (S.folder) {
-    char *path = path_of(S.folder);
+  if (kept && !keeps) aza_run(files, forget_it, account_of(n));
+  if (S.at.folder) {
     S.ending++;
     awake();
-    engine_end(tell, files_closed, path);                     // one that couldn't be opened is tried once more: only from an open one can the server be told
-    free(S.folder), S.folder = NULL;
+    if (keeps) {
+      engine_end(false, only_closed, NULL);
+      if (!fresh) place_free(&S.again), S.again = S.at, S.at = (Place){};
+    } else engine_end(tell, files_closed, path_of(S.at.folder));   // one that couldn't be opened is tried once more: only from an open one can the server be told
+    place_free(&S.at);
   }
-  aza_wipe(S.key, sizeof S.key);
+  show_again();
+  is_now(YOU_SIGNED_OUT, NULL);
   awake();
 
   for (size_t i = 0; i < ends.count; i++) ends.items[i]();
+  S.keeps = false;
   while (turns) {
     Turn *t = turns;
     turns = t->next;
@@ -781,5 +1031,12 @@ static void over(bool tell, bool kept) {
 void you_sign_out(void) {
   if (S.reading) { S.out_after = true; return; }
   if (S.stands == NO_ACCOUNT && S.you.are != YOU_FAILED) return;
-  over(true, true);
+  if (S.fresh) over(!S.old, false, S.old);                    // a sign-in that is given up: the Keychain has somebody else, or nobody
+  else over(true, true, false);
+}
+void you_forget(void) {
+  if (S.stands != NO_ACCOUNT || S.reading || !S.again.folder) return;
+  place_free(&S.at);
+  S.at = S.again, S.again = (Place){};
+  over(false, true, false);
 }

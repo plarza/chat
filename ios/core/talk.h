@@ -173,6 +173,7 @@ typedef struct Job {
   // send.c's own
   char id[40];
   bool asked;
+  bool unwanted;                                              // a GIF that was deleted before it went. A file says so itself (Attachment.unwanted)
   int limit_asked;
   struct Outbox *box;
   struct Job *next;
@@ -189,4 +190,7 @@ void talk_ask(const Talk *t, const char *method, const char *more, bool loud);  
 // ==== draft.c ======================================================================================
 
 void draft_back(const char *room, const char *root, Job *j);  // what couldn't go; takes its files, words and reply
-void draft_file_gone(const Attachment *a);                   // it went: what was kept of it, in case the app ends, isn't needed
+void draft_file_gone(const Attachment *a);                   // nobody wants it: what was kept of it, in case the app ends, goes
+void draft_file_went(const char *room, const char *root, const Attachment *a);   // the engine has it: that is kept until its event has an id
+void drafts_meet(Talk *t, const Items *rows);                 // which of those have one by now, and which will never go: they come back
+void drafts_read(void);                                       // without the lock: their file, before somebody needs it

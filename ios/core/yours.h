@@ -75,6 +75,7 @@ int devices(const Device **out);                              // this one first,
 const Device *device(const char *id);
 uint64_t devices_turn(void);
 void devices_load(void);
+void devices_again(void);                                     // nobody asked for it: what goes wrong isn't said
 void device_rename(const char *id, const char *name);
 typedef enum { OUT_DONE, OUT_PASSWORD, OUT_PAGE, OUT_FAILED } SignedOut;   // PAGE: it is done on the account's page, which was opened
 void devices_sign_out(const char *const *ids, int count, const char *password, void (*done)(void *of, SignedOut how), void *of);
@@ -96,6 +97,8 @@ void profile_color(const char *hex);                          // "#rrggbb" or NU
 void color_pair(const char *hex, char dark[8], char light[8]);   // one that was picked, readable on dark and on light
 // A picture's file made small enough to be somebody's, without what it says about itself, and on the server. `done` with the lock; `address` is its mxc://, or NULL.
 void picture_send(const char *path, int side, void (*done)(void *of, const char *problem, const char *address), void *of);   // deletes the file (portrait.c)
+typedef struct { const char *address, *mime; int w, h; int64_t bytes; } PictureSent;
+void picture_send_told(const char *path, int side, void (*done)(void *of, const char *problem, const PictureSent *p), void *of);   // the same, and what became of it; `p` NULL: a problem
 int ignored(const char *const **out);
 void unignore(const char *id);
 

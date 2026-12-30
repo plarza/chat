@@ -33,7 +33,12 @@ void az_wake_in(float s) { if (!wakes_in || s < wakes_in) wakes_in = s; }
 static char said[256], problem_said[256];
 static int problems;
 void az_say(const char *text, const char *undo, void (*did)(void)) { strlcpy(said, text, sizeof said); }
-void say_problem(const char *what) { strlcpy(problem_said, what, sizeof problem_said), problems++; }
+static struct { bool favourite; Tells tells; } first_back;    // how !r1 stood as the first of them was said: who polls for that may come too late
+void say_problem(const char *what) {
+  strlcpy(problem_said, what, sizeof problem_said);
+  const Chat *r = room("!r1");
+  if (++problems == 1 && r) first_back = (typeof(first_back)){r->favourite, r->tells};
+}
 const char *say(const char *format, ...) {
   static char out[512];
   va_list a;
@@ -46,7 +51,11 @@ void keep_set_json(const char *name, const char *json) { free(kept_colors), kept
 
 // ---- the phone
 static char folder[256];
-static char *chain;                                           // the Keychain's one item
+static char *chain, *chain_before, *chain_unread;             // the Keychain's items
+static char **chain_of(const char *name) { return !strcmp(name, "account") ? &chain : !strcmp(name, "account.before") ? &chain_before : &chain_unread; }
+static _Atomic int chain_set_fails, flushes, ended_keeping, ended_gone;
+void drafts_flush(void) { flushes++; }
+static void told_ended(void) { if (you_keeps()) ended_keeping++; else ended_gone++; }
 static pthread_mutex_t chain_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic int chain_locked, chain_fails, chain_delete_fails, held, holds, badge = -1, suggested, forgotten, web_gives_up, web_page;
 static _Atomic bool away;
@@ -60,21 +69,22 @@ Keychain keychain_get(const char *name, char **json) {
   if (chain_locked) return KEYCHAIN_LOCKED;
   if (chain_fails) return KEYCHAIN_FAILED;
   pthread_mutex_lock(&chain_lock);
-  *json = chain ? strdup(chain) : NULL;
+  char *is = *chain_of(name);
+  *json = is ? strdup(is) : NULL;
   pthread_mutex_unlock(&chain_lock);
   return *json ? KEYCHAIN_OK : KEYCHAIN_NONE;
 }
 Keychain keychain_set(const char *name, const char *json) {
-  if (chain_fails) return KEYCHAIN_FAILED;
+  if (chain_fails || chain_set_fails) return KEYCHAIN_FAILED;
   pthread_mutex_lock(&chain_lock);
-  free(chain), chain = strdup(json);
+  free(*chain_of(name)), *chain_of(name) = strdup(json);
   pthread_mutex_unlock(&chain_lock);
   return KEYCHAIN_OK;
 }
 Keychain keychain_delete(const char *name) {
   if (chain_delete_fails) return KEYCHAIN_FAILED;
   pthread_mutex_lock(&chain_lock);
-  free(chain), chain = NULL;
+  free(*chain_of(name)), *chain_of(name) = NULL;
   pthread_mutex_unlock(&chain_lock);
   return KEYCHAIN_OK;
 }
@@ -165,12 +175,16 @@ typedef struct { char id[32], name[32], text[32]; int mode, unread, notification
 static struct { FakeRoom rooms[MOST]; int count, version; char order[256], reactions[256]; int settings_version; char moved[32]; bool privacy[3]; } W;
 static AzaPool *mill;
 static _Atomic int open_offline, refuse, slow_ms, open_fails, not_signed_in, server_gone, logouts, deleted, calls_seen, presence_now, presence_most, presence_asked, pushers, opens_seen;
-static _Atomic bool session_there, signed_out_by_server;
+static _Atomic bool session_there, unsafe;                    // unsafe: some keys are in no backup
+static _Atomic int signed_out_by_server;                       // 1 softly, 2 for good
+static struct { char user[32], device[32]; } accepted;         // the sign-in that waits for a store
+static char last_on[32], web_user[32] = "@mira:x.org";
+static _Atomic int devices_made;
 static char calls[1 << 16];                                   // their names, in order
 static pthread_mutex_t calls_lock = PTHREAD_MUTEX_INITIALIZER;
 struct ChatWatch { ChatEngine *e; char topic[32]; ChatDone done; void *of; bool first, ended; FakeRoom *shown; int shown_count, version; struct ChatWatch *next; };
 static ChatEngine *_Atomic live;                              // the one that is open: what changes in the world is shown to it
-struct ChatEngine { ChatWatch *watches; bool closed; char folder[512]; };
+struct ChatEngine { ChatWatch *watches; bool closed; char folder[512], user[32], device[32]; };
 
 typedef struct { void (*f)(void *); void *of; } Go;
 static void soon(void (*f)(void *), void *of) { aza_run_later(mill, 0, f, of); }
@@ -191,18 +205,31 @@ static void reply_with(ChatDone done, void *of, const char *text, const char *pr
 }
 ChatTicket chat_discover(const char *server, ChatDone done, void *of) {
   if (!strcmp(server, "nowhere")) reply_with(done, of, NULL, "no such host", 0);
-  else reply_with(done, of, !strcmp(server, "old") ? "{\"slidingSync\":false}" : !strcmp(server, "word") ? "{\"supportsPassword\":true,\"supportsOAuth\":false}" : "{\"supportsOAuth\":true}", NULL, 0);
+  else reply_with(done, of, !strcmp(server, "old") ? "{\"slidingSync\":false}" : !strcmp(server, "word") ? "{\"homeserver\":\"https://x.org/\",\"supportsPassword\":true,\"supportsOAuth\":false}" : "{\"supportsOAuth\":true}", NULL, 0);
   return 0;
 }
-ChatTicket chat_oauth_start(const char *r, const char *c, const char *n, ChatDone done, void *of) { reply_with(done, of, "https://sign.in/x", NULL, 0); return 0; }
-ChatTicket chat_oauth_finish(const char *callback, ChatDone done, void *of) { session_there = true; reply_with(done, of, NULL, NULL, 1); return 0; }
+static void accept_as(const char *user, ChatDone done, void *of) {   // as the server would, for the device that was asked for or a new one
+  strlcpy(accepted.user, user, sizeof accepted.user);
+  if (*last_on) strlcpy(accepted.device, last_on, sizeof accepted.device);
+  else snprintf(accepted.device, sizeof accepted.device, "DEVICE%d", ++devices_made);
+  session_there = true;
+  char json[256];
+  snprintf(json, sizeof json, "{\"userId\":\"%s\",\"deviceId\":\"%s\",\"homeserver\":\"https://x.org\"}", accepted.user, accepted.device);
+  reply_with(done, of, json, NULL, 1);
+}
+ChatTicket chat_oauth_start_on(const char *r, const char *c, const char *n, const char *on, ChatDone done, void *of) { strlcpy(last_on, on, sizeof last_on), reply_with(done, of, "https://sign.in/x", NULL, 0); return 0; }
+ChatTicket chat_oauth_start(const char *r, const char *c, const char *n, ChatDone done, void *of) { *last_on = 0; reply_with(done, of, "https://sign.in/x", NULL, 0); return 0; }
+ChatTicket chat_oauth_finish(const char *callback, ChatDone done, void *of) { accept_as(web_user, done, of); return 0; }
 void chat_oauth_abort(void) {}
-ChatTicket chat_password(const char *user, const char *password, const char *device, ChatDone done, void *of) {
-  bool ok = !strcmp(user, "mira") && !strcmp(password, "word");
-  session_there = ok;
-  reply_with(done, of, NULL, ok ? NULL : "M_FORBIDDEN: Wrong username or password.", 1);
+static ChatTicket password(const char *user, const char *word, ChatDone done, void *of) {
+  char id[32];
+  snprintf(id, sizeof id, "@%s:x.org", user);
+  if ((!strcmp(user, "mira") || !strcmp(user, "zoe")) && !strcmp(word, "word")) accept_as(id, done, of);
+  else reply_with(done, of, NULL, "M_FORBIDDEN: Wrong username or password.", 1);
   return 0;
 }
+ChatTicket chat_password(const char *user, const char *word, const char *device, ChatDone done, void *of) { *last_on = 0; return password(user, word, done, of); }
+ChatTicket chat_password_on(const char *user, const char *word, const char *device, const char *on, ChatDone done, void *of) { strlcpy(last_on, on, sizeof last_on); return password(user, word, done, of); }
 static void deletes(void *of) {
   Reply *r = of;
   aza_remove_tree(r->text);
@@ -215,18 +242,39 @@ ChatTicket chat_delete_stores(const char *path, ChatDone done, void *of) {
   soon(deletes, r);
   return 0;
 }
-typedef struct { char path[512]; ChatOpened done; void *of; } Opening;
+typedef struct { char path[512], key[65]; ChatOpened done; void *of; } Opening;
+typedef struct { char user[32], device[32], key[65]; bool there; } Store;   // what a store says of itself
+static Store store_at(const char *path) {
+  Store s = {};
+  char at[600];
+  snprintf(at, sizeof at, "%s/session", path);
+  FILE *f = fopen(at, "r");
+  if (f) s.there = fscanf(f, "%31s %31s %64s", s.user, s.device, s.key) == 3, fclose(f);
+  return s;
+}
 static void opens(void *of) {
   Opening *o = of;
   if (slow_ms) aza_sleep(NULL, (uint32_t)slow_ms);
   opens_seen++;
   bool there = aza_exists(o->path);
   const char *why = open_fails ? "The disk is broken" : not_signed_in || (!there && !session_there) ? "Not signed in" : NULL;
+  Store is = store_at(o->path);
+  if (!why && is.there && strcmp(is.key, o->key)) why = "file is not a database";
+  if (!why && session_there && is.there && strcmp(is.user, accepted.user)) why = "This store belongs to another account";
+  else if (!why && session_there && is.there && strcmp(is.device, accepted.device)) why = "This store belongs to another device";
   if (open_offline) why = "error sending request: dns error";
   if (why) { ChatProblem p = {.message = why, .network = open_offline}; o->done(o->of, &p, NULL); free(o); return; }
   CHECK(aza_make_folders(o->path, NULL));
-  session_there = false;
   ChatEngine *e = AZA_NEW(ChatEngine);
+  strlcpy(e->user, session_there ? accepted.user : is.there ? is.user : "@mira:x.org", sizeof e->user);
+  strlcpy(e->device, session_there ? accepted.device : is.there ? is.device : "DEVICE", sizeof e->device);
+  if (session_there) signed_out_by_server = 0;
+  session_there = false;
+  char at[600];
+  snprintf(at, sizeof at, "%s/session", o->path);
+  FILE *f = fopen(at, "w");
+  CHECK(f);
+  fprintf(f, "%s %s %s", e->user, e->device, o->key), fclose(f);
   strlcpy(e->folder, o->path, sizeof e->folder);
   CHECK(++engines_open == 1);                                 // two at a time are two accounts, or one opened twice
   live = e;
@@ -237,11 +285,12 @@ void chat_open(const char *path, const uint8_t key[32], bool sync, ChatOpened do
   CHECK(!away || held);
   Opening *o = AZA_NEW(Opening);
   strlcpy(o->path, path, sizeof o->path);
+  for (int i = 0; i < 32; i++) snprintf(o->key + i * 2, 3, "%02x", key[i]);
   o->done = done, o->of = of;
   soon(opens, o);
 }
-const char *chat_user(const ChatEngine *e) { return "@mira:x.org"; }
-const char *chat_device(const ChatEngine *e) { return "DEVICE"; }
+const char *chat_user(const ChatEngine *e) { return e->user; }
+const char *chat_device(const ChatEngine *e) { return e->device; }
 const char *chat_homeserver(const ChatEngine *e) { return "https://x.org"; }
 void chat_wake(ChatEngine *e) {}
 
@@ -328,9 +377,13 @@ static ChatBytes *one_text(ChatWatch *w, const char *a, const char *b) {
 }
 static ChatBytes *watch_next(ChatWatch *w) {
   if (!strcmp(w->topic, "rooms")) return rooms_next(w);
-  if (!strcmp(w->topic, "events")) return signed_out_by_server && w->first ? one_text(w, "signedOut", "{}") : NULL;
+  if (!strcmp(w->topic, "events")) {
+    if (!signed_out_by_server || w->version) return NULL;
+    w->version = 1;
+    return one_text(w, "signedOut", signed_out_by_server == 1 ? "{\"soft\":true}" : "{\"soft\":false}");
+  }
   if (!strcmp(w->topic, "session")) return w->first ? one_text(w, "{\"displayName\":\"Mira\",\"avatarUrl\":\"\",\"sync\":\"running\",\"syncing\":true}", NULL) : NULL;
-  if (!strcmp(w->topic, "crypto")) return w->first ? one_text(w, "{\"verification\":\"verified\",\"recovery\":\"incomplete\",\"hasOtherDevices\":false}", NULL) : NULL;
+  if (!strcmp(w->topic, "crypto")) return w->first ? one_text(w, unsafe ? "{\"verification\":\"verified\",\"recovery\":\"incomplete\",\"hasOtherDevices\":false,\"keys\":{\"total\":9,\"backedUp\":4}}" : "{\"verification\":\"verified\",\"recovery\":\"enabled\",\"hasOtherDevices\":false,\"keys\":{\"total\":9,\"backedUp\":9}}", NULL) : NULL;
   if (!strcmp(w->topic, "settings")) {
     if (!w->first && w->version == W.settings_version) return NULL;
     w->version = W.settings_version;
@@ -635,7 +688,7 @@ static void test_signing_in(void) {
   UNTIL(signs == 3);
   CHECK(!sign_in_problem && you()->are == YOU_READY && in_chain() && folders() == 1);
   UNTIL(you()->name && you()->known && you()->verified == 1);
-  CHECK(!strcmp(you()->id, "@mira:x.org") && !strcmp(you()->name, "Mira") && !you()->face && you()->syncing && you()->recovery == RECOVERY_INCOMPLETE && you()->other_devices == 0);
+  CHECK(!strcmp(you()->id, "@mira:x.org") && !strcmp(you()->name, "Mira") && !you()->face && you()->syncing && you()->recovery == RECOVERY_ON && you()->other_devices == 0);
   UNTIL(pushers == 1);
   sign_out();
   CHECK(logouts == 1 && !you()->id && !room("!r1") && badge == 0);
@@ -685,10 +738,9 @@ static void test_rooms(void) {
   world(newer);
   UNTIL(!strcmp(room("!r1")->latest.text, "newer"));
   LOCKED(CHECK(room("!r1")->favourite && room("!r1")->tells == TELLS_NOTHING));
-  UNTIL(problems == 1);
-  LOCKED(CHECK(!strcmp(problem_said, "You can’t do that")));     // not its code
-  LOCKED(CHECK(!room("!r1")->favourite && room("!r1")->tells == TELLS_NOTHING));   // each is taken back alone
   UNTIL(problems == 2);
+  LOCKED(CHECK(!strcmp(problem_said, "You can’t do that")));     // not its code
+  LOCKED(CHECK(!first_back.favourite && first_back.tells == TELLS_NOTHING));   // each is taken back alone
   LOCKED(CHECK(room("!r1")->tells == TELLS_DEFAULT && badge == 3));
 
   // Out of a list and back into it.
@@ -820,6 +872,33 @@ static void test_background(void) {
   go_front(false);
   UNTIL(engines_open == 0 && !held);
 
+  // iOS's time is up, with something still on its way out: the store is closed all the same, and the app held until it is. An answer that is under way can't keep it open.
+  time_left = 1e6;                                            // as iOS says it while sound plays
+  go_front(true);
+  UNTIL(engines_open == 1);
+  LOCKED(busy(1));
+  go_front(false);
+  usleep(60000);
+  CHECK(engines_open == 1 && held);
+  LOCKED(you_out_of_time(); CHECK(held));
+  UNTIL(engines_open == 0 && !held);
+  LOCKED(busy(-1); you_work(1));
+  UNTIL(engines_open == 1);
+  LOCKED(you_out_of_time());
+  UNTIL(engines_open == 0 && !held);
+  LOCKED(you_work(-1); you_work(1));                          // the next one has its own time
+  UNTIL(engines_open == 1);
+  LOCKED(you_work(-1));
+  UNTIL(engines_open == 0 && !held);
+  go_front(true);
+  UNTIL(engines_open == 1);
+  LOCKED(you_out_of_time());                                  // too late: the app is in front again
+  usleep(60000);
+  CHECK(engines_open == 1);
+  go_front(false);
+  time_left = 30;
+  UNTIL(engines_open == 0 && !held);
+
   // Tapped while it was closed: it is asked once it is open.
   LOCKED(room_favourite("!r3", true); CHECK(room("!r3")->favourite));
   go_front(true);
@@ -835,52 +914,6 @@ static void test_background(void) {
   go_front(false), go_front(true);                            // sooner than the wait
   UNTIL(engines_open == 1);
   sign_out();
-}
-
-// Everything at once and at any moment, and in the end it is as it should be.
-static void test_storm(unsigned seed) {
-  srandom(seed);
-  world(rooms_reset);
-  for (int i = 0; i < 400; i++) {
-    slow_ms = random() % 4 == 0 ? (int)(random() % 5) : 0;
-    refuse = random() % 4 == 0;
-    char id[8];
-    snprintf(id, sizeof id, "!r%ld", random() % 6);
-    switch (random() % 14) {
-      case 0: LOCKED(you_sign_out()); break;
-      case 1: case 2: go_front(false); break;
-      case 3: case 4: case 5: go_front(true); break;
-      case 6: LOCKED(if (you()->are == YOU_SIGNED_OUT) sign_in_password("mira", "word", signed_in, NULL)); break;
-      case 7: LOCKED(room_favourite(id, random() % 2)); break;
-      case 8: LOCKED(room_read(id); room_low(id, random() % 2)); break;
-      case 9: LOCKED(room_to_space(id, "!home"); space_move("!home", "!work")); break;
-      case 10: LOCKED(reactions_move((int)(random() % 4), (int)(random() % 4)); you_privacy((int)(random() % 2), -1, -1)); break;
-      case 11: {
-        world(more);
-        break;
-      }
-      case 12: LOCKED(for (int k = 0; k < 8; k++) { char p[24]; snprintf(p, 24, "@q%ld:x", random() % 2000); here(p); name_color(p, true, (Color){}); }); break;
-      case 13: LOCKED(Section s[4]; int n = rooms_sections(random() % 2 ? NULL : "!work", s); for (int k = 0; k < n; k++) for (int j = 0; j < s[k].count; j++) CHECK(s[k].rooms[j] == room(s[k].rooms[j]->id))); break;
-    }
-    if (random() % 3 == 0) usleep((useconds_t)(random() % 3000));
-  }
-  slow_ms = refuse = 0;
-  go_front(true);
-  UNTIL(you()->are == YOU_READY || you()->are == YOU_SIGNED_OUT);
-  if (you()->are == YOU_READY) {
-    UNTIL(engines_open == 1 && in_chain() && rooms_loaded());
-    world(agree);
-    usleep(50000);
-    az_lock();
-    for (int i = 0; i < W.count; i++) {                       // nothing that was tapped lies over it any more
-      const Chat *r = room(W.rooms[i].id);
-      CHECK(r && r->unread == W.rooms[i].unread && r->favourite == !!(W.rooms[i].flags & 16) && r->low == !!(W.rooms[i].flags & 32));
-    }
-    az_unlock();
-    UNTIL(folders() == 1);
-    sign_out();
-  }
-  UNTIL(engines_open == 0 && !in_chain() && !folders());
 }
 
 // An account that is there and couldn't be opened: `Try again` and `Sign out` are what is offered.
@@ -969,6 +1002,163 @@ static void test_leaving(void) {
   sign_out();
 }
 
+// ---- the server ends a session: everything stays, for whoever it belongs to
+static int places_kept(void) {                                // each opens with the key that is written down, and nobody else's is there
+  AzaArena a = {};
+  pthread_mutex_lock(&chain_lock);
+  const AzaJson *one = chain ? aza_json_read(&a, aza_put_str(&a, aza_str(chain)), NULL) : NULL, *more = chain_before ? aza_json_read(&a, aza_put_str(&a, aza_str(chain_before)), NULL) : NULL;
+  pthread_mutex_unlock(&chain_lock);
+  const AzaJson *all[64];
+  int n = 0, good = 0;
+  if (one) all[n++] = one;
+  AZA_EACH(o, more) if (n < 64 && !(one && aza_same(aza_json_str(aza_json_get(o, "folder")), aza_json_str(aza_json_get(one, "folder"))))) all[n++] = o;
+  for (int i = 0; i < n; i++) {
+    char path[600], hex[65] = "";
+    snprintf(path, sizeof path, "%s/%.*s", folder, AZA_ARG(aza_json_str(aza_json_get(all[i], "folder"))));
+    AzaBuf key = {};
+    CHECK(aza_from_base64(&key, aza_json_str(aza_json_get(all[i], "key")), AZA_BASE64) && key.length == 32);
+    for (int k = 0; k < 32; k++) snprintf(hex + k * 2, 3, "%02x", (uint8_t)key.at[k]);
+    Store s = store_at(path);
+    AzaStr user = aza_json_str(aza_json_get(all[i], "user"));
+    good += s.there && !strcmp(s.key, hex) && (!user.at || aza_same(user, aza_str(s.user)));
+    aza_free(&key);
+  }
+  aza_arena_free(&a);
+  return good == n ? n : -1;
+}
+static void folder_now(char out[600]) {
+  AzaArena a = {};
+  pthread_mutex_lock(&chain_lock);
+  strlcpy(out, chain ? aza_json_str(aza_json_get(aza_json_read(&a, aza_str(chain), NULL), "folder")).at : "", 600);
+  pthread_mutex_unlock(&chain_lock);
+  aza_arena_free(&a);
+}
+static void by_password(const char *user, const char *problem) {
+  int was = signs;
+  LOCKED(sign_in_password(user, "word", signed_in, NULL));
+  UNTIL(signs > was);
+  if (problem ? !sign_in_problem || strcmp(sign_in_problem, problem) : !!sign_in_problem) fprintf(stderr, "%s: %s\n", user, sign_in_problem ? sign_in_problem : "in"), abort();
+  if (!problem) UNTIL(you()->are == YOU_READY && you()->verified == 1 && rooms_loaded());
+}
+static void by_web(const char *user, const char *problem) {
+  int was = signs;
+  strlcpy(web_user, user, sizeof web_user);
+  LOCKED(sign_in_web(signed_in, NULL));
+  UNTIL(signs > was);
+  if (problem ? !sign_in_problem || strcmp(sign_in_problem, problem) : !!sign_in_problem) fprintf(stderr, "%s: %s\n", user, sign_in_problem ? sign_in_problem : "in"), abort();
+  if (!problem) UNTIL(you()->are == YOU_READY && you()->verified == 1 && rooms_loaded());
+}
+static void nothing_new(void) {}
+static void thrown_out(int how, const char *again) {
+  signed_out_by_server = how;
+  world(nothing_new);
+  UNTIL(you()->are == YOU_SIGNED_OUT && engines_open == 0);
+  LOCKED(CHECK(again ? you()->again && !strcmp(you()->again, again) && !strcmp(you()->again_server, "https://x.org") : !you()->again));
+  signed_out_by_server = 0;
+}
+static void goes_out(int left) {
+  LOCKED(you_sign_out());
+  UNTIL(engines_open == 0 && !in_chain() && folders() == left && places_kept() == left);
+}
+static void test_again(void) {
+  int f = founds, gone = ended_gone, out = logouts;
+  LOCKED(sign_in_find("word", found, NULL));
+  UNTIL(founds > f);
+
+  char mine[600], now[600];
+  by_password("mira", NULL);
+  folder_now(mine);
+  // Softly: her folder, her key and the item stay, nobody is told to delete, and what is being written was written down first.
+  int kept = ended_keeping, fl = flushes;
+  thrown_out(1, "@mira:x.org");
+  LOCKED(CHECK(!you()->ended && !you()->id && !room("!r1")));
+  CHECK(ended_keeping == kept + 1 && flushes == fl + 1 && ended_gone == gone && logouts == out && in_chain() && places_kept() == 1);
+  by_password("mira", NULL);
+  folder_now(now);
+  CHECK(*last_on && !strcmp(mine, now) && !you()->again && folders() == 1 && places_kept() == 1 && !chain_before);
+
+  // The wrong word, and a disk that fails for a moment: still asked, nothing gone.
+  thrown_out(1, "@mira:x.org");
+  int s = signs;
+  LOCKED(sign_in_password("mira", "wrong", signed_in, NULL));
+  UNTIL(signs > s);
+  LOCKED(CHECK(you()->again && you()->are == YOU_SIGNED_OUT));
+  open_fails = 1;
+  by_password("mira", "The disk is broken");
+  open_fails = 0;
+  LOCKED(CHECK(you()->again && places_kept() == 1));
+
+  // Somebody else: hers is moved aside, and opens again when she is back; his own sign-out leaves it alone.
+  by_password("zoe", NULL);
+  UNTIL(folders() == 2 && places_kept() == 2);
+  folder_now(now);
+  CHECK(strcmp(mine, now) && !strcmp(you()->id, "@zoe:x.org") && !you()->again);
+  goes_out(1);
+  CHECK(ended_gone == gone + 1);
+  by_password("mira", NULL);
+  folder_now(now);
+  CHECK(!strcmp(mine, now) && places_kept() == 1 && folders() == 1);
+
+  // On the web nobody knows who it will be. Not her: a store of their own.
+  thrown_out(1, "@mira:x.org");
+  by_web("@zoe:x.org", NULL);
+  UNTIL(folders() == 2 && places_kept() == 2);
+  // Her, when the other was expected: that sign-in is given back, and the next is hers.
+  thrown_out(1, "@zoe:x.org");
+  out = logouts;
+  by_web("@mira:x.org", "Sign in once more as @mira:x.org: your messages from before are still here");
+  UNTIL(logouts == out + 1 && folders() == 2 && places_kept() == 2);
+  by_web("@mira:x.org", NULL);
+  folder_now(now);
+  CHECK(!strcmp(mine, now) && folders() == 2 && places_kept() == 2);
+
+  // The Keychain can't be written: no store is opened that couldn't be found again, and nobody is written over.
+  goes_out(1);
+  by_password("zoe", NULL);
+  thrown_out(1, "@zoe:x.org");
+  gone = ended_gone;
+  chain_set_fails = 1;
+  by_password("mira", "Chat couldn’t access the saved account");
+  chain_set_fails = 0;
+  UNTIL(engines_open == 0 && folders() == 1 && places_kept() == 1);
+  LOCKED(CHECK(you()->again && !strcmp(you()->again, "@zoe:x.org") && ended_gone == gone));   // what is hers isn't deleted for somebody who never got in
+  by_password("zoe", NULL);
+
+  // For good, and all of it is at the server: it goes. Not all of it: asked first.
+  UNTIL(you()->recovery == RECOVERY_ON);
+  thrown_out(2, NULL);
+  UNTIL(!in_chain() && !folders());
+  unsafe = true;
+  by_password("mira", NULL);
+  UNTIL(you()->recovery == RECOVERY_INCOMPLETE);
+  thrown_out(2, "@mira:x.org");
+  LOCKED(CHECK(you()->ended));
+  CHECK(folders() == 1 && places_kept() == 1);
+  by_password("mira", NULL);                                  // kept: she goes on
+  LOCKED(CHECK(!you()->ended));
+  CHECK(folders() == 1);
+  UNTIL(you()->recovery == RECOVERY_INCOMPLETE);
+  thrown_out(2, "@mira:x.org");
+  gone = ended_gone;
+  LOCKED(you_forget(); CHECK(!you()->again && !you()->ended));   // it may go
+  UNTIL(!in_chain() && !folders() && engines_open == 0);
+  CHECK(ended_gone == gone + 1);
+  unsafe = false;
+
+  // A store that has lost its session, at a start: hers all the same.
+  to_failed();
+  folder_now(mine);
+  not_signed_in = 1;
+  LOCKED(you_boot());
+  UNTIL(you()->are == YOU_SIGNED_OUT && you()->again);
+  CHECK(folders() == 1 && in_chain());
+  not_signed_in = 0;
+  by_password("mira", NULL);
+  folder_now(now);
+  CHECK(!strcmp(mine, now) && folders() == 1);
+  sign_out();
+}
+
 static void test_failing(void) {
   // Signing in deletes nothing that was here before: not a store that nobody has the key of any more, and nothing else.
   char old[512], other[512];
@@ -979,13 +1169,13 @@ static void test_failing(void) {
   aza_remove_tree(old), aza_remove_tree(other);
   // The server ends it: nothing is asked of it, and nothing is left.
   int was = logouts;
-  signed_out_by_server = true;
+  signed_out_by_server = 2;
   go_front(false);
   UNTIL(engines_open == 0);
   go_front(true);
   UNTIL(you()->are == YOU_SIGNED_OUT && !in_chain() && engines_open == 0 && !folders());
   CHECK(logouts == was);
-  signed_out_by_server = false;
+  signed_out_by_server = 0;
 
   // The Keychain can't forget it: said, and can be tried again.
   sign_in();
@@ -1010,9 +1200,12 @@ static void test_failing(void) {
   chain_delete_fails = 1, chain_locked = 1;
   LOCKED(you_boot());                                         // signed out: nothing to boot
   CHECK(you()->are == YOU_SIGNED_OUT);
-  LOCKED(sign_in_password("mira", "word", signed_in, NULL));
-  UNTIL(you()->are == YOU_READY);
+  by_password("mira", "Chat couldn’t access the saved account");   // whoever is in there can't be seen, and isn't written over
+  UNTIL(engines_open == 0 && !folders());
   chain_locked = 0;
+  CHECK(in_chain() && !chain_before);
+  pthread_mutex_lock(&chain_lock), free(chain), chain = NULL, pthread_mutex_unlock(&chain_lock);
+  by_password("mira", NULL);
   LOCKED(you_sign_out());
   UNTIL(you()->are == YOU_FAILED && engines_open == 0 && !folders());
   chain_locked = 1, unlocked_f = NULL;
@@ -1034,6 +1227,60 @@ static void test_failing(void) {
   go_front(true);
   UNTIL(engines_open == 1);
   sign_out();
+}
+
+// Everything at once and at any moment, and in the end it is as it should be.
+static void test_storm(unsigned seed) {
+  srandom(seed);
+  world(rooms_reset);
+  for (int i = 0; i < 400; i++) {
+    slow_ms = random() % 4 == 0 ? (int)(random() % 5) : 0;
+    refuse = random() % 4 == 0;
+    char id[8];
+    snprintf(id, sizeof id, "!r%ld", random() % 6);
+    if (random() % 16 == 0) unsafe = random() % 2, signed_out_by_server = 1 + (random() % 3 == 0), world(nothing_new), signed_out_by_server = 0;
+    switch (random() % 14) {
+      case 0: if (random() % 2) LOCKED(you_sign_out()); else if (random() % 4 == 0) LOCKED(you_forget()); break;
+      case 1: case 2: go_front(false); break;
+      case 3: case 4: case 5: go_front(true); break;
+      case 6: LOCKED(if (you()->are == YOU_SIGNED_OUT) { if (random() % 3) sign_in_password(random() % 3 ? "mira" : "zoe", "word", signed_in, NULL); else strlcpy(web_user, random() % 2 ? "@mira:x.org" : "@zoe:x.org", sizeof web_user), sign_in_web(signed_in, NULL); }); break;
+      case 7: LOCKED(room_favourite(id, random() % 2)); break;
+      case 8: LOCKED(room_read(id); room_low(id, random() % 2)); break;
+      case 9: LOCKED(room_to_space(id, "!home"); space_move("!home", "!work")); break;
+      case 10: LOCKED(reactions_move((int)(random() % 4), (int)(random() % 4)); you_privacy((int)(random() % 2), -1, -1)); break;
+      case 11: {
+        world(more);
+        break;
+      }
+      case 12: LOCKED(for (int k = 0; k < 8; k++) { char p[24]; snprintf(p, 24, "@q%ld:x", random() % 2000); here(p); name_color(p, true, (Color){}); }); break;
+      case 13: LOCKED(Section s[4]; int n = rooms_sections(random() % 2 ? NULL : "!work", s); for (int k = 0; k < n; k++) for (int j = 0; j < s[k].count; j++) CHECK(s[k].rooms[j] == room(s[k].rooms[j]->id))); break;
+    }
+    if (random() % 3 == 0) usleep((useconds_t)(random() % 3000));
+  }
+  slow_ms = refuse = 0;
+  go_front(true);
+  UNTIL(you()->are == YOU_READY || you()->are == YOU_SIGNED_OUT);
+  if (you()->are == YOU_READY) {
+    UNTIL(engines_open == 1 && in_chain() && rooms_loaded());
+    world(agree);
+    usleep(50000);
+    az_lock();
+    for (int i = 0; i < W.count; i++) {                       // nothing that was tapped lies over it any more
+      const Chat *r = room(W.rooms[i].id);
+      CHECK(r && r->unread == W.rooms[i].unread && r->favourite == !!(W.rooms[i].flags & 16) && r->low == !!(W.rooms[i].flags & 32));
+    }
+    az_unlock();
+    UNTIL(folders() == places_kept());
+    LOCKED(you_sign_out());
+  }
+  // Whoever is still here has a store that opens with their key, and there is none without: sign in as each, and out.
+  UNTIL(engines_open == 0 && folders() == places_kept());
+  for (int who = 0; who < 2 && folders(); who++) {
+    by_password(who ? "zoe" : "mira", NULL);
+    LOCKED(you_sign_out());
+    UNTIL(engines_open == 0 && !in_chain() && folders() == places_kept());
+  }
+  UNTIL(engines_open == 0 && !in_chain() && !folders() && !chain_before);
 }
 
 static void one_more(void) { FakeRoom *r = &W.rooms[random() % W.count]; r->unread++, touched(r); }
@@ -1086,12 +1333,14 @@ int main(int argc, char **argv) {
   snprintf(folder, sizeof folder, "%s/chat-session-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", getpid());
   mill = aza_pool_new("engine", 1), phone = aza_pool_new("phone", 1);
   test_words();
+  when_ended(told_ended);
   world(rooms_reset);
   test_signing_in(), fprintf(stderr, "signing_in\n");
   test_rooms(), fprintf(stderr, "rooms\n");
   test_people(), fprintf(stderr, "people\n");
   test_background(), fprintf(stderr, "background\n");
   test_leaving(), fprintf(stderr, "leaving\n");
+  test_again(), fprintf(stderr, "again\n");
   test_failing(), fprintf(stderr, "failing\n");
   for (int i = 1; i <= (argc > 1 ? atoi(argv[1]) : 8); i++) test_storm((unsigned)i), fprintf(stderr, "storm %d\n", i);
   test_many(), fprintf(stderr, "many\n");

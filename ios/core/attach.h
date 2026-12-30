@@ -24,6 +24,7 @@ struct Attachment {
   const uint8_t *wave;                                        // ATTACH_VOICE
   int wave_count;
   const char *mentions;                                       // whom its caption names, as the engine's `mentions`: JSON, or NULL for null. Set just before attach_send, which copies it
+  _Atomic bool unwanted;                                      // it was deleted while it was made ready: attach_send ends with a problem, "", and nothing has left the phone
 };
 // From a file, which is copied or mapped, never read whole. `done` with the lock; NULL: it can't be read. `movable`: take the file itself.
 void attach_file(const char *path, const char *name, bool movable, void (*done)(void *of, Attachment *a), void *of);

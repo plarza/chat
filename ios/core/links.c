@@ -6,13 +6,17 @@
 // ==== the first link in a text =====================================================================
 
 static bool ends_link(unsigned char c) { return c <= ' ' || c == '<' || c == '>' || c == '"' || c == '`' || c == '{' || c == '}' || c == '|' || c == '\\' || c == '^'; }
-// Where it is over: at white space, less the marks that end a sentence and a bracket it didn't open. As the engine finds them when a message is sent (markdown.rs).
-static size_t link_ends(const char *s) {
+// How far it could go: to white space, or what no address has in it.
+static size_t link_runs(const char *s, const char *end) {
   size_t n = 0;
-  while (s[n] && !ends_link((unsigned char)s[n])) {
+  while (s + n < end && !ends_link((unsigned char)s[n])) {
     if (!strncmp(s + n, "\u00a0", 2) || !strncmp(s + n, "\u3000", 3) || !strncmp(s + n, "\u2028", 3) || !strncmp(s + n, "\u2019", 3) || !strncmp(s + n, "\u201d", 3)) break;
     n++;
   }
+  return n;
+}
+// Less the marks that end a sentence, and a bracket it didn't open. As the engine finds them when a message is sent (markdown.rs).
+static size_t link_ends(const char *s, size_t n) {
   int round = 0, square = 0;
   for (size_t i = 0; i < n; i++) round += (s[i] == '(') - (s[i] == ')'), square += (s[i] == '[') - (s[i] == ']');
   for (; n; n--) {
@@ -23,17 +27,26 @@ static size_t link_ends(const char *s) {
   }
   return n;
 }
+static bool host_ends(char c) { return c == '/' || c == '?' || c == '#' || ends_link((unsigned char)c); }
+// Whoever writes to him chooses the text: nothing in it is gone over twice. What is no link is told by its first letters alone; only one that is one, or a stretch
+// with nothing after the scheme but marks, which holds no other, is followed to its end.
 const char *first_link(const char *text, int *length) {
+  enum { LONGEST = 1 << 16 };                                 // an event isn't longer
   *length = 0;
-  for (const char *at = text; at && (at = strstr(at, "http")); at += 4) {
+  const char *end = text ? text + strnlen(text, LONGEST) : NULL;
+  for (const char *at = text; at && (at = strnstr(at, "http", (size_t)(end - at)));) {
     size_t scheme = !strncmp(at, "https://", 8) ? 8 : !strncmp(at, "http://", 7) ? 7 : 0;
-    if (!scheme) continue;
-    if (at > text && (((unsigned char)at[-1] | 32) >= 'a' && ((unsigned char)at[-1] | 32) <= 'z')) continue;
-    size_t n = link_ends(at);
-    if (n <= scheme) continue;
-    size_t host = strcspn(at + scheme, "/?#");
-    if (host > n - scheme) host = n - scheme;
-    if (!host || (host == 9 && !strncasecmp(at + scheme, "matrix.to", 9))) continue;
+    const char *host = at + scheme;
+    if (!scheme || host >= end || host_ends(*host) || (at > text && (((unsigned char)at[-1] | 32) >= 'a' && ((unsigned char)at[-1] | 32) <= 'z'))
+        || (!strncasecmp(host, "matrix.to", 9) && host_ends(host[9]))) {
+      at += 4;
+      continue;
+    }
+    size_t run = link_runs(at, end), n = link_ends(at, run);
+    if (n <= scheme || (n == scheme + 9 && !strncasecmp(host, "matrix.to", 9))) {
+      at += run;
+      continue;
+    }
     *length = (int)n;
     return at;
   }

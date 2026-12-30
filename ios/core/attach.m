@@ -292,7 +292,7 @@ static bool goes_on(void *of, double part) {
   Send *s = of;
   int at = (int)(part * 64);
   if (at != s->told) s->told = at, made(s->o->a.id, part);
-  return true;
+  return !s->o->a.unwanted;
 }
 static void ready(Send *s, Ready *r, char to[static 1024], AzaArena *arena) {
   Own *o = s->o;
@@ -384,9 +384,13 @@ static void sends(Send *s) {
     aza_json_close(&out);
   }
   az_lock();
-  if (file.at) ask_send_file(json.at, file, small, sent, s);
-  else send_ends(s, r.problem);
+  bool goes = file.at && !a->unwanted;                        // the last moment to look: from here on it is the engine's
+  ChatGiven back = goes ? (ChatGiven){} : file, back_small = goes ? (ChatGiven){} : small;
+  if (goes) ask_send_file(json.at, file, small, sent, s);
+  else send_ends(s, a->unwanted ? "" : r.problem);
   az_unlock();
+  if (back.at) back.free(back.of);
+  if (back_small.at) back_small.free(back_small.of);
   aza_free(&json);
   aza_arena_free(&arena);
 }

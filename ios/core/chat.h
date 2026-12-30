@@ -58,11 +58,16 @@ typedef struct {
   Recovery recovery;
   bool known;                                                 // what follows was read from the account
   bool receipts, typing, presence;                            // what others may see
+  // YOU_SIGNED_OUT, but nobody chose that: who is asked to sign in again, and where. Their messages, keys, drafts and what was to go out are all still here, and
+  // go on when they do. NULL: nobody. `ended`: the server ended this device for good, and what is in no backup would go with it: theirs to say (you_forget).
+  const char *again, *again_server;
+  bool ended;
 } You;
 const You *you(void);
 void you_boot(void);
 void you_front(bool on);                                      // the app is in front, or away
 void you_sign_out(void);
+void you_forget(void);                                        // `again`: nothing of theirs stays on this phone, keys neither
 void you_privacy(int receipts, int typing, int presence);     // -1: as it is
 typedef struct { bool oauth, password; } HowToSignIn;
 void sign_in_find(const char *server, void (*found)(void *of, const char *problem, HowToSignIn how), void *of);
@@ -71,6 +76,7 @@ void sign_in_password(const char *user, const char *password, void (*done)(void 
 // Called with the lock when an account has opened, and when it has ended: every part forgets then what was the account's.
 void when_open(void (*f)(void));
 void when_ended(void (*f)(void));
+bool you_keeps(void);                                         // asked while when_ended is told: only the session is over. What lies on the disk stays
 void when_settings(void (*f)(const AzaJson *settings));       // the `settings` topic: reactions, spaceOrder, ignored, privacy
 void busy(int by);                                            // +1, -1: something is on its way out; the app isn't put to sleep before it went
 
@@ -157,7 +163,8 @@ typedef struct Message {
   const char *event, *txn, *who, *name, *face;
   int64_t at;
   Said said;
-  const char *text, *html, *file;                             // text of a picture or a file: what is written with it, or NULL
+  const char *text, *html, *file;                             // text of a picture or a file: what is written with it, or NULL. Whoever is named in it stands there as "@Mira"
+  const char *typed;                                          // the same as it was sent, where that is something else: with an address behind each name. Else NULL
   Media media, thumb;
   int64_t bytes, lasts;                                       // of a file; of a recording, in milliseconds
   bool mine, edited, editable, can_reply, jumbo, sending, failed, update;
@@ -361,3 +368,4 @@ int talk_coming(const Talk *t);                               // pages from befo
 // line_same says that two look the same, not that they are: the ids and what may be done with a message are in the newest one, so take `item` from there.
 // What is still being made ready here has "attach:<id>" as its Media.source, or a GIF's https address, and no `event`: the keys of media.h with it are that picture's.
 void you_work(int by);                                        // +1, -1: the account is open for as long, though the app is away: a notification is answered (session.c)
+void you_out_of_time(void);                                   // iOS takes the app the time it had in the background: the store is closed now, whatever is on its way (session.c)

@@ -68,6 +68,30 @@ static const char *words(Put *p, AzaStr s) {
   p->used += s.length + 1;
   return p->at ? memcpy(p->at + at, s.at, s.length) : "";
 }
+// "[Mira](https://matrix.to/#/@mira:aza.network)" is how a name goes out, for apps that show no links as such. Here it reads "@Mira", as it was written.
+static void put_text(Put *p, Message *m, AzaStr s) {
+  static const AzaStr LINK = {"](https://matrix.to/#/@", 23};
+  m->typed = NULL;
+  if (!s.at || aza_find(s, LINK) < 0) return (void)(m->text = words(p, s));
+  AzaBuf out = {};
+  AzaStr rest = s;
+  for (ptrdiff_t at; (at = aza_find(rest, LINK)) >= 0;) {
+    ptrdiff_t open = at, end = aza_find(aza_from(rest, (size_t)at + LINK.length), AZA_STR(")"));
+    while (open > 0 && rest.at[open] != '[' && rest.at[open] != '\n') open--;
+    if (rest.at[open] != '[' || end < 0 || open + 1 >= at) {
+      aza_add(&out, aza_upto(rest, (size_t)at + LINK.length));
+      rest = aza_from(rest, (size_t)at + LINK.length);
+      continue;
+    }
+    aza_add(&out, aza_upto(rest, (size_t)open));
+    if (rest.at[open + 1] != '@') aza_add_byte(&out, '@');
+    aza_add(&out, aza_bytes(rest.at + open + 1, (size_t)(at - open - 1)));
+    rest = aza_from(rest, (size_t)at + LINK.length + (size_t)end + 1);
+  }
+  aza_add(&out, rest);
+  m->text = words(p, aza_all(&out)), m->typed = words(p, s);
+  aza_free(&out);
+}
 static const char *filled(Put *p, AzaStr s) { return s.length ? words(p, s) : NULL; }
 static const char *text(Put *p, const char *s) { return words(p, aza_str(s)); }
 
@@ -175,7 +199,7 @@ static void message_in(Put *p, const Rows *r, uint32_t n, Reading *how, Made *o)
     if (!body.at) body = AZA_STR("");
     if (said <= SAID_EMOTE) m->mentions = names_in(p, rows_str(r, n, 21), &m->mention_count);
   }
-  m->text = words(p, body);
+  put_text(p, m, body);
   m->html = filled(p, html);
   if (said == SAID_TEXT && p->at) {
     int length = 0;
@@ -310,7 +334,8 @@ static void copy_in(Put *p, const char *id, ItemKind kind, const Message *f, con
   *o = (Made){.i = {.id = text(p, id), .kind = kind, .at = f->at, .m = *f}, .part_count = part_count};
   Message *m = &o->i.m;
   m->event = text(p, f->event), m->txn = text(p, f->txn), m->who = text(p, f->who), m->name = f->name == f->who ? m->who : text(p, f->name), m->face = text(p, f->face);
-  m->text = text(p, f->text), m->html = text(p, f->html), m->file = text(p, f->file), m->thread_latest = text(p, f->thread_latest);
+  m->html = text(p, f->html), m->file = text(p, f->file), m->thread_latest = text(p, f->thread_latest);
+  put_text(p, m, aza_str(f->typed ? f->typed : f->text));
   m->media = media_copy(p, f->media), m->thumb = media_copy(p, f->thumb);
   Reaction *reactions = f->reaction_count ? space(p, (size_t)f->reaction_count * sizeof *reactions) : NULL;
   for (int i = 0; i < f->reaction_count; i++) {
@@ -425,7 +450,7 @@ bool message_same(const Message *a, const Message *b, bool look) {
   if (a->said != b->said || a->mine != b->mine || a->edited != b->edited || a->jumbo != b->jumbo || a->sending != b->sending || a->failed != b->failed || a->update != b->update
       || a->gone != b->gone || a->bytes != b->bytes || a->lasts != b->lasts || a->reaction_count != b->reaction_count || a->reader_count != b->reader_count || a->answer_count != b->answer_count
       || a->thread_count != b->thread_count || a->wave_count != b->wave_count || !a->reply != !b->reply) return false;
-  if (!same_text(a->who, b->who) || !same_text(a->name, b->name) || !same_text(a->face, b->face) || !same_text(a->text, b->text) || !same_text(a->html, b->html) || !same_text(a->file, b->file)
+  if (!same_text(a->who, b->who) || !same_text(a->name, b->name) || !same_text(a->face, b->face) || !same_text(a->text, b->text) || !same_text(a->typed, b->typed) || !same_text(a->html, b->html) || !same_text(a->file, b->file)
       || !same_text(a->thread_latest, b->thread_latest) || !same_media(&a->media, &b->media) || !same_media(&a->thumb, &b->thumb) || !same_reader(&a->thread_who, &b->thread_who, look)) return false;
   for (int i = 0; i < a->reaction_count; i++) {
     const Reaction *x = a->reactions + i, *y = b->reactions + i;
