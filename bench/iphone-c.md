@@ -57,7 +57,7 @@ Medians, with the least and the most and how many in brackets. Load is the Mac's
 ## How it was made
 
 - Swift: `~/aza/chat`, branch `rebuild`, 5b3e68b, with `ui` 1a4abd2 and the Rust library it had on this Mac (25 December).
-- C: `~/aza/chat-c` 1d3b366 and `ui-chat` 603213f, each with what wasn't committed at 23:26 (18 and 3 files), and the engine built at 23:26.
+- C: `~/aza/chat-c` 1d3b366 and `ui-chat` 603213f, each with what wasn't committed at 23:26 (18 and 3 files), and the engine built at 23:26. The engine was built once more at 23:54, after the timing, with one fix to what search finds when a correction is deleted; that build wasn't timed.
 - Both copies have their own app id, group and keychain service, and are otherwise unchanged.
 - Order: starts C–Swift, tours Swift–C, C–Swift, starts Swift–C, tour Swift–C, at rest C–Swift (list), Swift–C (chat). All seven pairs were kept; the rule was to repeat any above load 64.
 
