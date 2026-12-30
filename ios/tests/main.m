@@ -128,7 +128,7 @@ static bool at(const char *what, float *x, float *y) {        // "120,400", or a
   int nth = mark && mark[1] >= '0' && mark[1] <= '9' ? atoi(mark + 1) : 0;
   if (nth || (mark && mark[1] == '0')) *mark = 0;
   const AzHot *h = named(name, nth);
-  if (!h && (!strcmp(name, "Close") || !strcmp(name, "Back"))) return az_lock(), az_back(), az_unlock(), false;   // by hand it is a finger to the right
+  if (!h && (!strcmp(name, "Close") || !strcmp(name, "Back"))) return az_lock(), az_back(), az_unlock(), rest(2), false;   // by hand it is a finger to the right
   if (!h) return printf("nothing here is called “%s”\n", what), wrong++, false;
   *x = h->r.x + h->r.w / 2, *y = h->r.y + h->r.h / 2;
   return true;
