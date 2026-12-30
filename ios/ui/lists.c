@@ -27,6 +27,8 @@ static void people_draw(void *of, float w, float h, Rect safe) {
     const typeof(*p->who) *q = p->who + i;
     const char *when = !q->at ? "" : same_day(q->at, aza_now_ms()) ? time_of(q->at) : say("%s %s", list_time(q->at), time_of(q->at));
     TextStyle small = {.size = sized(13), .weight = 400, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS};
+    float lit = az_press(HIT_CARD_OF, 1 << 16 | i);
+    if (lit > 0) az_fill((Rect){8, y + 1, w - 16, row - 2}, 12, fade(theme.fg, .06f * lit));
     float wide = *when ? az_text(w - MARGIN, y + row / 2 + small.size * .355f, when, small) + 12 : 0;
     avatar((Rect){MARGIN, y + (row - FACE) / 2, FACE, FACE}, q->face, q->name, q->id, 1);
     kit_text(MARGIN + FACE + 10, y + row / 2 + sized(15) * .355f, q->name, 15, 500, theme.fg, w - 2 * MARGIN - FACE - 10 - wide);
