@@ -1,6 +1,7 @@
 // What the engine's web.js finds beside it: what C asks of the page (host.js), the account's engine (engine.ts), and C that can wait (system.c).
 import * as own from './host.js';
 import * as engine from './engine.ts';
+import { host as filing, http } from './files.ts';
 export { key, wasi } from './host.js';
 
 /** Built for the tests: their made-up account is in the C. */
@@ -40,8 +41,13 @@ export function enter(core: Core, name: string, ...a: any[]) {
 	return p.finally(() => { away(core); stacks.push(stack); });
 }
 
-export function host(at: { core: () => Core; text: (p: number) => string; wake: () => void }) {
-	const { core, wake } = at;
+/** A file that was pasted: true, it goes with what is written. */
+export const file = (f: File) => (drops?.([f]), true);
+let drops: ((all: File[]) => void) | undefined;
+export function host(at: { core: () => Core; text: (p: number) => string; wake: () => void; photoPut: (slot: number, source: any, w: number, h: number) => void }) {
+	const { core, wake } = at, its = filing(at);
+	drops = its.drops;
+	if (!FAKE) engine.notices(its.notice);
 	let asked = false, timer: ReturnType<typeof setTimeout> | undefined, due = Infinity;
 	const work = () => {
 		asked = false;
@@ -60,7 +66,7 @@ export function host(at: { core: () => Core; text: (p: number) => string; wake: 
 	};
 	const ask = () => { if (!asked) { asked = true; void next().then(work); } };
 	return {
-		...own.host(at), ...(FAKE ? {} : engine.host(at)),
+		...own.host(at), ...its.imports, ...(FAKE ? {} : engine.host(at)),
 		soon: (ms: number) => {
 			if (ms <= 1) return ask();
 			const when = performance.now() + ms;
@@ -69,6 +75,6 @@ export function host(at: { core: () => Core; text: (p: number) => string; wake: 
 			due = when;
 			timer = setTimeout(() => { due = Infinity; ask(); }, ms);
 		},
-		park: waits(core, park), unpark: wakes, rest: waits(core, next), read: waits(core, FAKE ? () => 0 : engine.read(core, at.text)),
+		park: waits(core, park), unpark: wakes, rest: waits(core, next), http: waits(core, http(core, at.text)), read: waits(core, FAKE ? () => 0 : engine.read(core, at.text)),
 	};
 }

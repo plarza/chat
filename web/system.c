@@ -227,3 +227,10 @@ __attribute__((noinline)) uint8_t *web_read(int what, const char *json, uint32_t
   if (self_) WAITS(out = js_read(what, json, length));
   return out;
 }
+JS_CALL(http) uint8_t *js_http(const char *url, uint32_t *length, int *status);
+__attribute__((noinline)) uint8_t *web_http(const char *url, uint32_t *length, int *status) {
+  uint8_t *out = NULL;
+  *length = 0, *status = 0;
+  if (self_) WAITS(out = js_http(url, length, status));
+  return out;
+}

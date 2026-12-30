@@ -200,7 +200,7 @@ void sign_draw(float w, float h, Rect safe) {
   float size = 34, small = 17, most = 96;
   if (*again) {                                               // nobody signed out here: why this is asked, and that nothing is lost
     title = "Sign in again", size = 28, most = 80;
-    about = you()->ended ? say("Your server signed this iPhone out for good. Some keys may not be in your backup. Sign in as %s to keep them.", again)
+    about = you()->ended ? say("Your server signed this " DEVICE " out for good. Some keys may not be in your backup. Sign in as %s to keep them.", again)
                          : say("Your server signed you out. Your messages and keys are still here. Sign in as %s to go on.", again);
   }
   float room = y - safe.y - 16, words = sheet_words(0, 0, wide, title, size, 700, (Color){}), more_ = 8 + sheet_words(0, 0, wide, about, small, 400, (Color){});
@@ -228,7 +228,7 @@ void sign_draw(float w, float h, Rect safe) {
   const char *does = !waits ? "Sign in" : by_password || are == YOU_SIGNING_IN ? "Signing in" : say("Looking for %s", host);
   kit_pill((Rect){x, button, wide, pill}, AZ_NONE, does, PILL_FIRST, can(), 1, SIGN_GO, 0);
   quiet(x, button + pill + 4, wide, line, say("on %s", *host ? host : "no server"), "Change", theme.accent, !now, clampf(1 - 2 * p, 0, 1), SIGN_SERVER, "Server");
-  if (*again) quiet(x, foot - line, wide, line, "", "Delete everything from this iPhone", theme.danger, !now, 1, SIGN_FORGET, "Delete everything from this iPhone");
+  if (*again) quiet(x, foot - line, wide, line, "", "Delete everything from this " DEVICE , theme.danger, !now, 1, SIGN_FORGET, "Delete everything from this " DEVICE );
 }
 
 bool sign_step(float dt) {
@@ -248,7 +248,7 @@ static void act(AzHot h, float x, float y) {
   if (h.what == SIGN_GO) go();
   if (h.what == SIGN_FORGET) {
     az_type_end();
-    az_ask(&(AzAsk){.title = say("Delete everything of %s?", again), .text = "Their messages and keys go from this iPhone. What isn’t in a backup can’t be read by anybody any more.", .yes = "Delete", .no = "Cancel", .red = true, .did = forgets});
+    az_ask(&(AzAsk){.title = say("Delete everything of %s?", again), .text = "Their messages and keys go from this " DEVICE ". What isn’t in a backup can’t be read by anybody any more.", .yes = "Delete", .no = "Cancel", .red = true, .did = forgets});
   }
 }
 static void opened(void) {                                    // in: nothing of it is needed any more

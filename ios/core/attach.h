@@ -39,3 +39,4 @@ void attach_make_small(Attachment *a);
 double attach_made(const char *id);                           // 0 to 1: how far one is made ready while attach_send works on it; below 0: it isn't. Its id is the message's localId
 int attach_all(const Attachment *a, const Fact **out);        // every tag of an original as it is written: "Exif FNumber", "1.78"
 const char *attach_place(Attachment *a);                      // where it was taken, by name: "Sydney, NSW". Asked of Apple's Maps the first time; NULL until it says, or if it doesn't
+char *attach_says(const Attachment *a, const char *room, const char *root, const char *reply, const char *caption, const char *const (*emotes)[2], int emote_count);   // OutgoingAttachment, as far as it is known; to be freed

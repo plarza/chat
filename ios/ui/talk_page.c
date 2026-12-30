@@ -1325,7 +1325,7 @@ static float draws_bar(TalkPage *p, float w, float h, float bottom, float alpha)
   if (live) az_hot((Rect){r.x + 4, y + 4, 44, 44}, HIT_CANCEL, at, p->choosing ? "Done choosing" : "Leave the search");
   TextStyle t = {.size = sized(15), .weight = 600, .color = fade(theme.fg, alpha), .flags = TEXT_DIGITS};
   if (p->choosing || !p->found) {
-    static const struct { AzIcon icon; const char *name; } all[] = {{AZ_FORWARD, "Forward"}, {AZ_COPY, "Copy"}, {AZ_DOWNLOAD, "Save to Photos"}, {AZ_TRASH, "Delete"}};
+    static const struct { AzIcon icon; const char *name; } all[] = {{AZ_FORWARD, "Forward"}, {AZ_COPY, "Copy"}, {AZ_DOWNLOAD, SAVES_IT}, {AZ_TRASH, "Delete"}};
     t.max = right - 176 - r.x - 58;
     const char *s = say("%d chosen", p->chosen_count);
     az_text(r.x + 54, m + t.size * .355f, az_text_width(s, (TextStyle){.size = t.size, .weight = t.weight}) > t.max ? say("%d", p->chosen_count) : s, t);

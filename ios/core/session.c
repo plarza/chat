@@ -968,8 +968,8 @@ void sign_in_password(const char *user, const char *password, void (*done)(void 
   is_now(YOU_SIGNING_IN, NULL);
   char *name = aza_text(aza_trim(aza_str(user ? user : "")));
   choose(name ? name : "");
-  if (S.on.device) chat_password_on(name, password ? password : "", "Chat on iPhone", S.on.device, signed_in, account_of(S.signing));
-  else chat_password(name, password ? password : "", "Chat on iPhone", signed_in, account_of(S.signing));
+  if (S.on.device) chat_password_on(name, password ? password : "", SIGNS_IN_AS, S.on.device, signed_in, account_of(S.signing));
+  else chat_password(name, password ? password : "", SIGNS_IN_AS, signed_in, account_of(S.signing));
   free(name);
 }
 

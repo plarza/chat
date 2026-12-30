@@ -68,7 +68,7 @@ static Step step_of(const Trust *t) {
     break;
   case TRUST_ASKING: says(&s, ART_SIGN, device, "Open Chat on your other device", "Accept the request there, and this goes on by itself.", NULL, NULL); break;
   case TRUST_READY:
-    if (t->qr_length) says(&s, ART_CODE, AZ_QR, person ? say("Let %s scan this", who) : "Scan this with your other device", person ? "Or scan the code on their screen with this iPhone." : "Or scan the code on its screen with this iPhone.", person ? "Scan their code" : "Scan its code", "Compare emoji instead");
+    if (t->qr_length) says(&s, ART_CODE, AZ_QR, person ? say("Let %s scan this", who) : "Scan this with your other device", person ? "Or scan the code on their screen with this " DEVICE "." : "Or scan the code on its screen with this " DEVICE ".", person ? "Scan their code" : "Scan its code", "Compare emoji instead");
     else says(&s, art, device, person ? say("Make sure it’s %s", who) : "Make sure it’s your device", person ? "When nobody is in between, you both see the same emoji." : "When nobody is in between, both devices show the same emoji.", "Compare emoji", person ? "Scan their code instead" : "Scan its code instead");
     break;
   case TRUST_EMOJI:
@@ -85,7 +85,7 @@ static Step step_of(const Trust *t) {
     break;
   case TRUST_DONE:
     s.good = true;
-    says(&s, ART_SIGN, AZ_BADGE_CHECK, "Verified", person ? say("You’re writing to the real %s. You’ll be told if that ever changes.", who) : theirs ? say("%s can now read your encrypted messages.", who) : "This iPhone can now read your encrypted messages.", "Done", NULL);
+    says(&s, ART_SIGN, AZ_BADGE_CHECK, "Verified", person ? say("You’re writing to the real %s. You’ll be told if that ever changes.", who) : theirs ? say("%s can now read your encrypted messages.", who) : "This " DEVICE " can now read your encrypted messages.", "Done", NULL);
     break;
   case TRUST_CANCELLED: says(&s, ART_SIGN, AZ_SHIELD, "Verification stopped", theirs ? say("Nothing changed. You can start again from %s.", person ? "their profile" : "the other device") : "Nothing changed.", theirs ? "Close" : "Try again", NULL); break;
   case TRUST_LATE: says(&s, ART_SIGN, AZ_CLOCK, "Nobody answered", theirs ? "Nothing changed." : "Open Chat on your other device first, then try again.", theirs ? "Close" : "Try again", NULL); break;

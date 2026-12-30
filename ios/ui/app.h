@@ -18,6 +18,7 @@ AzApp ui_open(void);                                          // what the host s
 extern bool ui_mouse;                                         // the host has one: said before ui_open
 typedef enum { KEY_SEEK, KEY_FIND, KEY_NEW, KEY_SETTINGS, KEY_DETAILS, KEY_NEXT, KEY_BEFORE } UiKey;
 bool ui_key(UiKey k);                                         // of a keyboard; false: not now
+void ui_drops(bool on);                                       // files are held over the window, to be let go of
 bool ui_beside(void);                                         // the list and a conversation are both there just now
 int ui_points(const AzHot *h);                                // what the mouse looks like there: 0 an arrow, 1 a hand, 2 what stands in words, 4 what pulls to the sides
 void ui_close(void);

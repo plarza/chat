@@ -18,7 +18,7 @@ uint64_t held_key(void) { return up.on ? up.h.line->key : 0; }
 
 const char *do_title(Do what) {
   static const char *const all[] = {[DO_REPLY] = "Reply", [DO_THREAD] = "Thread", [DO_COPY] = "Copy", [DO_FORWARD] = "Forward", [DO_EDIT] = "Edit", [DO_SELECT] = "Select text",
-                                    [DO_COPY_PHOTO] = "Copy photo", [DO_SAVE] = "Save to Photos", [DO_PIN] = "Pin", [DO_UNPIN] = "Unpin", [DO_LINK] = "Copy link",
+                                    [DO_COPY_PHOTO] = "Copy photo", [DO_SAVE] = SAVES_IT, [DO_PIN] = "Pin", [DO_UNPIN] = "Unpin", [DO_LINK] = "Copy link",
                                     [DO_SEVERAL] = "Select", [DO_RETRY] = "Try again", [DO_DELETE] = "Delete", [DO_REACT] = "React", [DO_MORE] = "More reactions", [DO_OTHERS] = "More…"};
   return all[what];
 }

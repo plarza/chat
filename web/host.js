@@ -28,7 +28,7 @@ export function host({ core, text, wake }) {
     emoji_pixels: to => { const d = paper.getImageData(0, 0, paper.canvas.width, paper.canvas.height).data; for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; d[i] *= a; d[i + 1] *= a; d[i + 2] *= a } memory().set(d, to) },
     picture_kind: () => 0, open: s => window.open(text(s), '_blank', 'noopener'), copy: s => navigator.clipboard.writeText(text(s)).catch(() => {}), share: s => navigator.clipboard.writeText(text(s)).catch(() => {}),
     badge: n => { document.title = n ? `(${n}) Chat` : 'Chat'; navigator.setAppBadge?.(n).catch(() => {}) }, light: which => { document.documentElement.style.colorScheme = ['light dark', 'light', 'dark'][which] },
-    device: (to, size) => say(/Mac/.test(navigator.userAgent) ? 'Chat in Chrome on a Mac' : 'Chat in Chrome', to, size), pick: () => {},
+    device: (to, size) => say(/Mac/.test(navigator.userAgent) ? 'Chat in Chrome on a Mac' : 'Chat in Chrome', to, size), 
     kept: (name, to, size) => { const v = localStorage.getItem('chat.' + text(name)); if (v === null) return -1; say(v, to, size); return encode(v).length },
     keep: (name, v) => v ? localStorage.setItem('chat.' + text(name), text(v)) : localStorage.removeItem('chat.' + text(name)),
   }

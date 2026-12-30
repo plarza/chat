@@ -6,6 +6,15 @@
 //
 // Things are counted and never change once made (aza_snap_…): a message that is edited is another one. Texts end in a 0, NULL is none. Times are Unix milliseconds.
 #pragma once
+#ifdef __wasm__                                               // what this is called, where the app speaks of itself
+#define DEVICE "browser"
+#define SIGNS_IN_AS "Chat in Chrome"
+#define SAVES_IT "Download"
+#else
+#define DEVICE "iPhone"
+#define SIGNS_IN_AS "Chat on iPhone"
+#define SAVES_IT "Save to Photos"
+#endif
 #include "json.h"
 #include "rows.h"
 #include "snap.h"

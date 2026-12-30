@@ -80,6 +80,18 @@ static const float ROOM = 760, LIST = 320, LIST_LEAST = 264, LIST_MOST = 448, TA
 static float list_wide, side;                                 // as it was pulled to, 0: never; and as wide as it stands now, 0: they lie on each other
 bool ui_beside(void) { return side > 0; }
 static float side_in(float w) { return ui_mouse && w >= ROOM ? clampf(list_wide > 0 ? list_wide : LIST, LIST_LEAST, minf(LIST_MOST, w - TALK_LEAST)) : 0; }
+static bool drops;
+static Spring dropping;
+void ui_drops(bool on) { drops = on && at_chat(); }
+static void drops_draw(Rect r) {                              // round the conversation that will have them
+  float in = clampf(dropping.at, 0, 1);
+  if (in < .01f) return;
+  az_cover(false);
+  az_fill((Rect){r.x + 8, r.y + 8, r.w - 16, r.h - 16}, 28, fade(mix(theme.main, .12f, theme.accent), .92f * in));
+  az_stroke((Rect){r.x + 8, r.y + 8, r.w - 16, r.h - 16}, 28, 2, fade(theme.accent, in));
+  az_icon(AZ_ARROW_DOWN_TO_LINE, r.x + r.w / 2, r.y + r.h / 2 - 16, 32, fade(theme.accent, in));
+  az_text(r.x + r.w / 2, r.y + r.h / 2 + 28, "Drop to add", (TextStyle){.size = sized(17), .weight = 600, .color = fade(theme.accent, in), .flags = TEXT_CENTER});
+}
 static void nothing_draw(float w, float h, Rect safe) {
   az_fill((Rect){0, 0, w, h}, 0, theme.main);
   if (rooms_loaded()) az_icon(AZ_MESSAGES_SQUARE, w / 2, h / 2, 56, fade(theme.subtle, .35f));
@@ -303,7 +315,7 @@ static Screen screen_now(void) {
 }
 
 static void failure_draw(float w, float h) {
-  static const char MORE[] = "Your messages are still on this iPhone.";
+  static const char MORE[] = "Your messages are still on this " DEVICE ".";
   const char *why = you()->why ? you()->why : "Something went wrong";
   float high = 40 + 14 + kit_words(0, 0, w - 80, why, 17, 600, (Color){}, true) + 6 + kit_words(0, 0, w - 80, MORE, 14.5f, 400, (Color){}, true) + 18 + 44 * 2 + GAP, wide = minf(w - 64, 280);
   float y = kit_empty(w, (h - high) / 2, AZ_CIRCLE_ALERT, why, MORE);
@@ -329,6 +341,7 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
     break;
   }
   detail_draw(w, h, safe);
+  drops_draw((Rect){side, 0, w - side, h});
   az_sheets_draw(w, h, safe);
   if (over.draw) over.draw(w, h, safe);
   az_lift_draw(w, h, safe);
@@ -370,6 +383,7 @@ static bool step(float dt, double now) {
     if (n && i == n) go_space(NULL);
   }
   moving |= az_stack_step(stack, dt);
+  dropping.to = drops, moving |= az_moves(&dropping, dt, AZ_FEEL_QUICK);
   const void *top = az_stack_top(stack);
   if (top != was) was = top, drafts_flush();                  // also by a finger that swiped it away
   if (light != (over.draw && over.light)) light = over.draw && over.light, host_light(light ? 2 : looks.mode);

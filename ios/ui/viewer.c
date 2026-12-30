@@ -107,7 +107,7 @@ static void film_ends(void) {
   v.failed = v.scrubs = v.fast = v.arriving = false;
   v.leap.way = 0;
 }
-static bool heard(void) { return TARGET_OS_IPHONE && !v.quiet; }   // on a Mac there are only tests, and they make no sound
+static bool heard(void) { return (TARGET_OS_IPHONE || az_window()) && !v.quiet; }   // on a Mac there are only tests, and they make no sound
 static void film_starts(bool again) {
   film_ends();
   const Message *m = now_();
@@ -331,7 +331,7 @@ static void chrome_draws(Rect safe, float a) {
   v.foot = H - high + 24;
   float x = at_.side + 22, m_ = y + 22;
   az_glass_button(x, m_, 22, AZ_SHARE, 18, a, SHARE, "Share");
-  az_glass_button(W - x, m_, 22, AZ_DOWNLOAD, 18, a, SAVE, "Save to Photos");
+  az_glass_button(W - x, m_, 22, AZ_DOWNLOAD, 18, a, SAVE, SAVES_IT);
   if (video) {
     // A television's button is only there where one is, and then the others stand closer, or, on a narrow screen, the sound goes into the list.
     bool air = v.film && host_route() && media_film_coming(v.file).whole;

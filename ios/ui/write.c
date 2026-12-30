@@ -916,9 +916,11 @@ static void draw_panel(Writing *w, float wide, float y, float high, float foot, 
   float x = MARGIN, has = wide - 2 * MARGIN, each = (has - 2 * GAP) / 3, at = y + 8 - w->grid.at, tall = ways_high();
   az_clip((Rect){0, y, wide, high});
   static const struct { AzIcon icon; const char *name; int what; } ways[3] = {{AZ_CAMERA, "Camera", CAMERA}, {AZ_IMAGES, "Photos", PHOTOS}, {AZ_FOLDER, "Files", FILES}};
-  for (int i = 0; i < 3; i++) {
+  int first = az_window() ? 1 : 0;                            // a window has no camera to hold up
+  each = (has - (2 - first) * GAP) / (3 - first);
+  for (int i = first; i < 3; i++) {
     float in = az_sprung(ways[i].what, N(w, 0)), by = 2 * in;
-    Rect r = {x + i * (each + GAP), at, each, tall};
+    Rect r = {x + (i - first) * (each + GAP), at, each, tall};
     az_fill((Rect){r.x + by, r.y + by, r.w - 2 * by, r.h - 2 * by}, r.h / 2 - by, fade(mix(theme.sunken, az_press(ways[i].what, N(w, 0)), theme.active), alpha));
     TextStyle t = {.size = sized(15), .weight = 500, .color = fade(theme.fg, alpha), .max = each - 48};
     float words = minf(az_text_width(ways[i].name, t), t.max), from = r.x + (r.w - words - 26) / 2;   // the sign and the word, together in the middle

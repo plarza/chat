@@ -202,13 +202,13 @@ static void security(void) {
   const You *y = you();
   AzRow *r;
   if (y->verified == 0) {
-    r = row(AZ_ROW_VALUE, "trust", "This iPhone isn’t trusted yet");
+    r = row(AZ_ROW_VALUE, "trust", "This " DEVICE " isn’t trusted yet");
     r->icon = AZ_SHIELD_ALERT, r->tint = theme.warning;
     r->detail = "Older encrypted messages can’t be read on it";
     if (y->other_devices != 0) action("verify", "Use another device", AZ_SMARTPHONE);
     enter_key();
   } else {
-    r = row(AZ_ROW_VALUE, "trust", y->verified < 0 ? "Checking this iPhone…" : "This iPhone is trusted");
+    r = row(AZ_ROW_VALUE, "trust", y->verified < 0 ? "Checking this " DEVICE "…" : "This " DEVICE " is trusted");
     r->icon = y->verified < 0 ? AZ_SHIELD : AZ_SHIELD_CHECK;
   }
   if (key_made()->key || key_made()->busy) r = page("key", "Recovery key", AZ_KEY), r->value = key_made()->key ? "Save it" : "Being made", r->tint = key_made()->key ? theme.warning : (Color){};
@@ -233,7 +233,7 @@ static void security(void) {
 }
 
 static void recovery(void) {
-  says("With it, your encrypted messages can be read on this iPhone.");
+  says("With it, your encrypted messages can be read on this " DEVICE ".");
   AzRow *r = row(AZ_ROW_TEXT, "recovery.key", "Recovery key");
   r->value = secret;
   r->field = AZ_FIELD_CODE;
@@ -259,7 +259,7 @@ static void key(void) {
   const KeyMade *k = key_made();
   if (k->key) {
     int across = key_columns(page_wide);
-    says("This is your recovery key. Keep it somewhere you can reach without this iPhone, such as a password manager.");
+    says("This is your recovery key. Keep it somewhere you can reach without this " DEVICE ", such as a password manager.");
     drawn("key", 20 + (key_groups() + across - 1) / across * sized(32) + 14 + 44 + EDGE, false);
     note("Once you are done it can’t be shown again.");
     foot("key.done", false);
@@ -316,7 +316,7 @@ static void sessions(void) {
   int n = devices(&all), i = 0;
   if (n && all->here) {
     AzRow *r = page(say("session %s", all->id), device_named(all), device_icon(all));
-    r->detail = "This iPhone · now";
+    r->detail = "This " DEVICE " · now";
     if (you()->verified == 0) r->value = "Not trusted", r->tint = theme.warning;
     i = 1;
   }
@@ -360,7 +360,7 @@ static void password(void) {
 // Only seen where something would be lost that can still be kept; else signing out is asked for at once.
 static void sign_out(void) {
   if (key_made()->key) says("You haven’t saved your new recovery key yet. Without it, nothing encrypted can be read again once you sign out.");
-  else if (only_here()) says("Your encrypted messages can be read on this iPhone alone: there is no recovery key, and no other device of yours. Once you sign out they are lost for good.");
+  else if (only_here()) says("Your encrypted messages can be read on this " DEVICE " alone: there is no recovery key, and no other device of yours. Once you sign out they are lost for good.");
   else says("To read encrypted messages again you’ll need your recovery key or another device.");
   foot("signout", true);
 }
@@ -488,7 +488,7 @@ static void out_yes(void *of, bool yes) {
   you_sign_out();
 }
 static void ask_out(void) {
-  asks("Sign out of Chat?", key_made()->key ? "Your new recovery key isn’t saved. Encrypted messages are lost for good." : only_here() && you()->recovery != RECOVERY_UNKNOWN ? "Your encrypted messages are on this iPhone alone, and are lost for good."
+  asks("Sign out of Chat?", key_made()->key ? "Your new recovery key isn’t saved. Encrypted messages are lost for good." : only_here() && you()->recovery != RECOVERY_UNKNOWN ? "Your encrypted messages are on this " DEVICE " alone, and are lost for good."
        : "To read encrypted messages again you’ll need your recovery key or another device.", "Sign out", out_yes, NULL);
 }
 static void device_yes(void *of, bool yes) {
@@ -902,7 +902,7 @@ static void draw_device(Rect r, const Device *d, float a, bool live) {
   float at = name_draw(mid, r.y + 64 + 12, r.w, renaming || az_typing_is("session.name") ? session_name : d->name ? d->name : "", "Unnamed device", "session.name", theme.fg, 1, word);
   TextStyle u = style(15, 400, theme.subtle, word);
   u.flags = TEXT_CENTER, u.max = r.w - 2 * EDGE;
-  az_text(mid, line_of(at + sized(10), 15), d->here ? "This iPhone" : last_used(d), u);
+  az_text(mid, line_of(at + sized(10), 15), d->here ? "This " DEVICE  : last_used(d), u);
   if (renaming) save_draw(mid, at + sized(22), aza_trim(aza_str(session_name)).length, 1, word, live);
   if (live) az_hot((Rect){r.x, r.y + 64 + 4, r.w, sized(34) + 12}, SET_NAME, 1, "Edit the device’s name");
 }

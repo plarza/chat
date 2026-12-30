@@ -10,14 +10,19 @@ const NAME = `chat:${new URL('worker.js', location.href).pathname}`, encoder = n
 let link: Link;
 
 // ---- who is signed in
+let own = false;                                              // it is this tab that signs in or out just now
 let session: SessionState = { status: 'booting', sync: 'idle', syncing: false } as SessionState;
 let heard: (() => void)[] = [];
 function follow() { link.live('session', (b) => {
+	const was = session.status;
 	session = JSON.parse(decoder.decode(b));
+	if (!own && ((was === 'ready' && session.status === 'signedOut') || (was === 'signedOut' && session.status === 'ready'))) location.reload();   // in another tab: this one begins anew
 	if (session.reload) location.reload();
 	for (const f of heard.splice(0)) f();
 }, () => {}, { hidden: true }); }
 const until = async (is: () => boolean) => { while (!is()) await new Promise<void>((r) => heard.push(r)); };
+/** What the worker says is new, for whichever tab is to show it. */
+export const notices = (show: (n: any, tab: string) => void) => void link.live('notify', (b) => { for (const n of JSON.parse(decoder.decode(b))) show(n, link.tab); }, () => {}, { hidden: true });
 /** Whether there is an account to open. Known a moment after the page is there. */
 export async function signedIn() {
 	link = new Link(NAME, () => new Worker('worker.js', { type: 'module', name: 'chat-engine' }));
@@ -29,7 +34,7 @@ export async function signedIn() {
 class Problem extends Error {
 	constructor(readonly of: { message: string; code?: string; status?: number; body?: string; network?: boolean }) { super(of.message); }
 }
-async function call(method: string, arg?: unknown): Promise<any> {
+export async function call(method: string, arg?: unknown): Promise<any> {
 	const r = (await link.call('asked', { arg: { method, arg } })) as { problem?: any; value?: unknown } | undefined;
 	if (r?.problem) throw new Problem(r.problem);
 	return r?.value;
@@ -71,15 +76,20 @@ export function host({ core, text }: { core: () => Core; text: (at: number) => s
 				flow = found.flowId;
 				return [JSON.stringify(found)];
 			}
-			case Ask.OAuth: return [(await call('startOAuth', { flowId: flow, redirectUri: one, clientUri: two, clientName: three })).url];
-			case Ask.OAuthDone: await call('finishOAuth', { flowId: flow, callbackUrl: one }); return [who()];
+			case Ask.OAuth: {
+				// Back to this page and not to the phone's app. A loopback address may be gone back to, but an authorization server wants an https one for who asks.
+				const here = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(location.origin) ? 'https://aza.network' : location.origin;
+				return [(await call('startOAuth', { flowId: flow, redirectUri: `${location.origin}/oauth/callback`, clientUri: here, clientName: three })).url];
+			}
+			case Ask.OAuthDone: own = true; await call('finishOAuth', { flowId: flow, callbackUrl: one }); return [who()];
 			case Ask.OAuthStop: await call('abortOAuth', flow); return [];
-			case Ask.Password: await call('loginPassword', { flowId: flow, username: one, password: two, deviceName: three }); await until(() => session.status === 'ready'); return [who()];
+			case Ask.Password: own = true; await call('loginPassword', { flowId: flow, username: one, password: two, deviceName: three }); await until(() => session.status === 'ready'); return [who()];
 			case Ask.Open:
 				await until(() => session.status === 'ready' || session.status === 'signedOut' || session.status === 'error');
+				own = false;
 				if (session.status !== 'ready') throw new Problem({ message: session.error ?? 'Not signed in' });
 				return [who()];
-			case Ask.Logout: await call('logout'); return [];
+			case Ask.Logout: own = true; await call('logout'); return [];
 			case Ask.Wipe: case Ask.Close: case Ask.Allow: return [];   // the worker has its own, one for all tabs
 			case Ask.Wake: await call('wake'); return [];
 			case Ask.Call: { const s = await call('raw', { method: one, json: two ?? '' }); return [s === 'null' || !s ? null : s]; }
