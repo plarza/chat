@@ -36,13 +36,15 @@ extern Looks looks;
 void looks_set(const Looks *l);
 void looks_system(bool dark);
 const Theme *themes(bool dark, int *count);
-// What is behind a conversation has the light of whoever it is with, and your own words one colour for the whole screen, deeper further down: a bubble has what is there
-// where it stands. `y` is on the screen.
-void ground_draw(Rect r, const char *who, float alpha);
-Color ground_at(const char *who, float part);                 // about what it is so far down, 0 to 1: for what comes out of it
+// Your own words have one colour for the whole screen, deeper further down: a bubble has what is there where it stands. `y` is on the screen.
 Color mine_at(float y);
-const char *light_who(const char *room);                      // whose light a chat has: the person's, or the chat's own
 extern float screen_high;
+// How much of the way is left after `t` seconds to a spring let go at rest: `z` how it is damped, below 1 it goes past a little; `w` how fast, in radians a second.
+static inline float left_after(float t, float z, float w) {
+  if (t <= 0) return 1;
+  float d = w * sqrtf(1 - z * z);
+  return expf(-z * w * t) * (cosf(d * t) + z * w / d * sinf(d * t));
+}
 typedef struct { const char *id, *name; Color color; } Swatch;
 int swatches(const Theme *t, Swatch out[16]);
 Color on_color(Color c, float least);                         // white or near black, whichever reads
@@ -109,6 +111,7 @@ typedef struct { bool rows; float width, text; bool right; } BubbleLook;   // te
 // whose words the system sets for the first time, slanted or in Arabic or Thai, takes several frames, though it is cut.
 enum { WORDS_AT_ONCE = 1 << 10 };
 Bubble *bubble_new(const Line *l, BubbleLook k);
+void bubble_news(const Bubble *was, const Bubble *is);        // it is drawn in its place from now on: reactions there were none of before swell for a moment
 Bubble *bubble_hold(Bubble *b);                               // counted: so many drops
 void bubble_drop(Bubble *b);
 float bubble_high(const Bubble *b);

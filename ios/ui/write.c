@@ -1012,7 +1012,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   float found = maxf(w->found_high.at, 0), high = found + quote + tray + field, y = bottom - high;
   Rect card = {x, y, wide, high};
 
-  Color ground = ground_at(light_who(w->room), 1);
+  Color ground = theme.main;
   kit_fade((Rect){0, y - TAIL, w_, h - y + TAIL}, ground, true);
   if (w->panel.at > .004f) draw_panel(w, w_, h - foot, foot, safe_foot, alpha * clampf(w->panel.at * 2, 0, 1));
   az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, ground);   // the system moves it with the keyboard

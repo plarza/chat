@@ -91,10 +91,10 @@ Theme theme_with(const Looks *l, bool dark) {
   Theme t = *named(dark ? l->dark : l->light, dark);
   Color c;
   if (!strcmp(t.id, "default")) {                             // the web's is black on white; on a phone that is the loudest thing on the screen
-    t.accent = t.mention = RGB(dark ? 0x4c7dff : 0x2f6bff), t.accent_fg = WHITE;
-    t.mine = RGB(dark ? 0x3f6df5 : 0x2f6bff), t.mine_fg = WHITE;
-    if (dark) t.main = RGB(0x0a0a0c), t.theirs = t.raised = RGB(0x232327);
-    else t.theirs = WHITE, t.theirs_fg = RGB(0x111113), t.raised = RGB(0xf0f0f4);
+    t.accent = t.mention = RGB(dark ? 0x0a8cff : 0x007aff), t.accent_fg = WHITE;
+    t.mine = RGB(dark ? 0x0a84ff : 0x007aff), t.mine_fg = WHITE;
+    if (dark) t.main = RGB(0x000000), t.theirs = t.raised = RGB(0x262629), t.sunken = RGB(0x1c1c1e);
+    else t.theirs = t.raised = RGB(0xe9e9eb), t.theirs_fg = RGB(0x000000), t.fg = RGB(0x000000), t.sunken = RGB(0xf2f2f7);
   }
   if (theme_color(&t, l->accent, &c)) t.accent = t.mention = c, t.accent_fg = on_color(c, 3);
   if (theme_color(&t, l->mine, &c)) t.mine = c, t.mine_fg = on_color(c, 3);
@@ -105,30 +105,9 @@ Theme theme_with(const Looks *l, bool dark) {
 float screen_high = 874;
 Color mine_at(float y) {
   float k = clampf(y / maxf(screen_high, 1), 0, 1);
-  Color top = theme.dark ? mix(theme.mine, .16f, WHITE) : mix(theme.mine, .34f, RGB(0x62d0ff));
+  Color top = theme.dark ? mix(theme.mine, .22f, WHITE) : mix(theme.mine, .62f, RGB(0x5ac8fa));
   return mix(top, k, theme.mine);
 }
-// Two lights: the one of whoever it is with, and the accent's. Both are hardly there: words are read on it.
-const char *light_who(const char *id) {
-  const Chat *r = id ? room(id) : NULL;
-  return r && r->dm && r->with ? r->with : id;
-}
-static Color light_of(const char *who) { return who ? face_tint(who) : theme.accent; }
-Color ground_at(const char *who, float part) {
-  Color a = mix(theme.main, theme.dark ? .07f : .07f, light_of(who)), b = mix(theme.main, theme.dark ? .05f : .12f, mix(theme.accent, .3f, light_of(who)));
-  return mix(a, part, b);
-}
-void ground_draw(Rect r, const char *who, float alpha) {
-  if (alpha <= 0) return;
-  Color a = ground_at(who, 0), b = ground_at(who, 1), warm = light_of(who), cool = theme.accent;
-  az_gradient(r, 0, fade(a, alpha), fade(b, alpha), 0, 1);
-  float side = maxf(r.w, r.h) * .5f, strong = theme.dark ? .09f : .10f;
-  az_clip(r);
-  az_shadow((Rect){r.x - side * .55f, r.y + r.h * .12f, side, side}, side / 2, side * .42f, fade(warm, strong * alpha));
-  az_shadow((Rect){r.x + r.w - side * .45f, r.y + r.h * .48f, side, side}, side / 2, side * .42f, fade(cool, strong * .8f * alpha));
-  az_unclip();
-}
-
 // ---- which one it is now
 
 static Color solid(Color c, Color ground) { return (Color){mixf(ground.r, c.r, c.a), mixf(ground.g, c.g, c.a), mixf(ground.b, c.b, c.a), 1}; }

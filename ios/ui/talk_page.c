@@ -8,7 +8,8 @@
 enum { ROWS = 2048, HASHED = 4096, PAGES = 16, LEFT = 32, SOON = 16, GLIDES = 64, BATCH = 16, MANY = 256, SEEN = 128, WANTS = 64 };
 static const float TOP = 8, FOOT = 8;                         // clear of the bars at its ends
 static const float REPLIES = 55, LANE = 64;                   // points a message is pulled to answer it; the room its sign has
-static const float FLIES = .30f, LANDS = .12f;                // a message on its way out of the field; and until its bubble is there
+static const float TIMES = 64;                                // how far the page is pulled aside for them
+static const float FLIES = .64f, LANDS = .12f;                // a message on its way out of the field; and until its bubble is there
 static const float FLASHES = 1.5f, TWICE = .30f;
 static const double WAITS = 16;                               // for a message that is still on its way to a new phone
 
@@ -64,6 +65,7 @@ struct TalkPage {
   // what is done with it
   AzHot touch;
   AzSwipe swipe;
+  Spring times;                                               // how far all of it is pulled aside to see when each was said, in points
   Spring down, bar, chooses;
   double tapped;
   uint64_t tapped_key;
@@ -112,6 +114,15 @@ static void put_text(char **to, const char *s) {
 // ==== lines laid out ===============================================================================
 
 static uint32_t hash_of(uint64_t talk, uint64_t key) { return (uint32_t)((key ^ talk * 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu >> 40) & (HASHED - 1); }
+// What has just come grows out of its tail; a reaction that is new swells for a moment.
+static struct { uint64_t key; double at; } born[32];
+static int born_n;
+static void is_born(uint64_t key) { born[born_n++ % 32] = (typeof(*born)){key, az_time()}; }
+static float age_of(uint64_t key) {                           // in seconds; a long time if it was there before
+  for (int i = 0; i < 32; i++)
+    if (born[i].key == key) return (float)(az_time() - born[i].at);
+  return 1e3f;
+}
 static int find_row(uint64_t talk, uint64_t key) {
   for (int i = heads[hash_of(talk, key)]; i; i = rows[i - 1].next)
     if (rows[i - 1].key == key && rows[i - 1].talk == talk) return i - 1;
@@ -169,7 +180,7 @@ static Row *row_of(TalkPage *p, int64_t page, const Line *l, Bubble *made) {
       int *head = heads + hash_of(p->id, l->key);
       *r = (Row){.key = l->key, .talk = p->id, .next = *head};
       *head = (int)(r - rows) + 1;
-    } else bubble_drop(r->bubble), aza_snap_drop(r->line);
+    } else bubble_news(r->bubble, made), bubble_drop(r->bubble), aza_snap_drop(r->line);
     r->line = aza_snap_hold(l), r->bubble = made, r->look = p->look;
   }
   if (r->newer && (r->newer == l || line_same(r->newer, l))) aza_snap_drop(r->newer), r->newer = NULL;
@@ -347,16 +358,33 @@ static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
     }
     x += by;
   }
+  float seen = p->times.at;
+  if (seen > .5f && l->kind == LINE_MESSAGE && l->item) {
+    Rect b = bubble_lift(q->bubble, NULL);
+    TextStyle t = {.size = sized(12), .weight = 500, .color = fade(theme.subtle, clampf(seen / TIMES, 0, 1) * alpha), .flags = TEXT_DIGITS | (text_right ? 0 : TEXT_RIGHT)};
+    az_text(text_right ? r.x - TIMES + seen + 12 : r.x + r.w + TIMES - seen - 12, r.y + b.y + b.h / 2 + t.size * .355f, time_of(l->item->at), t);
+    if (l->item->m.mine || p->look.rows) x += text_right ? seen : -seen;
+  }
   float gives = p->touch.what && p->touch.n == n ? az_holding(p->touch.what, n) : 0;   // it will be held in a moment: it shows
-  int card = gives > 0 ? az_card_begin() : -1;
+  float age = age_of(q->key), grows = age < .5f ? 1 - .5f * left_after(age, .70f, 26) : 1;
+  bool comes = age < .5f;
+  if (comes) alpha *= clampf(age / .08f, 0, 1), az_more();
+  int card = gives > 0 || comes ? az_card_begin() : -1;
   bubble_draw(q->bubble, x, r.y, alpha, n);
   if (card >= 0) {
-    float k = 1 - .04f * ease(gives, 0, 1);
+    float k = (1 - .04f * ease(gives, 0, 1)) * grows;
     AzCorners round;
     Rect b = bubble_lift(q->bubble, &round);
+    if (comes) {                                              // from its tail's corner
+      if (l->kind == LINE_TYPING) b = (Rect){MARGIN + 40, 0, 60, r.h - 6};
+      Vec2 from = {l->item && l->item->m.mine ? x + b.x + b.w : x + b.x, r.y + b.y + b.h};
+      az_card_end(card, (Rect){0, 0, p->w, p->h}, 0, k, (Vec2){from.x * (1 - k), from.y * (1 - k)});
+      goto drawn;
+    }
     Vec2 mid = {x + b.x + b.w / 2, r.y + b.y + b.h / 2};
     az_card_end(card, (Rect){0, 0, p->w, p->h}, 0, k, (Vec2){mid.x * (1 - k), mid.y * (1 - k)});
   }
+drawn:
   chooses_words(p, q, x, r.y);
   if (in <= 0) return;
   if (can) {
@@ -558,6 +586,7 @@ static bool takes_in(TalkPage *p, bool quiet, bool changed) {
       }
       if (waits && !own) continue;
     }
+    if (!first && !quiet && !az_still && at < 0 && ((says(l[i]) && l[i]->item && !l[i]->item->m.mine && p->at_end) || l[i]->kind == LINE_TYPING)) is_born(l[i]->key);
     other |= at != m;
     now[m++] = aza_snap_hold(l[i]);
   }
@@ -1137,6 +1166,15 @@ static void pulls_aside(const AzHand *h) {
   az_swipe_hand(&p->swipe, h, q ? q->key : 0, !replies_right(), replies_right());
   if (az_swiped(&p->swipe, h) && q && q->line->item) answers(p, q->line->item);
 }
+static void shows_times(const AzHand *h) {
+  TalkPage *p = hand_.p;
+  if (!alive(p)) return;
+  float by = maxf(text_right ? h->x - h->x0 : h->x0 - h->x, 0);
+  bool ends_ = h->phase == AZ_UP || h->phase == AZ_GONE;
+  if (ends_) p->times.to = 0;
+  else p->times.at = p->times.to = by < TIMES ? by : TIMES + az_give(by - TIMES, 320) * .4f, p->times.speed = 0;
+  az_wake();
+}
 static void slides(const AzHand *h) {                         // down over several: each becomes what the first became
   TalkPage *p = hand_.p;
   if (!alive(p) || !p->choosing) return;
@@ -1160,6 +1198,7 @@ static AzGrab grab(const AzHand *h) {
     const Message *m = q->line->item ? &q->line->item->m : NULL;
     if (what == HIT_WAVE && m) return put_text(&hand_.source, m->media.source), hand_.wave = h->on.r, scrubs;
     bool right = h->way == AZ_RIGHTWARD;
+    if (right == text_right && (!prefs.swipe_to_reply || replies_right() == !text_right)) return p->tapped_key = 0, shows_times;
     if (!m || !prefs.swipe_to_reply || right != replies_right() || !m->can_reply || (text_right ? !right && h->x0 > p->w - 28 : right && h->x0 < 28)) return NULL;   // the edge is for going back
     p->tapped_key = 0;
     return pulls_aside;
@@ -1178,7 +1217,7 @@ static AzValue value(int what, int n) {
 
 // ==== a frame ======================================================================================
 
-static float curve(float x, float ax, float ay, float bx, float by) {   // a cubic Bézier of time, as CSS has it
+__attribute__((unused)) static float curve(float x, float ax, float ay, float bx, float by) {   // a cubic Bézier of time, as CSS has it
   float t = x;
   for (int i = 0; i < 8; i++) {
     float u = 1 - t, at = 3 * u * u * t * ax + 3 * u * t * t * bx + t * t * t - x, slope = 3 * u * u * ax + 6 * u * t * (bx - ax) + 3 * t * t * (1 - bx);
@@ -1198,7 +1237,7 @@ static void flies(TalkPage *p) {
   az_more();
   if (rows[n].used != frame || t < 0) return;
   Row *q = rows + n;
-  float across = curve(t, .23f, 1, .32f, 1), up = curve(t, .199f, .011f, .279f, .910f), there = clampf(t * FLIES / LANDS, 0, 1);
+  float since = t * FLIES, across = 1 - left_after(since, .92f, 19), up = 1 - left_after(since - .017f, .73f, 11.9f), there = clampf(since / LANDS, 0, 1);
   AzCorners round;
   Rect b = bubble_lift(q->bubble, &round), from = p->flight.from;
   Vec2 in = {};
@@ -1240,7 +1279,7 @@ static float draws_bar(TalkPage *p, float w, float h, float bottom, float alpha)
   int at = place_of(p);
   float y = h - maxf(bottom, 12) - 52, m = y + 26, right = w - MARGIN - 4;
   Rect r = {MARGIN, y, w - 2 * MARGIN, 52};
-  kit_fade((Rect){0, y - 16, w, h - y + 16}, fade(ground_at(light_who(p->room), 1), alpha), true);
+  kit_fade((Rect){0, y - 16, w, h - y + 16}, fade(theme.main, alpha), true);
   az_behind((Rect){0, y - 8, w, 68});
   bar_glass(r, 26, alpha);
   bool live = alpha > .5f && (p->choosing || p->found);
@@ -1339,7 +1378,7 @@ static void draw(void *of, float w, float h, Rect safe) {
     az_card_end(card, (Rect){-2, -2, 0, 0}, 0, 1, (Vec2){});
   }
   screen_high = h;
-  ground_draw((Rect){0, 0, w, h}, light_who(p->room), 1);
+  az_fill((Rect){0, 0, w, h}, 0, theme.main);
   Rect view = {0, 0, w, h};
   az_hot(view, HIT_CANCEL, place_of(p), NULL);                // the ground: a tap there puts the keyboard away
   az_keyboard_follows((Rect){0, 0, w, h - foot});
@@ -1387,6 +1426,8 @@ static bool step(void *of, float dt) {
   p->bar.to = p->choosing || p->found;
   p->chooses.to = p->choosing;
   moving |= az_moves(&p->down, dt, AZ_FEEL_QUICK);
+  if (!az_hand_down()) p->times.to = 0;
+  moving |= az_moves(&p->times, dt, AZ_FEEL_ROW);
   moving |= az_moves(&p->bar, dt, AZ_FEEL_QUICK);
   moving |= az_moves(&p->chooses, dt, AZ_FEEL_ROW);
   Row *q = p->swipe.what ? touched(p->swipe.n) : NULL;

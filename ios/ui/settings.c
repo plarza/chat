@@ -86,17 +86,16 @@ static float account_high(void) { return (profile()->banner || profile()->busy =
 static void first(void) {
   drawn("me", me_high(), false);
   head("");
-  page("notifications", "Notifications", AZ_BELL)->tile = RGB(0xff453a);
+  page("notifications", "Notifications", AZ_BELL);
   AzRow *look = page("appearance", "Appearance", AZ_PALETTE);
-  look->tile = RGB(0x0a84ff), look->value = looks.mode == LOOK_LIGHT ? "Light" : looks.mode == LOOK_DARK ? "Dark" : "System";
-  page("emoji", "Emoji", AZ_SMILE)->tile = RGB(0xffc21a);
+  look->value = looks.mode == LOOK_LIGHT ? "Light" : looks.mode == LOOK_DARK ? "Dark" : "System";
+  page("emoji", "Emoji", AZ_SMILE);
   AzRow *r = page("security", "Security", AZ_SHIELD_CHECK);
-  r->tile = RGB(0x32ade6);
   r->value = key_made()->key ? "Keep your new key" : you()->verified == 0 ? "Not verified" : you()->recovery == RECOVERY_INCOMPLETE ? "Key needed" : "";
   r->tint = theme.warning;
-  page("sessions", "Sessions", AZ_MONITOR_SMARTPHONE)->tile = RGB(0x30a46c);
-  page("gestures", "Gestures", AZ_POINTER)->tile = RGB(0xff9f0a);
-  page("icon", "App icon", AZ_APP_WINDOW)->tile = RGB(0x5e5ce6);
+  page("sessions", "Sessions", AZ_MONITOR_SMARTPHONE);
+  page("gestures", "Gestures", AZ_POINTER);
+  page("icon", "App icon", AZ_APP_WINDOW);
   page("signout", "Sign out", AZ_LOG_OUT)->red = true;
   drawn("version", sized(18) + 28, true);
 }

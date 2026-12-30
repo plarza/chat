@@ -116,7 +116,7 @@ void keep_set_json(const char *name, const char *json) {
 
 // ---- how the app behaves
 
-Prefs prefs = {.swipe_to_reply = true, .double_tap = true, .swipe_back = true, .haptics = true, .deleted = true, .updates = true, .previews = true};
+Prefs prefs = {.swipe_to_reply = true, .reply_rightwards = true, .double_tap = true, .swipe_back = true, .haptics = true, .deleted = true, .updates = true, .previews = true};
 
 static const struct { const char *name; size_t at; } switches[] = {
   {"swipeToReply", offsetof(Prefs, swipe_to_reply)}, {"doubleTapToReact", offsetof(Prefs, double_tap)}, {"swipeBackAnywhere", offsetof(Prefs, swipe_back)},
@@ -129,7 +129,7 @@ static bool *in(Prefs *p, size_t i) { return (bool *)((char *)p + switches[i].at
 void prefs_load(void) {
   for (size_t i = 0; i < sizeof switches / sizeof *switches; i++) *in(&prefs, i) = keep_bool(switches[i].name, *in(&prefs, i));
   const char *way = keep_text("replyDirection");
-  prefs.reply_rightwards = way && !strcmp(way, "right");
+  prefs.reply_rightwards = !way || !strcmp(way, "right");
   saved = prefs;
 }
 

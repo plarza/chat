@@ -216,12 +216,14 @@ static float words_at(float mid, float size) { return mid + sized(size) * .355f;
 static float draw_card(Info *i, const Chat *r, float x, float y, float w) {
   const Crowd *c = i->crowd;
   bool can = c->can[NEEDS_NAME] || c->can[NEEDS_TOPIC] || c->can[NEEDS_FACE];
-  float mid = x + w / 2, side = 112, in = 1.5f * az_sprung(CARD, 0);
+  // Pulled down it comes nearer; pushed up it draws back, and the name comes to where it was.
+  float pull = i->scroll.at, side = 112 + clampf(-pull * .55f, 0, 120) - clampf(pull * .5f, 0, 48), mid = x + w / 2, in = 1.5f * az_sprung(CARD, 0), faint = 1 - ease(pull, 60, 130);
+  y += pull < 0 ? pull * .55f : pull * .5f > 48 ? 48 : pull * .5f;
   Rect face = {mid - side / 2 + in, y + in, side - 2 * in, side - 2 * in};
-  if (r->space) avatar_space(face, r->face, r->name, r->id, 1);
-  else avatar(face, r->face, r->name, r->dm && r->with ? r->with : r->id, 1);
-  if (i->face) az_photo(say("file:%s", i->face), face, &(AzPhoto){.round = AZ_ROUND(r->space ? 34 : 56), .alpha = 1});
-  if (r->dm && r->with) avatar_here(face, r->with, ground_at(light_who(i->room), 0), 1);
+  if (r->space) avatar_space(face, r->face, r->name, r->id, faint);
+  else avatar(face, r->face, r->name, r->dm && r->with ? r->with : r->id, faint);
+  if (i->face) az_photo(say("file:%s", i->face), face, &(AzPhoto){.round = AZ_ROUND(r->space ? side * .3f : side / 2), .alpha = faint});
+  if (r->dm && r->with) avatar_here(face, r->with, theme.sunken, faint);
   az_hot(face, CARD, 0, can ? say("%s. Edit", r->name) : r->name);
   y += side + 14;
   y += kit_words(x + 8, y, w - 16, r->name ? r->name : "", 28, 720, theme.fg, true);
@@ -250,15 +252,14 @@ static float draw_card(Info *i, const Chat *r, float x, float y, float w) {
   if (c->invite && !r->dm) does[n].icon = AZ_USER_PLUS, does[n].name = "Add", does[n++].what = ADD;
   if (r->dm && r->with) does[n].icon = AZ_USER, does[n].name = "Profile", does[n++].what = PROFILE_ROW;
   if (can) does[n].icon = AZ_PENCIL, does[n].name = "Edit", does[n++].what = EDITS;
-  float gap = 8, wide = minf((w - gap * 3) / 4, 88), high = 46 + sized(12), at = mid - (n * wide + (n - 1) * gap) / 2;
+  float gap = 18, wide = 52, high = 52, at = mid - (n * wide + (n - 1) * gap) / 2;
   for (int k = 0; k < n; k++, at += wide + gap) {
-    float by = 1.5f * az_sprung(does[k].what, 0);
+    float by = 2 * az_sprung(does[k].what, 0);
     Rect b = {at + by, y + by, wide - 2 * by, high - 2 * by};
-    az_fill(b, 20, kit_ground);
+    az_fill(b, b.h / 2, kit_ground);
     float lit = az_press(does[k].what, 0);
-    if (lit > .004f) az_fill(b, 20, fade(theme.active, lit));
-    az_icon(does[k].icon, at + wide / 2, y + 21, 20, theme.accent);
-    az_text(at + wide / 2, y + high - 11, does[k].name, (TextStyle){.size = sized(12), .weight = 550, .color = theme.accent, .flags = TEXT_CENTER, .max = wide - 8});
+    if (lit > .004f) az_fill(b, b.h / 2, fade(theme.active, lit));
+    az_icon(does[k].icon, at + wide / 2, y + high / 2, 21, theme.fg);
     az_hot((Rect){at, y, wide, high}, does[k].what, 0, does[k].name);
   }
   return n ? y + high : y;
@@ -368,7 +369,7 @@ static void told(int k) { if (now) room_tell(now->room, (Tells)k), az_felt(AZ_TI
 static void info_draw(void *of, float w, float h, Rect safe) {
   Info *i = of;
   const Chat *r = room(i->room);
-  ground_draw((Rect){0, 0, w, h}, light_who(i->room), 1);
+  az_fill((Rect){0, 0, w, h}, 0, theme.sunken);
   if (!r) return;                                             // it was left meanwhile
   kit_ground = theme.dark ? fade(WHITE, .08f) : WHITE;
   // Asked anew only then: whoever was just taken out is in the engine's list until the server's word of it has come round.
@@ -402,7 +403,7 @@ static void info_draw(void *of, float w, float h, Rect safe) {
   y = info_rows(x, y, wide, NULL, rows, 1) + 24;
 
   // It goes under the grabber without its words crossing it.
-  Color top = ground_at(light_who(i->room), 0);
+  Color top = theme.sunken;
   az_gradient((Rect){0, 0, w, 24}, 0, top, fade(top, 0), 0, 1);
   az_scroll_area(&i->scroll, (Rect){0, 0, w, h}, y + i->scroll.at + foot - h);
   kit_ground = (Color){};

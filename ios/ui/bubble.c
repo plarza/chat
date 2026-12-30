@@ -15,10 +15,10 @@
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
 enum {
   PARTS = 32,                                                 // most lines have fewer: then nothing is asked of malloc but the bubble itself
-  FACE = 32, ROW_FACE = 38, PAD = 13, EDGE = 3, ROWS_LEFT = MARGIN + ROW_FACE + 12,
+  FACE = 32, ROW_FACE = 38, PAD = 14, EDGE = 3, ROWS_LEFT = MARGIN + ROW_FACE + 12,
   BIG = 20, SMALL = 6, SET_IN = 17, INNER = 4,                     // corners: a bubble's, where two of one person meet, and a picture's within a bubble
   WIDEST = 280, TALLEST = 340, READS = 520,                   // a picture's most; and how wide a row of words may be to be read with ease
-  READERS = 5, FINGER = 36, LAID = 3,                         // LAID: another number when heights are: those that were kept are measured again
+  READERS = 5, FINGER = 36, LAID = 4,                         // LAID: another number when heights are: those that were kept are measured again
 };
 
 // ---- parts
@@ -86,7 +86,7 @@ static Color color(const Bubble *b, Role role, uint8_t part) {
     case C_SUNKEN: c = theme.sunken; break;
     case C_LINE: c = theme.line; break;
     case C_MAIN: c = theme.main; break;
-    case C_STRIPE: c = b->mine ? theme.mine_fg : named(m->reply->who, theme.accent); break;
+    case C_STRIPE: c = theme.line_strong; break;
     case C_WHITE: c = WHITE; break;
     case C_TINT: c = b->mine ? theme.mine_fg : theme.accent; break;
     case C_ON_TINT: c = b->mine ? theme.mine : theme.accent_fg; break;
@@ -190,10 +190,11 @@ static Piece labelled(Make *b, AzIcon i, const char *s, Style t, Role tint, floa
 }
 static Piece attachment(Make *b, AzIcon i, const char *name, const char *detail, float width) {
   int from = b->n;
-  Bit *disc = put(b, P_BOX, C_TINT, 0, 0, 40, 40);
+  Bit *disc = put(b, P_BOX, C_INK, 0, 0, 40, 40);
+  disc->part = part_of(.12f);
   memset(disc->round, 20, 4);
   if (uploads(b->m)) put(b, P_RING, 0, 0, 0, 40, 40);
-  else icon(b, i, 10.5f, 10.5f, 19, C_ON_TINT);
+  else icon(b, i, 10.5f, 10.5f, 19, C_INK);
   width -= 4;
   Bit *a = text(b, 50, 0, name, (Style){16, 600, C_INK, .lines = 1}, width - 50);
   float w = a->w, h = a->h;
@@ -220,27 +221,24 @@ static Piece voice(Make *b, float width) {
   return piece(b, from, w, 44);
 }
 
+// What it answers stands over it, as the bubble that was, only its outline: who said it, and how it began.
 static Piece quote(Make *b, float width) {
   const Quote *q = b->m->reply;
   int from = b->n;
-  float picture = q->still ? 34 + 8 : 0, room = width - 11 - 10 - picture;
+  float picture = q->still ? 30 + 8 : 0, room = minf(width, 270) - 24 - picture;
   Bit *box = put(b, P_BOX, C_STRIPE, 0, 0, 0, 0);
-  box->part = part_of(b->mine ? .16f : .10f), memset(box->round, 8, 4);
-  Bit *bar = put(b, P_BOX, C_STRIPE, 0, 0, 3, 0);
-  rounds(bar, (AzCorners){3, 0, 0, 3});
-  if (q->still) memset(put(b, P_STILL, C_INK, 10, 0, 34, 34)->round, 6, 4);
-  Bit *who = text(b, 11 + picture, 0, q->name && *q->name ? q->name : "Reply", (Style){14, 600, C_QUOTED, .lines = 1}, room);
+  box->n = 4;
+  if (q->still) memset(put(b, P_STILL, C_INK, 12, 0, 30, 30)->round, 7, 4);
+  Bit *who = text(b, 12 + picture, 7, q->name && *q->name ? q->name : "Reply", (Style){12, 600, C_SUBTLE, .lines = 1}, room);
   float w = who->w, first = who->h;
-  Bit *what = text(b, 11 + picture, 0, q->ready || (q->text && *q->text) ? q->text : "An earlier message", (Style){14, 400, C_INK, .part = .8f, .lines = 1}, room);
-  float words = first + 1 + what->h, h = maxf(words, q->still ? 34 : 0) + 10, top = (h - words) / 2;
+  Bit *what = text(b, 12 + picture, 7 + first, q->ready || (q->text && *q->text) ? q->text : "An earlier message", (Style){14, 400, C_MUTED, .lines = 2}, room);
+  float h = maxf(first + what->h, q->still ? 30 : 0) + 14;
   w = maxf(w, what->w);
-  what->y = top + first + 1, what[-1].y = top;
-  float wide = 11 + picture + w + 10;
-  b->at[from].h = b->at[from + 1].h = h, b->at[from].w = wide;
-  if (q->still) b->at[from + 2].y = (h - 34) / 2;
+  float wide = 12 + picture + w + 12;
+  b->at[from].h = h, b->at[from].w = wide, memset(b->at[from].round, 17, 4);
+  if (q->still) b->at[from + 1].y = (h - 30) / 2;
   hot(b, HIT_QUOTE, 0, 0, wide, h);
-  Piece p = piece(b, from, wide, h + 2);
-  return p;
+  return piece(b, from, wide, h);
 }
 
 static Piece card(Make *b, float width) {
@@ -310,7 +308,7 @@ static int pieces(Make *b, Piece out[PIECES], float width) {
     size = several ? (Vec2){minf(room, WIDEST), 0} : media_size(m, room);
     beside = size.x - 20;
   }
-  if (m->reply) out[n++] = quote(b, beside);
+  if (m->reply && b->k.rows) out[n++] = quote(b, beside);
   bool written = m->text && *m->text;
   switch (m->said) {
     case SAID_TEXT: out[n++] = words(b, m->text, m->html, NULL, 17, width); break;
@@ -361,53 +359,12 @@ static int pieces(Make *b, Piece out[PIECES], float width) {
 
 // ---- the bubble round it
 
-// When it was said, that it was changed, and of yours whether it is there and was seen: small, in the bubble's own ink. At 0, 0, to be moved.
-typedef struct { float w, h, base; int from, to; } Stamp;
-static Stamp stamp(Make *b, Role role) {
-  const Message *m = b->m;
-  const Line *l = b->l;
-  Stamp out = {.from = b->n, .to = b->n};
-  bool tells = l->tail || m->sending || m->edited || l->pinned || l->latest_mine;
-  if (!tells || m->failed) return out;
-  float part = role == C_WHITE ? 1 : b->mine ? .72f : .45f, x = 0;
-  char s[64];
-  snprintf(s, sizeof s, "%s%s", m->edited ? "Edited  " : "", m->sending && m->gone >= 0 ? say("%d%%", (int)lround(m->gone * 100)) : time_of(m->at));
-  if (l->pinned) icon(b, AZ_PINS, 0, 2, 10, role)->part = part_of(part), x = 13;
-  Bit *p = text(b, x, 0, s, (Style){11, 500, role, .part = part, .lines = 1}, 160);
-  out.h = p->h, out.base = az_rich_first(p->words), x += p->w;
-  if (m->mine && (m->sending || l->latest_mine)) {
-    float mid = out.base - grown(b, 4), size = 11 * maxf(b->k.text, 1);
-    x += 3;
-    if (m->sending) icon(b, AZ_CLOCK, x, mid - 4.5f, 9, role)->part = part_of(part), x += 10;
-    else {
-      icon(b, AZ_CHECK, x, mid - size / 2, size, role)->part = part_of(part);
-      if (l->seen) icon(b, AZ_CHECK, x + size * .42f, mid - size / 2, size, role)->part = part_of(part), x += size * .42f;
-      x += size;
-    }
-  }
-  out.w = x;
-  if (m->mine && l->latest_mine && l->seen) hot(b, HIT_READERS, 0, 0, x, out.h);
-  out.to = b->n;
-  return out;
-}
-static Vec2 pills_put(Make *b, float most, float beside);     // the reactions in rows from 0, 0; gives back how wide the last row is and how high all of them are
-
 // Gives back where it stands. `most`: how wide it may be; `left`: where it begins, unless it is yours.
 static Rect frame(Make *b, float most, float left, float top, AzCorners *round) {
   const Message *m = b->m;
   float right = b->k.width - MARGIN;
   if (is_bare(m)) {
     float y = top;
-    if (m->reply) {
-      int box = b->n;
-      put(b, P_BOX, C_BUBBLE, 0, y, 0, 0);
-      Piece q = quote(b, most - 24);
-      float w = q.w + 24, x = b->mine ? right - w : left;
-      b->at[box].x = x, b->at[box].w = w, b->at[box].h = q.h + 12;
-      memset(b->at[box].round, 14, 4);
-      shift(b, q.from, q.to, x + 12, y + 6);
-      y += q.h + 12 + 4;
-    }
     *round = AZ_ROUND(8);
     if (m->said == SAID_STICKER) {
       float w = m->media.w > 0 ? m->media.w : 160, h = m->media.h > 0 ? m->media.h : 160, by = 160 / maxf(maxf(w, h), 1);
@@ -427,69 +384,25 @@ static Rect frame(Make *b, float most, float left, float top, AzCorners *round) 
   put(b, P_BOX, C_BUBBLE, 0, top, 0, 0);
   Piece all[PIECES + 1];
   int n = 0;
-  bool alone = is_picture(m) && !m->reply && !(m->text && *m->text) && !b->l->link, faces = !b->mine && !b->l->dm;
-  if (faces && !b->l->grouped && !alone) {                    // whose it is, in their colour, as the first line of what they say
-    int from = b->n;
-    Bit *p = text(b, 0, 0, name_of(m), (Style){14, 600, C_SENDER, .lines = 1}, most - PAD * 2);
-    all[n++] = piece(b, from, p->w, p->h - 3);
-  }
+  bool alone = is_picture(m) && !(m->text && *m->text) && !b->l->link;
   n += pieces(b, all + n, most - PAD * 2);
   float edge = alone ? 0 : EDGE, w = 0, x, y = top;
   for (int i = 0; i < n; i++) w = maxf(w, all[i].w + (all[i].bleeds ? edge : PAD) * 2);
-  // What is said about it stands in it: at the end of its last line where there is room, else in a line of its own. Reactions come before that.
-  Stamp st = stamp(b, alone ? C_WHITE : C_INK);
-  int pills = b->n;
-  Vec2 has = !alone && m->reaction_count > 0 ? pills_put(b, most - PAD * 2, st.w) : (Vec2){};
-  float rows = has.y;
-  if (rows > 0) w = maxf(w, has.x + PAD * 2);
-  bool beside = false;
-  float last = 0, last_y = 0;
-  if (st.w > 0 && !alone && rows <= 0 && b->said >= 0 && n && !all[n - 1].bleeds && b->said >= all[n - 1].from && b->said < all[n - 1].to && all[n - 1].to - all[n - 1].from == 1) {
-    AzRich *words = b->at[b->said].words;
-    int lines = az_rich_lines(words);
-    if (lines > 0) {
-      RichLine l = rich_line(words, lines - 1);
-      last = l.r.w, last_y = l.base;
-      beside = !l.right && last + 9 + st.w <= most - PAD * 2;
-      if (beside) w = maxf(w, last + 9 + st.w + PAD * 2);
-    }
-  }
-  if (st.w > 0) w = maxf(w, st.w + PAD * 2);
-  w = maxf(w, 44);
+  w = maxf(w, 48);
   x = b->mine ? right - w : left;
   for (int i = 0; i < n; i++) {
     const Piece *p = all + i;
     if (p->bleeds) {
       if (!i) y += edge;
-      else if (i == 1 && faces && !b->l->grouped) y += 5;
       shift(b, p->from, p->to, x + (w - p->w) / 2, y);
       y += p->h;
       if (i == n - 1) y += edge;
     } else {
-      y += !i ? 9 : i == 1 && b->said != p->from && faces && !b->l->grouped ? 8 : 5;
+      y += !i ? 9.5f : 5;
       shift(b, p->from, p->to, x + PAD, y);
-      if (i == n - 1) last_y += y;
       y += p->h;
-      if (i == n - 1 || all[i + 1].bleeds) y += 9;
+      if (i == n - 1 || all[i + 1].bleeds) y += 9.5f;
     }
-  }
-  if (rows > 0) {
-    y += n && all[n - 1].bleeds ? 7 : -2;
-    shift(b, pills, b->n, x + PAD, y);
-    y += rows + 8;
-  }
-  if (st.w > 0) {
-    float sx = x + w - PAD + 2 - st.w, sy;
-    if (alone) {                                              // on the picture, on a veil of its own
-      sx = x + w - 8 - st.w - 7, sy = y - 8 - 4 - st.h;
-      Bit *v = put(b, P_VEIL, C_INK, sx - 7, sy - 3, st.w + 14, st.h + 6);
-      Bit tmp = *v;                                           // under its words
-      memmove(b->at + st.from + 1, b->at + st.from, (size_t)(b->n - 1 - st.from) * sizeof *b->at), b->at[st.from] = tmp, st.from++, st.to++;
-    } else if (rows > 0) sy = has.x + 10 + st.w <= w - PAD * 2 + 2 ? y - 8 - st.h - 1 : (y += st.h - 2, y - 7 - st.h);
-    else if (beside) sy = last_y - st.base + .5f;
-    else if (n && all[n - 1].bleeds) sy = y + 3, y += st.h + 10;
-    else sy = y - 7, y += st.h - 1;
-    shift(b, st.from, st.to, sx, sy);
   }
   *round = AZ_ROUND(BIG);
   Bit *p = b->at + box;
@@ -502,27 +415,34 @@ static Rect frame(Make *b, float most, float left, float top, AzCorners *round) 
 
 // ---- under it
 
-// Who has read this far, small beside the bubble's foot, where the screen is empty anyway: so nothing moves when it is seen. And of what has no bubble when it was said.
+// Under your last one whether it is there and who has seen it, and under any that it was changed: small and quiet, as nothing else here says when or how.
 static float foot(Make *b, Rect r, float y, float left) {
   const Message *m = b->m;
   const Line *l = b->l;
-  bool bare = is_bare(m) || b->k.rows;
-  int readers = l->latest_mine ? 0 : m->reader_count < READERS ? m->reader_count : READERS, from = b->n;
-  float x = 0, high = 17;
-  if (bare) {
-    Stamp st = b->k.rows && !m->edited && !m->sending && !l->latest_mine ? (Stamp){} : stamp(b, C_SUBTLE);
-    for (int i = st.from; i < st.to; i++) b->at[i].part = 255;
-    x = st.w + (st.w > 0 && readers ? 5 : 0), high = maxf(high, st.h + 4);
-    if (st.w > 0) shift(b, st.from, st.to, 0, (high - st.h) / 2);
+  char s[96] = "";
+  if (m->mine && m->sending) snprintf(s, sizeof s, m->gone >= 0 ? "Sending %d%%" : "Sending", (int)lround(m->gone * 100));
+  else if (m->mine && l->latest_mine && !m->failed) snprintf(s, sizeof s, !l->seen ? "Sent" : l->dm ? "Seen" : "Seen by %d", l->seen);
+  if (*s) {
+    Bit *p = text(b, 0, y + 4, s, (Style){11, 600, C_SUBTLE, .lines = 1}, 200);
+    float w = p->w, h = p->h;
+    p->x = r.x + r.w - w - 6;
+    if (l->seen) hot(b, HIT_READERS, p->x, y + 4, w, h);
+    y += 4 + h;
   }
-  if (x <= 0 && !readers) return y;
-  int faces = b->n;
-  for (int i = 0; i < readers; i++) put(b, P_FACE, 0, x, (high - 16) / 2, 16, 16)->n = (uint8_t)i, x += i < readers - 1 ? 12 : 16;
-  if (readers) hot(b, HIT_READERS, b->at[faces].x, 0, x - b->at[faces].x, high);
-  float room = b->mine ? r.x - 8 - 6 : b->k.width - (r.x + r.w) - 6 - 8;
-  if (x <= room) return shift(b, from, b->n, b->mine ? r.x - 6 - x : r.x + r.w + 6, r.y + r.h - high), y;
-  shift(b, from, b->n, b->mine ? r.x + r.w - 6 - x : left + PAD, y);
-  return y + high;
+  if (m->edited) {
+    Bit *p = text(b, 0, y + 4, "Edited", (Style){11, 600, C_SUBTLE, .lines = 1}, 120);
+    p->x = b->mine ? r.x + r.w - p->w - 6 : left + 6;
+    if (*s) p->y = y - p->h, p->x -= b->at[b->n - 2].kind == P_HOT ? b->at[b->n - 3].w + 8 : b->at[b->n - 2].w + 8; else y += 4 + p->h;
+  }
+  int readers = l->latest_mine ? 0 : m->reader_count < READERS ? m->reader_count : READERS, from = b->n;
+  if (!readers) return y;
+  float x = 0;
+  for (int i = 0; i < readers; i++) put(b, P_FACE, 0, x, 0, 16, 16)->n = (uint8_t)i, x += i < readers - 1 ? 12 : 16;
+  hot(b, HIT_READERS, 0, 0, x, 16);
+  float room = b->mine ? r.x - 14 : b->k.width - (r.x + r.w) - 14;
+  if (x <= room) return shift(b, from, b->n, b->mine ? r.x - 8 - x : r.x + r.w + 8, r.y + r.h - 17), y;
+  shift(b, from, b->n, b->mine ? r.x + r.w - 6 - x : left + PAD, y + 3);
+  return y + 20;
 }
 
 // A reaction and how many gave it, from x on. Where its emoji and its number stand in it is kept in the corners, which it has no need of: from its left, in points.
@@ -530,14 +450,14 @@ typedef struct { AzRich *count, *said; float face, w; } Pill;
 static Pill pill(Make *b, const Reaction *e) {
   const char *key = e->key ? e->key : "";
   Pill p = {.face = 17 * maxf(b->k.text, 1)};
-  p.count = text(b, 0, 0, say("%d", e->count), (Style){13, 600, C_INK, .lines = 1}, 80)->words, b->n--;
+  if (e->count > 1) p.count = text(b, 0, 0, say("%d", e->count), (Style){13, 600, C_INK, .lines = 1}, 80)->words, b->n--;
   // Somebody may react with a word. "1\ufe0f\u20e3" is none, though it begins like one.
   if (strncmp(key, "mxc://", 6) && (uint8_t)key[0] < 0x80 && !(key[0] && (uint8_t)key[1] >= 0x80)) p.said = text(b, 0, 0, key, (Style){15, 400, C_FG, .lines = 1}, 120)->words, p.face = az_rich_size(p.said).x, b->n--;
-  p.w = maxf(40, 16 + p.face + 5 + az_rich_size(p.count).x);
+  p.w = p.count ? 18 + p.face + 5 + az_rich_size(p.count).x : maxf(32, p.face + 15);
   return p;
 }
 static void put_pill(Make *b, const Pill *p, int i, float x, float y, float h) {
-  float wide = az_rich_size(p->count).x, in = (p->w - p->face - 4 - wide) / 2;
+  float wide = p->count ? az_rich_size(p->count).x + 4 : 0, in = (p->w - p->face - wide) / 2;
   Bit *q = put(b, P_PILL, b->m->reactions[i].mine ? C_ON_TINT : C_INK, x, y, p->w, h);
   q->n = (uint8_t)i, q->words = p->count;
   q->round[0] = p->said != NULL, q->round[1] = (uint8_t)minf(in, 255), q->round[2] = (uint8_t)minf(in + p->face + 4, 255), q->round[3] = (uint8_t)minf(p->face, 255);
@@ -546,32 +466,38 @@ static void put_pill(Make *b, const Pill *p, int i, float x, float y, float h) {
   put(b, P_WORDS, C_FG, x + in, y + (h - size.y) / 2, size.x, size.y)->words = p->said;
 }
 
-static Vec2 pills_put(Make *b, float most, float beside) {
+static Vec2 pills_put(Make *b, float most) {
   const Message *m = b->m;
-  float h = maxf(28, grown(b, 15) + 11), used = 0, y = 0;
+  float h = maxf(32, grown(b, 17) + 15), used = 0, y = 0;
   for (int i = 0; i < m->reaction_count && i < 256; i++) {
     Pill p = pill(b, m->reactions + i);
-    if (used > 0 && used + p.w > most) used = 0, y += h + 5;
+    if (used > 0 && used + p.w > most) used = 0, y += h + 3;
     put_pill(b, &p, i, used, y, h);
-    used += p.w + 5;
+    used += p.w + 2;
   }
-  return (Vec2){used - 5, y + h};
+  return (Vec2){used - 2, y + h};
 }
 
+static float pills_high(Make *b) {
+  int from = b->n;
+  float h = pills_put(b, b->k.width - 2 * MARGIN).y;
+  for (int i = from; i < b->n; i++) if (b->at[i].kind == P_PILL || b->at[i].kind == P_WORDS) { if (b->at[i].words) az_rich_drop(b->at[i].words); }
+  b->n = from;
+  return h;
+}
 // What hangs under it: the reactions of what has no bubble, the thread that began with it, and that it didn't go.
 static float under(Make *b, Rect r, float left, float most) {
   const Message *m = b->m;
   bool mine = b->mine, rows = b->k.rows;
   float right = b->k.width - MARGIN, y = r.y + r.h;
-  bool inside = !rows && !is_bare(m) && !(is_picture(m) && !m->reply && !(m->text && *m->text) && !b->l->link);
-  if (m->reaction_count > 0 && !inside) {
+  if (m->reaction_count > 0) {                                // on the bubble's upper corner, on the side that is free; in rows under it
     int from = b->n;
-    y += 4;
-    Vec2 has = pills_put(b, most - 8, 0);
-    float wide = 0;
-    for (int i = from; i < b->n; i++) wide = maxf(wide, b->at[i].x + b->at[i].w);
-    shift(b, from, b->n, mine ? right - wide : left + (rows ? PAD : 0), y);
-    y += has.y + 2;
+    Vec2 has = pills_put(b, rows ? most - 8 : b->k.width - 2 * MARGIN);
+    if (rows) y += 4, shift(b, from, b->n, left + PAD, y), y += has.y + 2;
+    else {
+      float x = mine ? maxf(r.x + 16 - has.x, 8) : minf(r.x + r.w - 16, b->k.width - 8 - has.x);
+      shift(b, from, b->n, x, r.y + 11 - has.y);
+    }
   }
   if (m->thread_count > 0 && !b->l->in_thread) {
     y += 2;
@@ -612,10 +538,16 @@ static Laid bubbled(Make *b) {
   const Line *l = b->l;
   float width = b->k.width;
   bool faces = !b->mine && !l->dm;
-  float left = MARGIN + (faces ? FACE + 8 : 0), most = b->mine ? width * .76f - MARGIN : minf(width - left - 36, width * .76f), y = l->grouped ? 3 : 9;
+  float left = MARGIN + (faces ? FACE + 8 : 0), most = b->mine ? width * .76f - MARGIN : minf(width - left - 36, width * .72f), y = l->grouped ? 3.5f : 10;
   if (l->highlighted) put(b, P_BOX, C_ACCENT, 0, l->grouped ? 0 : 4, width, 0)->part = part_of(.14f);
-  bool apart = is_bare(b->m) || (is_picture(b->m) && !b->m->reply && !(b->m->text && *b->m->text) && !l->link);
-  if (faces && !l->grouped && apart) y += text(b, left + PAD, y, name_of(b->m), (Style){14, 600, C_SENDER, .lines = 1}, most)->h + 2;
+  if (faces && !l->grouped) y += text(b, left + 14, y + 3, name_of(b->m), (Style){12, 400, C_SUBTLE, .lines = 1}, most)->h + 5;
+  if (b->m->reply) {
+    int from = b->n;
+    Piece q = quote(b, most);
+    shift(b, from, b->n, b->mine ? width - MARGIN - q.w : left, y + 2);
+    y += q.h + 2 + 4;
+  }
+  if (b->m->reaction_count > 0) y += (l->grouped || b->m->reply ? 22 : 16) + (pills_high(b) - 32);
   Laid out = {.from = b->n};
   out.lift = frame(b, most, left, y, &out.round);
   out.to = b->n;
@@ -624,7 +556,7 @@ static Laid bubbled(Make *b) {
     put(b, P_FACE, 0, MARGIN, at, FACE, FACE)->n = FACE_SENDER;
     hot(b, HIT_FACE, MARGIN, at, FACE, FACE);
   }
-  out.high = maxf(under(b, out.lift, left, most), l->tail && !apart ? out.lift.y + out.lift.h + 3 : 0);
+  out.high = maxf(under(b, out.lift, left, most), l->tail ? out.lift.y + out.lift.h + 4 : 0);
   if (l->highlighted) b->at[0].h = out.high - b->at[0].y + (l->tail ? 6 : 0);   // into the room the next one leaves above itself
   return out;
 }
@@ -688,14 +620,9 @@ static float between(Make *b) {
       return 16 + p->h + 5;
     }
     case LINE_NEW: {
-      int box = b->n;
-      put(b, P_BOX, C_ACCENT, 0, 12, 0, 0)->part = part_of(theme.dark ? .22f : .13f);
-      Bit *p = text(b, 0, 0, "New messages", (Style){12, 600, C_ACCENT, .lines = 1}, width - 80);
-      float w = p->w + 22, h = maxf(24, p->h + 8);
-      p->x = (width - p->w) / 2, p->y = 12 + (h - p->h) / 2;
-      b->at[box].x = (width - w) / 2, b->at[box].w = w, b->at[box].h = h;
-      memset(b->at[box].round, 255, 4);
-      return 12 + h + 4;
+      Bit *p = text(b, 0, 14, "New", (Style){12, 600, C_ACCENT, .lines = 1}, width - 80);
+      p->x = (width - p->w) / 2;
+      return 14 + p->h + 4;
     }
     case LINE_REPLIES: return divider(b, !l->more ? "No replies yet" : l->more == 1 ? "1 reply" : say("%d replies", l->more), C_SUBTLE, C_LINE, 1, 600, 12, 14, 6, 10);
     case LINE_TYPING: {
@@ -759,7 +686,7 @@ Bubble *bubble_new(const Line *l, BubbleLook k) {
   for (Bit *p = out->parts; p < out->parts + out->count; p++) {
     p->x = k.width - p->x - p->w;
     if (p->kind == P_ICON && p->n == AZ_RIGHT) p->n = AZ_LEFT;   // it points onwards
-    if (p->kind == P_PILL) p->round[1] = (uint8_t)(p->w - p->round[1] - p->round[3]), p->round[2] = (uint8_t)maxf(p->w - p->round[2] - az_rich_size(p->words).x, 0);
+    if (p->kind == P_PILL) p->round[1] = (uint8_t)(p->w - p->round[1] - p->round[3]), p->round[2] = (uint8_t)maxf(p->w - p->round[2] - (p->words ? az_rich_size(p->words).x : 0), 0);
     else swap(p->round, p->round + 1), swap(p->round + 2, p->round + 3);
   }
   out->lift.x = k.width - out->lift.x - out->lift.w;
@@ -858,8 +785,8 @@ static void draw_voice(const Bubble *b, const Bit *p, Rect r, float alpha, int n
   float mid = b->right ? r.x + (side - 8) / 2 : r.x + r.w - (side - 8) / 2, in = pressed(HIT_VOICE, n, disc);
   if (uploads(m)) kit_ring(disc.x + 18, y, 36, (float)m->gone, alpha);
   else {
-    az_fill(disc, 18, fade(color(b, C_TINT, 255), (1 - .2f * in) * alpha));
-    az_icon(on && v.playing ? AZ_PAUSE : AZ_PLAY, disc.x + 18, y, 16 * (1 - .08f * in), fade(color(b, C_ON_TINT, 255), alpha));
+    az_fill(disc, 18, fade(ink, .1f + .12f * in));
+    az_icon(on && v.playing ? AZ_PAUSE : AZ_PLAY, disc.x + 18, y, 16 * (1 - .08f * in), ink);
   }
   if (m->wave && m->wave_count > 0) {
     int bars = (int)((wave.w + 2) / 4);
@@ -902,18 +829,42 @@ static void draw_face(const Bubble *b, const Bit *p, Rect r, float alpha, int n)
   avatar(r, face, name && *name ? name : who, who, alpha);
 }
 
+// Reactions that are new, or that somebody more gave: they come up past their size and settle.
+static struct { uint64_t key; double at; } pops[32];
+static uint64_t pop_key(const Message *m, const Reaction *e) { return aza_hash(aza_str(m->event ? m->event : "")) * 31 ^ aza_hash(aza_str(e->key ? e->key : "")); }
+void bubble_news(const Bubble *was, const Bubble *is) {
+  static int n;
+  if (az_still || !was || !is || !was->line->item || !is->line->item) return;
+  const Message *a = &was->line->item->m, *b = &is->line->item->m;
+  if (!a->event || !b->event || strcmp(a->event, b->event)) return;
+  for (int i = 0; i < b->reaction_count; i++) {
+    bool same = false;
+    for (int k = 0; k < a->reaction_count; k++) same |= !strcmp(a->reactions[k].key, b->reactions[i].key) && a->reactions[k].count >= b->reactions[i].count;
+    if (!same) pops[n++ % 32] = (typeof(*pops)){pop_key(b, b->reactions + i), az_time()};
+  }
+}
+static float popped(const Message *m, const Reaction *e) {
+  uint64_t key = pop_key(m, e);
+  for (int i = 0; i < 32; i++)
+    if (pops[i].key == key && pops[i].at) {
+      float t = (float)(az_time() - pops[i].at);
+      if (t < 0 || t > .7f) return 1;
+      return az_more(), 1 - .7f * left_after(t, .45f, 20);
+    }
+  return 1;
+}
 static void draw_pill(const Bubble *b, const Bit *p, Rect r, float alpha, int n) {
   const Reaction *e = b->line->item->m.reactions + p->n;
   Rect touch = {r.x, r.y - 4, r.w, maxf(r.h + 8, FINGER)};
-  float in = pressed(HIT_REACTION, n, r), by = 1 - .06f * in;
+  float in = pressed(HIT_REACTION, n, r), pop = popped(&b->line->item->m, e), by = (1 - .06f * in) * pop;
   Rect at = {r.x + r.w * (1 - by) / 2, r.y + r.h * (1 - by) / 2, r.w * by, r.h * by};
-  bool bubble = !b->rows && b->lift_to > (p - b->parts) && b->lift_from <= (p - b->parts);
-  Color ground = e->mine ? color(b, C_TINT, 255) : bubble ? shade(b->mine ? theme.mine_fg : theme.accent, b->mine ? .20f : .11f) : theme.theirs;
+  Color ground = e->mine ? theme.accent : mix(theme.theirs, theme.dark ? .10f : 0, WHITE);
+  if (!b->rows) az_fill((Rect){at.x - 2, at.y - 2, at.w + 4, at.h + 4}, at.h / 2 + 2, fade(theme.main, alpha));   // it stands off what it lies on
   az_fill(at, at.h / 2, fade(ground, alpha));
-  Vec2 size = az_rich_size(p->words);
-  AzInk ink = {.ink = e->mine ? color(b, C_ON_TINT, 255) : bubble ? color(b, C_INK, 255) : theme.theirs_fg};
-  az_rich_draw(p->words, r.x + p->round[2], r.y + (r.h - size.y) / 2, &ink, alpha);
-  if (!p->round[0]) kit_emoji(e->key, r.x + p->round[1] + p->round[3] / 2.f, r.y + r.h / 2, p->round[3], alpha);
+  Vec2 size = p->words ? az_rich_size(p->words) : (Vec2){};
+  AzInk ink = {.ink = e->mine ? theme.accent_fg : theme.theirs_fg};
+  if (p->words) az_rich_draw(p->words, r.x + p->round[2], r.y + (r.h - size.y) / 2, &ink, alpha);
+  if (!p->round[0]) kit_emoji(e->key, r.x + p->round[1] + p->round[3] / 2.f, r.y + r.h / 2, p->round[3] * (pop < 1 ? roundf(pop * 8) / 8 : 1), alpha);
   if (n >= 0) az_hot(touch, HIT_REACTION, n, say("%s %d%s", !strncmp(e->key, "mxc://", 6) ? "Custom emoji" : e->key, e->count, e->mine ? ", including you" : ""));
 }
 
@@ -970,6 +921,12 @@ static void draw_parts(const Bubble *b, int from, int to, float x, float y, floa
         if (!az_still) az_wake_in(1 / 64.f);
         break;
       case P_BOX:
+        if (p->n == 4) {                                      // an outline with the corners it was given: a stroke this long and low would be a capsule
+          Color line = theme.line_strong, over = theme.main;
+          line = (Color){mixf(over.r, line.r, line.a), mixf(over.g, line.g, line.a), mixf(over.b, line.b, line.a), 1};
+          az_fill_corners(r, AZ_ROUND(17), fade(line, alpha)), az_fill_corners((Rect){r.x + 1.25f, r.y + 1.25f, r.w - 2.5f, r.h - 2.5f}, AZ_ROUND(15.75f), fade(over, alpha));
+          break;
+        }
         if (p->n == 2) { az_stroke(r, r.h / 2, 1.5f, fade(color(b, p->role, p->part), alpha)); break; }
         if (p->n == 3) { az_fill(r, 0, fade(color(b, p->role, p->part), alpha)); break; }
         if (p->role == C_BUBBLE && p->part == 255) {
@@ -977,7 +934,7 @@ static void draw_parts(const Bubble *b, int from, int to, float x, float y, floa
           Color up = b->mine ? mine_at(r.y) : color(b, C_BUBBLE, 255), down = b->mine ? mine_at(d) : up;
           float a = alpha * still;
           if (a > .99f && p->n) az_tail((b->mine != b->right) ? r.x + r.w : r.x, d, b->mine != b->right, down);
-          if (a > .004f) az_gradient(r, p->round[0], fade(up, a), fade(down, a), 0, 1);
+          if (a > .004f) az_gradient_corners(r, AZ_ROUND(minf(p->round[0], r.h / 2)), fade(up, a), fade(down, a), 0, 1);
           break;
         }
         if (p->round[0] == 255) az_fill(r, r.h / 2, fade(color(b, p->role, p->part), alpha));

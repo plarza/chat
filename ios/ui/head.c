@@ -85,11 +85,11 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   Head *h = head_of(t, id);
   int n = (int)(h - heads);
   bool thread = talk_root(t) != NULL, first = h->wide.at <= 0;
-  float high = maxf(BAR, sized(16.5f + 12.5f) * 1.2f + 8);     // the pill holds two lines; the round ones stay as they are, at its middle
-  float y = safe.y, x = MARGIN, m = y + high / 2, foot = y + high + UNDER;
+  float high = maxf(30, sized(15) * 1.2f + 12), face_ = thread ? 0 : 54, under_y = safe.y + (thread ? 7 : 46);   // the name, over which the face lies a little
+  float y = safe.y, x = MARGIN, m = y + BAR / 2, foot = under_y + high + UNDER;
   // Solid: messages go under it cleanly, none is half read behind the name.
-  kit_fade((Rect){0, 0, w, foot + TAIL}, ground_at(light_who(id), 0), false);
-  az_behind((Rect){0, y - 8, w, high + 16});
+  kit_fade((Rect){0, 0, w, foot + TAIL}, theme.main, false);
+  az_behind((Rect){0, y - 8, w, foot - y + 16});
 
   int waiting = thread ? 0 : rooms_waiting(id);
   char count[8] = "";
@@ -109,49 +109,34 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   az_hot(back, BACK, n, !waiting ? "Back" : waiting == 1 ? "Back, 1 chat waiting" : say("Back, %d chats waiting", waiting));
   x += back.w + GAP;
 
-  // From the right: whose chat it is, then what is pinned. The name stands in the middle of the screen for as long as there is room for it there.
+  // What is pinned on the right. Whoever it is with in the middle, as in a picture frame: a face, and the name under it.
   h->pins.to = !thread && r && r->pinned_count > 0;
   if (first) h->pins.at = h->pins.to;
   float right = w - MARGIN, pins = clampf(h->pins.at, 0, 1);
   if (!r) return foot;
-  if (!thread) {
-    Rect face = {right - BAR, m - BAR / 2, BAR, BAR};
-    float in = 1.5f * az_sprung(FACE_, n);
-    bar_glass(face, BAR / 2, alpha);
-    Rect p = {face.x + 2.5f + in, face.y + 2.5f + in, BAR - 5 - 2 * in, BAR - 5 - 2 * in};
-    avatar(p, r->face, r->name, r->dm && r->with ? r->with : r->id, alpha);
-    if (r->dm && r->with) avatar_here(p, r->with, ground_at(light_who(id), 0), alpha);
-    az_hot(face, FACE_, n, "Details");
-    right -= BAR + GAP;
-  }
   if (pins > .01f) {
     const char *title = r->pinned_count > 1 ? say("%d pinned messages", r->pinned_count) : "Pinned message";
     round_button(right - BAR, m - BAR / 2, AZ_PINS, h->pins.at, PINNED, n, title, alpha);
     right -= (BAR + GAP) * pins;
   }
-
   const char *name = thread ? "Thread" : r->name ? r->name : "", *under = under_name(h, r, thread);
   if (!under) under = "";
-  TextStyle big = {.size = sized(16.5f), .weight = 650, .track = -.2f, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER}, small = {.size = sized(12), .weight = 430, .color = fade(theme.muted, alpha), .flags = TEXT_CENTER};
-  float most = right - x, words = most - 32, wants = maxf(az_text_width(name, big), az_text_width(under, small)), has = minf(wants, words), wide = maxf(has + 32, 88);
-  Rect pill = {clampf(w / 2 - wide / 2, x, maxf(right - wide, x)), y, minf(wide, most), high};
+  float in = 1.2f * az_sprung(WHO, n), side_ = maxf(x + 0, w - right) + GAP;
+  TextStyle big = {.size = sized(15), .weight = 600, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER};
+  float sign = thread ? 0 : 12, has = minf(az_text_width(name, big), w - 2 * side_ - 28 - sign), wide = has + 28 + sign;
+  Rect pill = {w / 2 - wide / 2, under_y, wide, high};
   bar_piece(pill, WHO, n, alpha);
-  {
-    float tx = pill.x + pill.w / 2, off;
-    bool was = false;
-    // Whether somebody is here changes without a jump, and the name goes up or down with it.
-    float turned = az_turns(&h->under, aza_hash(aza_str(under)), under, "");
-    if (turned < 1) was = *h->under.was[0], az_more();
-    off = mixf(was, *under != 0, turned) * sized(7.5f);
-    big.max = has;
-    az_text(tx, m + sized(5.8f) - off, name, big);
-    small.max = has;
-    if (turned < 1 && was) small.color = fade(theme.muted, alpha * (1 - turned)), az_text(tx, m + sized(12.5f), h->under.was[0], small);
-    small.color = fade(theme.muted, alpha * turned);
-    if (*under) az_text(tx, m + sized(12.5f), under, small);
+  big.max = has;
+  az_text(w / 2 - sign / 2, under_y + high / 2 + big.size * .355f, name, big);
+  if (!thread) az_icon(AZ_RIGHT, pill.x + wide - 15, under_y + high / 2 + .5f, 9, fade(theme.subtle, alpha));
+  if (!thread) {
+    Rect p = {w / 2 - face_ / 2 + in, y - 4 + in, face_ - 2 * in, face_ - 2 * in};
+    az_shadow((Rect){p.x, p.y + 2, p.w, p.h}, p.w / 2, 5, fade(BLACK, .14f * alpha));
+    avatar(p, r->face, r->name, r->dm && r->with ? r->with : r->id, alpha);
+    if (r->dm && r->with) avatar_here(p, r->with, theme.main, alpha);
   }
   const char *spoken = say("%s%s%s%s", name, r->encrypted ? ", encrypted" : "", *under ? ", " : "", under);
-  az_hot(pill, WHO, n, spoken);
+  az_hot((Rect){pill.x, y - 4, pill.w, under_y + high - y + 4}, WHO, n, spoken);
   return foot;
 }
 
