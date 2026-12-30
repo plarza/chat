@@ -1,0 +1,7 @@
+# What moves in a conversation, picture by picture: chat run OUT "$(cat ios/tests/talk_films.txt)"
+go !paradoxes:example.org; shot t-open; light; shot t-open-light; dark
+keys 336; shot t-keys; type Something new to say; tap Send; film t-send 8 5
+keys 0; rest
+pull 90 560 -70 0 .2; shot t-reply; drop; rest; shot t-replied; tap Cancel reply
+drag 200 300 0 420 .1; film t-scroll 3 5; rest; shot t-down
+say !paradoxes:example.org mira One that came meanwhile; rest; shot t-new; tap 1 new message; rest

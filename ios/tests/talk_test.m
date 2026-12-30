@@ -1,0 +1,315 @@
+// A conversation as somebody uses it, on fake.c's account and without the GPU: where it stands, what a finger does to it, what is told of it: ios/tests/talk_test.sh
+#ifdef TEST_TALK
+#import <Foundation/Foundation.h>
+#define Rect AzRect
+#include "talk_page.h"
+#include "core.h"
+#undef Rect
+#include "fake.h"
+#include <unistd.h>
+
+static AzApp app;
+static float WIDE = 402;
+#define W WIDE
+static const float H = 874;
+static double now = 1000;
+static float keyboard;
+static int wrong, asked;
+float (*az_keyboard_stand_in)(void);
+static float keys(void) { return keyboard; }
+
+#define IS(what, ...) (asked++, (what) ? (void)0 : (wrong++, printf("%d: ", __LINE__), printf(__VA_ARGS__), printf("\n")))
+static double worked(void) {                                  // milliseconds this thread was at work, however busy the Mac is
+  struct timespec t;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+  return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+static bool frame(void) {
+  now += 1 / 120.;
+  az_lock();
+  bool more = app.step(1 / 120.f, now);
+  az_begin(W, H, 3, now);
+  app.draw(W, H, 3, now, (AzRect){0, 59, W, H - 93});
+  az_end();
+  az_unlock();
+  return more;
+}
+static void run(double s) {
+  for (int n = (int)ceil(s * 120), i = 0; i < n; i++) {
+    frame();
+    if (i % 16 == 0) fake_settle();
+  }
+}
+static void rest(void) {
+  for (int n = 0; n < 480; n++) {
+    if (n % 16 == 0) fake_settle();
+    if (!frame() && n > 48) break;
+  }
+}
+static void touch(AzPhase p, float x, float y) { az_lock(), app.touch(p, x, y, now), az_unlock(); }
+static void tap(float x, float y) { touch(AZ_TOUCH, x, y), run(.05), touch(AZ_UP, x, y); }
+static void drag(float x, float y, float dx, float dy, float seconds, bool let_go) {
+  int n = (int)(seconds * 120);
+  touch(AZ_TOUCH, x, y);
+  for (int i = 1; i <= n; i++) frame(), touch(AZ_MOVE, x + dx * i / n, y + dy * i / n);
+  if (let_go) touch(AZ_UP, x + dx, y + dy);
+}
+static AzHot named(int what, const char *has) {               // the last, of those nothing lies over
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = n; i-- > az_hots_above();)
+    if (all[i].what == what && (!has || (all[i].label && strstr(all[i].label, has)))) return all[i];
+  return (AzHot){};
+}
+static void press(int what, const char *has) {
+  AzHot h = named(what, has);
+  IS(h.what, "nothing to touch: %d %s", what, has ? has : "");
+  if (h.what) tap(h.r.x + h.r.w / 2, h.r.y + h.r.h / 2);
+}
+typedef struct { AzHot at[128]; int n; } Seen;
+static Seen seen(void) {                                      // the rows, by which thing each is
+  Seen s = {};
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = 0; i < n && s.n < 128; i++)
+    if (all[i].what == HIT_ROW) s.at[s.n++] = all[i], s.at[s.n - 1].label = NULL;
+  return s;
+}
+static float moved(const Seen *a, const Seen *b) {            // the furthest any row that is in both went
+  float most = 0;
+  int both = 0;
+  for (int i = 0; i < a->n; i++)
+    for (int j = 0; j < b->n; j++)
+      if (a->at[i].n == b->at[j].n) both++, most = maxf(most, fabsf(a->at[i].r.y + a->at[i].r.h - b->at[j].r.y - b->at[j].r.h));
+  return both ? most : 1e6f;
+}
+static void go(const char *id, const char *event) { az_lock(), go_chat(id, event), az_unlock(); }
+static void back(void) { az_lock(), go_back(), az_unlock(), rest(); }
+static void done_with(const char *name) { printf("%-52s %s\n", name, wrong ? "" : "right"); }
+
+#define P "!paradoxes:example.org"
+static Draft *its_draft(void) { return draft(P, NULL); }
+
+static float words_at;                                        // where some words were written in the last frame: known also while the page comes in, when nothing can be touched
+static void written(const char *s, AzRect r, TextStyle t) {
+  if (s && strstr(s, "between")) words_at = r.y;
+}
+static void opens(bool cold) {
+  az_text_seen = written;
+  words_at = -1;
+  double from = worked();
+  go(P, NULL);
+  frame();
+  printf("  opened and drawn in %.2f ms\n", worked() - from);
+  float first = words_at, most = 0;
+  if (cold && first < 0) {                                    // nothing of it was read yet: as soon as it is
+    for (int i = 1; i < 32 && first < 0; i++) fake_settle(), frame(), first = words_at, printf("read cold: there in frame %d\n", i + 1);
+  }
+  IS(first > 0, "its last message isn’t in the frame of the tap");
+  for (int i = 0; i < 240; i++) {
+    if (i % 16 == 0) fake_settle();
+    frame(), most = maxf(most, fabsf(words_at - first));
+  }
+  az_text_seen = NULL;
+  IS(most < .5f, "it moved by %.1f after its first frame", most);
+  IS(seen().n > 3 && !named(HIT_DOWN, NULL).what, "it isn’t at its end");
+  back();
+  done_with("opens at once, at its end, and stays");
+}
+static void comes(void) {
+  go(FAKE_LONG, NULL), rest();
+  drag(200, 300, 0, 400, .1f, true), rest();
+  Seen before = seen();
+  for (int i = 0; i < 3; i++) fake_say(FAKE_LONG, "mira", "while you read further up"), rest();
+  Seen after = seen();
+  IS(moved(&before, &after) < .01f, "what came moved it by %.2f", moved(&before, &after));
+  IS(named(HIT_DOWN, "3 new messages").what, "the way down says “%s”", named(HIT_DOWN, NULL).label ?: "nothing");
+  press(HIT_DOWN, NULL), rest();
+  IS(!named(HIT_DOWN, NULL).what, "it didn’t go down");
+  drag(200, 300, 0, 400, .1f, true), rest();
+  Seen left = seen();
+  back();
+  go(FAKE_LONG, NULL), rest();
+  Seen again = seen();
+  IS(moved(&left, &again) < .5f, "it was left elsewhere: %.1f", moved(&left, &again));
+  fake_say(FAKE_LONG, "mira", "and one more"), rest();
+  IS(named(HIT_DOWN, "new message").what, "reopened further up, what comes isn’t counted: “%s”", named(HIT_DOWN, NULL).label ?: "nothing");
+  press(HIT_DOWN, NULL), rest();
+  back();
+  done_with("what comes moves nothing, is counted; a place is kept");
+}
+static void jumps(void) {
+  go(FAKE_LONG, NULL), rest();
+  drag(200, 300, 0, 300, .1f, true), rest();
+  Seen before = seen();
+  go(FAKE_LONG, "$fiveyear-300"), rest();
+  Seen there = seen();
+  IS(moved(&before, &there) > 100, "it went nowhere");
+  IS(named(HIT_DOWN, "Back to where you were").what, "no way back: “%s”", named(HIT_DOWN, NULL).label ?: "nothing");
+  press(HIT_DOWN, NULL), rest();
+  Seen after = seen();
+  IS(moved(&before, &after) < .5f, "back, but %.1f off", moved(&before, &after));
+  press(HIT_DOWN, NULL), rest();
+  back();
+  done_with("to a message and back again");
+}
+// Every page is laid out while nothing moves; then what was guessed of them can be held against what they are.
+static void guesses(bool in_rows, float wide) {
+  az_lock();
+  Looks l = looks;
+  l.rows = in_rows, looks_set(&l);
+  az_unlock();
+  WIDE = wide;
+  go(FAKE_LONG, NULL), rest(), run(1.2);
+  char name[32];
+  bubble_look_name((BubbleLook){.rows = in_rows, .width = wide, .text = text_scale}, name);
+  az_lock();
+  Talk *t = talk_open(FAKE_LONG, TALK_ROOM, NULL);
+  int n = talk_pages(t), left = n;
+  int64_t some;
+  az_unlock();
+  for (int i = 0; i < 1000 && left; i++) {
+    usleep(4000), frame();
+    az_lock(), left = talk_unmeasured(t, name, LIVE, &some, 1), az_unlock();
+  }
+  // The newest first, and none left out; how far it came by now is the Mac's business.
+  az_lock();
+  int laid = 0, skipped = 0;
+  for (int i = n; i--;) {
+    int64_t page = talk_page(t, i);
+    if (page == LIVE) continue;
+    bool known = talk_page_tall(t, page, name).known;
+    laid += known, skipped += !known && left && page > some;
+  }
+  int64_t one = talk_page(t, n - 2);
+  az_unlock();
+  IS(laid > 8 && !skipped, "%d pages laid out, %d left out on the way", laid, skipped);
+  int count;
+  const Line **l_ = talk_lines_quietly(t, one, &count);
+  double from = worked();
+  for (int i = 0; i < count; i++) bubble_drop(bubble_new(l_[i], (BubbleLook){.rows = in_rows, .width = wide, .text = text_scale}));
+  double took = worked() - from;
+  lines_free(l_, count);
+  printf("  %d of %d pages laid out by now; a page of %d rows takes %.2f ms\n", laid, n - 1, count, took);
+  double guessed = 0, is = 0, off = 0;
+  az_lock();
+  for (int i = 0; i < n; i++) {
+    if (talk_page(t, i) == LIVE) continue;
+    PageTall p = talk_page_tall(t, talk_page(t, i), name);
+    float g = bubble_guess(&p, (BubbleLook){.rows = in_rows, .width = wide, .text = text_scale}, false);
+    if (p.known) guessed += g, is += p.tall, off += fabsf(g - p.tall);
+  }
+  talk_close(t);
+  az_unlock();
+  printf("  %s at %.0f: %.0f points, guessed %.0f; a page is off by %.1f%%\n", in_rows ? "rows" : "bubbles", wide, is, guessed, is ? off / is * 100 : 0);
+  IS(is && fabs(guessed - is) < is * .2, "all of it is guessed wrong by more than a fifth");
+  back();
+  az_lock(), l.rows = false, looks_set(&l), az_unlock();
+  WIDE = 402;
+}
+static void answers(void) {
+  go(P, NULL), rest();
+  Seen s = seen();
+  AzRect r = s.at[s.n - 2].r;
+  float y = r.y + r.h / 2, way = prefs.reply_rightwards ? 1 : -1, x = 200;
+  drag(x, y, way * 50, 0, .25f, false), run(.1), touch(AZ_UP, x + way * 50, y), rest();
+  IS(!its_draft()->reply, "50 points were enough");
+  drag(x, y, way * 70, 0, .25f, false), run(.1), touch(AZ_UP, x + way * 70, y), rest();
+  IS(its_draft()->reply, "70 points were not enough");
+  az_lock(), draft_reply(its_draft(), NULL), write_focus(false), az_unlock(), rest();
+  back();
+  done_with("a message pulled 55 points is answered");
+}
+static void held(void) {
+  go(P, NULL), rest();
+  Seen s = seen();
+  AzHot h = s.at[s.n - 2];
+  float x = W / 2, y = h.r.y + h.r.h / 2;
+  const AzHot *on = az_hots(&(int){0});
+  (void)on;
+  x = 80;
+  touch(AZ_TOUCH, x, y), run(.24);
+  IS(!az_lifted(), "held before 256 ms");
+  run(.04);
+  IS(az_lifted(), "not held after 280 ms");
+  run(.3), touch(AZ_UP, x, y), rest();
+  IS(az_lifted(), "letting go without having moved took it away");
+  IS(named(9300, NULL).what || named(HIT_LISTED, "React").what, "no reactions");
+  az_lock(), az_back(), az_unlock(), rest();
+  IS(!az_lifted(), "still up");
+  touch(AZ_TOUCH, x, y), run(.1), touch(AZ_MOVE, x + 4, y), run(.3);
+  IS(!az_lifted(), "held though it went aside");
+  touch(AZ_UP, x + 4, y), rest();
+  if (az_lifted()) az_lock(), az_lift_back(), az_unlock(), rest();
+  fake_did_clear();
+  tap(x, y), run(.08), tap(x, y), rest();
+  IS(strstr(fake_did, "react"), "two taps gave no reaction: %.200s", fake_did);
+  back();
+  done_with("held at 256 ms, not aside; two taps react");
+}
+static void keyboard_moves(void) {
+  go(P, NULL), rest();
+  Seen a = seen();
+  float before = a.at[a.n - 1].r.y + a.at[a.n - 1].r.h, most = 0;
+  AzHot field = named(IN_WRITE, NULL);
+  float gap = 0;
+  (void)field;
+  for (int i = 0; i <= 40; i++) {
+    keyboard = 336 * ease(i, 0, 40);
+    frame();
+    Seen s = seen();
+    float foot = s.at[s.n - 1].r.y + s.at[s.n - 1].r.h, should = before - maxf(az_keyboard() - 34, 0);
+    gap = foot - should, most = maxf(most, fabsf(gap));
+  }
+  IS(most < .5f, "the last message and the keyboard were %.1f apart", most);
+  keyboard = 0, rest();
+  back();
+  done_with("the keyboard moves all of it as one");
+}
+static void several(void) {
+  go(P, NULL), rest();
+  Seen s = seen();
+  AzHot h = s.at[s.n - 2];
+  touch(AZ_TOUCH, 80, h.r.y + h.r.h / 2), run(.5), touch(AZ_UP, 80, h.r.y + h.r.h / 2), rest();
+  int n;
+  const AzHot *all = az_hots(&n);
+  float x = 0, y = 0;
+  for (int i = az_hots_above(); i < n; i++)
+    if (all[i].label && !strcmp(all[i].label, "Choose several")) x = all[i].r.x + 40, y = all[i].r.y + all[i].r.h / 2;
+  IS(x, "it can’t be chosen");
+  tap(x, y), rest();
+  IS(named(HIT_CHOOSE, "Chosen").what, "the one that was held isn’t chosen");
+  IS(named(HIT_MANY, "Forward").what && named(HIT_CANCEL, "Done choosing").what, "nothing to do with them");
+  press(HIT_CANCEL, "Done choosing"), rest();
+  IS(!named(HIT_CHOOSE, NULL).what, "still choosing");
+  back();
+  done_with("several are chosen");
+}
+
+int main(void) {
+  @autoreleasepool {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    NSData *font = [NSData dataWithContentsOfFile:@".deps/ui/engine/assets/SF.ttf"];
+    az_init(font.bytes, font.length);
+    az_keyboard_stand_in = keys;
+    keychain_set("account", "{\"folder\":\"chat/made-up\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\"}");
+    app = ui_open();
+    az_lock(), looks_system(true), you_boot(), az_unlock();
+    for (bool opens = true; opens;) {                         // `now` is made up, the threads that open the account aren't
+      usleep(4000), frame();
+      az_lock(), opens = you()->are != YOU_READY && you()->are != YOU_FAILED, az_unlock();
+    }
+    fake_settle(), run(.2), rest();
+    if (!getenv("GUESSES")) {
+    opens(true), opens(false), comes(), jumps(), answers(), held(), keyboard_moves(), several();
+    } else {
+      const char *how = getenv("GUESSES");
+      guesses(*how == 'r', strstr(how, "320") ? 320 : 402);
+      done_with("all pages laid out, and guessed well before");
+    }
+    printf("%d of %d right\n", asked - wrong, asked);
+    fflush(stdout);
+    _exit(wrong > 0);
+  }
+}
+#endif
