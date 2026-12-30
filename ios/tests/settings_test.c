@@ -208,10 +208,12 @@ static void front(bool on) { az_lock(), you_front(on), az_unlock(), run(.6); }
 static void sessions_again(void) {
   static const char LIST[] = "\"path\":\"/_matrix/client/v3/devices\"";
   opens("sessions");
+  pull(40), fake_did_clear();                                 // back from the account's page, where the last check went, the first touch reads the list anew
   pull(40);
   CHECK(!asked(LIST) && az_menu_has("sessions"));             // not far enough
   pull(240);
-  CHECK(asked(LIST) == 1 && az_menu_has("sessions"));         // read anew, and still there
+  UNTIL(asked(LIST) == 1);
+  CHECK(az_menu_has("sessions"));                             // read anew, and still there
   fake_did_clear();
   front(false), front(true);
   UNTIL(asked(LIST) == 1);

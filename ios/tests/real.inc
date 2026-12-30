@@ -2,9 +2,10 @@
 #include <execinfo.h>
 #include <poll.h>
 #include <signal.h>
+#include "voice.h"
 static void does(NSString *line), begin(void);
 static const char *real_commands =
-    "until S WORDS (they are on the screen) | gone S WORDS | words | home | draft ROOM | you | trust | key | chats | talk ROOM [ROOT] (what is in it) | engine METHOD JSON | front on|off | scans HEX | hostdid | watch S WORDS (where they stand, frame by frame) | left S (that the background has) | floods ROOM FROM TO WORDS | opens ROOM S (as it is opened, frame by frame) | thrown N (how much of the chat is there while it is)\n"
+    "until S WORDS (they are on the screen) | gone S WORDS | words | home | draft ROOM | you | trust | key | chats | talk ROOM [ROOT] (what is in it) | engine METHOD JSON | front on|off | scans HEX | signs page|no|ADDRESS (what the sign-in page comes back with) | voice | hostdid | watch S WORDS (where they stand, frame by frame) | left S (that the background has) | floods ROOM FROM TO WORDS | opens ROOM S (as it is opened, frame by frame) | thrown N (how much of the chat is there while it is)\n"
     "Each answer ends with a line that is only a dot; what went wrong begins with “!”.";
 
 static void __unused fell(int why) {                                   // real.ts says where
@@ -251,6 +252,14 @@ static bool real_does(const char *c, NSArray<NSString *> *w, NSString *(^from)(N
     NSMutableData *d = [NSMutableData new];
     for (NSUInteger i = 0; w.count > 1 && i + 1 < w[1].length; i += 2) { uint8_t b = (uint8_t)strtoul([w[1] substringWithRange:NSMakeRange(i, 2)].UTF8String, NULL, 16); [d appendBytes:&b length:1]; }
     host_scans_length = d.length, host_scans = d.length ? memcpy(malloc(d.length), d.bytes, d.length) : NULL;
+  } else if (!strcmp(c, "signs")) {
+    host_signs_there = [w[1] isEqual:@"page"];
+    host_signs = [w[1] isEqual:@"no"] ? NULL : strdup(from(1).UTF8String);
+  } else if (!strcmp(c, "voice")) {
+    az_lock();
+    VoiceNow v = voice_now();
+    printf("%s\n", json(@{@"source": text(v.source), @"playing": @(v.playing), @"ready": @(v.ready), @"at": @(v.at), @"length": @(v.length), @"speed": @(v.speed)}).UTF8String);
+    az_unlock();
   } else if (!strcmp(c, "hostdid")) printf("%s", host_did), host_forget_all();
   else if (!strcmp(c, "left")) host_left = w[1].doubleValue;
   else if (!strcmp(c, "floods")) floods(w[1].UTF8String, w[2].intValue, w[3].intValue, from(4).UTF8String);

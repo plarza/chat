@@ -165,7 +165,7 @@ static void locals_back(Outbox *b, const Job *j) {
 // As the engine will have it, as far as that is known: then nothing moves when its row takes over.
 static Message mine_now(void) {
   const You *u = you();
-  return (Message){.who = u->id ? u->id : "", .name = u->name && *u->name ? u->name : u->id ? u->id : "", .face = u->face, .at = aza_now_ms(), .mine = true, .sending = true, .gone = -1};
+  return (Message){.who = u->id ? u->id : "", .name = u->name && *u->name ? u->name : short_name(u->id), .face = u->face, .at = aza_now_ms(), .mine = true, .sending = true, .gone = -1};
 }
 static void local_new(Outbox *b, Job *j, Message *m, const char *id, uint64_t key, const char *file) {
   Quote q;
@@ -270,7 +270,7 @@ static bool still_there(Job *j) {
   return false;
 }
 static void file_out(Job *j, int f, bool went) {
-  if (went) draft_file_went(j->box->room, j->box->root, j->files[f], f || j->begun ? NULL : j->says); else draft_file_gone(j->files[f]);
+  if (went) draft_file_went(j->box->room, j->box->root, j->files[f], f || j->begun ? NULL : j->says, f || j->begun ? NULL : j->reply); else draft_file_gone(j->files[f]);
   attach_free(j->files[f]);
   memmove(j->files + f, j->files + f + 1, (size_t)(--j->file_count - f) * sizeof *j->files);
   if (!f) j->begun = true;                                    // the words were its

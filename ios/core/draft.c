@@ -26,6 +26,7 @@ typedef struct {
   char *id, *txn;                                             // the name it went out under; the engine's for it, once its row was seen
   char *path, *file;                                          // what was kept: its name in the folder, and all of it as put_file says it
   char *words;                                                // what was written with it, as it was sent; or NULL
+  const Item *reply;                                          // what it answers, held; or NULL
   int64_t bytes;
   bool here;                                                  // sent since the app began: the engine has it in memory
 } Went;
@@ -293,7 +294,7 @@ static void save(void) {
       for (size_t j = 0; j < k->went.count; j++) {
         const Went *g = k->went.items + j;
         aza_json_open(&o);
-        put_text(&o, "id", g->id), put_text(&o, "txn", g->txn), put_int(&o, "bytes", g->bytes), put_text(&o, "words", g->words), aza_json_key(&o, "file"), aza_json_put_raw(&o, aza_str(g->file));
+        put_text(&o, "id", g->id), put_text(&o, "txn", g->txn), put_int(&o, "bytes", g->bytes), put_text(&o, "words", g->words), put_item(&o, "reply", g->reply), aza_json_key(&o, "file"), aza_json_put_raw(&o, aza_str(g->file));
         aza_json_close(&o);
       }
       aza_json_close_list(&o);
@@ -338,7 +339,7 @@ static const Item *item_at(const AzaJson *o) {
   Message m = {.event = event, .who = who, .name = text_at(o, "name"), .face = text_at(o, "face"), .text = text_at(o, "text"), .html = text_at(o, "html"), .file = text_at(o, "file"),
                .at = aza_json_int(aza_json_get(o, "at"), 0), .said = said >= 0 && said <= SAID_UNKNOWN ? (Said)said : SAID_UNKNOWN, .mine = int_at(o, "mine"), .can_reply = true, .gone = -1,
                .media = media_at(aza_json_get(o, "media")), .thumb = media_at(aza_json_get(o, "thumb"))};
-  if (!m.name) m.name = who;
+  if (!m.name && who) m.name = short_name(who);
   return item_new(event, ITEM_MESSAGE, &m, NULL, 0);
 }
 static void pairs_at(const AzaJson *o, const char *(**list)[2], int *count) {
@@ -470,7 +471,7 @@ static void begun(void) {
       AzaBuf b = {};
       aza_json_put(&(AzaJsonOut){.buf = &b}, f);
       AZA_PUSH(&k->went, ((Went){.id = aza_text(aza_str(text_at(g, "id"))), .txn = aza_text(aza_str(text_at(g, "txn"))), .path = aza_text(aza_str(text_at(f, "path"))), .file = b.at,
-                                 .bytes = aza_json_int(aza_json_get(g, "bytes"), 0), .words = aza_text(aza_str(text_at(g, "words")))}));
+                                 .bytes = aza_json_int(aza_json_get(g, "bytes"), 0), .words = aza_text(aza_str(text_at(g, "words"))), .reply = item_at(aza_json_get(g, "reply"))}));
     }
     const AzaJson *files = aza_json_get(one, "files");
     if (!files || !files->count) continue;
@@ -486,7 +487,7 @@ static void begun(void) {
   if (moves_in || another || written) save();
 }
 
-static void went_free(Went *g) { free(g->id), free(g->txn), free(g->path), free(g->file), free(g->words); }
+static void went_free(Went *g) { free(g->id), free(g->txn), free(g->path), free(g->file), free(g->words), let_go(g->reply); }
 // An account's, on the disk: those of others stay, with their files. Also of one that wasn't opened since the app began (`id` NULL): the file says whose it is. And if
 // what was to be written last couldn't be, the file still speaks of whoever was there before: then theirs stays, and this one's is among the others.
 static void forget_it(void *id) {
@@ -607,13 +608,13 @@ static Kept *kept_in(const char *room, const char *root) {
   aza_free(&key);
   return k;
 }
-void draft_file_went(const char *room, const char *root, const Attachment *a, const char *words) {
+void draft_file_went(const char *room, const char *root, const Attachment *a, const char *words, const Item *reply) {
   if (!a->path) return;
   Kept *k = kept_in(room, root);
   AzaBuf file = {}, name = {};
   put_file(&(AzaJsonOut){.buf = &file}, a);
   file_name(&name, a);
-  AZA_PUSH(&k->went, ((Went){.id = aza_text(aza_str(a->id)), .path = name.at, .file = file.at, .words = words && *words ? aza_text(aza_str(words)) : NULL, .bytes = a->bytes, .here = true}));
+  AZA_PUSH(&k->went, ((Went){.id = aza_text(aza_str(a->id)), .path = name.at, .file = file.at, .words = words && *words ? aza_text(aza_str(words)) : NULL, .reply = aza_snap_hold(reply), .bytes = a->bytes, .here = true}));
 }
 static void words_back(Draft *d, const char *text);
 static char *names_back(Draft *d, const char *text);
@@ -654,6 +655,7 @@ void drafts_meet(Talk *t, const Items *rows) {
         words_back(&k->d, text);
         free(text);
       }
+      if (gone.reply && !k->d.reply && !k->d.edit) k->d.reply = gone.reply, gone.reply = NULL;   // unless another is being answered by now
       az_wake();
     } else {
       AzaBuf path = {};

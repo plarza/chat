@@ -101,9 +101,23 @@ void host_scan(void (*got)(void *, const void *, size_t), void *of) {
   did("scan");
   answer(^{ got(of, host_scans, !host_scans ? 0 : host_scans_length ? host_scans_length : strlen(host_scans)); });
 }
+bool host_signs_there;
+@interface Leads : NSObject <NSURLSessionTaskDelegate>
+@end
+@implementation Leads
+- (void)URLSession:(NSURLSession *)s task:(NSURLSessionTask *)t willPerformHTTPRedirection:(NSHTTPURLResponse *)r newRequest:(NSURLRequest *)q completionHandler:(void (^)(NSURLRequest *))go { go(nil); }
+@end
 void host_web_sign_in(const char *url, const char *scheme, void (*got)(void *, const char *, const char *), void *of) {
   did("sign in %s", OR(url));
-  answer(^{ got(of, host_signs, host_signs ? NULL : ""); });
+  if (!host_signs_there) return answer(^{ got(of, host_signs, host_signs ? NULL : ""); });
+  NSURL *page = [NSURL URLWithString:@(url)];
+  NSString *own = @(scheme);
+  [[[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration delegate:[Leads new] delegateQueue:nil]
+      dataTaskWithURL:page completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+    NSString *to = [(NSHTTPURLResponse *)r valueForHTTPHeaderField:@"Location"];
+    bool back = [to.lowercaseString hasPrefix:[own stringByAppendingString:@":"]];
+    answer(^{ got(of, back ? to.UTF8String : NULL, back ? NULL : ""); });   // it led nowhere: closed by hand
+  }] resume];
 }
 void host_web_page(const char *url) { did("page %s", OR(url)); }
 void host_badge(int unread) { did("badge %d", unread); }

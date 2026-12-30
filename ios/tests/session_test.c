@@ -74,11 +74,14 @@ Keychain keychain_get(const char *name, char **json) {
   pthread_mutex_unlock(&chain_lock);
   return *json ? KEYCHAIN_OK : KEYCHAIN_NONE;
 }
+static void (*_Atomic as_it_is_kept)(void);                   // called once, when the account has just been written down
 Keychain keychain_set(const char *name, const char *json) {
   if (chain_fails || chain_set_fails) return KEYCHAIN_FAILED;
   pthread_mutex_lock(&chain_lock);
   free(*chain_of(name)), *chain_of(name) = strdup(json);
   pthread_mutex_unlock(&chain_lock);
+  void (*then)(void) = strcmp(name, "account") ? NULL : atomic_exchange(&as_it_is_kept, NULL);
+  if (then) then();
   return KEYCHAIN_OK;
 }
 Keychain keychain_delete(const char *name) {
@@ -584,6 +587,10 @@ static int flags_of(const char *id) { peek_id = id, world(peek_it); return peeke
 static char *sign_in_problem;
 static _Atomic int signs;
 static void signed_in(void *of, const char *problem) { free(sign_in_problem), sign_in_problem = problem ? strdup(problem) : NULL, signs++; }
+// Each that is begun is answered once. One by the web may still be under way while you are signed out.
+static _Atomic int begun_in;
+#define sign_in_password(...) (begun_in++, sign_in_password(__VA_ARGS__))
+#define sign_in_web(...) (begun_in++, sign_in_web(__VA_ARGS__))
 static HowToSignIn how_found;
 static char found_problem[256];
 static _Atomic int founds;
@@ -1159,6 +1166,30 @@ static void test_again(void) {
   sign_out();
 }
 
+// Somebody whose store waits signs in again, and gives it up at the moment it is written down: the store waits as before, and its key with it. (The storm's seed 7 with
+// ORDER=sim: the key was in neither place.)
+static void gives_up(void) { LOCKED(you_sign_out()); }
+static void test_given_up(void) {
+  char mine[600], now[600];
+  for (int others = 0; others < 2; others++) {                // nobody else is here; or zoe is, and waits too
+    by_password("mira", NULL);
+    folder_now(mine);
+    thrown_out(1, "@mira:x.org");
+    by_password("zoe", NULL);
+    if (others) thrown_out(1, "@zoe:x.org");
+    else goes_out(1);
+    int was = signs;
+    as_it_is_kept = gives_up;
+    LOCKED(sign_in_password("mira", "word", signed_in, NULL));
+    UNTIL(signs > was && !as_it_is_kept && engines_open == 0 && you()->are == YOU_SIGNED_OUT);
+    UNTIL(folders() == 1 + others && places_kept() == 1 + others);
+    by_password("mira", NULL);
+    folder_now(now);
+    CHECK(!strcmp(mine, now));
+    goes_out(others);
+    if (others) by_password("zoe", NULL), goes_out(0);
+  }
+}
 static void test_failing(void) {
   // Signing in deletes nothing that was here before: not a store that nobody has the key of any more, and nothing else.
   char old[512], other[512];
@@ -1230,6 +1261,24 @@ static void test_failing(void) {
 }
 
 // Everything at once and at any moment, and in the end it is as it should be.
+static FakeRoom server_has[64];
+static int server_count;
+static void look_at_server(void) {                            // on its own thread, which may still be busy with what was tapped
+  server_count = W.count;
+  CHECK(server_count <= 64);
+  memcpy(server_has, W.rooms, (size_t)server_count * sizeof *server_has);
+}
+static bool as_the_world(void) {
+  world(look_at_server);
+  bool same = true;
+  az_lock();
+  for (int i = 0; i < server_count && same; i++) {
+    const Chat *r = room(server_has[i].id);
+    same = r && r->unread == server_has[i].unread && r->favourite == !!(server_has[i].flags & 16) && r->low == !!(server_has[i].flags & 32);
+  }
+  az_unlock();
+  return same;
+}
 static void test_storm(unsigned seed) {
   srandom(seed);
   world(rooms_reset);
@@ -1259,26 +1308,24 @@ static void test_storm(unsigned seed) {
   }
   slow_ms = refuse = 0;
   go_front(true);
-  UNTIL(you()->are == YOU_READY || you()->are == YOU_SIGNED_OUT);
+  UNTIL(signs == begun_in && (you()->are == YOU_READY || you()->are == YOU_SIGNED_OUT));
   if (you()->are == YOU_READY) {
     UNTIL(engines_open == 1 && in_chain() && rooms_loaded());
     world(agree);
-    usleep(50000);
-    az_lock();
-    for (int i = 0; i < W.count; i++) {                       // nothing that was tapped lies over it any more
-      const Chat *r = room(W.rooms[i].id);
-      CHECK(r && r->unread == W.rooms[i].unread && r->favourite == !!(W.rooms[i].flags & 16) && r->low == !!(W.rooms[i].flags & 32));
-    }
-    az_unlock();
+    UNTIL_THERE(as_the_world());                                    // nothing that was tapped lies over it any more
     UNTIL(folders() == places_kept());
     LOCKED(you_sign_out());
   }
-  // Whoever is still here has a store that opens with their key, and there is none without: sign in as each, and out.
+  // Whoever is still here has a store that opens with their key, and there is none without: sign in as each, and out. Somebody may have several: who comes by the web isn't
+  // known before, so they may come as another device than the one they were, and nothing is deleted unasked. Each of them is found again in its turn.
   UNTIL(engines_open == 0 && folders() == places_kept());
-  for (int who = 0; who < 2 && folders(); who++) {
+  for (int who = 0, left = folders(), idle = 0; left; who = !who) {
     by_password(who ? "zoe" : "mira", NULL);
     LOCKED(you_sign_out());
     UNTIL(engines_open == 0 && !in_chain() && folders() == places_kept());
+    int now = folders();
+    CHECK(now <= left && (idle = now < left ? 0 : idle + 1) < 2);
+    left = now;
   }
   UNTIL(engines_open == 0 && !in_chain() && !folders() && !chain_before);
 }
@@ -1335,12 +1382,22 @@ int main(int argc, char **argv) {
   test_words();
   when_ended(told_ended);
   world(rooms_reset);
+  if (argc > 2) {                                             // storm SEED: tests/order.sh
+    LOCKED(you_boot());
+    UNTIL(you()->are == YOU_SIGNED_OUT);
+    LOCKED(sign_in_find("word", found, NULL));               // as the sign-in page does: whose stores are here is known by their server
+    UNTIL(founds == 1);
+    test_storm((unsigned)atoi(argv[2]));
+    aza_remove_tree(folder);
+    return 0;
+  }
   test_signing_in(), fprintf(stderr, "signing_in\n");
   test_rooms(), fprintf(stderr, "rooms\n");
   test_people(), fprintf(stderr, "people\n");
   test_background(), fprintf(stderr, "background\n");
   test_leaving(), fprintf(stderr, "leaving\n");
   test_again(), fprintf(stderr, "again\n");
+  test_given_up(), fprintf(stderr, "given up\n");
   test_failing(), fprintf(stderr, "failing\n");
   for (int i = 1; i <= (argc > 1 ? atoi(argv[1]) : 8); i++) test_storm((unsigned)i), fprintf(stderr, "storm %d\n", i);
   test_many(), fprintf(stderr, "many\n");

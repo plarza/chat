@@ -469,7 +469,9 @@ static void settings_said(void *of, const AzaJson *s) {
 static void session_said(void *of, const AzaJson *s) {
   if (!account_is(of) || !aza_json_is(s, AZA_OBJECT)) return;
   bool syncing = aza_json_true(aza_json_get(s, "syncing")), offline = aza_same(aza_json_str(aza_json_get(s, "sync")), AZA_STR("offline"));
-  bool other = set_text(&S.you.name, aza_json_str(aza_json_get(s, "displayName")));
+  AzaStr name = aza_json_str(aza_json_get(s, "displayName"));
+  if (!aza_trim(name).length) name = aza_str(S.you.id ? short_name(S.you.id) : NULL);   // as everybody without one is called
+  bool other = set_text(&S.you.name, name);
   other |= set_text(&S.you.face, aza_json_str(aza_json_get(s, "avatarUrl")));
   other |= syncing != S.you.syncing || offline != S.you.offline;
   S.you.syncing = syncing, S.you.offline = offline;
@@ -612,6 +614,7 @@ static void ready(void) {
     set_text(&S.you.id, aza_str(chat_user(e)));
     set_text(&S.you.device, aza_str(chat_device(e)));
     set_text(&S.you.homeserver, aza_str(chat_homeserver(e)));
+    if (!S.you.name && S.you.id) set_text(&S.you.name, aza_str(short_name(S.you.id)));   // until the engine says it
   }
   place_free(&S.again), place_free(&S.on);
   free(S.rather), S.rather = NULL;
@@ -641,7 +644,7 @@ static void save_it(void *of) {
   AzaArena arena = {};
   Place old = {};
   Places before = {};
-  bool ok = how == KEYCHAIN_OK || how == KEYCHAIN_NONE, listed = false;
+  bool ok = how == KEYCHAIN_OK || how == KEYCHAIN_NONE, listed = false, twice = false;
   if (how == KEYCHAIN_OK && !place_read(aza_json_read(&arena, aza_str(was), NULL), &old)) ok = set_aside(was);
   aza_arena_free(&arena);
   bool same = old.folder && !strcmp(old.folder, k->at.folder);
@@ -657,7 +660,6 @@ static void save_it(void *of) {
       ok = places_write(&before);
     }
     ok = (ok && item_write(&k->at)) || same;
-    if (ok && listed && places_drop(&before, k->at.folder)) places_write(&before);   // twice is no harm: what the item says counts
   }
   az_lock();
   if (!k->only_names) {
@@ -666,7 +668,7 @@ static void save_it(void *of) {
       if (was && !same) keychain_set(ITEM, was);
       else if (!was) keychain_delete(ITEM);
       if (old.folder) places_drop(&before, old.folder);
-    }
+    } else if (ok) twice = places_drop(&before, k->at.folder);
     if (listed) {
       places_free(&S.before);
       S.before = before, before = (Places){};
@@ -681,6 +683,11 @@ static void save_it(void *of) {
     }
   }
   az_unlock();
+  // Only now does the list let go of it: a sign-in that is given up while it is written down would leave its key nowhere. Twice is no harm: what the item says counts.
+  if (twice) {
+    places_free(&before);
+    if (places_read(&before) && places_drop(&before, k->at.folder)) places_write(&before);
+  }
   places_free(&before), place_free(&old), place_free(&k->at);
   secret_free(was);
   free(k);

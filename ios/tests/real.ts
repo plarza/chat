@@ -42,10 +42,25 @@ register_per_address = { burst = 100000, interval_ms = 1 }
 [media]
 backend = "fs"
 path = "media"
+
+[appservice]
+registration_files = ["appservice.yaml"]
+`;
+/** Says things as anybody here, at any time. */
+const anybody = `id: seeds
+url: null
+as_token: seeds-as
+hs_token: seeds-hs
+sender_localpart: seeds
+rate_limited: false
+namespaces:
+  users:
+    - exclusive: false
+      regex: "@.*:test[.]local"
 `;
 export async function homeserver() {
 	const dir = `.cache/chat-tests/chat-real-${process.pid}`, local = free(), remote = 20000 + Math.floor(Math.random() * 40000);
-	const ssh = Bun.spawn(['ssh', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, 'azalab-1', `cd && mkdir -p ${dir} && VMHS_CONFIG='${config}' exec ${program} ${dir} ${remote}`],
+	const ssh = Bun.spawn(['ssh', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, 'azalab-1', `cd && mkdir -p ${dir} && VMHS_CONFIG='${config}' VMHS_APPSERVICE='${anybody}' exec ${program} ${dir} ${remote}`],
 		{ stdin: 'pipe', stdout: 'ignore', stderr: 'pipe' });
 	let log = '';
 	void (async () => {
@@ -76,6 +91,17 @@ export async function account(user: string) {
 	const made = await register({ type: 'm.login.registration_token', token: 'real', session });
 	if (!made.ok) throw new Error(`no account: ${await made.text()}`);
 	return `@${user}:test.local`;
+}
+
+/** Asked of the homeserver as `who`; `at`: as if it had been then. */
+async function as(who: string, method: string, path: string, body: unknown = {}, at?: number) {
+	const url = new URL(`${hs}/_matrix/client/v3${path}`);
+	url.searchParams.set('user_id', `@${who}:test.local`);
+	if (at) url.searchParams.set('ts', String(at));
+	const res = await fetch(url, { method, headers: { authorization: 'Bearer seeds-as', 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body) });
+	const is = (await res.json()) as Record<string, string>;
+	if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(is)}`);
+	return is;
 }
 
 /** The way to the homeserver, which can be slow, or gone. What `on` answers itself isn't passed on. */
@@ -1067,17 +1093,30 @@ steps.network = async () => {
 		await will.say('wait 2');
 		so((await will.talk(room)).items.filter((m) => m.file === 'twenty.bin').length === 1, 'once');
 	});
+	/** Sent, and the server has begun to get it: before that it is only being encrypted, which takes as long as this Mac is busy. */
+	const onTheWay = async () => {
+		let on = false;
+		nora.by.on = async (url) => {                                 // only that is slow
+			if (url.pathname.includes('/media/') && url.pathname.includes('/upload')) on = true, await Bun.sleep(32_768);
+			return undefined;
+		};
+		await nora.tap('Send');
+		await nora.until('it is on its way', async () => on, 60);
+		await nora.say('wait 1');
+	};
 	await part('129 MiB, broken off by the background', async () => {
+		await will.say(`go ${room}`);
+		await will.write('Which one was it?');
+		await nora.say(`go ${room}`);
+		await held(nora, 'Which one was it?', 'Reply');
 		await nora.say(`attach ${room} ${await big(129, 'large.bin')}`);
 		await nora.tap('Message ');
 		await nora.say('type Large with words');
-		nora.by.ms = 30_000;
-		await nora.tap('Send');
-		await nora.say('wait 6');
+		await onTheWay();
 		await nora.say('left 4');
 		await nora.say('front off');
 		await nora.say('wait 4');
-		nora.by.ms = 0;
+		nora.by.on = undefined;
 		await nora.say('left 32');
 		await nora.say('front on');
 		await nora.sees('Large with words', 32);
@@ -1085,8 +1124,35 @@ steps.network = async () => {
 		await nora.picture('back in the draft');
 		so(!(await nora.talk(room)).items.some((m) => m.file === 'large.bin'), 'its row is gone');
 		so(await nora.reads('Remove large.bin'), 'and it is in the draft again');
+		so(await nora.reads('Cancel reply'), 'with what it answers');
 		await nora.tap('Send');
-		await will.has(room, 'sent anew it comes', (m) => m.file === 'large.bin' && m.bytes === 129 << 20 && m.text === 'Large with words', undefined, 120);
+		await will.has(room, 'sent anew it comes', (m) => m.file === 'large.bin' && m.bytes === 129 << 20 && m.text === 'Large with words' && m.reply === 'Which one was it?', undefined, 120);
+	});
+	await part('129 MiB, and the app is ended meanwhile', async () => {
+		await will.say(`go ${room}`);
+		await will.write('And the other?');
+		await nora.say(`go ${room}`);
+		await held(nora, 'And the other?', 'Reply');
+		await nora.say(`attach ${room} ${await big(129, 'ended.bin')}`);
+		await nora.tap('Message ');
+		await nora.say('type Ended with words');
+		await onTheWay();
+		await nora.say('left 4');
+		await nora.say('front off');
+		await nora.say('wait 1');
+		await nora.quit();
+		nora.by.on = undefined;
+		await nora.start();
+		await nora.until('open again', async () => (await nora.you()).are === 'ready');
+		await nora.say(`go ${room}`);
+		await nora.sees('Ended with words', 60);
+		await nora.sees('Remove ended.bin');
+		await nora.picture('back after an end');
+		so(await nora.reads('Cancel reply'), 'with what it answers, too');
+		await nora.tap('Send');
+		await will.has(room, 'sent anew it comes', (m) => m.file === 'ended.bin' && m.bytes === 129 << 20 && m.text === 'Ended with words' && m.reply === 'And the other?', undefined, 120);
+		await will.say('wait 2');
+		so((await will.talk(room)).items.filter((m) => m.file === 'ended.bin').length === 1, 'once');
 	});
 };
 
@@ -1165,6 +1231,387 @@ steps.search = async () => {
 			await s.sees(there);
 			await s.picture(kind);
 		}
+	});
+};
+
+/** Said on other days than today, which only the server's own seeding can. */
+steps.days = async () => {
+	await account('dora');
+	await account('emil');
+	const d = await device('dora', 'dora');
+	const made = async (name: string) => {
+		const { room_id: room } = await as('emil', 'POST', '/createRoom', { name, invite: ['@dora:test.local'] });
+		await as('dora', 'POST', `/join/${encodeURIComponent(room)}`);
+		return room;
+	};
+	const noon = new Date().setHours(12, 0, 0, 0), first = await made('The allotment'), other = await made('The choir');
+	const ago = (n: number) => { const t = new Date(noon); t.setDate(t.getDate() - n); return t; };
+	let n = 0;
+	const say = (room: string, back: number, body: string) => as('emil', 'PUT', `/rooms/${encodeURIComponent(room)}/send/m.room.message/${n++}`, { msgtype: 'm.text', body }, ago(back).getTime());
+	await say(first, 40, 'Pumpkins forty days ago');
+	await say(first, 12, 'Pumpkins twelve days ago');
+	await say(other, 12, 'We sing of pumpkins, twelve days ago');
+	await say(first, 3, 'Pumpkins three days ago');
+	await say(first, 1, 'Pumpkins yesterday');
+	await say(first, 0, 'Pumpkins today');
+	const all = ['forty days ago', 'twelve days ago', 'three days ago', 'Pumpkins yesterday', 'Pumpkins today'];
+	const found = async (what: string, ...there: string[]) => {
+		// What can be touched, as the chat itself is still to be read behind the sheet.
+		await d.until(`${what}: ${there.length} of them`, async () => { const rows = await d.say('list'); return all.every((one) => rows.includes(one) === there.includes(one)); }, 16);
+		await d.picture(what);
+	};
+	/** One that is further along in the row of them, which is moved by hand. */
+	const chip = async (name: string) => {
+		const row = (await d.say('list')).split('\n').find((l) => l.endsWith('  Photos'))!.trim().split(/\s+/).map(Number);
+		await d.say(`drag 360 ${row[3] + row[5] / 2} -300 0`);
+		await d.say('wait .5');
+		await d.tap(name);
+	};
+	/** A day by its name, however this Mac writes it. */
+	const touches = async (t: Date) => {
+		const month = t.toLocaleDateString('en-GB', { month: 'long' }), day = new RegExp(`\\b${t.getDate()}\\b`);
+		const label = await d.until('that day is there', async () => (await d.say('list')).split('\n').map((l) => l.slice(33).trim()).find((l) => l.includes(month) && day.test(l.replace(/\d{4}/, ''))), 8);
+		await d.tap(label);
+	};
+	await d.has(first, 'the first of them', same('Pumpkins forty days ago'));
+	await part('everywhere, from the list', async () => {
+		await d.tap('Search');
+		await d.say('type pumpkins');
+		await found('all days', ...all);
+		for (const [when, there] of [['Today', ['Pumpkins today']], ['Yesterday', ['Pumpkins yesterday']], ['Last 7 days', ['three days ago', 'Pumpkins yesterday', 'Pumpkins today']], ['Last 30 days', all.slice(1)]] as const) {
+			await chip('Day');
+			await d.tap(when);
+			await found(when, ...there);
+			await d.tap(`${when}, On`);
+			await found(`${when} taken away`, ...all);
+		}
+	});
+	await part('everywhere, a day typed', async () => {
+		const then = ago(12), typed = `${then.getDate()} ${then.toLocaleDateString('en-GB', { month: 'long' })}`;
+		await d.tap('Stop searching');
+		await d.tap('Search');
+		await d.say(`type ${typed}`);
+		await touches(then);
+		await found('typed', 'twelve days ago');
+		await d.sees('We sing of pumpkins');
+		await d.tap('Stop searching');
+	});
+	await part('in one chat, from the calendar', async () => {
+		await leaves(d);
+		await d.say(`go ${first}`);
+		await d.tap('Search');
+		await d.say('type pumpkins');
+		await found('in it', ...all);
+		so(!(await d.reads('We sing')), 'nothing of the other chat');
+		await chip('Day');
+		await d.tap('Pick a day');
+		await d.say('wait .6');
+		await d.picture('calendar');
+		await touches(ago(3));
+		await found('of that day', 'three days ago');
+		await d.tap('three days ago');
+		await d.say('wait 1');
+		await d.picture('gone to it');
+		await leaves(d);
+	});
+};
+
+/** As far as a Mac can: no sound is made. */
+steps.voice = async () => {
+	await account('vera');
+	await account('hugo');
+	const vera = await device('vera', 'vera'), hugo = await device('hugo', 'hugo');
+	const room = await invites(vera, ['hugo']);
+	await joins(hugo, room);
+	await vera.say(`go ${room}`);
+	const voice = async (p: Phone) => JSON.parse(await p.say('voice')) as { source: string | null; playing: boolean; ready: boolean; at: number; length: number; speed: number };
+	const speaks = async (s: number) => {
+		await vera.say(`hold Record a voice message ${s}`);
+		await vera.say('drop');
+	};
+	await speaks(6);
+	const said = await hugo.has(room, 'it came', (m) => m.said === 'voice');
+	await hugo.say(`go ${room}`);
+	const fetched = () => hugo.by.asked.filter((a) => a.includes('/media/download/')).length;
+	await part('fetched, decoded, and it goes', async () => {
+		const before = fetched();
+		await hugo.tap('Play the voice message');
+		const is = await hugo.until('it can be played', async () => { const v = await voice(hugo); return v.ready && v; });
+		so(fetched() === before + 1, `asked for once: ${fetched() - before}`);
+		so(is.playing && is.source === said.media, 'that one, and it goes');
+		so(Math.abs(is.length * 1000 - said.lasts) < 250, `as long as it said: ${is.length} s, ${said.lasts} ms`);
+		await hugo.say('wait 1');
+		const on = await voice(hugo);
+		so(on.at > is.at + 0.7 && on.at < is.at + 2, `it moves on as the clock does: ${is.at} ${on.at}`);
+		await hugo.picture('plays');
+	});
+	await part('stopped, moved, faster', async () => {
+		await hugo.tap('Pause');
+		const a = await voice(hugo);
+		await hugo.say('wait .5');
+		const b = await voice(hugo);
+		so(!b.playing && a.at === b.at, `it stands: ${a.at} ${b.at}`);
+		await hugo.tap('Where in it');
+		await hugo.say('wait .1');
+		const half = await voice(hugo);
+		so(Math.abs(half.at / half.length - 0.5) < 0.05, `in the middle of it: ${half.at} of ${half.length}`);
+		await hugo.picture('half');
+		await hugo.tap('Speed');
+		const before = fetched();
+		await hugo.tap('Play the voice message');
+		const c = await voice(hugo);
+		await hugo.say('wait 1');
+		const e = await voice(hugo);
+		so(e.speed === 1.5 && e.at - c.at > 1.2, `half as fast again: ${c.at} ${e.at}`);
+		so(fetched() === before, 'and not fetched again');
+		await hugo.until('it ends', async () => !(await voice(hugo)).playing, 8);
+	});
+	await part('the next one follows', async () => {
+		await speaks(2);
+		await hugo.until('the second came', async () => (await hugo.talk(room)).items.filter((m) => m.said === 'voice').length === 2);
+		const second = (await hugo.talk(room)).items.filter((m) => m.said === 'voice')[1];
+		await hugo.tap('Play the voice message#1');           // counted from the last
+		await hugo.until('the first of them goes', async () => (await voice(hugo)).source === said.media && (await voice(hugo)).ready);
+		await hugo.until('then the second', async () => (await voice(hugo)).source === second.media && (await voice(hugo)).ready, 16);
+		await hugo.until('and then none', async () => !(await voice(hugo)).playing, 16);
+	});
+	await part('without the server', async () => {
+		await speaks(2);
+		await hugo.until('the third came', async () => (await hugo.talk(room)).items.filter((m) => m.said === 'voice').length === 3);
+		const third = (await hugo.talk(room)).items.filter((m) => m.said === 'voice')[2];
+		await hugo.say('wait 2');                                   // what is fetched ahead is there
+		hugo.by.close();
+		const rows = (await hugo.say('list')).split('\n').filter((l) => l.includes('Play the voice message')).length;
+		so(rows >= 1, `it is on the screen: ${rows}`);
+		await hugo.tap('Play the voice message#2');
+		await hugo.until('one that was heard plays all the same', async () => (await voice(hugo)).ready, 8);
+		so((await voice(hugo)).source !== third.media, 'the first of them');
+		await hugo.tap('Pause');
+		hugo.by.open();
+	});
+};
+
+/** An account server of our own beside the homeserver: signs in on a page, and gives tokens for a code. Behind it is the real one. */
+function pages(by: Way, user: string) {
+	const at = `${by.url}/account`, sees = { user, mode: 'good' as 'good' | 'elsewhere' | 'refused' | 'broken' | 'no code' | 'closed', asked: [] as string[], devices: [] as string[], refreshed: 0, revoked: 0, soft: false, refuses: false };
+	const codes = new Map<string, { challenge: string; device: string; client: string; back: string }>();
+	const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+	const tokens = (v: Record<string, unknown>) => json({ access_token: v.access_token, refresh_token: v.refresh_token, token_type: 'Bearer', expires_in: 64 });   // it is renewed from the first minute on
+	by.on = async (url, req, body) => {
+		const p = url.pathname, form = new URLSearchParams(p.startsWith('/account') ? new TextDecoder().decode(body) : '');
+		if (p.endsWith('/v1/auth_metadata')) return json({ issuer: `${at}/`, authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, registration_endpoint: `${at}/register`, revocation_endpoint: `${at}/revoke`, response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'] });
+		if (p.endsWith('/login') && req.method === 'GET') return json({ flows: [] });
+		if (sees.soft && req.headers.has('authorization')) return json({ errcode: 'M_UNKNOWN_TOKEN', error: 'Your session is over', soft_logout: true }, 401);
+		if (!p.startsWith('/account')) return undefined;
+		sees.asked.push(p.slice(8));
+		if (p.endsWith('/register')) {
+			const c = JSON.parse(new TextDecoder().decode(body)) as { redirect_uris: string[]; client_uri: string; token_endpoint_auth_method: string };
+			// As such a server checks it: an address of an app's own is the client's, read backwards.
+			const own = new URL(c.client_uri).hostname.split('.').reverse().join('.');
+			return c.redirect_uris.every((r) => r.startsWith(`${own}:/`)) && c.token_endpoint_auth_method === 'none' ? json({ client_id: 'made-up-client' }, 201) : json({ error: 'invalid_redirect_uri' }, 400);
+		}
+		if (p.endsWith('/authorize')) {
+			const q = url.searchParams, back = q.get('redirect_uri')!, device = q.get('scope')!.match(/client:device:(\S+)/)?.[1];
+			if (q.get('client_id') !== 'made-up-client' || q.get('response_type') !== 'code' || q.get('code_challenge_method') !== 'S256' || !device) return json({ error: 'invalid_request' }, 400);
+			const code = crypto.randomUUID(), to = (with_: Record<string, string>) => new Response(null, { status: 302, headers: { location: `${back}?${new URLSearchParams(with_)}` } });
+			codes.set(code, { challenge: q.get('code_challenge')!, device, client: 'made-up-client', back });
+			if (sees.mode === 'closed') return new Response('Sign in here');
+			if (sees.mode === 'refused') return to({ error: 'access_denied', state: q.get('state')! });
+			if (sees.mode === 'no code') return to({ state: q.get('state')! });
+			if (sees.mode === 'elsewhere') return to({ code, state: 'another' });
+			return to({ code: sees.mode === 'broken' ? 'never-given' : code, state: q.get('state')! });
+		}
+		if (p.endsWith('/token') && form.get('grant_type') === 'refresh_token') {
+			if (sees.refuses) return json({ error: 'invalid_grant', error_description: 'It was taken back' }, 400);
+			const res = await fetch(`${hs}/_matrix/client/v3/refresh`, { method: 'POST', body: JSON.stringify({ refresh_token: form.get('refresh_token') }) });
+			if (!res.ok) return json({ error: 'invalid_grant' }, 400);
+			sees.refreshed++;
+			return tokens((await res.json()) as Record<string, unknown>);
+		}
+		if (p.endsWith('/token')) {
+			const c = codes.get(form.get('code') ?? '');
+			codes.delete(form.get('code') ?? '');
+			const proof = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(form.get('code_verifier') ?? ''))).toString('base64url');
+			if (!c || c.challenge !== proof || c.back !== form.get('redirect_uri') || c.client !== form.get('client_id')) return json({ error: 'invalid_grant', error_description: 'The code is not valid' }, 400);
+			const res = await fetch(`${hs}/_matrix/client/v3/login`, { method: 'POST', body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: sees.user }, password: PASSWORD, device_id: c.device, refresh_token: true }) });
+			sees.devices.push(c.device);
+			sees.soft = sees.refuses = false;
+			return tokens((await res.json()) as Record<string, unknown>);
+		}
+		if (p.endsWith('/revoke')) {
+			sees.revoked++;
+			if (form.get('token_type_hint') === 'access_token') await fetch(`${hs}/_matrix/client/v3/logout`, { method: 'POST', headers: { authorization: `Bearer ${form.get('token')}` } });
+			return json({});
+		}
+		return json({ error: 'not_found' }, 404);
+	};
+	return sees;
+}
+
+/** Signed in on a page of the web, as matrix.org has it. */
+steps.web = async () => {
+	await account('wanda');
+	await account('karl');
+	const karl = await device('karl', 'karl'), w = await new Phone('wanda', way()).start(), page = pages(w.by, 'wanda');
+	await w.say('signs page');
+	await w.sees('Continue');
+	await w.tap('Server');
+	await w.say(`type ${w.by.url}`);
+	const tries = async (mode: typeof page.mode) => {
+		page.mode = mode;
+		page.asked.length = 0;
+		await w.tap('Continue');
+		await w.until('the page was asked for', async () => page.asked.includes('/authorize'));
+	};
+	const again = async () => {
+		await w.until('it is as before', async () => (await w.you()).are === 'signed out');
+		await w.sees('Continue');
+		so(!stores(w).length, 'nothing is left of it');
+	};
+	const page_words = async () => (await w.say('words')).split('\n').map((l) => l.slice(11)).sort().join('\n');
+	await part('given up: nothing is said', async () => {
+		await w.say('wait .5');
+		const before = await page_words();
+		await tries('closed');
+		await w.say('wait 1');
+		await again();
+		so(!page.asked.includes('/token'), 'no token was asked for');
+		const after = await page_words();
+		so(after === before, `the page is as it was:\n${before}\n---\n${after}`);
+		await w.picture('given up');
+	});
+	for (const [mode, says] of [['refused', 'Sign-in was cancelled'], ['elsewhere', 'for another sign-in'], ['no code', 'had no code'], ['broken', 'The code is not valid']] as const)
+		await part(`it comes back wrong: ${mode}`, async () => {
+			await tries(mode);
+			await w.sees(says);
+			await w.picture(mode);
+			await again();
+			so(page.asked.includes('/token') === (mode === 'broken'), `a token is only asked for with a code: ${page.asked}`);
+		});
+	await part('it works', async () => {
+		await tries('good');
+		await w.until('signed in', async () => (await w.you()).are === 'ready');
+		const is = await w.you();
+		so(is.id === '@wanda:test.local', `who: ${is.id}`);
+		so(is.device === page.devices[0], `the device that was asked for: ${is.device} ${page.devices}`);
+		await w.picture('signed in');
+		console.log(`      ${await w.say('you')}`);
+	});
+	const room = await invites(w, ['karl']), was = (await w.you()).device, at = stores(w).join();
+	await joins(karl, room);
+	await part('what it was given is renewed', async () => {
+		await w.until('renewed', async () => (await w.engine('profile', '@karl:test.local'), page.refreshed > 0), 32);
+		await w.say(`go ${room}`);
+		await w.write('With new tokens');
+		await karl.has(room, 'it goes on', same('With new tokens'));
+	});
+	await part('it ends softly, and goes on as the same device', async () => {
+		page.soft = true;
+		await w.sees('Sign in again', 60);
+		await tries('closed');
+		await w.say('wait 1');
+		await w.sees('Sign in again');
+		so(stores(w).join() === at, 'given up nothing is lost');
+		await tries('good');
+		await w.until('signed in', async () => (await w.you()).are === 'ready');
+		const is = await w.you();
+		so(is.device === was && page.devices.at(-1) === was, `the same device: ${was} ${is.device} ${page.devices}`);
+		so(stores(w).join() === at, 'the same store');
+		await w.has(room, 'what was before can be read', same('With new tokens'));
+		await karl.say(`go ${room}`);
+		await karl.write('Still there?');
+		await w.has(room, 'and what is new', same('Still there?'));
+	});
+	await part('taken back by the account server, it says so', async () => {
+		page.refuses = true;
+		await w.sees('Sign in again', 32);
+		await w.picture('taken back');
+		await tries('good');
+		await w.until('signed in', async () => (await w.you()).are === 'ready');
+		so((await w.you()).device === was && stores(w).join() === at, 'as the same device, in the same store');
+	});
+	await part('signed out, its tokens are given back', async () => {
+		await leaves(w);
+		await settings(w, 'Sign out');
+		await w.sees('can be read on this iPhone alone');
+		await w.tap('Sign out');
+		await w.tap('Sign out');
+		await w.sees('Continue', 16);
+		await w.until('both were given back', async () => page.revoked === 2, 16);
+		await w.until('the server knows', async () => !(await devices('wanda')).length);
+		await w.until('its store is gone', async () => !stores(w).length, 8);
+	});
+};
+
+/** People who gave themselves no name, and two who gave themselves the same. */
+steps.names = async () => {
+	const [mira] = await together(['mira']);
+	for (const n of ['olaf', 'greta', 'sam', 'samuel']) await account(n);
+	const [olaf, sam, samuel] = await Promise.all(['olaf', 'sam', 'samuel'].map((n) => device(n, n)));
+	for (const p of [sam, samuel]) await p.engine('setDisplayName', 'Sam');
+	const words = async (p: Phone, what: string) => {
+		const all = await p.say('words');
+		so(!/@\w+:test/.test(all.replaceAll(/Sam \(@samu?e?l?:test\.local\)/g, '')), `${what}: nobody is called by their address:\n${all.split('\n').filter((l) => /@\w+:test/.test(l)).join('\n')}`);
+		await p.picture(what);
+	};
+	const two = await invites(olaf, ['mira']);
+	await joins(mira, two);
+	await part('one without a name', async () => {
+		await olaf.say(`go ${two}`);
+		await olaf.write('From olaf, who has no name');
+		await mira.has(two, 'it came', same('From olaf, who has no name'));
+		so((await mira.chats()).find((c) => c.id === two)?.name === 'olaf', `the chat: ${(await mira.chats()).find((c) => c.id === two)?.name}`);
+		await words(mira, 'list');
+		await mira.say(`go ${two}`);
+		await mira.sees('From olaf, who has no name');
+		await words(mira, 'chat');
+		await held(mira, 'From olaf, who has no name', 'Reply');
+		await mira.say('wait .5');
+		await words(mira, 'reply');
+		await mira.write('An answer');
+		await olaf.has(two, 'the answer', same('An answer'));
+		await leaves(mira);
+		await mira.say(`info ${two}`);
+		await mira.say('wait 1');
+		await leaves(mira);
+	});
+	const four = await invites(mira, ['olaf', 'sam', 'samuel', 'greta'], 'Two of a name');
+	await leaves(olaf);
+	for (const p of [olaf, sam, samuel]) await joins(p, four);
+	await part('two of the same name', async () => {
+		for (const p of [olaf, sam, samuel]) await p.say(`go ${four}`);
+		await sam.write('I am the first');
+		await samuel.write('I am the second');
+		await olaf.write('And I have none');
+		await mira.has(four, 'all came', same('And I have none'));
+		await mira.say(`go ${four}`);
+		await mira.sees('I am the second');
+		await mira.sees('Sam (@sam:test.local)');
+		await mira.sees('Sam (@samuel:test.local)');
+		await words(mira, 'two of a name');
+		await held(mira, 'I am the second', 'Reply');
+		await mira.sees('Sam (@samuel:test.local)');
+		await mira.write('To the second of them');
+		await sam.sees('To the second of them');
+		await words(sam, 'as a quote');
+		await leaves(mira);
+		await words(mira, 'list of both');
+		await mira.tap('Search');
+		await mira.say('type I have none');
+		await mira.sees('And I have none');
+		await words(mira, 'found');
+		await mira.tap('Stop searching');
+		await mira.say(`info ${four}`);
+		await mira.say('wait 1');
+		await mira.picture('info');
+		await leaves(mira);
+	});
+	await part('one of them is called something else', async () => {
+		await samuel.engine('setDisplayName', 'Samuel');
+		await mira.say(`go ${four}`);
+		await mira.sees('Samuel');
+		await mira.loses('Sam (@sam:test.local)');
+		await words(mira, 'told apart by their names');
 	});
 };
 

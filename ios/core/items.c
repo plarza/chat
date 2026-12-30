@@ -62,6 +62,12 @@ static void *space(Put *p, size_t size) {
   p->used = at + size;
   return p->at ? p->at + at : NULL;
 }
+// Somebody who gave no name is called what their id begins with: "@mira:aza.network" is mira. The engine says so itself for all it knows; this is for the rest.
+static AzaStr called_by(AzaStr user) {
+  if (aza_starts(user, AZA_STR("@"))) user = aza_from(user, 1);
+  ptrdiff_t end = aza_find(user, AZA_STR(":"));
+  return end > 0 ? aza_upto(user, (size_t)end) : user;
+}
 static const char *words(Put *p, AzaStr s) {
   if (!s.at) return NULL;
   size_t at = p->used;
@@ -144,7 +150,7 @@ static const Quote *quote_in(Put *p, const Rows *q, Quote *out) {
   AzaStr who = rows_str(q, 0, 2), name = rows_str(q, 0, 3);
   Quote *at = space(p, sizeof *at);
   *out = (Quote){.event = words(p, rows_str(q, 0, 0)), .who = words(p, who), .text = words(p, rows_str(q, 0, 4)), .still = filled(p, rows_str(q, 0, 5)), .ready = !rows_int(q, 0, 1)};
-  out->name = name.length ? words(p, name) : out->who;
+  out->name = words(p, name.length || !who.at ? name : called_by(who));
   if (!out->text) out->text = "";
   if (at) *at = *out;
   return at;
@@ -176,7 +182,7 @@ static void message_in(Put *p, const Rows *r, uint32_t n, Reading *how, Made *o)
   m->event = event.at && aza_same(event, id) ? o->i.id : filled(p, event);
   m->txn = txn.length && aza_starts(id, AZA_STR("txn:")) && aza_same(aza_from(id, 4), txn) ? o->i.id + (p->at ? 4 : 0) : filled(p, txn);
   m->who = words(p, who.at ? who : AZA_STR(""));
-  m->name = name.length ? words(p, name) : m->who;
+  m->name = words(p, name.length || !who.at ? name : called_by(who));
   m->face = filled(p, rows_str(r, n, 8));
   m->said = said >= 0 && said < SAID_UNKNOWN ? (Said)said : SAID_UNKNOWN;
   m->mine = bits & 1, m->edited = bits & 2, m->editable = bits & 4, m->can_reply = bits & 8, m->jumbo = bits & 16, m->update = bits & 128;
@@ -237,7 +243,7 @@ static void message_in(Put *p, const Rows *r, uint32_t n, Reading *how, Made *o)
       const Known *k = known(how->folk, aza_hash(user) | 1);
       how->wants |= !k;
       Reader one = {.who = words(p, user), .at = rows_int(&all, i, 1)};
-      one.name = k && k->name ? text(p, k->name) : one.who;
+      one.name = k ? text(p, k->name) : words(p, called_by(user));
       one.face = k ? text(p, k->face) : NULL;
       if (out) out[count] = one;
       count++;
@@ -254,7 +260,7 @@ static void message_in(Put *p, const Rows *r, uint32_t n, Reading *how, Made *o)
   all = rows_list(r, n, 28);
   if (all.count) {
     AzaStr user = rows_str(&all, 0, 2), called = rows_str(&all, 0, 3), said_last = rows_str(&all, 0, 4);
-    if (!called.length) called = user;
+    if (!called.length) called = called_by(user);
     if (!rows_int(&all, 0, 1)) {
       char *s = space(p, called.length + 2 + said_last.length + 1);
       if (s) snprintf(s, called.length + said_last.length + 3, "%.*s: %.*s", AZA_ARG(called), AZA_ARG(said_last));
@@ -392,7 +398,7 @@ const Folk *folk_read(const Rows *r) {
   f->of = AZA_PUTS(arena, Known, r->count + 1);
   for (uint32_t i = 0; i < r->count; i++) {
     AzaStr user = rows_str(r, i, 0), name = rows_str(r, i, 1), face = rows_str(r, i, 2);
-    f->of[f->count++] = (Known){aza_hash(user) | 1, name.length ? aza_put_text(arena, name) : NULL, face.length ? aza_put_text(arena, face) : NULL};
+    f->of[f->count++] = (Known){aza_hash(user) | 1, aza_put_text(arena, name.length ? name : called_by(user)), face.length ? aza_put_text(arena, face) : NULL};
   }
   qsort(f->of, (size_t)f->count, sizeof *f->of, by_user);
   return f;
@@ -406,9 +412,8 @@ const Item *item_named(const Item *i, const Folk *folk) {
     all[n] = m.readers[n];
     const Known *k = known(folk, hash_of(all[n].who));
     if (!k) continue;
-    const char *name = k->name ? k->name : all[n].who;
-    other |= !same_text(name, all[n].name) || !same_text(k->face, all[n].face);
-    all[n].name = name, all[n].face = k->face;
+    other |= !same_text(k->name, all[n].name) || !same_text(k->face, all[n].face);
+    all[n].name = k->name, all[n].face = k->face;
   }
   m.readers = all;
   const Known *last = m.thread_who.who && !m.thread_who.face ? known(folk, hash_of(m.thread_who.who)) : NULL;
