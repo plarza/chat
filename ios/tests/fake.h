@@ -26,3 +26,5 @@ void fake_offline(bool on);
 void fake_event(const char *name, const char *json);                        // "signedOut"
 void fake_settle(void);                                                     // waits until nothing is on its way. Not with the lock
 void fake_reset(void);                                                      // the world as it was at first. Nothing may be open
+// ---- for signing in and out (settings_test.c). fake_fail takes the server's own answer too: "401 {\"flows\":…}"
+extern const char *fake_ways;                                               // what chat_discover answers, JSON; NULL: $FAKE_WAYS, or the web and a password
