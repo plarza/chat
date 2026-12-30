@@ -78,12 +78,8 @@ static void rest(double most) {                               // until nothing m
   frame(1 / 120.f, true, nil, NULL, NULL);
 }
 static void draws_into(NSString *name);
-static void keep_frame(NSString *name);
 static void save(NSString *name) {
   for (int i = 0; i < 24; i++) frame(1 / 120.f, true, nil, NULL, NULL), fake_settle(), usleep(4000);   // pictures come in from other threads
-  keep_frame(name);
-}
-static void keep_frame(NSString *name) {                       // one more frame, as it is drawn then
   draws_into(name);
 }
 static void draws_into(NSString *name) {                      // the next frame, as it is
@@ -199,7 +195,7 @@ static void does(NSString *line) {
     const char *t = from(3).UTF8String;
     int n = (int)strlen(t);
     az_lock(), az_editor_text("write", t, n, n), az_editor_changed("write", t, n, n), az_unlock();
-    for (int i = 0; i < (int)num(2); i++) keep_frame([NSString stringWithFormat:@"%@-%03d", w[1], i]);
+    for (int i = 0; i < (int)num(2); i++) draws_into([NSString stringWithFormat:@"%@-%03d", w[1], i]);
   }
   else if (IS("still")) az_still = true;
   else if (IS("gives")) { for (host_gives_count = 0; host_gives_count + 1 < (int)w.count && host_gives_count < 16; host_gives_count++) host_gives[host_gives_count] = strdup(w[host_gives_count + 1].UTF8String); }

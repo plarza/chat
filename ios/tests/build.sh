@@ -24,7 +24,7 @@ for f in core/*.c core/*.m ui/*.c tests/main.m tests/fake.c tests/host.m "$ENGIN
   case "$f" in "$ENGINE"/*) n=engine;; "$BASE"/*) n=base;; *) n=$(dirname "$f");; esac
   case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac
   o="$O/$n-$(basename "$f").o"; all="$all $o"
-  printf '%s: %s\n\t@touch %s.at; clang %s %s -MMD -MP -MF %s.d -c %s -o %s.new 2>%s.log && touch -r %s.at %s.new && mv %s.new %s || { echo "doesn'"'"'t compile: %s"; grep -m3 error: %s.log; touch %s.bad; }\n' "$o" "$f" "$o" "$F" "$A" "$o" "$f" "$o" "$o" "$o" "$o" "$o" "$o" "$f" "$o" "$o" >> "$M.new"
+  printf '%s: %s\n\t@touch %s.at; clang %s %s -MMD -MP -MT %s -MF %s.d -c %s -o %s.new 2>%s.log && touch -r %s.at %s.new && mv %s.new %s || { echo "doesn'"'"'t compile: %s"; grep -m3 error: %s.log; touch %s.bad; }\n' "$o" "$f" "$o" "$F" "$A" "$o" "$o" "$f" "$o" "$o" "$o" "$o" "$o" "$o" "$f" "$o" "$o" >> "$M.new"
 done   # an object is as old as when its compile began: what was saved meanwhile is compiled again
 printf 'all: %s\n-include %s/*.d\n' "$all" "$O" >> "$M.new"; mv "$M.new" "$M"
 nice make -k -s -j6 -f "$M" all
