@@ -263,7 +263,7 @@ test('a rejected context request leaves the previous search result open', async 
 		const { ui } = await import('/src/lib/client/state.svelte.ts' as string);
 		ui.jump(ui.roomId, id);
 	}, '$missing');
-	await page.getByText('Couldn’t load that message').waitFor({ timeout: 15_000 });
+	await page.getByText('That message isn’t in this chat any more').waitFor({ timeout: 15_000 });
 	const row = page.locator('article[data-event-id]', { hasText: 'a needle in the haystack' });
 	expect(await row.isVisible()).toBe(true);
 	expect(await row.evaluate((el) => {
