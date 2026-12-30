@@ -17,34 +17,42 @@ static Color rim(float a) { return fade(theme.dark ? WHITE : BLACK, (theme.dark 
 
 // ==== one of a few =================================================================================
 
+static const float EDGE = 16;                                 // from a card to what stands on it
 static Spring thumbs[16];
 static int parts_on[16];
 
 static const struct { const char *title, *names[3]; } PART[PARTS] = {
-    [PART_MODE] = {"Mode", {"System", "Light", "Dark"}}, [PART_ROWS] = {"Messages", {"Bubbles", "Rows"}}, [PART_GROUPS] = {"Groups", {"All", "Mentions", "Off"}},
-    [PART_DMS] = {"DMs", {"All", "Mentions", "Off"}}, [PART_WAY] = {"Swipe direction", {"Left", "Right"}}};
-typedef struct { int count; float size, wide, high; bool under; } Fits;   // wide: each; under: they stand below their title, as large text wants it
+    [PART_MODE] = {"Mode", {"System", "Light", "Dark"}}, [PART_ROWS] = {"Style", {"Bubbles", "Rows"}}, [PART_GROUPS] = {"Groups", {"All", "Mentions", "Off"}},
+    [PART_DMS] = {"Direct messages", {"All", "Mentions", "Off"}}, [PART_WAY] = {"Swipe direction", {"Left", "Right"}}};
+static TextStyle words(float size, float weight, Color c) { return (TextStyle){.size = sized(size), .weight = weight, .color = c}; }
+static float line_of(float m, float size) { return m + sized(size) * .355f; }   // the baseline of words whose capitals have their middle there
+typedef struct { int count; float size, high, wide[3], all; bool under; } Fits;   // wide: each, as its word wants it; under: they stand below their title, all alike, as large text wants it
 static Fits part_fits(float w, int g) {
-  Fits f = {.size = sized(14.5f), .high = maxf(34, sized(30))};
-  float most = 0;
-  while (f.count < 3 && PART[g].names[f.count]) most = maxf(most, az_text_width(PART[g].names[f.count++], (TextStyle){.size = f.size, .weight = 620}));
-  f.wide = maxf(most + 22, 48);
-  f.under = f.wide * f.count + az_text_width(PART[g].title, (TextStyle){.size = sized(16.5f), .weight = 520}) + 48 > w;
-  if (f.under) f.wide = (w - 28) / f.count;
-  while (f.size > 10.5f && most + 12 > f.wide) most *= (f.size - .5f) / f.size, f.size -= .5f;
+  Fits f = {.size = sized(14), .high = maxf(32, sized(28))};
+  for (; f.count < 3 && PART[g].names[f.count]; f.count++) f.all += f.wide[f.count] = maxf(az_text_width(PART[g].names[f.count], (TextStyle){.size = f.size, .weight = 590}) + 20, 44);
+  f.under = f.all + az_text_width(PART[g].title, words(17, 400, WHITE)) + 12 + 2 * EDGE > w;
+  if (!f.under) return f;
+  f.all = w - 2 * EDGE;
+  for (int i = 0; i < f.count; i++) {
+    f.wide[i] = f.all / f.count;
+    while (f.size > 10.5f && az_text_width(PART[g].names[i], (TextStyle){.size = f.size, .weight = 590}) + 8 > f.wide[i]) f.size -= .5f;
+  }
   return f;
 }
 float parts_high(float w, int g) {
   Fits f = part_fits(w, g);
-  return f.under ? sized(24) + f.high + 32 : maxf(54, f.high + 20);
+  return f.under ? 12 + sized(24) + 6 + f.high + 14 : maxf(52, f.high + 20);
 }
 void parts_draw(Rect r, int g, int on, bool can, float a, bool live) {
   Fits f = part_fits(r.w, g);
-  float m = f.under ? r.y + r.h - 12 - f.high / 2 : r.y + r.h / 2, title = f.under ? r.y + 12 + sized(18) : m + sized(6);
+  float m = f.under ? r.y + r.h - 14 - f.high / 2 : r.y + r.h / 2, from[4] = {};
   a *= can ? 1 : .38f;
-  az_text(r.x + 18, title, PART[g].title, (TextStyle){.size = sized(16.5f), .weight = 520, .color = fade(theme.fg, a), .max = r.w - 36});
-  Rect track = {r.x + r.w - 14 - f.wide * f.count, m - f.high / 2, f.wide * f.count, f.high};
-  az_fill(track, f.high / 2, fade(theme.active, a));
+  TextStyle title = words(17, 400, fade(theme.fg, a));
+  title.max = r.w - 2 * EDGE;
+  az_text(r.x + EDGE, line_of(f.under ? r.y + 12 + sized(12) : m, 17), PART[g].title, title);
+  Rect track = {r.x + r.w - EDGE - f.all, m - f.high / 2, f.all, f.high};
+  az_fill(track, f.high / 2, fade(theme.fg, (theme.dark ? .12f : .07f) * a));
+  for (int i = 0; i < f.count; i++) from[i + 1] = from[i] + f.wide[i];
   Spring *s = thumbs + g;
   if (parts_on[g] != on + 1) {                                // the first time it stands where it is
     if (!parts_on[g]) *s = (Spring){(float)on, (float)on, 0};
@@ -52,61 +60,70 @@ void parts_draw(Rect r, int g, int on, bool can, float a, bool live) {
     parts_on[g] = on + 1;
     az_wake();
   }
-  float k = 1 - .04f * az_press(SET_PART, g << 4 | on);
-  Rect t = {track.x + s->at * f.wide + 2, track.y + 2, f.wide - 4, f.high - 4};
-  t = (Rect){t.x + t.w * (1 - k) / 2, t.y + t.h * (1 - k) / 2, t.w * k, t.h * k};
-  if (on >= 0) {
+  if (on >= 0) {                                              // it is as wide as what it is on, and between two as wide as is between them
+    float k = 1 - .04f * az_press(SET_PART, g << 4 | on), at = clampf(s->at, 0, f.count - 1), part = at - floorf(at);
+    int i = (int)at, j = i + 1 < f.count ? i + 1 : i;
+    Rect t = {track.x + mixf(from[i], from[j], part) + 2, track.y + 2, mixf(f.wide[i], f.wide[j], part) - 4, f.high - 4};
+    t = (Rect){t.x + t.w * (1 - k) / 2, t.y + t.h * (1 - k) / 2, t.w * k, t.h * k};
     if (!theme.dark) az_shadow((Rect){t.x, t.y + 1, t.w, t.h}, t.h / 2, 4, fade(BLACK, .12f * a));
     az_fill(t, t.h / 2, fade(theme.dark ? mix(theme.floating, .24f, theme.fg) : theme.floating, a));
   }
   for (int i = 0; i < f.count; i++) {
-    float x = track.x + i * f.wide, near = on < 0 ? 0 : clampf(1 - fabsf(s->at - i), 0, 1);
-    az_text(x + f.wide / 2, m + f.size * .35f, PART[g].names[i],
+    float x = track.x + from[i], near = on < 0 ? 0 : clampf(1 - fabsf(s->at - i), 0, 1);
+    az_text(x + f.wide[i] / 2, m + f.size * .355f, PART[g].names[i],
             (TextStyle){.size = f.size, .weight = 560, .color = fade(mix(theme.muted, near, theme.fg), a * (1 - .4f * az_press(SET_PART, g << 4 | i))), .flags = TEXT_CENTER});
     float high = maxf(f.high + 12, 50);
-    if (live && can) az_hot((Rect){x, m - high / 2, f.wide, high}, SET_PART, g << 4 | i, say("%s: %s", PART[g].title, PART[g].names[i]));
+    if (live && can) az_hot((Rect){x, m - high / 2, f.wide[i], high}, SET_PART, g << 4 | i, say("%s: %s", PART[g].title, PART[g].names[i]));
   }
 }
 
 // ==== colours ======================================================================================
+// Eight: what there is without choosing, six that are plainly not one another, and any other from the system's picker.
 
-float swatches_high(void) { return 114; }
-static bool swatch_on(int which, int i) {
-  char out[24];
-  const char *now = which == INK_ACCENT ? looks.accent : which == INK_MINE ? looks.mine : which == INK_THEIRS ? looks.theirs : NULL, *its = swatch_choice(i, out);
-  return its ? same(its, now) : now && *now == '#';
-}
+static const char *const HUES[] = {"p:red", "p:orange", "p:yellow", "p:green", "p:blue", "p:purple", "p:pink"}, *const HUE_NAMES[] = {"Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Pink"};
+enum { DOTS = 8, OWN = DOTS - 1 };
+static int left_out[INK_NAME + 1];                            // of the seven hues, the one that is what there is without choosing; else the last
+static int across(float w) { return w / DOTS >= 38 ? DOTS : DOTS / 2; }
+float swatches_high(float w) { return DOTS / across(w) * 48 + 16; }
 static int name_on = -1;                                      // of INK_NAME, whose choice isn't one of `looks`
-const char *swatch_choice(int i, char out[24]) {
-  Swatch s[16];
-  int n = swatches(&theme, s);
-  if (!i) return "theme";
-  if (i > n) return NULL;
-  snprintf(out, 24, "p:%s", s[i - 1].id);
-  return out;
+static int hue(int which, int i) { return i - 1 + (i - 1 >= left_out[which]); }
+const char *swatch_choice(int which, int i) { return !i ? "theme" : i < OWN ? HUES[hue(which, i)] : NULL; }
+static int swatch_of(int which, const char *choice) {
+  for (int i = 0; i < OWN; i++)
+    if (same(choice ? choice : "theme", swatch_choice(which, i))) return i;
+  return OWN;
 }
+static bool swatch_on(int which, int i) { return swatch_of(which, which == INK_ACCENT ? looks.accent : which == INK_MINE ? looks.mine : looks.theirs) == i; }
 void swatches_draw(Rect r, int which, const char *choice, Color without, float a, bool live) {
-  Swatch s[16];
-  int n = swatches(&theme, s);
-  float cell = (r.w - 16) / 7;
-  for (int i = 0; i <= n + 1; i++) {
-    char id[24];
-    const char *its = swatch_choice(i, id), *name = !i ? "Default" : i <= n ? s[i - 1].name : "Custom";
-    bool own = i == n + 1, on = own ? choice && *choice == '#' : i ? same(choice, its) : !choice || same(choice, "theme");
-    float x = r.x + 8 + (i % 7 + .5f) * cell, y = r.y + 32 + i / 7 * 50, k = 1 - .10f * az_sprung(SET_SWATCH, which << 8 | i), up = az_raised(SET_SWATCH, which << 8 | i, on);
-    if (which == INK_NAME && on) name_on = i;
-    Color c = i ? own ? theme.subtle : s[i - 1].color : without;
-    if (own && on) theme_color(&theme, choice, &c);
-    Rect dot = {x - 15 * k, y - 15 * k, 30 * k, 30 * k};
-    if (own && !on) {
-      az_stroke(dot, 15 * k, 1.5f, fade(theme.line_strong, a));
-      az_icon(AZ_PLUS, x, y, 12, fade(theme.subtle, a));
-    } else {
-      az_fill(dot, 15 * k, fade(c, a));
-      az_stroke(dot, 15 * k, 1, rim(a));
+  left_out[which] = OWN - 1;
+  for (int i = 0; i < OWN; i++) {
+    Color c;
+    if (theme_color(&theme, HUES[i], &c) && fabsf(c.r - without.r) + fabsf(c.g - without.g) + fabsf(c.b - without.b) < .2f) left_out[which] = i;
+  }
+  int columns = across(r.w), on = swatch_of(which, choice);
+  float cell = (r.w - 16) / columns;
+  if (which == INK_NAME) name_on = on;
+  for (int i = 0; i < DOTS; i++) {
+    int id = which << 8 | i;
+    float x = r.x + 8 + (i % columns + .5f) * cell, y = r.y + 32 + i / columns * 48, k = 1 - .10f * az_sprung(SET_SWATCH, id), up = clampf(az_raised(SET_SWATCH, id, on == i), 0, 1);
+    Color c = without;
+    if (i) theme_color(&theme, i < OWN ? swatch_choice(which, i) : choice, &c);
+    if (i && which == INK_NAME) {                             // as it will be read, on this ground
+      char hex[8], on_dark[8], on_light[8];
+      hex_of(c, hex);
+      color_pair(hex, on_dark, on_light);
+      theme_color(&theme, theme.dark ? on_dark : on_light, &c);
     }
-    if (up > .01f) az_stroke((Rect){x - 19 * k, y - 19 * k, 38 * k, 38 * k}, 19 * k, 2, fade(theme.fg, clampf(up, 0, 1) * a));
-    if (live) az_hot((Rect){x - cell / 2, y - 23, cell, 46}, SET_SWATCH, which << 8 | i, name);
+    Rect dot = {x - 14 * k, y - 14 * k, 28 * k, 28 * k};
+    if (i == OWN && on != OWN) {
+      az_fill(dot, 14 * k, fade(theme.fg, .10f * a));
+      az_icon(AZ_PLUS, x, y, 13, fade(theme.muted, a));
+    } else {
+      az_fill(dot, 14 * k, fade(c, a));
+      az_stroke(dot, 14 * k, .5f, rim(a));
+    }
+    if (up > .01f) az_stroke((Rect){x - 18 * k, y - 18 * k, 36 * k, 36 * k}, 18 * k, 2, fade(theme.fg, up * a));
+    if (live) az_hot((Rect){x - cell / 2, y - 24, cell, 48}, SET_SWATCH, id, !i ? "Default" : i < OWN ? HUE_NAMES[hue(which, i)] : "Another colour");
   }
 }
 
@@ -114,8 +131,8 @@ void swatches_draw(Rect r, int which, const char *choice, Color without, float a
 // The conversation's own, laid out by bubble.c as any other: so what is seen here is what will be.
 
 typedef struct { Bubble *two[2]; char of[256]; float high; } Pair;
-static Pair pairs[2];                                         // as wide as the page; as wide as a theme is thought to be
-enum { WHOLE, TINY };
+static Pair pairs[2];                                         // with a reaction to the first, and before it had one
+enum { WHOLE, BARE };
 
 static void pair_free(Pair *p) {
   for (int i = 0; i < 2; i++)
@@ -151,12 +168,12 @@ static Bubble *message(bool mine, const char *text, const char *reaction, Bubble
 static Pair *pair(int which, float w) {
   Pair *p = pairs + which;
   char of[sizeof p->of];
-  BubbleLook k = {.rows = looks.rows, .width = w, .text = which == TINY ? 1 : text_scale};
+  BubbleLook k = {.rows = looks.rows, .width = w, .text = text_scale, .right = text_right};
   snprintf(of, sizeof of, "%d %.1f %.3f %s %s %s", k.rows, (double)w, (double)k.text, reactions[0] ? reactions[0] : "", you()->name ? you()->name : "", you()->face ? you()->face : "");
   if (p->two[0] && !strcmp(of, p->of)) return p;
   pair_free(p);
   memcpy(p->of, of, sizeof of);
-  p->two[0] = message(false, which == TINY ? "New proof?" : "Did you see the new proof?", which == TINY ? NULL : reactions[0], k);
+  p->two[0] = message(false, "Did you see the new proof?", which == BARE ? NULL : reactions[0], k);
   p->two[1] = message(true, "Reading it now", NULL, k);
   p->high = bubble_high(p->two[0]) + bubble_high(p->two[1]);
   return p;
@@ -169,113 +186,113 @@ static void pair_draw(const Pair *p, float x, float y, float a) {
 }
 
 float preview_high(float w) { return pair(WHOLE, w)->high + 24 + 12; }
+static Rect stage(Rect r, float high, float a) {              // the conversation's own ground
+  Rect card = {r.x, r.y, r.w, high};
+  az_fill(card, CORNER, fade(theme.main, a));
+  if (theme.dark) az_stroke(card, CORNER, .5f, fade(theme.line_strong, a));
+  return card;
+}
 void preview_draw(Rect r, float a) {
   Pair *p = pair(WHOLE, r.w);
-  Rect card = {r.x, r.y, r.w, p->high + 24};
-  az_fill(card, CORNER, fade(theme.main, a));
+  Rect card = stage(r, p->high + 24, a);
   az_clip(card);
   pair_draw(p, card.x, card.y + 12, a);
   az_unclip();
-  az_stroke(card, CORNER, 1, fade(theme.line, a));
 }
 
 // ---- themes
 enum { ACROSS = 3 };
-static const float APART = 12, SMALL = .5f;
-static float tile_wide(float w) { return (w - APART * (ACROSS - 1)) / ACROSS; }
-static float tile_high(float w) { return maxf(tile_wide(w) * .75f, 80); }
+static const float APART = 12;
+static float tile_wide(float w) { return (w - 2 * EDGE - APART * (ACROSS - 1)) / ACROSS; }
+static float tile_high(float w) { return roundf(tile_wide(w) * .72f); }
+static float tile_step(float w) { return tile_high(w) + 6 + sized(18) + 12; }
 float themes_high(float w, bool dark) {
   int n;
   themes(dark, &n);
-  int rows = (n + ACROSS - 1) / ACROSS;
-  return rows * tile_high(w) + (rows - 1) * APART + 6;
+  return EDGE + (n + ACROSS - 1) / ACROSS * tile_step(w) - 2;
 }
 void themes_draw(Rect r, bool dark, float a, bool live) {
   int n;
   const Theme *all = themes(dark, &n);
-  float w = tile_wide(r.w), h = tile_high(r.w);
+  float w = tile_wide(r.w), h = tile_high(r.w), step = tile_step(r.w);
   const char *chosen = dark ? looks.dark : looks.light;
   Theme mine = theme;
-  Pair *p = pair(TINY, w / SMALL);
   for (int i = 0; i < n; i++) {
     int id = dark << 8 | i;
-    float in = az_sprung(SET_THEME, id), k = 1 - .03f * in, up = az_raised(SET_THEME, id, !strcmp(chosen, all[i].id));
-    Rect at = {r.x + i % ACROSS * (w + APART), r.y + 3 + i / ACROSS * (h + APART), w, h}, to = {at.x + w * (1 - k) / 2, at.y + h * (1 - k) / 2, w * k, h * k};
-    if (az_clipped(at).h <= 0) continue;
+    float up = clampf(az_raised(SET_THEME, id, !strcmp(chosen, all[i].id)), 0, 1), k = 1 - .03f * az_sprung(SET_THEME, id);
+    Rect at = {r.x + EDGE + i % ACROSS * (w + APART), r.y + EDGE + i / ACROSS * step, w, h}, to = {at.x + w * (1 - k) / 2, at.y + h * (1 - k) / 2, w * k, h * k};
+    if (az_clipped((Rect){at.x, at.y, w, step}).h <= 0) continue;
+    // What is said to you and what you say, in its colours: words so small would only be noise.
     Looks l = looks;
     snprintf(dark ? l.dark : l.light, sizeof l.dark, "%s", all[i].id);
-    int card = az_card_begin();
-    theme = theme_with(&l, dark);                             // drawn in that one: it is what would be seen
-    az_fill((Rect){0, 0, w / SMALL, h / SMALL}, 0, fade(theme.main, a));
-    pair_draw(p, 0, (h / SMALL - p->high) / 2, a);
+    theme = theme_with(&l, dark);
+    float high = to.h * .24f, x = to.x + to.w * .11f, y = to.y + to.h * .5f - high - to.h * .05f, wide = to.w * .52f;
+    az_fill(to, 12, fade(theme.main, a));
+    az_fill((Rect){x, y, wide, high}, high / 2, fade(theme.theirs, a));
+    az_fill((Rect){to.x + to.w * .89f - wide * .84f, y + high + to.h * .10f, wide * .84f, high}, high / 2, fade(mine_at(screen_high * .6f), a));
     theme = mine;
-    az_card_end(card, to, 16 * k, SMALL * k, (Vec2){to.x, to.y});
-    az_stroke(to, 16 * k, 1, fade(theme.line, a));
-    if (up > .01f) az_stroke((Rect){to.x - 3, to.y - 3, to.w + 6, to.h + 6}, 19, 2, fade(theme.fg, clampf(up, 0, 1) * a));
-    if (live) az_hot(at, SET_THEME, id, all[i].name);
+    az_stroke(to, 12, .5f, rim(a));
+    if (up > .01f) az_stroke((Rect){to.x - 4, to.y - 4, to.w + 8, to.h + 8}, 16, 2, fade(theme.accent, up * a));
+    TextStyle t = words(13, 400, fade(mix(theme.subtle, up, theme.fg), a));
+    while (t.size > 10.5f && az_text_width(all[i].name, t) > w + 6) t.size -= .5f;
+    t.flags = TEXT_CENTER, t.max = w + 8;
+    az_text(at.x + w / 2, at.y + h + 6 + sized(9) + t.size * .355f, all[i].name, t);
+    if (live) az_hot((Rect){at.x, at.y, w, step - 6}, SET_THEME, id, all[i].name);
   }
 }
 
 // ==== what a finger does ===========================================================================
+// Shown on the conversation's own bubbles, once, by a finger that can be seen: it draws the message aside, and then touches it twice.
 
-static struct { bool on; float t; Spring pull, press, react; int felt; } show;
-static const float PULL = 56, TIMES[] = {.256f, .768f, 1.28f, 1.408f};   // it goes aside, comes back, is touched, and has its reaction
+static struct { bool on, reacted; float t; Spring pull, press, room; } show;   // room: for the reaction, that the next message makes
+static const float PULL = 64, LANE = 64;                      // as in a conversation (talk_page.c)
+static const float TAKES = .512f, LETS_GO = 1.024f, FIRST = 1.792f, SECOND = 1.984f, TOUCHES = .096f, ENDS = 2.56f;
 
 void gestures_play(void) {
   show = (typeof(show)){.on = true};
   az_wake();
 }
+static float shown_time(void) { return show.t + (prefs.swipe_to_reply ? 0 : FIRST - TAKES); }   // what is off isn't waited for
 static bool gestures_step(float dt) {
   if (!show.on) return false;
   show.t += dt;
-  bool aside = prefs.swipe_to_reply && show.t > TIMES[0] && show.t < TIMES[1], twice = prefs.double_tap;
-  float from = prefs.swipe_to_reply ? 0 : TIMES[2] - TIMES[0], t = show.t + from;
+  float t = shown_time();
+  bool aside = prefs.swipe_to_reply && t > TAKES && t < LETS_GO, twice = prefs.double_tap;
   show.pull.to = aside;
-  show.press.to = twice && t > TIMES[2] && t < TIMES[3];
-  show.react.to = twice && t > TIMES[3];
-  bool moves = az_moves(&show.pull, dt, aside ? AZ_FEEL_MOVE : AZ_FEEL_LIVELY);
-  moves |= az_moves(&show.press, dt, AZ_FEEL_PRESS);
-  moves |= az_moves(&show.react, dt, AZ_FEEL_LIVELY);
-  return show.on = moves || t <= TIMES[3] + .1f;
-}
-static const char *const SAID_BY[2] = {"Did you see the new proof?", "Reading it now"};
-static float said_high(void) { return ceilf(sized(18)) + 16; }
-float gestures_high(void) { return 32 + said_high() * 2 + 10 + 14 + 12; }
-void gestures_draw(Rect r, float a) {
-  Rect card = {r.x, r.y, r.w, r.h - 12};
-  float h = said_high(), y = card.y + 16, dir = prefs.reply_rightwards ? 1 : -1, pull = show.pull.at, react = prefs.double_tap ? show.react.at : 0;
-  if (!show.on && prefs.double_tap) react = 1;                // at rest it stands as it ends
-  az_fill(card, CORNER, fade(theme.main, a));
-  TextStyle t = {.size = sized(15), .weight = 420};
-  while (t.size > 10.5f && az_text_width(SAID_BY[0], t) + 24 > card.w - 56) t.size -= .5f;
-  az_clip(card);
-  for (int i = 0; i < 2; i++) {
-    float w = az_text_width(SAID_BY[i], t) + 24, x = i ? card.x + card.w - 16 - w : card.x + 16, k = i ? 1 - .06f * show.press.at : 1;
-    Rect b = {x + w * (1 - k) / 2, y + h * (1 - k) / 2, w * k, h * k};
-    if (!i) {
-      float in = clampf(pull, 0, 1), cx = dir < 0 ? x + w - 15 + 6 : x + 15 - 6;
-      if (in > .01f) {
-        az_fill((Rect){cx - 15 * in, y + h / 2 - 15 * in, 30 * in, 30 * in}, 15 * in, fade(theme.active, in * a));
-        az_icon(AZ_REPLY, cx, y + h / 2, 14 * in, fade(theme.muted, in * a));
-      }
-      b.x += pull * PULL * dir;
-    }
-    az_fill(b, 18, fade(i ? theme.mine : theme.theirs, a));
-    TextStyle u = t;
-    u.size *= k;
-    u.color = fade(i ? theme.mine_fg : theme.theirs_fg, a);
-    az_text(b.x + 12 * k, b.y + b.h / 2 + u.size * .35f, SAID_BY[i], u);
-    if (i && react > .01f) {
-      float s = mixf(.2f, 1, react), e = clampf(react, 0, 1) * a, cx = b.x + 8, cy = b.y + b.h + 3;
-      Rect pill = {cx - 15 * s, cy - 11 * s, 30 * s, 22 * s};
-      az_fill(pill, pill.h / 2, fade(theme.main, e));
-      az_stroke(pill, pill.h / 2, 1, fade(theme.line, e));
-      kit_emoji(reactions[0], cx, cy, 14 * s, e);
-    }
-    y += h + 10;
+  show.press.to = aside || (prefs.swipe_to_reply && t > TAKES - .128f && t <= TAKES) || (twice && ((t > FIRST && t < FIRST + TOUCHES) || (t > SECOND && t < SECOND + TOUCHES)));
+  if (twice && t > SECOND + TOUCHES && !show.reacted) {
+    show.reacted = true;
+    if (pairs[BARE].two[0] && pairs[WHOLE].two[0]) bubble_news(pairs[BARE].two[0], pairs[WHOLE].two[0]);   // it comes up as it does there
   }
+  bool moves = az_moves(&show.pull, dt, aside ? AZ_FEEL_MOVE : AZ_FEEL_LIVELY);
+  moves |= az_moves(&show.press, dt, AZ_FEEL_QUICK);
+  show.room.to = show.reacted;
+  moves |= az_moves(&show.room, dt, AZ_FEEL_ROW);
+  return show.on = moves || t <= ENDS;
+}
+float gestures_high(float w) { return preview_high(w); }
+void gestures_draw(Rect r, float a) {
+  Pair *after = pair(WHOLE, r.w), *before = pair(BARE, r.w);
+  Rect card = stage(r, after->high + 24, a);
+  bool reacted = prefs.double_tap && (!show.on || show.reacted);   // at rest it stands as it ends
+  const Bubble *b = reacted ? after->two[0] : before->two[0];
+  float dir = prefs.reply_rightwards ? 1 : -1, by = show.pull.at * PULL * dir, y = card.y + 12, foot = y + mixf(bubble_high(before->two[0]), bubble_high(after->two[0]), show.on ? show.room.at : prefs.double_tap), part = clampf(show.pull.at, 0, 1);
+  Rect lift = bubble_lift(b, NULL);
+  float m = y + lift.y + lift.h / 2;
+  AzMark mark = az_mark();                                    // only to look at
+  az_clip(card);
+  if (part > .02f) {
+    float side = dir < 0 ? r.x + r.w - LANE / 2 : r.x + LANE / 2, scale = .4f + .6f * part, full = show.pull.at * PULL > 55;
+    az_fill((Rect){side - 17 * scale, m - 17 * scale, 34 * scale, 34 * scale}, 17 * scale, fade(mix(theme.active, full, theme.accent), part * a));
+    az_icon(AZ_REPLY_FILL, side, m, 18 * scale, fade(mix(theme.fg, full, theme.accent_fg), part * a));
+  }
+  bubble_draw(b, r.x + by, y, a, -1);
+  bubble_draw(after->two[1], r.x, foot, a, -1);
+  float in = clampf(show.press.at, 0, 1), d = 30 * (1.25f - .25f * in);
+  Rect finger = {r.x + lift.x + lift.w / 2 + by - d / 2, m - d / 2, d, d};
+  if (in > .01f) az_fill(finger, d / 2, fade(theme.fg, .22f * in * a)), az_stroke(finger, d / 2, 1.5f, fade(theme.fg, .45f * in * a));
   az_unclip();
-  az_stroke(card, CORNER, 1, fade(theme.line, a));
+  az_unmark(mark);
 }
 
 // ==== the icon on the Home Screen ==================================================================
@@ -316,14 +333,17 @@ void icon_pick(int i) {
   host_icon(ICONS[i].id);
 }
 void icons_read(void) { icon_now = -1; }
-float icons_high(void) { return 32 + 70; }
+float icons_high(void) { return EDGE + 64 + 8 + sized(18) + 14; }
 void icons_draw(Rect r, float a, bool live) {
-  float cell = (r.w - 24) / 4;
+  float cell = r.w / ICON_COUNT;
   for (int i = 0; i < ICON_COUNT; i++) {
-    float x = r.x + 12 + (i + .5f) * cell, y = r.y + r.h / 2, k = 1 - .05f * az_sprung(SET_ICON, i), half = 31 * k, round = 62 * .2237f * k, up = az_raised(SET_ICON, i, icon_on() == i);
+    float x = r.x + (i + .5f) * cell, y = r.y + EDGE + 32, k = 1 - .05f * az_sprung(SET_ICON, i), half = 32 * k, round = 64 * .2237f * k, up = clampf(az_raised(SET_ICON, i, icon_on() == i), 0, 1);
     az_photo(icon_picture(i), (Rect){x - half, y - half, half * 2, half * 2}, &(AzPhoto){.round = AZ_ROUND(round), .alpha = a, .ground = theme.active});
-    if (up > .01f) az_stroke((Rect){x - half - 4, y - half - 4, half * 2 + 8, half * 2 + 8}, round + 4, 2.5f, fade(theme.fg, clampf(up, 0, 1) * a));
-    if (live) az_hot((Rect){x - cell / 2, y - 37, cell, 74}, SET_ICON, i, say("%s icon", ICONS[i].name));   // no names under them: the ring says which is yours
+    if (up > .01f) az_stroke((Rect){x - half - 4, y - half - 4, half * 2 + 8, half * 2 + 8}, round + 4, 2, fade(theme.accent, up * a));
+    TextStyle t = words(13, 400, fade(mix(theme.subtle, up, theme.fg), a));
+    t.flags = TEXT_CENTER, t.max = cell - 8;
+    az_text(x, line_of(y + 32 + 8 + sized(9), 13), ICONS[i].name, t);
+    if (live) az_hot((Rect){r.x + i * cell, r.y, cell, r.h}, SET_ICON, i, say("%s icon", ICONS[i].name));
   }
 }
 

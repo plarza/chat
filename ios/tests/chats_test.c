@@ -274,42 +274,34 @@ int main(int argc, char **argv) {
   rest();
   IS(place("New chat").w > 0 && place("Photos").w <= 0);
 
-  // ---- into a chat from a field nothing was written in: the spaces come back, but the list isn't seen to jump
+  // ---- searched, the list leaves where it stands, and is there again as it was
   first = place("proofs").y;
   tap("Search");
-  float folded = place("proofs").y;
-  IS(first - folded > 56 && place("Agora").w <= 0);
-  r = place("proofs");
-  touch(AZ_TOUCH, 200, r.y + 32), frame(NULL), touch(AZ_UP, 200, r.y + 32);
-  int seen = 0, jumped = 0;
-  for (int i = 0; i < 120; i++) {
-    frame(NULL);
-    h = az_hots(&hots);                                       // also what lies under the chat already
-    for (int k = 0; k < hots; k++)
-      if (h[k].what == IN_CHATS && h[k].label && !strncmp(h[k].label, "proofs", 6)) seen++, jumped += fabsf(h[k].r.y - folded) > .5f;
-  }
-  IS(at_chat() && seen > 4 && !jumped);
-  az_lock(), az_back(), az_unlock();
-  for (int i = 0; i < 120; i++) {
-    frame(NULL);
-    h = az_hots(&hots);
-    for (int k = 0; k < hots; k++)
-      if (h[k].what == IN_CHATS && h[k].label && !strncmp(h[k].label, "proofs", 6)) jumped += fabsf(h[k].r.y - first) > .5f;
-  }
-  IS(!jumped && !at_chat() && place("proofs").y == first && place("Agora").w > 0);
+  IS(place("proofs").w <= 0 && place("Agora").w <= 0);
+  tap("Stop searching");
+  rest();
+  IS(place("proofs").y == first && place("Agora").w > 0);
 
   // ---- a new chat
   fake_did_clear();
   tap("New chat");
   IS(place("Start").w <= 0);                                  // with nobody
-  tap("mira, @mira");
-  tap("Start");
+  tap("mira, @mira");                                         // one touch, and it is the chat with them
   IS(did("dmRoom"));
   IS(at_chat() != NULL);
   back();
   tap("New chat");
+  tap("New group");
+  tap("mira, @mira");
+  tap("tobi, @tobi");
+  IS(place("Start group").w > 0 && place("Group name").w > 0);
+  tap("Remove tobi");
+  IS(place("Start group").w <= 0 && place("Start chat").w > 0);
+  tap("Back");
+  IS(place("Start").w <= 0 && place("New group").w > 0);      // and nobody is picked any more
   az_lock(), az_sheet_close(), open_new_chat(), az_unlock();  // again, while the one before still goes
   rest();
+  tap("New group");
   tap("Name or @address");
   types("@somebody:new.org");
   tap("somebody, @somebody:new.org");
@@ -333,27 +325,27 @@ int main(int argc, char **argv) {
   az_unlock();
   rest();
   fake_did_clear(), fake_fail("forward", "You may not write there");
+  IS(place("Send to").w <= 0);                                // to nobody yet
+  tap("mira");
+  IS(place("mira, Selected").w > 0 && !count(fake_did, "forward {"));   // picking sends nothing
   tap("Send to mira");
-  IS(place("Send to mira").w > 0 && place("Sent to mira").w <= 0 && place("Cancel").w > 0);
-  IS(count(fake_did, "forward {") == 1);
+  IS(az_sheets() == 1 && place("mira, Selected").w > 0 && count(fake_did, "forward {") == 1);   // it didn't go: it is still picked
   tap("Send to mira");
-  IS(place("Sent to mira").w > 0 && place("Done").w > 0 && count(fake_did, "forward {") == 2);
-  tap("Sent to mira");
-  IS(count(fake_did, "forward {") == 2);                      // it is there: not twice
-  tap("Done");
+  IS(!az_sheets() && count(fake_did, "forward {") == 2);
   // Several, one of which doesn't go: only that one is sent again.
   az_lock(), open_forward_many("!proofs:example.org", three, 3), az_unlock();
   rest();
   fake_did_clear(), fake_fail("forward", "You may not write there");
+  tap("tobi");
   tap("Send to tobi");
   IS(place("Send to tobi").w > 0 && count(fake_did, "forward {") == 3);
   fake_did_clear();
   tap("Send to tobi");
-  IS(place("Sent to tobi").w > 0 && count(fake_did, "forward {") == 1 && did(three[0]->m.event));
-  tap("Done");
+  IS(!az_sheets() && count(fake_did, "forward {") == 1 && did(three[0]->m.event));
   // The picker is closed before the answer is there: nothing of it is touched any more.
   az_lock(), open_forward("!proofs:example.org", three[1]), az_unlock();
   rest();
+  tap("mira");
   fake_fail("forward", "You may not write there");
   r = place("Send to mira");
   touch(AZ_TOUCH, 200, r.y + 20), frame(NULL), touch(AZ_UP, 200, r.y + 20);

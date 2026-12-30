@@ -1,5 +1,6 @@
 // One chat's messages, searched where they are kept; and the filters every search has: who, when and what.
 #include "chats.h"
+#include "info.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -259,7 +260,6 @@ static struct {
   char *room;                                                 // NULL: it isn't open
   char query[256];
   uint64_t is;                                                // another number for each time it is opened
-  bool leaves;                                                // it is on its way out, and another may be opened already
   Search *search;
   Found left;                                                 // what is still seen as the sheet goes, once the chat has taken the search over
   Sifter sifter;
@@ -285,9 +285,6 @@ static void typed(const char *text, bool done) {
   az_copy_text(at.query, sizeof at.query, text);
   ask_for();
 }
-static void leaves(void *of) {
-  if ((uint64_t)(uintptr_t)of == at.is) at.leaves = true;
-}
 static void gone(void *of) {
   if ((uint64_t)(uintptr_t)of != at.is) return;
   if (az_typing_is(FIELD)) az_type_end();
@@ -301,59 +298,55 @@ static void gone(void *of) {
 }
 
 static void draw(void *of, float w, float h, Rect safe) {
-  put_fill((Rect){0, 0, w, h}, 0, theme.main);
+  Color ground = detail_ground();
+  put_fill((Rect){0, 0, w, h}, 0, ground);
   if (!at.room || (uint64_t)(uintptr_t)of != at.is) return;
   mirror_wide = w;
-  float field = maxf(BAR, sized(16) + 26), y = 20, chips_at = y + field + 4, top = chips_at + sifter_high() + 4, below = maxf(az_keyboard(), h - safe.y - safe.h), high = hit_high();
+  float foot = h - safe.y - safe.h, edge = maxf(foot, az_keyboard()), field = maxf(BAR, sized(16) + 26), top = safe.y + DETAIL_BAR, high = hit_high() + 12;
+  Stands stands = kit_stands(edge, foot);
+  float field_y = h - edge - stands.over - field, chips_at = field_y - 4 - sifter_high(), below = h - chips_at;
   const Found *f = at.search ? search_found(at.search) : &at.left;
-  Rect view = {0, top, w, h - top};
-  az_clip_soft(view, at.scroll.at);
-  float y0 = top - at.scroll.at, all = f->count * high;
-  for (int i = (int)maxf(at.scroll.at / high, 0); i < f->count; i++) {
-    Rect r = {8, y0 + i * high, w - 16, high};
+  float y0 = top - at.scroll.at, all = f->count * high, x = MARGIN, wide = w - 2 * MARGIN;
+  if (f->count) put_fill((Rect){x, y0, wide, all}, CORNER, az_menu_group);
+  for (int i = (int)maxf(-y0 / high, 0); i < f->count; i++) {
+    Rect r = {x, y0 + i * high, wide, high};
     if (r.y > h) break;
-    hit_draw(f->hits[i], at.query, false, r, 1, RS_HIT, i);
+    hit_draw(f->hits[i], at.query, false, (Rect){r.x + 8, r.y + 2, r.w - 16, r.h - 4}, 1, RS_HIT, i);
+    if (i < f->count - 1) put_fill((Rect){x + 80, r.y + high - .5f, wide - 96, .5f}, 0, theme.line);
   }
-  float end = y0 + all;
+  float end = y0 + all, middle = safe.y + safe.h * .2f;
   if (f->failed) {
-    TextStyle t = set(15, 600, theme.fg);
+    TextStyle t = set(17, 400, theme.accent);
     t.flags = TEXT_CENTER;
     const char *s = "Search failed. Try again";
-    float wide = az_text_width(s, t) + 36, tall = maxf(44, sized(15) + 26);
-    Rect r = {w / 2 - wide / 2, end + 12, wide, tall};
-    put_fill(r, tall / 2, mix(theme.raised, az_press(RS_AGAIN, 0), theme.active));
+    float broad = az_text_width(s, t) + 36, tall = maxf(50, sized(17) + 28);
+    Rect r = {w / 2 - broad / 2, end + 12, broad, tall};
+    put_fill(r, tall / 2, mix(az_menu_group, az_press(RS_AGAIN, 0), theme.active));
     put_text(w / 2, r.y + tall / 2 + t.size * .352f, s, t);
     put_hot(r, RS_AGAIN, 0, s);
     all += tall + 24;
-  } else if (finds() && !f->count && f->arriving) {
-    TextStyle t = set(13, 430, theme.subtle);
-    t.flags = TEXT_CENTER;
-    put_text(w / 2, end + 20 + sized(13), "Older messages are still arriving", t);
-  } else if (finds() && !f->count && !f->looking) kit_empty(w, end + 40, AZ_SEARCH, "No results", NULL);
-  az_unclip();
-  az_scroll_area(&at.scroll, view, all + 24 + below - view.h);
-  az_keyboard_follows(view);
-  if (at.search && f->more && at.scroll.at > all - 2 * view.h) search_more(at.search);
-  az_behind((Rect){0, y, w, field});                          // the sheet itself, and not what lies under it
-  look_field((Rect){MARGIN, y, w - 2 * MARGIN - BAR - 8, field}, FIELD, at.query, "Search messages", 1, RS_FIELD, RS_CLEAR);
-  float x = w - MARGIN - BAR, m = y + field / 2;
-  put_piece((Rect){x, m - BAR / 2, BAR, BAR}, RS_CLOSE, 0, 1);
-  put_icon(AZ_X, x + BAR / 2, m, 15, theme.fg);
-  put_hot((Rect){x, m - BAR / 2, BAR, BAR}, RS_CLOSE, 0, "Close");
+  } else if (finds() && !f->count && f->arriving) kit_empty(w, middle, AZ_SEARCH, "Nothing yet", "Older messages are still arriving.");
+  else if (finds() && !f->count && !f->looking) kit_empty(w, middle, AZ_SEARCH, aza_trim(aza_str(at.query)).length ? say("No “%s” here", at.query) : "Nothing here", NULL);
+  az_scroll_area(&at.scroll, (Rect){0, 0, w, h}, top + all + 20 + below - h);
+  az_keyboard_follows((Rect){0, top, w, chips_at - top});
+  if (at.search && f->more && at.scroll.at > all - 3 * h) search_more(at.search);
+  az_wash_out((Rect){0, chips_at - 40, w, h - chips_at + 40}, h - chips_at - sifter_high() / 2, ground, 1, true);
+  detail_bar("Search", &at.scroll, 1, 0, w, safe);
+  az_behind((Rect){0, chips_at - 4, w, h - chips_at + 4});
   sifter_draw(&at.sifter, at.query, chips_at, w, 1, RS_SIFT);
+  look_field((Rect){stands.side, field_y, w - 2 * stands.side, field}, FIELD, at.query, "Search messages", 1, RS_FIELD, RS_CLEAR);
 }
 
 void open_room_search(const char *id) {
   static uint64_t times;
-  if (at.room && !at.leaves) return;
   char *own = strdup(id);
-  if (at.room) gone((void *)(uintptr_t)at.is);
+  if (at.room) gone((void *)(uintptr_t)at.is);                // one that is still on its way out
   at.room = own;
   at.is = ++times;
   at.search = search_new();
   at.sifter.room = at.room;
   at.sifter.changed = sifted;
-  az_sheet_open((AzSheetPage){.name = "Search", .draw = draw, .gone = gone, .back = leaves, .of = (void *)(uintptr_t)at.is});
+  detail_push((AzPage){"Search", draw, NULL, gone, (void *)(uintptr_t)at.is});
   az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
 }
 void roomsearch_act(AzHot h) {
@@ -365,7 +358,6 @@ void roomsearch_act(AzHot h) {
     if (az_typing_is(FIELD)) az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
     ask_for();
     break;
-  case RS_CLOSE: az_sheet_close(); break;
   case RS_AGAIN:
     if (at.search) search_more(at.search);
     break;
@@ -380,7 +372,6 @@ void roomsearch_act(AzHot h) {
     char *room_ = strdup(at.room);
     at.search = NULL;
     az_type_end();
-    az_sheet_close();
     chat_results(room_, s, h.n);
     free(room_);
     break;
@@ -393,7 +384,7 @@ uint64_t roomsearch_which(int what, int n) {
 }
 static void account_ended(void) {
   forget_known();
-  if (at.room) az_sheet_close();
+  
 }
 void roomsearch_start(void) {
   ui_typed(FIELD, typed);

@@ -52,7 +52,7 @@ typedef struct {
   bool busy;
   const char *step;                                           // in words, while busy; or NULL
   int64_t done, of;                                           // of the messages' keys; `of` 0: not known
-  const char *key;                                            // just made, until it was put away; never to be shown or written anywhere
+  const char *key;                                            // just made, until it was put away: shown on its own page until then, and never written anywhere
   uint64_t turn;
 } KeyMade;
 const KeyMade *key_made(void);

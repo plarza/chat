@@ -309,6 +309,7 @@ static void viewer_check(void) {
   fake_say_as("!quantum:example.org", "{\"who\":\"kai\",\"kind\":\"video\",\"file\":\"words.mp4\",\"source\":\"mxc://demo/words.mp4\",\"thumb\":\"mxc://demo/lorenz.png\",\"w\":64,\"h\":64,\"lasts\":40000}");
   az_lock(), go_chat("!quantum:example.org", NULL), az_unlock(), rest(2);
   if (there("Jump to the latest")) touched("Jump to the latest");
+  else if (there("1 new message")) touched("1 new message");
   host_forget_all();
   touched("Open the video");
   HOLDS(strstr(host_did, "routes 1"), "%s", host_did);
@@ -426,7 +427,7 @@ static void bench_emoji(void) {
   printf("%-34s %d of 640 frames\n", "  something was missing in", missing), missing = 0;
   bench("the emoji, thrown again", 640, thrown);
   printf("%-34s %d of 640 frames\n", "  something was missing in", missing);
-  const char *hots[] = {"Flags", "Food & drink", "Symbols", "Animals & nature"};
+  const char *hots[] = {"Symbols & flags", "Food & drink", "Activities & objects", "Animals & nature"};
   missing = 0;
   for (int i = 0; i < 4; i++) { float x, y; if (at(hots[i], &x, &y)) tap(x, y); for (int k = 0; k < 40; k++) frame(1 / 120.f, true, nil, NULL, NULL), missing += photo_pending() > 0, usleep(6000); }
   printf("%-34s %d of 160 frames\n", "groups gone to, something missing", missing);

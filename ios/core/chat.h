@@ -158,7 +158,7 @@ typedef enum {                                                // as the engine n
 typedef struct { const char *source; int w, h; bool moves; const char *blur; } Media;   // source: what chat_media takes; NULL: none
 typedef struct { const char *key; bool mine; const char *const *who; int count; } Reaction;
 typedef struct { const char *who, *name, *face; int64_t at; } Reader;
-typedef struct { const char *event, *who, *name, *text, *still; bool ready; } Quote;
+typedef struct { const char *event, *who, *name, *text, *still; int w, h; bool ready; } Quote;   // still: the picture it was, w by h where that is known
 typedef struct Message {
   const char *event, *txn, *who, *name, *face;
   int64_t at;

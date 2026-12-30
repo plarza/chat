@@ -67,7 +67,7 @@ static void reads(void) {
   }
   AZA_EACH(j, keep_json(&a, "emoji.recent")) {
     AzaStr s = aza_json_str(j);
-    if (!s.length || s.length >= sizeof *recent || aza_starts(s, AZA_STR("mxc://")) || recent_n == RECENT) continue;
+    if (!s.length || s.length >= sizeof *recent || recent_n == RECENT) continue;
     memcpy(recent[recent_n], s.at, s.length + 1);
     recent_n++;
   }

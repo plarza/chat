@@ -14,7 +14,7 @@ enum { FIELD = IN_WRITE, PLUS, FACES, SEND, STOP, DROP, QUOTED, UNQUOTE, TILE, U
 enum { SLOTS = 4, EACH = 4096, MOST_PHOTOS = 16, MOST_RECENT = 64, MOST_FOUND = 8, ROWS = 4 };
 static const float INSIDE = 17;                               // from the card's side to what is written
 static const float ICONS = 22, WORDS = 48;                    // the card's two columns: what can be touched is centred on the first, words begin at the second
-static const float TILE_SIDE = 72, TRAY = 82, TAIL = 32, OVER_KEYS = 8, ABOVE = 4;
+static const float TILE_SIDE = 72, TRAY = 82, TAIL = 32, ABOVE = 4;
 static const float LOCKS = 64, THROWS = 96;                   // points up and to the left while the microphone is held
 static const uint64_t HELD = 256;                             // ms: a shorter touch of the microphone is a tap
 
@@ -487,7 +487,7 @@ static void may_see(void *of, bool yes) {
 
 // ---- in the keyboard's place
 
-static float ways_high(void) { return maxf(72, 40 + sized(12.5f) * 1.6f); }
+static float ways_high(void) { return maxf(44, sized(15) + 27); }
 static float panel_high(float foot, float h) {                // as the keyboard, where there are photos to fill it; else as high as what is on it
   float least = 8 + ways_high() + GAP + (recent.may_ask ? 48 + GAP : 0) + foot;
   return recent.count ? maxf(keys_high > 0 ? keys_high : minf(h * .40f, 336), least + 64) : least;
@@ -743,6 +743,10 @@ static void draw_tray(Writing *w, float x, float y, float wide, float alpha) {
   w->files.end = maxf(all_of_it - wide, 0);
 }
 
+static void draw_plus(float x, float y, float size, float turn, Color c) {   // one sign: turned by an eighth it closes what it opened
+  az_bar((Rect){x - size / 2, y - 1.1f, size, 2.2f}, turn, c);
+  az_bar((Rect){x - 1.1f, y - size / 2, 2.2f, size}, turn, c);
+}
 static float quote_high(void) { return maxf(46, sized(26) * 1.25f + 14); }
 static void draw_quote(Writing *w, float x, float y, float wide, float alpha) {
   const Message *m = &w->target->m;
@@ -840,7 +844,7 @@ static int pictures_in(Writing *w, const Draft *d, const char *s, AzEditPicture 
 }
 // The field's words, drawn by us while another page has the system's field.
 static float draw_still(Writing *w, Rect r, const char *text, const AzEditPicture *p, int n, float alpha) {
-  if (!*text) return field_text(r.x, r.y + sized(16.4f), w->hint, 16.5f, 400, fade(theme.subtle, alpha), r.w), sized(20);
+  if (!*text) return field_text(r.x, r.y + sized(17), w->hint, 17, 400, fade(theme.subtle, alpha), r.w), sized(20);
   uint64_t is = aza_hash(aza_str(text)) ^ (uint64_t)n << 56 ^ (uint64_t)(text_scale * 1024);
   if (!w->still || w->still_of != is || w->still_wide != r.w) {
     AzaArena a = {};
@@ -852,7 +856,7 @@ static float draw_still(Writing *w, Rect r, const char *text, const AzEditPictur
       if (i < n) runs[count++] = (AzRun){.text = "", .picture = p[i].picture}, at = p[i].to;
     }
     az_rich_drop(w->still);
-    w->still = az_rich(runs, count, (AzSet){.size = sized(16.5f), .weight = 400, .width = r.w});
+    w->still = az_rich(runs, count, (AzSet){.size = sized(17), .weight = 400, .width = r.w});
     w->still_of = is, w->still_wide = r.w;
     aza_arena_free(&a);
   }
@@ -915,9 +919,11 @@ static void draw_panel(Writing *w, float wide, float y, float high, float foot, 
   for (int i = 0; i < 3; i++) {
     float in = az_sprung(ways[i].what, N(w, 0)), by = 2 * in;
     Rect r = {x + i * (each + GAP), at, each, tall};
-    az_fill((Rect){r.x + by, r.y + by, r.w - 2 * by, r.h - 2 * by}, 18, fade(mix(theme.sunken, az_press(ways[i].what, N(w, 0)), theme.active), alpha));
-    az_icon(ways[i].icon, r.x + r.w / 2, r.y + tall / 2 - sized(8), 20, fade(theme.fg, alpha));
-    az_text(r.x + r.w / 2, r.y + tall / 2 + sized(19), ways[i].name, (TextStyle){.size = sized(12.5f), .weight = 500, .color = fade(theme.muted, alpha), .flags = TEXT_CENTER, .max = each - 8});
+    az_fill((Rect){r.x + by, r.y + by, r.w - 2 * by, r.h - 2 * by}, r.h / 2 - by, fade(mix(theme.sunken, az_press(ways[i].what, N(w, 0)), theme.active), alpha));
+    TextStyle t = {.size = sized(15), .weight = 500, .color = fade(theme.fg, alpha), .max = each - 48};
+    float words = minf(az_text_width(ways[i].name, t), t.max), from = r.x + (r.w - words - 26) / 2;   // the sign and the word, together in the middle
+    az_icon(ways[i].icon, from + 9, r.y + tall / 2, 18, fade(theme.fg, alpha));
+    az_text(from + 26, r.y + tall / 2 + t.size * .355f, ways[i].name, t);
     az_hot(r, ways[i].what, N(w, 0), ways[i].name);
   }
   at += tall + GAP;
@@ -991,11 +997,12 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   float keys = az_keyboard(), high_panel = panel_high(safe_foot, h);
   if (keys > 128 && !az_keyboard_moves()) keys_high = keys;
   float foot = maxf(maxf(keys, safe_foot), high_panel * maxf(w->panel.at, 0));
-  float x = MARGIN + BAR + GAP, wide = w_ - MARGIN - x, line = maxf(44, sized(16.5f) * 1.1934f + 22), bottom = h - foot - OVER_KEYS;
+  Stands stands = kit_stands(foot, safe_foot);
+  float x = stands.side + BAR + GAP, wide = w_ - stands.side - x, line = maxf(44, sized(17) * 1.1934f + 22), bottom = h - foot - stands.over;
   AzEditPicture *pictures = NULL;
   int count = pictures_in(w, d, text, &pictures);
-  AzEditor e = {.id = ID, .hint = talk_flies() ? "" : w->hint, .size = sized(16.5f), .weight = 400, .ink = theme.fg, .faint = theme.subtle, .accent = theme.accent, .most = 8, .pictures = pictures, .picture_count = count};
-  float width = wide - INSIDE - 88, least = sized(16.5f) * 1.1934f;
+  AzEditor e = {.id = ID, .hint = talk_flies() ? "" : w->hint, .size = sized(17), .weight = 400, .ink = theme.fg, .faint = theme.subtle, .accent = theme.accent, .most = 8, .pictures = pictures, .picture_count = count};
+  float width = wide - INSIDE - 88, least = sized(17) * 1.1934f;
   if ((w->fresh || w->other) && ours) {                       // laid out once unseen: a field that is too low for its words by a frame would scroll them
     int unseen = az_card_begin();
     w->field.to = maxf(line, ceilf(az_editor((Rect){x + INSIDE, 0, width, least}, &e, 0)) + 22);
@@ -1011,15 +1018,16 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   w->found_high.to = found_wants(w, bottom - quote - tray - field - safe.y - BAR - 2 * GAP);
   float found = maxf(w->found_high.at, 0), high = found + quote + tray + field, y = bottom - high;
   Rect card = {x, y, wide, high};
+  bar_tall = high;
 
   Color ground = theme.main;
   kit_melt((Rect){0, y - TAIL, w_, h - y + TAIL}, foot * .7f, ground, true);
   if (w->panel.at > .004f) draw_panel(w, w_, h - foot, foot, safe_foot, alpha * clampf(w->panel.at * 2, 0, 1));
   az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, ground);   // the system moves it with the keyboard
   az_behind((Rect){0, y - 8, w_, high + 16});
-  bar_glass(card, bar_round(high), alpha);
+  bar_glass(card, high <= line + 1 ? high / 2 : -line / 2, alpha);
   float quiet_ = 1 - clampf(w->voice.at, 0, 1);
-  Rect plus = {MARGIN, bottom - line / 2 - BAR / 2.f, BAR, BAR};
+  Rect plus = {stands.side, bottom - line / 2 - BAR / 2.f, BAR, BAR};
   if (quiet_ > .01f) bar_piece(plus, PLUS, N(w, 0), alpha * quiet_);
   az_hot(card, FIELD, N(w, 0), w->hint);                      // anywhere on it that is nothing else is the field
   az_clip(card);
@@ -1052,8 +1060,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   if (quiet > .5f) {
     float open = clampf(w->panel.to ? w->panel.at : 0, 0, 1), k = 1 - .14f * az_sprung(PLUS, N(w, 0));
     az_unclip();
-    az_icon(AZ_PLUS, plus.x + BAR / 2.f, mid, 19 * k * (1 - .4f * open), fade(theme.fg, alpha * (1 - open)));
-    az_icon(AZ_X, plus.x + BAR / 2.f, mid, 16 * k * (.6f + .4f * open), fade(theme.fg, alpha * open));
+    draw_plus(plus.x + BAR / 2.f, mid, 18 * k, PI / 4 * maxf(w->panel.to ? w->panel.at : open, 0), fade(theme.fg, alpha));
     az_hot((Rect){plus.x, bottom - line, BAR, line}, PLUS, N(w, 0), w->panel.to > 0 ? "Close" : "Attach");
     az_clip(card);
     az_icon(AZ_SMILE, x + wide - 66, mid, 18.5f * (1 - .14f * az_sprung(FACES, N(w, 0))), fade(theme.muted, alpha * quiet));
@@ -1080,7 +1087,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   az_unclip();
   az_keyboard_ridden();
   if (held) draw_lock(cx, mid - 24, alpha);
-  return high + OVER_KEYS + ABOVE + foot;
+  return high + stands.over + ABOVE + foot;
 }
 
 void write_focus(bool on) {

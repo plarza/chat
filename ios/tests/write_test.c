@@ -103,6 +103,11 @@ Somebody *crowd_find(const Crowd *c, const char *user) {
 char *state_path(const char *room, const char *type) { return strdup(type); }
 
 Color az_menu_accent;
+Color az_menu_ground, az_menu_group;
+float bar_tall = 44, mirror_wide = 402;
+Color kit_ground;
+bool text_right;
+Stands kit_stands(float edge, float safe_foot) { return (Stands){MARGIN, 8}; }
 void editors_begin(void) {}
 void photo_begin(void) {}
 void stage_begin(void) {}

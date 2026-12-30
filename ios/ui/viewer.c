@@ -258,7 +258,9 @@ static void goes_back(void) {
   az_card_back(&v.card);
   az_wake();
 }
-bool viewer_out(const Message *m) { return v.on && !az_still && m && v.count && event_of(m) && event_of(now_()) && !strcmp(event_of(m), event_of(now_())); }
+
+bool viewer_has(const char *event) { return v.on && !az_still && event && v.count && event_of(now_()) && !strcmp(event, event_of(now_())); }
+bool viewer_out(const Message *m) { return m && viewer_has(event_of(m)); }
 
 // ---- drawing
 
@@ -308,17 +310,18 @@ static void chrome_draws(Rect safe, float a) {
   const Message *m = now_();
   bool video = is_video(m), can = a > .5f;
   AzMark mark = az_mark();
-  float drift = az_still ? 0 : 12 * (1 - clampf(v.shown.at, 0, 1)), top = safe.y + 4 - drift, foot = H - safe.y - safe.h;
+  float top = safe.y + 4, foot = H - safe.y - safe.h;
   az_gradient((Rect){0, 0, W, safe.y + 78}, 0, fade(BLACK, .55f * a), fade(BLACK, 0), 0, 1);
-  az_glass_button(MARGIN + 22, top + 22, 22, AZ_DOWN, 18, a, CLOSE, "Close");
+  az_glass_button(W - MARGIN - 22, top + 22, 22, AZ_CLEAR, 14, a, CLOSE, "Close");
   float room = W - 2 * (MARGIN + 44 + 12);
   TextStyle name = {.size = sized(15), .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER, .max = room}, when = {.size = sized(12), .weight = 400, .color = fade(WHITE, .7f * a), .flags = TEXT_CENTER | TEXT_DIGITS, .max = room};
   az_text(W / 2, top + 19, m->name ? m->name : short_name(m->who), name);
   az_text(W / 2, top + 19 + sized(12) + 5, when_(m), when);
-  if (m->event) az_glass_button(W - MARGIN - 22, top + 22, 22, AZ_MESSAGE_SQUARE_TEXT, 18, a, GO_TO, "Go to message");
+  if (m->event) az_glass_button(MARGIN + 22, top + 22, 22, AZ_MESSAGE_SQUARE_TEXT, 18, a, GO_TO, "Go to message");
 
   // From the foot up: what can be done with it, the video's line, what is written with it.
-  float y = H - maxf(foot, GAP) - 44 + drift, words = 0;
+  Stands at_ = kit_stands(foot, foot);
+  float y = H - foot - at_.over - 44, words = 0;
   TextStyle say_ = {.size = sized(15), .weight = 400, .color = fade(WHITE, a)};
   float step = roundf(say_.size * 1.35f);
   if (m->text && *m->text) words = minf(az_paragraph(MARGIN, 0, W - 2 * MARGIN, m->text, say_, step, false), 4 * step) + 12;
@@ -327,7 +330,7 @@ static void chrome_draws(Rect safe, float a) {
   if (words > 0) az_paragraph_short(MARGIN, y - (video ? 48 : 0) - words, W - 2 * MARGIN, m->text, say_, step, 4);
   if (video && v.film) line_draws(y - 46, a);
   v.foot = H - high + 24;
-  float x = MARGIN + 22, m_ = y + 22;
+  float x = at_.side + 22, m_ = y + 22;
   az_glass_button(x, m_, 22, AZ_SHARE, 18, a, SHARE, "Share");
   az_glass_button(W - x, m_, 22, AZ_DOWNLOAD, 18, a, SAVE, "Save to Photos");
   if (video) {
@@ -449,8 +452,12 @@ static void draws(float w, float h, Rect safe) {
   }
   how.of = of;
   picture(m, p, &how);
-  if (v.going) return az_unmark(mark);                        // what lies under it can be touched already
-
+  // What stands over it comes once the picture is as good as there, and is gone before it leaves: it crosses nothing.
+  float a = clampf(v.shown.at, 0, 1) * ease(v.card.in.at, .9f, 1) * (1 - clampf(away * 8, 0, 1)) * (1 - small);
+  if (v.going) {                                              // what lies under it can be touched already
+    if (a > .004f) chrome_draws(safe, a);
+    return az_unmark(mark);
+  }
   az_hot((Rect){0, 0, w, h}, PICTURE, 0, say("%s from %s, %s", is_video(m) ? "Video" : "Photo", whose(m), moment_of(m->at)));   // which of how many is its value
   const char *whole = whole_of(m);
   bool broke = is_video(m) ? v.failed : whole && az_photo_failed(whole);
@@ -461,7 +468,6 @@ static void draws(float w, float h, Rect safe) {
     MediaComing c = media_film_coming(v.file);
     if (!c.whole && c.length) kit_ring(w / 2, h / 2, 44, (float)((double)c.so_far / (double)c.length), 1);
   }
-  float a = clampf(v.shown.at, 0, 1) * in * (1 - clampf(away * 8, 0, 1)) * (1 - small);
   if (a > .004f) chrome_draws(safe, a);
   else v.foot = H - maxf(h - safe.y - safe.h, 24);
   if (v.film && settled()) film_says(safe, in * (1 - clampf(away * 8, 0, 1)));

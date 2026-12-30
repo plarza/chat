@@ -1,45 +1,57 @@
-// A reaction leaps out of the message it was given to, and a few small ones with it.
+// A reaction leaps out of its place under the message and falls back into it: what is seen in the air is the one that is there in the end.
 #include "talk_page.h"
 
-enum { AT_ONCE = 4, SPARKS = 8 };
-static const float LARGE = 48, LASTS = .72f;                  // drawn at one size and made smaller: a letter of another size in each frame would be cut anew each time
-static struct { char key[256]; float x, y, t; bool on; } all[AT_ONCE];
+enum { AT_ONCE = 4 };
+static const float LARGE = 48, RISES = 40, SMALL = 17;        // drawn at one size and made smaller: a letter of another size in each frame would be cut anew each time
+static struct { char key[256]; Vec2 at; float t; Spring out; bool on, lands; } all[AT_ONCE];
 static int next;
 
 void burst(const char *key, float x, float y) {
   if (az_still || !key || strlen(key) >= sizeof all->key) return;
   typeof(*all) *b = all + next++ % AT_ONCE;
+  *b = (typeof(*all)){.at = {x, y}, .on = true};
   az_copy_text(b->key, sizeof b->key, key);
-  b->x = x, b->y = y, b->t = 0, b->on = true;
   az_wake();
 }
 bool burst_step(float dt) {
+  float up = az_feels[AZ_FEEL_LIVELY].seconds, least = az_feels[AZ_FEEL_TOUCH].seconds;
   bool moving = false;
   for (int i = 0; i < AT_ONCE; i++) {
-    if (!all[i].on) continue;
-    all[i].t += dt;
-    all[i].on = all[i].t < LASTS;
+    typeof(*all) *b = all + i;
+    if (!b->on) continue;
     moving = true;
+    b->t += dt;
+    if (!b->lands && !b->out.to && b->t < least) continue;    // its place is there in a frame or two; if it isn't on the screen, it leaps from the message
+    b->out.to = b->t < up;
+    az_moves(&b->out, dt, b->out.to ? AZ_FEEL_LIVELY : AZ_FEEL_ZOOM_BACK);
+    b->on = b->out.to || b->out.at > .01f;
   }
   return moving;
 }
-static float out(float t) { t = 1 - clampf(t, 0, 1); return 1 - t * t * t; }
-static void one(const char *key, float x, float y, float scale, float alpha) {
-  if (alpha < .01f || scale < .01f) return;
-  int card = az_card_begin();
-  kit_emoji(key, 0, 0, LARGE, alpha);
-  az_card_end(card, (Rect){x - LARGE, y - LARGE, 2 * LARGE, 2 * LARGE}, 0, scale, (Vec2){x, y});
+// Its place, wherever that is by now: the nearest reaction that is the same.
+static void looks_where(typeof(*all) *b) {
+  int n;
+  const AzHot *hots = az_hots(&n);
+  float least = b->lands ? 128 : 512;
+  const char *name = !strncmp(b->key, "mxc://", 6) ? "Custom emoji" : b->key;
+  Vec2 from = b->at;
+  for (int i = 0; i < n; i++) {
+    const AzHot *h = hots + i;
+    if (h->what != HIT_REACTION || !h->label || strncmp(h->label, name, strlen(name))) continue;
+    Vec2 at = {h->r.x + 8 + sized(SMALL) / 2, h->r.y + h->r.h / 2};
+    float far = hypotf(at.x - from.x, at.y - from.y);
+    if (far < least) least = far, b->at = at, b->lands = true;
+  }
 }
 void burst_draw(void) {
   for (int i = 0; i < AT_ONCE; i++) {
-    if (!all[i].on) continue;
-    float t = all[i].t, x = all[i].x, y = all[i].y;
-    for (int k = 0; k < SPARKS; k++) {
-      float turn = -PI / 2 + (k - (SPARKS - 1) / 2.f) * .36f, far = out(t / .5f) * (k & 1 ? 56 : 40), falls = 72 * t * t;
-      one(all[i].key, x + cosf(turn) * far, y - 12 + sinf(turn) * far + falls, (k & 1 ? .20f : .28f) * out(t / .16f), 1 - ease(t, .28f, .56f));
-    }
-    float scale = t < .22f ? mixf(.3f, 1.35f, out(t / .22f)) : t < .40f ? mixf(1.35f, 1, ease(t, .22f, .40f)) : mixf(1, .6f, (t - .40f) / .25f);
-    float up = t < .30f ? 30 * out(t / .30f) : 30 + 16 * clampf((t - .30f) / .35f, 0, 1);
-    one(all[i].key, x, y - up, scale * 34 / LARGE, clampf(t / .05f, 0, 1) * (1 - clampf((t - .45f) / .20f, 0, 1)));
+    typeof(*all) *b = all + i;
+    if (!b->on) continue;
+    looks_where(b);
+    float out = b->out.at, scale = mixf(b->lands ? sized(SMALL) / LARGE : 0, 1, out), y = b->at.y - RISES * out;
+    if (out < .01f || scale < .01f) continue;
+    int card = az_card_begin();
+    kit_emoji(b->key, 0, 0, LARGE, 1);
+    az_card_end(card, (Rect){b->at.x - LARGE, y - LARGE, 2 * LARGE, 2 * LARGE}, 0, scale, (Vec2){b->at.x, y});
   }
 }

@@ -513,6 +513,7 @@ pub fn embedded(cx: &Ctx, event_id: &str) -> Quote {
                 name: profile(&cx.room.rec, &e.sender).0,
                 preview: c.preview(),
                 thumbnail: c.thumbnail().map(str::to_owned),
+                shape: c.shape(),
                 state: QuoteState::Ready,
             }
         }

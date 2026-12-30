@@ -6,7 +6,7 @@ enum {
   CH_ROW = IN_CHATS, CH_HIT, CH_SPACE, CH_ALL, CH_ME, CH_FIELD, CH_ENDS, CH_NEW, CH_VERIFY, CH_JOIN, CH_DECLINE, CH_EVERY, CH_MORE, CH_AGAIN, CH_ADD, CH_START, CH_SIFT, CH_PEEK, CH_GROUND,
   NC_BAR = IN_CHATS + 128, NC_END = NC_BAR + 3, NC_FIELD, NC_CLEAR, NC_NAME, NC_PERSON, NC_CHOSEN, NC_CHAT,
   PK_BAR = IN_CHATS + 192, PK_END = PK_BAR + 3, PK_FIELD, PK_CLEAR, PK_ROW,
-  RS_FIELD = IN_CHATS + 256, RS_CLEAR, RS_HIT, RS_AGAIN, RS_SIFT, RS_CLOSE,
+  RS_FIELD = IN_CHATS + 256, RS_CLEAR, RS_HIT, RS_AGAIN, RS_SIFT,
 };
 // The other files' part in it: chats.c is asked first and passes these on.
 void newchat_act(AzHot h), pick_act(AzHot h), roomsearch_act(AzHot h);

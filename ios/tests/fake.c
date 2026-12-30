@@ -364,8 +364,8 @@ static const char *said(const Msg *m) {
   return m->text && *m->text && m->kind != 11 ? m->text : words[m->kind];
 }
 static void o_quote(Out *o, const Msg *m) {
-  Out q = {.columns = 6};
-  o_text(&q, m->id), o_int(&q, 0), o_text(&q, m->who), o_text(&q, name_of(m->who)), o_text(&q, said(m)), o_text(&q, m->kind == 3 || m->kind == 8 ? m->source : m->thumb);
+  Out q = {.columns = 8};
+  o_text(&q, m->id), o_int(&q, 0), o_text(&q, m->who), o_text(&q, name_of(m->who)), o_text(&q, said(m)), o_text(&q, m->kind == 3 || m->kind == 8 ? m->source : m->thumb), o_int(&q, m->w), o_int(&q, m->h);
   o_list(o, &q);
 }
 static bool jumbo(const char *s) { int n = 0; if (!s) return false; for (; *s; s++) if ((uint8_t)*s < 0x80 || (n += (*s & 0xc0) != 0x80) > 8) return false; return n > 0 && n <= 8 && (uint8_t)s[-1] >= 0x80; }
@@ -827,7 +827,7 @@ ChatTicket chat_call(ChatEngine *e, const char *method, const char *json, ChatDo
   return t;
 }
 static void found(Out *o, const Place *p, const Msg *m) {
-  o_text(o, m->id), o_text(o, p->id), o_text(o, m->who), o_text(o, name_of(m->who)), o_text(o, face_of(m->who)), o_int(o, m->at), o_text(o, m->text), o_null(o), o_text(o, "1");
+  o_text(o, m->id), o_text(o, p->id), o_text(o, m->who), o_text(o, name_of(m->who)), o_text(o, face_of(m->who)), o_int(o, m->at), o_text(o, m->text ? m->text : ""), o_null(o), o_text(o, "1");
 }
 ChatTicket chat_list(ChatEngine *e, const char *method, const char *json, ChatDone done, void *of) {
   char *name = strdup(method), *arg = strdup(json ? json : "");
@@ -849,18 +849,26 @@ ChatTicket chat_list(ChatEngine *e, const char *method, const char *json, ChatDo
       for (int i = 0; i < n; i++) { const char *w = p ? p->people[i] : user_id(people[i]); o_text(&o, w), o_text(&o, name_of(w)), o_text(&o, face_of(w)), o_text(&o, "join"), o_int(&o, i == 0 ? 100 : i == 1 ? 50 : 0), o_text(&o, i == 0 ? "admin" : "user"), o_int(&o, 0); }
       u_whole(&u, 0, &o);
     } else if (!strcmp(name, "searchPage")) {
-      Out o = {.columns = 9}, about = {.columns = 2};
+      Out o = {.columns = 9}, about = {.columns = 2}, stills = {.columns = 1};
+      unsigned kinds = 0;
+      AZA_EACH(k, aza_json_get(a, "kinds")) for (unsigned i = 0; i < 4; i++) if (aza_same(aza_json_str(k), aza_str((const char *[]){"photo", "link", "file", "voice"}[i]))) kinds |= 1u << i;
       AzaStr term = aza_json_str(aza_json_get(a, "term"));
       const AzaJson *in = aza_json_get(a, "roomIds");
       AzaBuf low = {};
       for (size_t i = 0; i < term.length; i++) aza_add_byte(&low, (uint8_t)(term.at[i] >= 'A' && term.at[i] <= 'Z' ? term.at[i] + 32 : term.at[i]));
-      for (int i = 0; i < place_count && low.length; i++) {
+      for (int i = 0; i < place_count && (low.length || kinds); i++) {
         bool is = !in || !in->first;
         AZA_EACH(r, in) is |= aza_same(aza_json_str(r), aza_str(places[i].id));
-        for (int k = places[i].count; is && k--;) if (places[i].msgs[k]->text && strcasestr(places[i].msgs[k]->text, low.at)) found(&o, &places[i], places[i].msgs[k]);
+        for (int k = places[i].count; is && k--;) {
+          const Msg *m = places[i].msgs[k];
+          unsigned of = m->kind == 3 || m->kind == 4 ? 1 : m->kind == 7 || m->kind == 5 ? 4 : m->kind == 6 ? 8 : m->text && strstr(m->text, "https://") ? 2 : 0;
+          if (low.length ? !m->text || !strcasestr(m->text, low.at) : false) continue;
+          if (kinds && !(kinds & of)) continue;
+          found(&o, &places[i], m), o_text(&stills, of != 1 ? NULL : m->kind == 3 && !m->thumb ? m->source : m->thumb);
+        }
       }
       aza_free(&low);
-      u_whole(&u, 0, &o), o_int(&about, 0), o_int(&about, 0), u_whole(&u, 1, &about);
+      u_whole(&u, 0, &o), o_int(&about, 0), o_int(&about, 0), u_whole(&u, 1, &about), u_whole(&u, 2, &stills);
     } else if (!strcmp(name, "roomPreview")) {
       const Place *p = aza_json_str(a).at ? place_of(aza_json_str(a).at) : NULL;
       Out o = {.columns = 34};

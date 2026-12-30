@@ -9,7 +9,7 @@
 #include <stdlib.h>
 
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
-static const float INSET = 20, SIGNS = 26, FACE = 30;         // from a group's edge to its words; the column of a row's icon; a face there
+static const float INSET = 16, SIGNS = 28, FACE = 30;         // from a group's edge to its words; the column of a row's icon; a face there
 enum { WORDS_MOST = 1 << 12 };
 
 // ---- words
@@ -101,9 +101,11 @@ static const char *initial(const char *name) {
 }
 static void face_draw(Rect r, float round, const char *face, const char *name, const char *id, float a) {
   if (a <= 0) return;
-  if (face && *face && az_photo(say("face:%s", face), r, &(AzPhoto){.round = AZ_ROUND(round), .alpha = a})) return;
   // Letters on a colour of their own, and never seen through: it may lie over something.
   Color tint = face_tint(id), up = mix(tint, .52f, RGB(theme.dark ? 0x9aa3b8 : 0xc3cbdd)), down = mix(tint, .30f, RGB(theme.dark ? 0x4a5068 : 0x7d86a3));
+  const char *key = face && *face ? say("face:%s", face) : NULL;
+  if (key && !az_photo_failed(key)) return (void)az_photo(key, r, &(AzPhoto){.round = AZ_ROUND(round), .alpha = a, .ground = mix(up, .5f, down)});   // no letter where there is a picture, on its way or not
+  if (key) az_photo(key, (Rect){r.x, r.y, r.w, r.h}, &(AzPhoto){.round = AZ_ROUND(round), .alpha = a});   // it is tried again
   az_gradient_corners(r, AZ_ROUND(round), fade(up, a), fade(down, a), 0, 1);
   float size = r.w * .44f;                                    // of the picture, not of the text: it doesn't grow with that
   az_text(r.x + r.w / 2, r.y + r.h / 2 + size * .355f, initial(name), (TextStyle){.size = size, .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER});
@@ -118,7 +120,7 @@ void avatar_here(Rect r, const char *user, Color ground, float a) {
   if (in < .01f || !was || a <= 0) return;
   float size = clampf(r.w * .28f, 9, 15), x = r.x + r.w - size / 2 + 1, y = r.y + r.h - size / 2 + 1, d = size * in, o = (size + 4) * in;
   az_fill((Rect){x - o / 2, y - o / 2, o, o}, o / 2, fade(ground, a));
-  az_fill((Rect){x - d / 2, y - d / 2, d, d}, d / 2, fade(was == 1 ? theme.success : theme.warning, a));
+  az_fill((Rect){x - d / 2, y - d / 2, d, d}, d / 2, fade(was == 1 ? RGB(0x34c759) : theme.warning, a));
 }
 
 // ---- badges
@@ -185,6 +187,13 @@ void kit_emoji(const char *key, float x, float y, float size, float a) {
   else emoji_draw(key, x, y, size, a);
 }
 
+float bar_tall = BAR;
+Stands kit_stands(float edge, float safe_foot) {
+  static const float REST = 28, NEAR = 8;
+  float up = ease((edge - safe_foot) / 128, 0, 1);
+  if (safe_foot < 20) return (Stands){MARGIN, NEAR};          // a screen with straight corners
+  return (Stands){mixf(REST, MARGIN, up), mixf(REST - safe_foot, NEAR, up)};
+}
 void kit_melt(Rect r, float whole, Color c, bool up) {
   if (az_text_seen) az_text_seen(NULL, (Rect){r.x, up ? r.y + r.h * .4f : r.y, r.w, r.h * .6f}, (TextStyle){});   // for tests: what lies under it isn't read any more
   az_behind(r);
@@ -218,7 +227,7 @@ void kit_pill(Rect r, int icon, const char *text, PillKind kind, bool can, float
   Color ink = first ? red ? on_color(theme.danger, 3) : theme.accent_fg : red ? theme.danger : theme.fg;
   az_fill(at, at.h / 2, fade(ground, alive));
   if (in > .004f) az_fill(at, at.h / 2, fade(first ? ink : theme.fg, .12f * in * alive));
-  TextStyle t = style(15, 600, fade(ink, a * mixf(first ? .8f : .4f, 1, is)), 0);   // on a colour that is faint already it would be lost
+  TextStyle t = style(r.h >= 50 ? 17 : 15, 600, fade(ink, a * mixf(first ? .8f : .4f, 1, is)), 0);   // on a colour that is faint already it would be lost
   float sign = icon >= 0 ? 24 : 0, room = r.w - 28 - sign;
   while (t.size > 11 && az_text_width(text, t) > room) t.size -= .5f;   // a little smaller rather than cut off
   t.max = room;
@@ -280,8 +289,11 @@ static Laid lay(float w, const KitRow *r) {
   if (r->toggle) l.right -= 52 + 10;
   else if (r->go) l.right -= 18;
   else if (r->on) l.right -= 28;
-  if (r->value && *r->value) l.value = minf(az_text_width(r->value, style(15, 400, theme.fg, 0)), (l.right - l.left) * (r->title && *r->title ? .62f : 1));
-  l.title = leading(16);
+  if (r->value && *r->value) {                                // what it is comes first; how it stands has the rest, and never less than a part of it
+    float room = l.right - l.left, title = r->title && *r->title ? az_text_width(r->title, style(17, 400, theme.fg, 0)) + 12 : 0;
+    l.value = minf(az_text_width(r->value, style(17, 400, theme.fg, 0)), maxf(room - title, title ? room * .38f : room));
+  }
+  l.title = leading(17);
   if (r->detail && *r->detail) l.detail = 2 + kit_words(0, 0, l.right - l.left - (l.value ? l.value + 12 : 0), r->detail, 13, 400, (Color){}, false);
   return l;
 }
@@ -302,17 +314,17 @@ float kit_row(float x, float y, float w, const KitRow *r, float a) {
   else if (r->icon != (AzIcon)AZ_NONE) az_icon(r->icon, side(x, w, x + INSET + SIGNS / 2, 0), m, 17, fade(r->red ? theme.danger : theme.muted, dim));
   float top = m - (l.title + l.detail) / 2, line = top + l.title / 2, room = l.right - l.left - (l.value ? l.value + 12 : 0);
   if (r->title && *r->title) {
-    TextStyle t = style(16, 420, fade(ink, dim), 0);
+    TextStyle t = style(17, 400, fade(ink, dim), 0);
     float least = t.size * .85f;
     while (t.size > least && az_text_width(r->title, t) > room) t.size -= .5f;
     t.max = room;
-    az_text(side(x, w, x + l.left, 0), line + under(16), r->title, ends(t, false));
+    az_text(side(x, w, x + l.left, 0), line + under(17), r->title, ends(t, false));
   }
   if (l.detail) kit_words(side(x, w, x + l.left, room), top + l.title + 2, room, r->detail, 13, 400, fade(theme.subtle, dim), false);
   if (l.value) {
-    TextStyle t = style(15, 400, fade(theme.subtle, dim), l.value + 1);
+    TextStyle t = style(17, 400, fade(theme.subtle, dim), l.value + 1);
     bool far = r->title && *r->title;
-    az_text(side(x, w, x + (far ? l.right : l.left), 0), m + under(15), r->value, ends(t, far));
+    az_text(side(x, w, x + (far ? l.right : l.left), 0), m + under(17), r->value, ends(t, far));
   }
   if (r->toggle) kit_switch(side(x, w, x + w - INSET - 52, 52), m, r->on, dim, r->what, r->n);
   else if (r->go) az_icon(text_right ? AZ_LEFT : AZ_RIGHT, side(x, w, x + w - INSET - 4, 0), m, 13, fade(theme.subtle, .7f * dim));

@@ -88,29 +88,29 @@ static const char EMOJI[] = "{\"step\":\"sas\",\"emojis\":[{\"symbol\":\"🐶\",
 
 static void verifying(void) {
   state("verification", INCOMING);
-  CHECK(step() == TRUST_ASKED && az_menu_has("verify") && !strcmp(trust()->asker, "Laptop") && !trust()->person);
+  CHECK(step() == TRUST_ASKED && az_sheets() == 1 && !strcmp(trust()->asker, "Laptop") && !trust()->person);
   run(1.1);
   tap("Continue");
   CHECK(asked("acceptVerification") == 1);
   state("verification", "{\"step\":\"ready\",\"qr\":[77,65,84,82,73,88,2,0,255]}");
   CHECK(step() == TRUST_READY && trust()->qr_length == 9 && is_there("Verification QR code"));
-  // “They match” stands where “Show emoji” stood: a second touch must not say so.
-  touch_once("Show emoji");
+  // “They don’t match” stands where “Compare emoji instead” stood: a second touch must not say so, nor that they do.
+  touch_once("Compare emoji instead");
   fake_state("verification", EMOJI);
   for (int i = 0; i < 1024 && step() != TRUST_EMOJI; i++) usleep(2000);   // no time passes here meanwhile
   frame(), frame();
   CHECK(step() == TRUST_EMOJI);
   CHECK(!is_there("They match"));
   run(.3);
-  CHECK(!is_there("They match") && is_there("4, Dog") && is_there("They don’t match"));
+  CHECK(!is_there("They match") && is_there("4, Dog") && !is_there("They don’t match"));
   run(1.2);
-  CHECK(!asked("confirmSas") && is_there("They match"));
+  CHECK(!asked("confirmSas") && is_there("They match") && is_there("They don’t match"));
   tap("They match");
   CHECK(asked("confirmSas true") == 1 && step() == TRUST_WAITS);
   state("verification", "{\"step\":\"done\"}");
   CHECK(step() == TRUST_DONE);
   tap("Done"), run(.6);
-  CHECK(!az_menu_has("verify") && step() == TRUST_NONE && asked("dismissVerification") == 1 && !asked("cancelVerification"));
+  CHECK(!az_sheets() && step() == TRUST_NONE && asked("dismissVerification") == 1 && !asked("cancelVerification"));
 
   // One that was left is over there too, and what is still said of it doesn't bring it back.
   state("verification", "{\"step\":\"incoming\",\"request\":{\"flowId\":\"f2\",\"senderId\":\"@mira:example.org\",\"deviceId\":\"X\"}}");
@@ -119,14 +119,17 @@ static void verifying(void) {
   CHECK(asked("cancelVerification") == 1 && step() == TRUST_NONE);
   state("verification", "{\"step\":\"waiting\"}");
   state("verification", "{\"step\":\"incoming\",\"request\":{\"flowId\":\"f2\",\"senderId\":\"@mira:example.org\",\"deviceId\":\"X\"}}");
-  CHECK(step() == TRUST_NONE && !az_menu_is_open());
+  CHECK(step() == TRUST_NONE && !az_sheets());
 
   // Ours, swiped away while it waits.
   az_lock(), trust_ask(), az_unlock(), run(.6);
   CHECK(step() == TRUST_ASKING && asked("requestVerification") == 1);
   fake_did_clear();
   az_lock(), az_back(), az_unlock(), run(.8);
-  CHECK(!asked("cancelVerification") && step() == TRUST_ASKING);   // a swipe too far costs nothing: it asks
+  CHECK(!asked("cancelVerification") && step() == TRUST_ASKING);   // a swipe too far costs nothing: it asks, and comes back
+  tap("Go on"), run(.8);
+  CHECK(!asked("cancelVerification") && step() == TRUST_ASKING && az_sheets() == 1);
+  az_lock(), az_back(), az_unlock(), run(.8);
   tap("Stop"), run(.8);
   CHECK(asked("cancelVerification") == 1 && step() == TRUST_NONE);
 
@@ -143,46 +146,50 @@ static void verifying(void) {
   fake_fail("requestVerification", "No");
   az_lock(), trust_ask(), az_unlock(), run(.4);
   CHECK(step() == TRUST_FAILED);
-  closes();
+  tap("Close"), run(.6), fake_did_clear();
 
   // The code: read from here, one that isn't one, and read there.
   az_lock(), trust_ask(), az_unlock(), run(.3);
   state("verification", "{\"step\":\"ready\"}");
   host_scans = "some other code", fake_fail("scanQr", "That isn't a verification code");
-  tap("Scan the other device’s code");
+  tap("Scan its code instead");
   CHECK(asked("scanQr [115,111,109") == 1 && step() == TRUST_READY);
   host_scans = NULL;
   state("verification", "{\"step\":\"qrScanned\"}");
   run(1.1);
-  tap("No");
+  tap("It wasn’t me");
   CHECK(step() == TRUST_DIFFERS && asked("cancelVerification") && !asked("confirmQr"));
-  closes();
+  tap("Close"), run(.6), fake_did_clear();
 }
 
 static void keys(void) {
   opens("security");
-  tap("Get a new recovery key"), run(.4);
-  tap("New key");
-  CHECK(!asked("resetRecoveryKey"));                          // the old one stops working: asked for twice
-  tap("New key");
-  CHECK(asked("resetRecoveryKey") == 1 && key_made()->key && is_there("Recovery key, hidden"));
-  tap("Done");
-  CHECK(key_made()->key);                                     // it wasn't copied yet: gone would be gone
+  tap("Recovery key"), run(.4);
+  tap("Replace key");
+  CHECK(!asked("resetRecoveryKey"));                          // the old one stops working: a sheet says so first
+  tap("Cancel");
+  CHECK(!asked("resetRecoveryKey"));
+  tap("Replace key"), run(.4), tap("Replace key");
+  CHECK(asked("resetRecoveryKey") == 1 && key_made()->key && is_there(say("Recovery key: %s", key_made()->key)));
+  tap("Done"), run(.4);
+  CHECK(key_made()->key && is_there("Leave it"));             // it wasn't copied yet: gone would be gone
+  tap("Cancel"), run(.4);
+  CHECK(key_made()->key);
   tap("Copy");
   CHECK(strstr(host_did, "copy secret"));                      // which doesn't stay on the clipboard
   tap("Done"), run(.6);
   CHECK(!key_made()->key && !az_menu_has("key") && az_menu_has("security"));
 
-  tap("Reset identity"), run(.4);
-  tap("Reset");
-  CHECK(!asked("resetIdentity"));
-  tap("Reset");
+  tap("Start over"), run(.4);
+  tap("Start over"), run(.4);
+  CHECK(!asked("resetIdentity") && is_there("Cancel"));
+  tap("Start over");
   CHECK(asked("resetIdentity") == 1 && reset_step() == RESET_NONE);
   closes();
 
   state("crypto", "{\"verification\":\"unverified\",\"recovery\":\"incomplete\",\"hasOtherDevices\":true}");
   az_lock(), open_recovery(), az_unlock(), run(.6);
-  CHECK(az_typing_is("recovery.key") && az_typing_secret());
+  CHECK(az_typing_is("recovery.key") && az_typing_kind() == AZ_FIELD_CODE);   // it can be read as it is typed, and nothing corrects it
   fake_did_clear();
   type("short", true);
   CHECK(!asked("recover"));
@@ -190,7 +197,7 @@ static void keys(void) {
   fake_fail("recover", "That recovery key isn't right");
   type("  EsTb AAAA BBBB ", true);
   CHECK(asked("recover \"EsTb AAAA BBBB\"") == 1 && az_menu_has("recovery"));
-  tap("Verify"), run(.8);
+  tap("Use this key"), run(.8);
   CHECK(asked("recover") == 2 && !az_menu_is_open());
   CHECK(!*az_typed());                                        // nor does the field remember it
   state("crypto", "{\"verification\":\"verified\",\"recovery\":\"enabled\",\"hasOtherDevices\":true}");
@@ -252,43 +259,42 @@ static void sessions(void) {
   const Device *all;
   CHECK(devices(&all) == 2 && all->here && !strcmp(all[1].id, "OTHER"));
   tap("Chat on the web"), run(.4);
-  tap("Name");
+  tap("Edit the device’s name");
   type("Desk", true);
   CHECK(asked("\"display_name\":\"Desk\"") == 1 && !is_there("Save"));
   run(.5);
   // Return saves a name, or its button. Leaving the field, or the page, never does.
   fake_did_clear();
-  tap("Name"), type("Sofa", false);
-  CHECK(is_there("Save") && is_there("Cancel"));
+  tap("Edit the device’s name"), type("Sofa", false);
+  CHECK(is_there("Save"));
   az_lock(), az_type_end(), az_unlock(), run(.3);
   CHECK(!asked("display_name") && is_there("Save"));
-  tap("Cancel");
-  CHECK(!asked("display_name") && !is_there("Save") && !strcmp(device("OTHER")->name, "Desk"));
-  tap("Name"), type("Attic", false);
+  tap("Edit the device’s name"), type("Attic", false);
   az_lock(), az_back(), az_unlock(), run(.8);                 // the keyboard, then the page
   CHECK(is_there("Save"));
   az_lock(), az_back(), az_unlock(), run(.8);
   CHECK(!asked("display_name") && is_there("Desk"));
   tap("Desk"), run(.4);
   CHECK(!is_there("Save"));
-  tap("Name"), type("", false);
-  CHECK(!is_there("Save") && is_there("Cancel"));             // no name is none
+  tap("Edit the device’s name"), type("", false);
+  CHECK(!is_there("Save"));                                   // no name is none
   type("Kitchen", false), tap("Save");
   CHECK(asked("\"display_name\":\"Kitchen\"") == 1 && !is_there("Save") && !strcmp(device("OTHER")->name, "Kitchen"));
   fake_did_clear();
-  tap("Sign out");
-  CHECK(!asked("delete_devices"));
+  tap("Sign out"), run(.4);
+  CHECK(!asked("delete_devices") && is_there("Cancel"));
   fake_fail("api", ASKS);
   tap("Sign out"), run(.6);
   CHECK(asked("delete_devices") == 1 && az_menu_has("password") && az_typing_is("out.password"));
   type("hunter2", false);
   fake_fail("api", ASKS);
-  tap("Sign out"), tap("Sign out"), run(.8);
+  tap("Sign out"), run(.8);
   CHECK(asked("\"session\":\"s1\"") == 1 && asked("hunter2") == 1 && !az_menu_has("password") && az_menu_has("sessions") && !devices_busy());
   closes();
-  opens("others");
+  opens("sessions");
+  tap(devices(&all) == 2 ? all[1].name : ""), run(.4), tap("Sign out"), run(.4);
   fake_fail("api", "401 {\"session\":\"s1\",\"flows\":[{\"stages\":[\"m.login.sso\"]}]}");
-  tap("Sign out 1 session"), tap("Sign out 1 session"), run(.4);
+  tap("Sign out"), run(.4);
   CHECK(strstr(host_did, "page https://account.example.org?action=org.matrix.device_delete&device_id=OTHER"));
   closes();
 }
@@ -305,7 +311,7 @@ static void notifies(void) {
   tap("Calls");
   CHECK(tells()->calls);                                      // taken back
   tap("Keywords"), run(.4);
-  tap("Add a word that notifies you");
+  tap("Add a keyword");
   type("axiom", true);
   CHECK(asked("setKeyword {\"keyword\":\"axiom\",\"on\":true}") == 1);
   tap("Remove gödel");
@@ -321,10 +327,12 @@ static void looks_and_gestures(void) {
   tap("Mode: Dark");
   CHECK(theme.dark);
   Rect r;
-  CHECK(find("Red", &r) || find("Rose", &r) || is_there("Default"));
-  tap("Messages: Rows"), run(.4);
+  CHECK(is_there("Colours"));
+  tap("Style: Rows"), run(.4);
   CHECK(looks.rows);
-  tap("Messages: Bubbles");
+  tap("Style: Bubbles");
+  tap("Colours"), run(.6);
+  CHECK(find("Red", &r) && find("Another colour", &r));
   closes();
   opens("gestures");
   CHECK(is_there("Swipe direction: Right"));
@@ -348,10 +356,10 @@ static void color_sums(void) {                                // the web app's, 
 static void signing_out_and_in(void) {
   state("crypto", "{\"verification\":\"verified\",\"recovery\":\"disabled\",\"hasOtherDevices\":false}");
   opens(NULL);
+  tap("Sign out"), run(.6);
+  CHECK(is_there("Set up a recovery key"));                   // or everything encrypted is gone with this phone
   tap("Sign out"), run(.4);
-  CHECK(is_there("Set up recovery"));                         // or everything encrypted is gone with this phone
-  tap("Sign out");
-  CHECK(you()->are == YOU_READY);
+  CHECK(you()->are == YOU_READY && is_there("Cancel"));
   tap("Sign out"), run(1.5);
   UNTIL(you()->are == YOU_SIGNED_OUT && !az_menu_is_open());
   CHECK(you()->are == YOU_SIGNED_OUT && !az_menu_is_open());
@@ -370,7 +378,7 @@ static void signing_out_and_in(void) {
   // Another server: what was typed for this one isn't for that.
   tap("Server");
   type("other.example", false);
-  CHECK(!is_there("Password") && is_there("Continue"));
+  CHECK(!is_there("Password") && is_there("Sign in"));
   type("example.org", true);
   UNTIL(az_typing_is("sign.user"));
   type("jules", true), type("right", true);

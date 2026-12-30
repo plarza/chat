@@ -2,15 +2,15 @@
 settings; shot 01-first
 settings account; shot 02-account; tap Edit name; type Julia; shot 03-name; back; back
 settings notifications; shot 04-notifications; tap Keywords; shot 05-keywords; back; back; back
-settings appearance; shot 06-appearance; drag 200 700 0 -420 .3; rest; shot 07-appearance-down; drag 200 700 0 -520 .3; rest; shot 08-themes; back; back
-settings gestures; shot 09-gestures; back; back
-settings icon; shot 10-icon; back; back
-settings security; shot 11-security; tap Get a new recovery key; shot 12-key; tap New key; shot 13-key-sure; tap New key; rest; shot 14-key-made; tap Copy; tap Done; rest; back; back
+settings appearance; shot 06-appearance; drag 200 700 0 -420 .3; rest; shot 07-appearance-down; back; back
+settings colours; shot 08-colours; back; back
+settings gestures; rest; shot 09-gestures; back; back
+settings security; shot 11-security; tap Recovery key; shot 12-key; tap Replace key; rest; shot 13-key-sure; tap Replace key; rest; shot 14-key-made; tap Copy; tap Done; rest; back; back
 settings reset; shot 15-reset; back; back
-settings sessions; shot 16-sessions; tap Chat on the web; shot 17-session; back; back; back
+settings sessions; shot 16-devices; tap Chat on the web; shot 17-device; back; back; back
 settings signout; shot 18-signout; back; back
 state crypto {"verification":"unverified","recovery":"incomplete","hasOtherDevices":true}
-settings; shot 19-first-unverified; tap Security; shot 20-security-unverified; tap Enter recovery key; type EsTb AAAA BBBB; shot 21-recovery; back; back; back; back
+settings; shot 19-first-unverified; tap Privacy and security; shot 20-security-unverified; tap Enter recovery key; type EsTb AAAA BBBB; shot 21-recovery; back; back; back; back
 state verification {"step":"incoming","request":{"flowId":"f1","senderId":"@jules:example.org","deviceId":"X","deviceName":"Jules’ laptop"}}
 wait 1.2; shot 30-asked; tap Continue
 state verification {"step":"ready","qr":[77,65,84,82,73,88,2,0,0,36,49,50,51,52,53,54,55,56,57,48,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,1,2,3,4,5,6,7,8,9,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30]}
@@ -30,5 +30,5 @@ rest; shot 37-done
 state verification {"step":"cancelled","reason":"none"}
 back; back
 state crypto {"verification":"verified","recovery":"disabled","hasOtherDevices":false}
-settings signout; shot 22-signout-last; tap Set up recovery; shot 23-first-key; back; tap Sign out; tap Sign out; wait 2; rest
-shot 40-sign; tap Server; keys 336; shot 41-sign-keys; keys 0; tap Continue; rest; shot 42-sign-next
+settings signout; shot 22-signout-last; tap Set up a recovery key; shot 23-first-key; back; tap Sign out; rest; tap Sign out; wait 2; rest
+shot 40-sign; tap Server; keys 336; shot 41-sign-keys; keys 0; tap Sign in; rest; shot 42-sign-next

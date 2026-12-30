@@ -267,7 +267,7 @@ static void keyboard_moves(void) {
     keyboard = 336 * ease(i, 0, 40);
     frame();
     Seen s = seen();
-    float foot = s.at[s.n - 1].r.y + s.at[s.n - 1].r.h, should = before - maxf(az_keyboard() - 34, 0);
+    float foot = s.at[s.n - 1].r.y + s.at[s.n - 1].r.h, should = before - maxf(az_keyboard() - 34, 0) - (kit_stands(maxf(az_keyboard(), 34), 34).over - kit_stands(34, 34).over);   // the bar comes closer to a keyboard than to the foot
     gap = foot - should, most = maxf(most, fabsf(gap));
   }
   IS(most < .5f, "the last message and the keyboard were %.1f apart", most);
@@ -375,11 +375,16 @@ static void several(void) {
   Seen s = seen();
   AzHot h = s.at[s.n - 2];
   touch(AZ_TOUCH, 80, h.r.y + h.r.h / 2), run(.5), touch(AZ_UP, 80, h.r.y + h.r.h / 2), rest();
-  int n;
-  const AzHot *all = az_hots(&n);
   float x = 0, y = 0;
-  for (int i = az_hots_above(); i < n; i++)
-    if (all[i].label && !strcmp(all[i].label, "Choose several")) x = all[i].r.x + 40, y = all[i].r.y + all[i].r.h / 2;
+  static const char *const way[] = {"More…", "Select"};      // what is seldom done is a step further
+  for (int k = 0; k < 2; k++) {
+    int n;
+    const AzHot *all = az_hots(&n);
+    x = 0;
+    for (int i = az_hots_above(); i < n; i++)
+      if (all[i].label && !strcmp(all[i].label, way[k])) x = all[i].r.x + 40, y = all[i].r.y + all[i].r.h / 2;
+    if (!k && x) tap(x, y), rest();
+  }
   IS(x, "it can’t be chosen");
   tap(x, y), rest();
   IS(named(HIT_CHOOSE, "Chosen").what, "the one that was held isn’t chosen");

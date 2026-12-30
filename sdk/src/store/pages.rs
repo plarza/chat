@@ -278,7 +278,7 @@ fn make(c: &Connection, codec: Option<&Codec>, me: &str, room: i64, at: i64, ove
         let related = folded(id).unwrap_or_default();
         let agg = timeline::aggregate(std::slice::from_ref(&e), &related);
         let c = timeline::says(WHO, &|| false, &e, agg.get(id), me);
-        Quote { event_id: id.to_owned(), sender: Some(e.sender.clone()), name: None, preview: c.preview(), thumbnail: c.thumbnail().map(str::to_owned), state: QuoteState::Ready }
+        Quote { event_id: id.to_owned(), sender: Some(e.sender.clone()), name: None, preview: c.preview(), thumbnail: c.thumbnail().map(str::to_owned), shape: c.shape(), state: QuoteState::Ready }
     };
     let ignored = BTreeSet::new();
     let facts = Facts { me, ignored: &ignored, who: &|_| (None, None, false), named: &|_| WHO.to_owned(), quote: &quote, active: &|| false };

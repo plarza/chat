@@ -1,9 +1,9 @@
 // All of a message that is too long to be shown whole among the others, on a sheet. It is laid out on a thread of its own, while the sheet comes up.
-#include "app.h"
+#include "sheet.h"
 #include <pthread.h>
 #include <stdlib.h>
 
-enum { IN_WHOLE = IN_TALK + 512, WHOLE_CLOSE = IN_WHOLE, WHOLE_BACK, WHOLE_COPY, WHOLE_LINK };   // kit_bar: close, back, done, one after the other
+enum { IN_WHOLE = IN_TALK + 512, WHOLE_CLOSE = IN_WHOLE, WHOLE_COPY, WHOLE_LINK };
 
 typedef struct {
   const Item *item;
@@ -26,7 +26,7 @@ static void ends(Whole *w) {                                  // with the lock, 
 static void *makes(void *of) {
   Whole *w = of;
   const Message *m = &w->item->m;
-  AzRich *r = rich_of(m->text, m->html, m->said == SAID_EMOTE ? say("* %s ", who(m)) : NULL, (AzSet){.size = 16.5f * w->text, .weight = 400, .width = w->width - 2 * MARGIN});
+  AzRich *r = rich_of(m->text, m->html, m->said == SAID_EMOTE ? say("* %s ", who(m)) : NULL, (AzSet){.size = 17 * w->text, .weight = 400, .width = w->width - 2 * MARGIN});
   az_lock();
   w->making = false;
   if (!w->words) w->since = az_time();
@@ -51,6 +51,7 @@ static void make(Whole *w, float width) {
 
 static void draw(void *of, float w, float h, Rect safe) {
   Whole *a = of;
+  sheet_begin(w, h);
   make(a, w);
   float top = 16 + BAR + 12, high = a->words ? az_rich_size(a->words).y : 0, bottom = h - safe.y - safe.h + 24;
   if (a->words) {
@@ -64,7 +65,9 @@ static void draw(void *of, float w, float h, Rect safe) {
     az_unclip();
   }
   az_scroll_area(&a->scroll, (Rect){0, top, w, h - top}, maxf(top + 4 + high + bottom - h, 0));
-  kit_bar(w, &(KitBar){.title = who(&a->item->m), .close = true, .done = "Copy", .can = true, .what = WHOLE_CLOSE}, 1);
+  sheet_bar(w, who(&a->item->m), 1, 0, a->scroll.at, WHOLE_CLOSE);
+  az_behind(flip((Rect){w - MARGIN - BAR - 8, SHEET_PAD - 8, BAR + 16, BAR + 16}));
+  az_glass_button(flip_x(w - MARGIN - 22), SHEET_PAD + 22, 22, AZ_COPY, 18, 1, WHOLE_COPY, "Copy");
 }
 static void gone(void *of) {
   Whole *w = of;
@@ -76,7 +79,7 @@ static void gone(void *of) {
 static void act(AzHot h, float x, float y) {
   if (h.what == WHOLE_CLOSE) return az_sheet_close();
   if (!shown) return;
-  if (h.what == WHOLE_COPY) return shown->item->m.text ? (host_copy(shown->item->m.text), az_felt(AZ_DONE)) : (void)0;
+  if (h.what == WHOLE_COPY) return shown->item->m.text ? (host_copy(shown->item->m.text), az_felt(AZ_DONE), az_say("Message copied", NULL, NULL)) : (void)0;
   if (h.what != WHOLE_LINK || !shown->words) return;
   const char *to = az_rich_link(shown->words, h.n);
   if (to) shown->goes(shown->of, to);

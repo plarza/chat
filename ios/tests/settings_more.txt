@@ -1,17 +1,17 @@
 # What settings_shots.txt can't come by: FAKE_PROFILE='{"chat.commet.profile_banner":"mxc://demo/manifold.png"}' FAKE_WAYS='{"slidingSync":true,"supportsPassword":true}'
 state settings {"privacy":{"readReceipts":true,"typing":false,"presence":true},"reactions":["❤️","👍","😂","😮"],"spaceOrder":[],"ignored":["@spam:example.org"]}
-settings; shot 50-banner; tap Account, Jules; shot 51-account-banner; tap Change profile picture; shot 52-choices; back; back; back
+settings account; shot 51-account-banner; tap Change banner; shot 52-choices; back; back; back
 settings security; drag 200 600 0 -300 .3; rest; shot 53-ignored; back; back
 fail resetIdentity x
-settings reset; tap Reset; tap Reset; rest; shot 54-reset-failed; back; back
+settings reset; tap Start over; rest; tap Start over; rest; shot 54-reset-failed; back; back
 state verification {"step":"incoming","request":{"flowId":"f1","senderId":"@mira:example.org","deviceId":"X"}}
 shot 55-person-dead; wait 1.2; tap Continue; state verification {"step":"cancelled","reason":"The verification process timed out."}
 rest; shot 56-late; tap Close
 state crypto {"verification":"unverified","recovery":"incomplete","hasOtherDevices":true}
-settings security; tap Verify with another device; rest; shot 57-asking; state verification {"step":"cancelled","reason":"The SAS did not match."}
+settings security; tap Use another device; rest; shot 57-asking; state verification {"step":"cancelled","reason":"The SAS did not match."}
 rest; shot 58-differs; tap Close; back; back
 size 320 568 2; text 1.65; settings; shot 60-large-first; tap Notifications; shot 61-large-tells; back; back
 settings appearance; shot 62-large-looks; back; back; settings gestures; shot 63-large-gestures; back; back; settings account; shot 64-large-account; back; back
-settings signout; tap Sign out; tap Sign out; wait 2; rest; shot 65-large-sign; text 1; size 402 874 3; rest
+settings signout; tap Sign out; rest; tap Sign out; wait 2; rest; shot 65-large-sign; text 1; size 402 874 3; rest
 tap Server; type nowhere.example; fail discover x
-tap Continue; rest; shot 66-sign-wrong; tap Continue; rest; keys 336; type jules; tap Password; type secret; shot 67-sign-password
+tap Sign in; rest; shot 66-sign-wrong; tap Sign in; rest; keys 336; type jules; tap Password; type secret; shot 67-sign-password

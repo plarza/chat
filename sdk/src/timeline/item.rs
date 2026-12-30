@@ -91,6 +91,13 @@ impl Content {
             _ => None,
         }
     }
+    /// How wide and high that is.
+    pub fn shape(&self) -> Option<(u32, u32)> {
+        match self {
+            Content::Media { kind: File::Image | File::Sticker | File::Video, media, .. } => Some((media.width?.try_into().ok()?, media.height?.try_into().ok()?)),
+            _ => None,
+        }
+    }
 }
 
 /// Whom a text names is a link in it, "[Mira](https://matrix.to/#/@mira:aza.network)": in one line of it that's "@Mira", as it was written.
@@ -126,6 +133,9 @@ pub struct Quote {
     pub name: Option<String>,
     pub preview: String,
     pub thumbnail: Option<String>,
+    /// How wide and high that picture is, where it says so.
+    #[serde(default)]
+    pub shape: Option<(u32, u32)>,
     pub state: QuoteState,
 }
 
@@ -339,7 +349,7 @@ impl Shown for (String, u64) {
 }
 
 impl Shown for Quote {
-    const COLUMNS: usize = 6;
+    const COLUMNS: usize = 8;
     fn put(&self, r: &mut Cells) {
         r.text(&self.event_id);
         r.int(self.state as i64);
@@ -347,5 +357,8 @@ impl Shown for Quote {
         r.some(self.name.as_deref());
         r.text(&self.preview);
         r.some(self.thumbnail.as_deref());
+        let (w, h) = self.shape.unwrap_or_default();
+        r.int(w.into());
+        r.int(h.into());
     }
 }

@@ -19,10 +19,10 @@ A=$(does 'type half; back; go !reading:example.org; list; go !paradoxes:example.
 isnt "what is half written stays in its chat" "${A%%paradoxes, encrypted*}" 'nothing here is called'
 A=$(does 'type half; go !reading:example.org; go !paradoxes:example.org; tap Send')
 is "and is there when one comes back" "$A" '"body":"half"'
-A=$(does 'fail setRoomName No; info !paradoxes:example.org; tap paradoxes; tap Name; type Another; tap Save; rest; tap Another')
+A=$(does 'fail setRoomName No; info !paradoxes:example.org; tap paradoxes. Edit; tap Name; type Another; tap Save; rest; tap Another')
 is "a chat's name is asked for" "$A" 'setRoomName'
 P=$PWD/src/lib/demo/img/mandelbrot.png                        # 1200 × 800
-A=$(does "gives $P; info !paradoxes:example.org; tap paradoxes; tap Change picture; asked m.room.avatar")
+A=$(does "gives $P; info !paradoxes:example.org; tap paradoxes. Edit; tap Change picture; asked m.room.avatar")
 is "a chat's picture says how large it is" "$A" '"info":{"w":800,"h":533,"mimetype":"image/avif","size":'
 isnt "and how many bytes" "$A" '"size":0'
 T='keys 0; wait .5; tap 4 replies; rest; tap Reply in thread; hold so you might .8; tap Reply; rest'

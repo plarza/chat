@@ -39,12 +39,6 @@ const Theme *themes(bool dark, int *count);
 // Your own words have one colour for the whole screen, deeper further down: a bubble has what is there where it stands. `y` is on the screen.
 Color mine_at(float y);
 extern float screen_high;
-// How much of the way is left after `t` seconds to a spring let go at rest: `z` how it is damped, below 1 it goes past a little; `w` how fast, in radians a second.
-static inline float left_after(float t, float z, float w) {
-  if (t <= 0) return 1;
-  float d = w * sqrtf(1 - z * z);
-  return expf(-z * w * t) * (cosf(d * t) + z * w / d * sinf(d * t));
-}
 typedef struct { const char *id, *name; Color color; } Swatch;
 int swatches(const Theme *t, Swatch out[16]);
 Color on_color(Color c, float least);                         // white or near black, whichever reads
@@ -152,6 +146,10 @@ void kit_badge(float right, float y, Badge b, float alpha);
 void kit_play(float x, float y, float size, float alpha);
 void kit_ring(float x, float y, float size, float part, float alpha);    // of an upload
 void kit_emoji(const char *key, float x, float y, float size, float alpha);   // in the middle: an emoji, or a picture by its mxc://
+// Where a bar at the foot stands over `edge`, the keyboard's or the safe area's: as far from the foot of the screen as from its sides, and closer to a keyboard.
+typedef struct { float side, over; } Stands;
+Stands kit_stands(float edge, float safe_foot);
+extern float bar_tall;                                        // how high the bar at the foot is just now
 void kit_melt(Rect r, float whole, Color c, bool up);                      // what scrolls under a bar at the screen's edge: softer and paler towards it, without an edge
 void kit_fade(Rect r, Color c, bool up);                      // a page's ground behind a bar, and out of it
 float kit_empty(float w, float y, AzIcon icon, const char *title, const char *text);
@@ -216,6 +214,21 @@ typedef struct {
   bool light;                                                 // the clock over it is white: its own ground is black, whatever the theme
 } Over;
 void ui_over(const Over *o);                                  // copied
+void over_away(void);                                         // it goes, if there is one: something comes that is to be seen
+
+// ---- a page of its own over the conversation (detail.c), under the sheets
+void detail_draw(float w, float h, Rect safe);
+int detail_layers(AzLayer *out, int most);
+AzGrab detail_grab(const AzHand *h);
+bool detail_step(float dt);
+bool detail_out(const char *room);                            // the picture and the name of that chat's head are out of it: whoever draws it leaves their place empty
+typedef struct { Rect face, pill; float mid, wide; } HeadAt;  // the name on its glass: where its middle is, how wide it is
+bool head_at(const char *room, HeadAt *at);                   // head.c: where they stand on the screen; false: they aren't there
+// What was touched last, and where that stands by now: something comes out of it, and goes back.
+typedef struct { int what; uint64_t which; Rect r; } Touched;
+extern Touched ui_touched;
+bool ui_finds(Touched *t);                                    // false: it isn't on the screen any more
 
 // ---- the viewer (viewer.c)
 bool viewer_out(const Message *m);                            // that picture is out of its place, over everything: whoever draws the place leaves it empty
+bool viewer_has(const char *event);                           // the same, by its event

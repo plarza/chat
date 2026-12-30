@@ -1,5 +1,6 @@
 // The whole of it: which screen there is, the pages on each other with the list of chats first, what lies over them, and who is told of a touch.
 #include "talk_page.h"
+#include "info.h"
 #include "media.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,6 +94,7 @@ static void all_away(void) {                                  // whatever lies o
   az_menu_close();
   az_lift_back();
   az_sheet_close_all(false);
+  detail_close();
   if (over.back) over.back();
 }
 static void waits_for(const char *room, const char *event) { own(&waits_room, room), own(&waits_event, event); }
@@ -155,6 +157,9 @@ void go_space(const char *id) {
 void ui_over(const Over *o) {
   over = o ? *o : (Over){};
   az_wake();
+}
+void over_away(void) {
+  if (over.back) over.back();
 }
 
 // ==== what the share sheet left ====================================================================
@@ -256,6 +261,7 @@ static void ended(void) {                                     // nothing of it i
   az_menu_close();
   az_lift_back();
   az_sheet_close_all(true);
+  detail_shut();
   if (over.back) over.back(), over = (Over){};
   if (stack) az_stack_pop(stack, 1, true);
   waits_for(NULL, NULL);
@@ -285,6 +291,7 @@ static void failure_draw(float w, float h) {
   kit_pill((Rect){(w - wide) / 2, y + 44 + GAP, wide, 44}, AZ_NONE, "Sign out", PILL_RED, true, 1, LEAVE, 0);
 }
 static void draw(float w, float h, float scale, double now, Rect safe) {
+  screen_high = h;
   W = w;
   az_fill((Rect){0, 0, w, h}, 0, theme.main);
   switch (shows) {
@@ -293,11 +300,13 @@ static void draw(float w, float h, float scale, double now, Rect safe) {
   case FAILURE: failure_draw(w, h); break;
   case CHATS: az_stack_draw(stack, w, h, safe); break;
   }
+  detail_draw(w, h, safe);
   az_sheets_draw(w, h, safe);
   if (over.draw) over.draw(w, h, safe);
   az_lift_draw(w, h, safe);
   if (veil > .002f) az_fill((Rect){0, 0, w, h}, 0, fade(theme.main, ease(veil, 0, 1)));
-  az_say_over(w / 2, safe.y + GAP, true);                     // over the head of whatever is there, clear of the keyboard and of the thumb
+  float low = h - safe.y - safe.h, edge = maxf(az_keyboard(), low);
+  az_say_over(w / 2, h - edge - kit_stands(edge, low).over - maxf(bar_tall, BAR) - 12, false);   // over what stands at the foot: the way back is never covered
 }
 
 static bool screen_step(float dt) {
@@ -347,10 +356,12 @@ static bool step(float dt, double now) {
 static int layers(AzLayer *out, int most) {
   int n = 0;
   for (int k = 1; shows == CHATS && k < az_stack_count(stack) && n < most; k++) out[n++] = (AzLayer){"Chat", one_back, NULL, false};
+  n += detail_layers(out + n, most - n);
   n += az_sheets_layers(out + n, most - n);
   if (over.back && n < most) out[n++] = (AzLayer){over.name, over.back, NULL, false};
   return n + az_lift_layers(out + n, most - n);
 }
+Touched ui_touched;
 static void leaves(void *of, bool yes) {
   if (yes) you_sign_out();
 }
@@ -358,14 +369,25 @@ static void act(AzHot h, float x, float y) {
   if (h.what == AGAIN) return you_boot();
   if (h.what == LEAVE) return az_ask(&(AzAsk){.title = "Sign out?", .yes = "Sign out", .no = "Cancel", .red = true, .did = leaves});
   const Part *p = part_of(h.what);
+  ui_touched = (Touched){h.what, p && p->which ? p->which(h.what, h.n) : 0, h.r};
   if (p && p->act) p->act(h, x, y);
+}
+bool ui_finds(Touched *t) {
+  const Part *p = part_of(t->what);
+  int n;
+  const AzHot *all = az_hots(&n);
+  for (int i = 0; p && p->which && t->which && i < n; i++)
+    if (all[i].what == t->what && p->which(t->what, all[i].n) == t->which) return t->r = all[i].r, true;
+  return false;
 }
 static bool hold(AzHot h) {
   const Part *p = part_of(h.what);
   return p && p->hold && p->hold(h);
 }
 static AzGrab grab(const AzHand *h) {
-  bool pages = shows == CHATS && !over.draw && !az_sheets() && az_stack_count(stack) > 1;
+  AzGrab over_it = over.draw ? NULL : detail_grab(h);
+  if (over_it) return over_it;
+  bool pages = shows == CHATS && !over.draw && !az_sheets() && !detail_is_open() && az_stack_count(stack) > 1;
   AzGrab g = pages ? az_stack_grab(stack, h, false) : NULL;   // the edge is for going back, whatever lies there
   if (g) return g;
   const Part *p = part_of(h->on.what);
@@ -421,6 +443,7 @@ void ui_close(void) {
   if (!stack) return;
   az_stage_reset();
   az_sheet_close_all(true);
+  detail_shut();
   az_choices_reset();
   az_menu_close();
   if (over.back) over.back();

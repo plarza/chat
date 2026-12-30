@@ -112,7 +112,7 @@ static void finding(void) {
   keep_set_json("emoji.usage", "{\"🍿\":3,\"nothing known\":2}");
   keep_set_json("emoji.recent", "[\"🍿\",\"mxc://example.org/old\",\"👍\"]");
   const char *const *r;
-  GOOD(emoji_recent(&r) == 2 && !strcmp(r[0], "🍿") && !strcmp(r[1], "👍"));
+  GOOD(emoji_recent(&r) == 3 && !strcmp(r[0], "🍿") && !strcmp(r[1], "mxc://example.org/old") && !strcmp(r[2], "👍"));   // yours are among them
   GOOD((!strcmp(first("quriky", 0), "😜") && !strcmp(first("quriky", 1), "🤪")) || !strcmp(first("quriky", 0), "🤪"));
   FIRST("lol", "😂"); FIRST("love", "❤️"); FIRST("party", "🎉"); FIRST("fire", "🔥"); FIRST(":fire:", "🔥"); FIRST("  Fire ", "🔥"); FIRST("usa", "🇺🇸"); FIRST("ireland", "🇮🇪");
   FIRST("unic", "🦄"); FIRST("preg", "🤰"); FIRST("+1", "👍"); FIRST("piñata", "🪅"); FIRST("pinata", "🪅"); FIRST("thumbs up", "👍");
@@ -128,7 +128,7 @@ static void finding(void) {
   GOOD(!strcmp(emoji_yours(wave), "👋🏽") && strstr(keep_text("emoji.skins"), "👋🏽"));
   GOOD(!strcmp(first("waving hand", 0), "👋🏽"));
   emoji_used("👋🏽"), emoji_used("👍");
-  GOOD(emoji_recent(&r) == 3 && !strcmp(r[0], "👍") && !strcmp(r[1], "👋🏽") && !strcmp(r[2], "🍿"));
+  GOOD(emoji_recent(&r) == 4 && !strcmp(r[0], "👍") && !strcmp(r[1], "👋🏽") && !strcmp(r[2], "🍿"));
   for (int i = 0; i < 40; i++) emoji_used(emoji_at(i).text);
   GOOD(emoji_recent(&r) == 24 && !strcmp(r[0], emoji_at(39).text));
   emoji_used(r[23]);                                          // one of the list itself

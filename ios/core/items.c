@@ -149,7 +149,7 @@ static AzaStr face_near(const Reading *how, const Rows *r, AzaStr who) {
 static const Quote *quote_in(Put *p, const Rows *q, Quote *out) {
   AzaStr who = rows_str(q, 0, 2), name = rows_str(q, 0, 3);
   Quote *at = space(p, sizeof *at);
-  *out = (Quote){.event = words(p, rows_str(q, 0, 0)), .who = words(p, who), .text = words(p, rows_str(q, 0, 4)), .still = filled(p, rows_str(q, 0, 5)), .ready = !rows_int(q, 0, 1)};
+  *out = (Quote){.event = words(p, rows_str(q, 0, 0)), .who = words(p, who), .text = words(p, rows_str(q, 0, 4)), .still = filled(p, rows_str(q, 0, 5)), .w = (int)rows_int(q, 0, 6), .h = (int)rows_int(q, 0, 7), .ready = !rows_int(q, 0, 1)};
   out->name = words(p, name.length || !who.at ? name : called_by(who));
   if (!out->text) out->text = "";
   if (at) *at = *out;
@@ -465,7 +465,7 @@ bool message_same(const Message *a, const Message *b, bool look) {
   for (int i = 0; i < a->reader_count; i++) if (!same_reader(a->readers + i, b->readers + i, look)) return false;
   if (a->reply) {
     const Quote *x = a->reply, *y = b->reply;
-    if (x->ready != y->ready || !same_text(x->event, y->event) || !same_text(x->who, y->who) || !same_text(x->name, y->name) || !same_text(x->text, y->text) || !same_text(x->still, y->still)) return false;
+    if (x->ready != y->ready || x->w != y->w || x->h != y->h || !same_text(x->event, y->event) || !same_text(x->who, y->who) || !same_text(x->name, y->name) || !same_text(x->text, y->text) || !same_text(x->still, y->still)) return false;
   }
   return same_texts(a->answers, b->answers, a->answer_count) && (!a->wave_count || !memcmp(a->wave, b->wave, (size_t)a->wave_count));
 }

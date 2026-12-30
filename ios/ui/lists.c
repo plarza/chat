@@ -3,10 +3,11 @@
 #include <CoreFoundation/CoreFoundation.h>
 #undef Rect
 #include "talk_page.h"
+#include "sheet.h"
 #include <stdlib.h>
 #include <time.h>
 
-static const float FACE = 28, PERSON = 44;
+static const float FACE = 36, PERSON = 56, NAMES = 16 + 36 + 12;   // names: from a card's edge
 
 // ==== people =======================================================================================
 
@@ -16,30 +17,29 @@ typedef struct {
   int count;
   AzScroll scroll;
 } People;
-static float line_high(void) { return maxf(PERSON, sized(15) + 26); }
-static float people_high(void *of, float w) { return 64 + ((People *)of)->count * line_high() + 24; }
+static float line_high(void) { return maxf(PERSON, sized(17) * 1.3f + 30); }
+static float people_high(void *of, float w) { return SHEET_HEAD + ((People *)of)->count * line_high() + 24; }
 static void people_draw(void *of, float w, float h, Rect safe) {
   People *p = of;
-  float top = 64, bottom = h - safe.y - safe.h, row = line_high(), y = top - p->scroll.at;
-  az_clip((Rect){0, top - 8, w, h - top + 8});
+  float top = SHEET_HEAD, bottom = h - safe.y - safe.h, row = line_high(), y = top - p->scroll.at, x = MARGIN, wide = w - 2 * MARGIN;
+  sheet_begin(w, h);
+  az_fill((Rect){x, y, wide, p->count * row}, CORNER, sheet_card());
   for (int i = 0; i < p->count; i++, y += row) {
-    if (y + row < top - 8 || y > h) continue;
+    if (y + row < 0 || y > h) continue;
     const typeof(*p->who) *q = p->who + i;
     const char *when = !q->at ? "" : same_day(q->at, aza_now_ms()) ? time_of(q->at) : say("%s %s", list_time(q->at), time_of(q->at));
-    TextStyle small = {.size = sized(13), .weight = 400, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS};
-    float lit = az_press(HIT_CARD_OF, 1 << 16 | i);
-    if (lit > 0) az_fill((Rect){8, y + 1, w - 16, row - 2}, 12, fade(theme.fg, .06f * lit));
-    float wide = *when ? az_text(w - MARGIN, y + row / 2 + small.size * .355f, when, small) + 12 : 0;
-    avatar((Rect){MARGIN, y + (row - FACE) / 2, FACE, FACE}, q->face, q->name, q->id, 1);
-    kit_text(MARGIN + FACE + 10, y + row / 2 + sized(15) * .355f, q->name, 15, 500, theme.fg, w - 2 * MARGIN - FACE - 10 - wide);
-    az_hot((Rect){0, y, w, row}, HIT_CARD_OF, 1 << 16 | i, *when ? say("%s, %s", q->name, when) : q->name);
+    TextStyle small = {.size = sized(17), .weight = 400, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS};
+    float lit = az_press(HIT_CARD_OF, 1 << 16 | i), mid = y + row / 2;
+    if (lit > 0) az_fill((Rect){x + 4, y + 3, wide - 8, row - 6}, CORNER - 4, fade(theme.fg, .08f * lit));
+    float taken = *when ? az_text(x + wide - 16, mid + small.size * .355f, when, small) + 12 : 0;
+    avatar((Rect){x + 16, mid - FACE / 2, FACE, FACE}, q->face, q->name, q->id, 1);
+    kit_text(x + NAMES, mid + sized(17) * .355f, q->name, 17, 400, theme.fg, wide - NAMES - 16 - taken);
+    if (i < p->count - 1) az_fill((Rect){x + NAMES, y + row - .5f, wide - NAMES - 16, .5f}, 0, theme.line);
+    az_hot((Rect){x, y, wide, row}, HIT_CARD_OF, 1 << 16 | i, *when ? say("%s, %s", q->name, when) : q->name);
   }
-  az_unclip();
-  float x = MARGIN;
-  if (p->key) kit_emoji(p->key, x + 14, 38, 28, 1), x += 36;
-  kit_text(x, 38 + sized(17) * .355f, p->title, 17, 600, theme.fg, w - x - MARGIN);
-  az_head((Rect){x, 16, w - x - MARGIN, BAR}, p->title);
   az_scroll_area(&p->scroll, (Rect){0, top, w, h - top}, p->count * row + 24 + bottom - (h - top));
+  sheet_bar(w, p->title, 1, 0, p->scroll.at, HIT_CLOSES);
+  if (p->key) kit_emoji(p->key, w - MARGIN - 22, SHEET_PAD + 22, 32, 1);
 }
 static People *shown_people;
 static void people_gone(void *of) {
@@ -81,13 +81,13 @@ static void got_members(void *of, const char *problem, const Member *m, int n) {
 void open_reactors(const char *room, const Reaction *r) {
   People *p = calloc(1, sizeof *p);
   p->key = copy(r->key);
-  p->title = copy(r->count == 1 ? "1 person" : say("%d people", r->count));
+  p->title = copy(r->count == 1 ? "1 reaction" : say("%d reactions", r->count));
   p->who = calloc((size_t)r->count + 1, sizeof *p->who);
   for (int i = 0; i < r->count && r->who && r->who[i]; i++) {
     bool me = you()->id && !strcmp(r->who[i], you()->id);
     p->who[p->count++] = (typeof(*p->who)){copy(r->who[i]), copy(me ? "You" : short_name(r->who[i])), NULL, 0};
   }
-  open_people(p, "Reactions");
+  open_people(p, "Who reacted");
   Asked *a = malloc(sizeof *a);
   a->p = p;
   members(room, got_members, a);
@@ -106,7 +106,7 @@ typedef struct {
   AzScroll scroll;
 } Pins;
 static Pins *pins;
-static const float PAD = 14, SIDE = 34 + 12, BETWEEN = 8;
+static const float PAD = 16, SIDE = 36 + 12, BETWEEN = 12;
 
 static float card_words(const Card *c) { return c->words ? az_rich_size(c->words).y : 0; }
 static bool is_picture(const Message *m) { return m->said == SAID_IMAGE || m->said == SAID_VIDEO; }
@@ -129,7 +129,7 @@ static void lay_card(Card *c, float w) {                      // a message as it
   if (m->said == SAID_STICKER) y += 4 + (c->picture = 120);
   if (is_file(m)) y += maxf(40, sized(15) + sized(13) + 12) + (c->words ? 6 : 0);
   if (m->said == SAID_POLL) y += sized(13) * 1.3f + 2;
-  c->high = maxf(y + card_words(c) + PAD, 34 + 2 * PAD);
+  c->high = maxf(y + card_words(c) + PAD, 36 + 2 * PAD);
 }
 static void drop_cards(Pins *p) {
   for (int i = 0; i < p->count; i++) az_rich_drop(p->cards[i].words), aza_snap_drop(p->cards[i].item);
@@ -154,16 +154,16 @@ static void draw_card(const Card *c, int i, float y, float w) {
   const Message *m = &c->item->m;
   float in = az_sprung(HIT_CARD_OF, i), x = MARGIN + PAD + SIDE, right = w - MARGIN - PAD, at = y + PAD;
   int card = in > .001f ? az_card_begin() : -1;
-  az_fill((Rect){MARGIN, y, w - 2 * MARGIN, c->high}, CORNER, theme.sunken);
-  avatar((Rect){MARGIN + PAD, at, 34, 34}, m->face, m->name, m->who, 1);
-  float base = at + sized(15) * .95f, wide = az_text(right, base, list_time(c->item->at), (TextStyle){.size = sized(12), .weight = 500, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS});
+  az_fill((Rect){MARGIN, y, w - 2 * MARGIN, c->high}, CORNER, sheet_card());
+  avatar((Rect){MARGIN + PAD, at, 36, 36}, m->face, m->name, m->who, 1);
+  float base = at + sized(15) * .95f, wide = az_text(right, base, list_time(c->item->at), (TextStyle){.size = sized(13), .weight = 400, .color = theme.subtle, .flags = TEXT_RIGHT | TEXT_DIGITS});
   kit_text(x, base, m->name, 15, 600, theme.fg, right - x - wide - 8);
   at += sized(15) * 1.25f + 3;
   if (is_picture(m)) {
     Rect r = {x, at + 4, right - x, c->picture};
     const Media *still = m->thumb.source ? &m->thumb : m->said == SAID_VIDEO ? NULL : &m->media;
-    if (still && still->source) az_photo(say("media:%s", still->source), r, &(AzPhoto){.round = AZ_ROUND(14), .alpha = 1, .blur = still->blur, .ground = theme.raised});
-    else az_fill(r, 14, theme.raised), az_icon(AZ_FILM, r.x + r.w / 2, r.y + r.h / 2, 22, theme.subtle);
+    if (still && still->source) az_photo(say("media:%s", still->source), r, &(AzPhoto){.round = AZ_ROUND(12), .alpha = 1, .blur = still->blur, .ground = theme.raised});
+    else az_fill(r, 12, theme.raised), az_icon(AZ_FILM, r.x + r.w / 2, r.y + r.h / 2, 22, theme.subtle);
     if (m->said == SAID_VIDEO) kit_play(r.x + r.w / 2, r.y + r.h / 2, 44, 1);
     at += 4 + c->picture + 8;
   } else if (m->said == SAID_STICKER) {
@@ -180,7 +180,7 @@ static void draw_card(const Card *c, int i, float y, float w) {
   }
   if (c->words) {
     AzInk ink = ink_of(false);
-    ink.ink = theme.muted;
+    ink.ink = theme.fg;
     az_rich_draw(c->words, x, at, &ink, 1);
     at += card_words(c);
   }
@@ -191,28 +191,25 @@ static void draw_card(const Card *c, int i, float y, float w) {
   float k = 1 - .03f * in, mx = w / 2, my = y + c->high / 2;
   az_card_end(card, (Rect){0, y - 8, w, c->high + 16}, 0, k, (Vec2){mx * (1 - k), my * (1 - k)});
 }
-static const float HEADED = 64;
 static float pins_high(void *of, float w) {
   Pins *p = of;
   lay_pins(p, w);
-  float high = HEADED + 24;
+  float high = SHEET_HEAD + 24;
   for (int i = 0; i < p->count; i++) high += p->cards[i].high + BETWEEN;
   return maxf(high, 320);
 }
 static void pins_draw(void *of, float w, float h, Rect safe) {
   Pins *p = of;
   lay_pins(p, w);
-  float all = 0, bottom = h - safe.y - safe.h, y = HEADED - p->scroll.at;
-  az_clip((Rect){0, HEADED - 12, w, h - HEADED + 12});
+  float all = 0, bottom = h - safe.y - safe.h, y = SHEET_HEAD - p->scroll.at;
+  sheet_begin(w, h);
   for (int i = 0; i < p->count; i++) {
-    if (y + p->cards[i].high > HEADED - 12 && y < h) draw_card(p->cards + i, i, y, w);
+    if (y + p->cards[i].high > 0 && y < h) draw_card(p->cards + i, i, y, w);
     y += p->cards[i].high + BETWEEN, all += p->cards[i].high + BETWEEN;
   }
-  if (!p->count && talk_ready(p->talk)) kit_empty(w, HEADED + 40, AZ_PIN, "Nothing pinned", NULL);
-  az_unclip();
-  kit_text((w - az_text_width(p->count > 1 ? say("%d pinned messages", p->count) : "Pinned", (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f,
-           p->count > 1 ? say("%d pinned messages", p->count) : "Pinned", 17, 600, theme.fg, w - 2 * MARGIN);
-  az_scroll_area(&p->scroll, (Rect){0, HEADED, w, h - HEADED}, all + 24 + bottom - (h - HEADED));
+  if (!p->count && talk_ready(p->talk)) kit_empty(w, SHEET_HEAD + 40, AZ_PIN, "Nothing pinned", NULL);
+  az_scroll_area(&p->scroll, (Rect){0, SHEET_HEAD, w, h - SHEET_HEAD}, all + 24 + bottom - (h - SHEET_HEAD));
+  sheet_bar(w, p->count > 1 ? say("%d pinned messages", p->count) : "Pinned message", 1, 0, p->scroll.at, HIT_CLOSES);
 }
 static void pins_gone(void *of) {
   Pins *p = of;
@@ -262,7 +259,7 @@ typedef struct {
 } Days;
 static Days *days;
 static const float NAMED = 48;                                // a month's name, and the days' letters over all of them
-static const float LETTERS = 96;
+static const float LETTERS = SHEET_HEAD + 28;
 
 static int64_t ms_of(int year, int month, int day) {
   struct tm t = {.tm_year = year - 1900, .tm_mon = month, .tm_mday = day, .tm_isdst = -1};
@@ -323,13 +320,13 @@ static void days_draw(void *of, float w, float h, Rect safe) {
       if (d->months[i].at <= d->on) d->scroll.at = clampf(d->months[i].y - (view * .5f - d->months[i].high) / 2, 0, maxf(end, 0));
   }
   int64_t now = aza_now_ms();
-  az_clip((Rect){0, LETTERS, w, view});
+  sheet_begin(w, h);
   for (int i = 0; i < d->count; i++) {
     Month *m = d->months + i;
     float y = LETTERS + m->y - d->scroll.at;
-    if (y + m->high < LETTERS || y > h) continue;
+    if (y + m->high < 0 || y > h) continue;
     if (!m->known) m->known = true, m->has = talk_days(d->talk, m->at);
-    kit_text(MARGIN + 8, y + 32, month_of(m->at), 17, 600, theme.fg, w - 2 * MARGIN);
+    kit_text(MARGIN + ((w - 2 * MARGIN) / 7 - sized(17) * 1.2f) / 2, y + 32, month_of(m->at), 17, 600, theme.fg, w - 2 * MARGIN);
     az_head((Rect){0, y + 4, w, NAMED - 4}, month_of(m->at));
     for (int k = 0; k < m->days; k++) {
       int place = m->first + k, n = i << 5 | k;
@@ -337,19 +334,16 @@ static void days_draw(void *of, float w, float h, Rect safe) {
       int64_t at = ms_of(m->year, m->month, k + 1);
       bool has = m->has >> k & 1, on = same_day(at, d->on), today = same_day(at, now);
       if (on) az_fill((Rect){x - disc / 2, cy - disc / 2, disc, disc}, disc / 2, theme.accent);
-      else if (has) az_fill((Rect){x - disc / 2, cy - disc / 2, disc, disc}, disc / 2, fade(theme.fg, .06f + .08f * az_press(HIT_CALENDAR, n)));
-      Color c = on ? theme.accent_fg : today ? theme.accent : has ? theme.fg : fade(theme.subtle, .6f);
-      az_text(x, cy + sized(16) * .355f, say("%d", k + 1), (TextStyle){.size = sized(16), .weight = has || today ? 600 : 400, .color = c, .flags = TEXT_CENTER | TEXT_DIGITS});
+      else if (has) az_fill((Rect){x - disc / 2, cy - disc / 2, disc, disc}, disc / 2, fade(theme.fg, .10f * az_press(HIT_CALENDAR, n)));
+      Color c = on ? theme.accent_fg : today ? theme.accent : has ? theme.fg : fade(theme.subtle, .5f);
+      az_text(x, cy + sized(20) * .355f, say("%d", k + 1), (TextStyle){.size = sized(20), .weight = on || today ? 600 : 400, .color = c, .flags = TEXT_CENTER | TEXT_DIGITS});
       if (has) az_hot((Rect){x - (w - 2 * MARGIN) / 14, cy - row / 2, (w - 2 * MARGIN) / 7, row}, HIT_CALENDAR, n, day_of(at));
     }
   }
-  az_unclip();
-  const char *title = "Choose a day";
-  kit_text((w - az_text_width(title, (TextStyle){.size = sized(17), .weight = 600})) / 2, 38 + sized(17) * .355f, title, 17, 600, theme.fg, w);
-  az_head((Rect){0, 16, w, BAR}, title);
+  az_wash_out((Rect){0, 0, w, LETTERS + 24}, LETTERS - 8, sheet_ground(), 1, false);   // the letters stay, and the days melt under them
   for (int i = 0; i < 7; i++)
-    az_text(MARGIN + (w - 2 * MARGIN) / 7 * (i + .5f), 84, d->letters[i], (TextStyle){.size = sized(12), .weight = 600, .color = theme.subtle, .flags = TEXT_CENTER});
-  az_fill((Rect){0, LETTERS - .5f, w, .5f}, 0, theme.line);
+    az_text(MARGIN + (w - 2 * MARGIN) / 7 * (i + .5f), LETTERS - 10, d->letters[i], (TextStyle){.size = sized(13), .weight = 600, .color = theme.subtle, .flags = TEXT_CENTER});
+  sheet_bar(w, "Go to a day", 1, 0, 0, HIT_CLOSES);
   az_scroll_area(&d->scroll, (Rect){0, LETTERS, w, view}, end);
 }
 static void days_gone(void *of) {
@@ -372,6 +366,12 @@ void open_days(Talk *t, int64_t at, void (*went)(void *of, int64_t day), void *o
 // ==== touched ======================================================================================
 
 void lists_act(AzHot h, float x, float y) {
+  if (h.what == HIT_CLOSES) return az_sheet_close();
+  if (h.what == HIT_CARD_OF && h.n >> 16) {                   // somebody who has read it, or reacted
+    int i = h.n & 0xffff;
+    if (shown_people && i < shown_people->count && at_chat()) open_member(at_chat(), shown_people->who[i].id);
+    return;
+  }
   if (h.what == HIT_CARD_OF && !(h.n >> 16) && pins && h.n < pins->count) return goes_there(pins, pins->cards[h.n].item);
   if (h.what != HIT_CALENDAR || !days || h.n >> 5 >= days->count) return;
   int64_t day = ms_of(days->months[h.n >> 5].year, days->months[h.n >> 5].month, (h.n & 31) + 1);

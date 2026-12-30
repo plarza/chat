@@ -16,6 +16,7 @@ typedef struct {
   AzTurning under;
   char **others;                                              // who else is in a small chat
   int other_count, asked;                                     // asked: when it had so many members
+  HeadAt at;                                                  // where its picture and its name stood when they were last drawn
 } Head;
 static Head heads[4];
 
@@ -34,6 +35,12 @@ static Head *head_of(const Talk *t, const char *room) {
   *old = (Head){.of = t, .seen = az_time()};
   az_copy_text(old->room, sizeof old->room, room);
   return old;
+}
+bool head_at(const char *room, HeadAt *at) {
+  const Head *h = NULL;
+  for (int i = 0; i < 4; i++)
+    if (heads[i].of && heads[i].at.pill.w > 0 && !strcmp(heads[i].room, room) && (!h || heads[i].seen > h->seen)) h = heads + i;
+  return h && az_time() - h->seen < .25 ? *at = h->at, true : false;
 }
 static void ended(void) {
   for (Head *h = heads; h < heads + 4; h++) forget_people(h), *h = (Head){};
@@ -125,11 +132,13 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   TextStyle big = {.size = sized(17), .weight = 640, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER};
   float sign = thread ? 0 : 13, has = minf(az_text_width(name, big), w - 2 * side_ - 28 - sign), wide = has + 28 + sign;
   Rect pill = {w / 2 - wide / 2, under_y, wide, high};
-  bar_piece(pill, WHO, n, alpha);
+  h->at = thread ? (HeadAt){} : (HeadAt){{w / 2 - face_ / 2, y, face_, face_}, pill, w / 2 - sign / 2, has};
+  bool out = !thread && detail_out(id);                       // the details have both, and bring them back
+  if (!out) bar_piece(pill, WHO, n, alpha);
   big.max = has;
-  az_text(w / 2 - sign / 2, under_y + high / 2 + big.size * .355f, name, big);
-  if (!thread) az_icon(AZ_RIGHT, pill.x + wide - 15.5f, under_y + high / 2, 10.5f, fade(theme.subtle, .7f * alpha));
-  if (!thread) {
+  if (!out) az_text(w / 2 - sign / 2, under_y + high / 2 + big.size * .355f, name, big);
+  if (!thread && !out) az_icon(AZ_RIGHT, pill.x + wide - 15.5f, under_y + high / 2, 10.5f, fade(theme.subtle, .7f * alpha));
+  if (!thread && !out) {
     Rect p = {w / 2 - face_ / 2 + in, y + in, face_ - 2 * in, face_ - 2 * in};
     az_shadow((Rect){p.x, p.y + 2, p.w, p.h}, p.w / 2, 4, fade(BLACK, .12f * alpha));
     avatar(p, r->face, r->name, r->dm && r->with ? r->with : r->id, alpha);

@@ -87,10 +87,10 @@ void row_ground(Rect r, int what, int n, float alpha) {
 }
 
 void look_field(Rect r, const char *id, const char *text, const char *hint, float alpha, int what, int ends) {
-  put_piece(r, what, 0, alpha);
-  float m = r.y + r.h / 2, x = r.x + 14, tx = x + 25, foot = m + sized(16) * .352f, right = r.x + r.w - (ends && *text ? 44 : 14);
-  put_icon(AZ_SEARCH, x + 8, m, 15, fade(theme.subtle, alpha));
-  TextStyle t = set(16, 430, fade(theme.fg, alpha));
+  put_piece(r, az_typing_is(id) ? 0 : what, 0, alpha);
+  float m = r.y + r.h / 2, x = r.x + 14, tx = x + 27, foot = m + sized(17) * .352f, right = r.x + r.w - (ends && *text ? 44 : 14);
+  put_icon(AZ_SEARCH, x + 9, m, 16.5f + az_press(what, 0), fade(mix(theme.muted, az_press(what, 0), theme.fg), alpha));
+  TextStyle t = set(17, 400, fade(theme.fg, alpha));
   t.max = right - tx;
   bool typing = az_typing_is(id);
   if (!*text) {
@@ -140,12 +140,12 @@ static const char *around(const char *text, const char *words) {
     if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
   return out;
 }
-float hit_high(void) { return maxf(64, sized(54) + 10); }
+float hit_high(void) { return maxf(FACE + 20, sized(62) + 14); }
 void hit_draw(const Hit *h, const char *words, bool where, Rect r, float a, int what, int n) {
   row_ground(r, what, n, a);
   const Chat *in = where ? room(h->room) : NULL;
   const char *who = h->name ? h->name : short_name(h->who), *title = in && !in->dm ? say("%s in %s", who, in->name) : who, *when = list_time(h->at);
-  float x = r.x + MARGIN - SIDE, right = r.x + r.w - MARGIN + SIDE, m = r.y + r.h / 2;
+  float x = r.x + (where ? 27 : MARGIN) - SIDE, right = r.x + r.w - MARGIN + SIDE, m = r.y + r.h / 2;   // among chats it stands on their lines
   put_face((Rect){x, m - FACE / 2, FACE, FACE}, h->face, who, h->who, false, a);
   x += FACE + 12;
   if (h->still) {
@@ -153,13 +153,13 @@ void hit_draw(const Hit *h, const char *words, bool where, Rect r, float a, int 
     kit_still(flip(at), h->still, false, 10, a);
     right -= 58;
   }
-  AzRich *text = marked(around(h->text, words), &(Marked){.words = words, .emotes = h->emotes, .emote_count = h->emote_count, .size = 14.5f, .weight = 430, .lines = 2, .width = maxf(right - x, 16), .ink = theme.subtle, .lit = theme.fg});
-  float high = sized(19) + 2 + az_rich_size(text).y, y = m - high / 2;
-  TextStyle t = set(12.5f, 500, fade(theme.subtle, a));
+  AzRich *text = marked(around(h->text, words), &(Marked){.words = words, .emotes = h->emotes, .emote_count = h->emote_count, .size = 15, .weight = 400, .lines = 2, .width = maxf(right - x, 16), .ink = theme.subtle, .lit = theme.fg});
+  float high = sized(20) + 2 + az_rich_size(text).y, y = m - high / 2;
+  TextStyle t = set(15, 400, fade(theme.subtle, a));
   t.flags = TEXT_RIGHT | TEXT_DIGITS;
-  float wide = put_text(right, y + sized(15.3f), when, t);
-  put_words(x, y + sized(15.3f), title, 16, 500, fade(theme.fg, a), maxf(right - wide - 12 - x, 16));
-  rich_at(text, x, y + sized(19) + 2, theme.subtle, a);
+  float wide = put_text(right, y + sized(16.2f), when, t);
+  put_words(x, y + sized(16.2f), title, 17, 600, fade(theme.fg, a), maxf(right - wide - 12 - x, 16));
+  rich_at(text, x, y + sized(20) + 2, theme.subtle, a);
   if (a > .5f) put_hot(r, what, n, say("%s, %s, %s", title, when, h->text));
 }
 
@@ -230,7 +230,7 @@ static float invite_high(const Chat *r) { return maxf(44, az_rich_size(invite_na
 static const char *label_of(const Section *all, int n, int i) {
   return all[i].group == GROUP_LOW ? "Low priority" : NULL;     // what the others are is seen
 }
-static float head_at(void);
+static float list_top(void);
 static bool finds(void);
 static float ring_goes(void);
 static Row *push_row(Row **rows, int *n, int *room_) {
@@ -276,7 +276,7 @@ static void lay_out(void) {
     while (at[k]) k = (k + 1) & (slots - 1);
     at[k] = i + 1;
   }
-  float top = head_at(), view = H - top, was_at = scroll.at;
+  float top = list_top(), view = H - top, was_at = scroll.at;
   int *before = aza_alloc_many((size_t)list.count + 1, sizeof *before);
   for (int i = 0; i < list.count; i++)
     for (uint32_t k = (uint32_t)(list.rows[i].key >> 7) & (slots - 1); at[k]; k = (k + 1) & (slots - 1))
@@ -376,7 +376,7 @@ static float swells(const Chat *r, int count) {
   s->count = count;
   float t = (float)(az_time() - s->at);
   if (t < 0 || t > .5f) return 0;
-  return az_more(), left_after(t, .4f, 17);
+  return az_more(), az_left(AZ_FEEL_POPS, t);
 }
 // What there is to say beside the dot: that you are named, that it is muted. Gives back how wide it is.
 static float status(const Chat *r, float right, float y, float a) {
@@ -412,7 +412,7 @@ static void draw_chat(const Chat *r, const char *words, Rect at, float a, int wh
   if (r->dm && r->with) avatar_here(flip(face), r->with, theme.main, a);
   x += FACE + 12;
   float top = m - sized(59) / 2, first = top + sized(16.2f), under_ = top + sized(22), second = under_ + sized(15), mid = second - sized(5.3f);
-  if (what == CH_ROW && a > .5f) put_fill((Rect){x, at.y + at.h - .5f, W - x, .5f}, 0, theme.line);
+  if (what == CH_ROW && a > .5f) put_fill((Rect){x, at.y + at.h - .5f, W - x - MARGIN, .5f}, 0, theme.line);
 
   const Latest *l = latest_of(r);
   float end = right;
@@ -472,10 +472,10 @@ static void draw_invite(const Row *row, Rect at, float a, int n) {
   const Chat *r = row->chat;
   Rect card = {MARGIN, at.y + 3, W - 2 * MARGIN, at.h - 6};
   bool busy = is_joining(r->id);
-  put_fill(card, 22, fade(theme.accent, .1f * a));
-  float m = card.y + card.h / 2, x = card.x + 10;
-  put_face((Rect){x, m - 20, 40, 40}, r->face, r->name, r->id, r->space, a);
-  x += 52;
+  put_fill(card, 22, fade(mix(theme.main, .6f, theme.theirs), a));
+  float m = card.y + card.h / 2, x = 27;                      // on the lines of the chats under it
+  put_face((Rect){x + 3, m - 23, 46, 46}, r->face, r->name, r->id, r->space, a);
+  x += FACE + 12;
   AzRich *name = invite_name(r), *by = invite_by(r);
   float y = m - (az_rich_size(name).y + 2 + az_rich_size(by).y) / 2;
   rich_at(name, x, y, theme.fg, a), rich_at(by, x, y + az_rich_size(name).y + 2, theme.subtle, a);
@@ -506,7 +506,7 @@ static void draw_row(const Row *row, float y, float a, int n) {
   Rect at = {SIDE, y, W - 2 * SIDE, row->high};
   if (row->kind == ROW_LABEL) {
     if (n >= 0) az_head((Rect){0, y, W, row->high}, row->label);
-    return (void)put_text(MARGIN, y + 14 + sized(12.4f), row->label, set(13, 600, fade(theme.subtle, a)));
+    return (void)put_text(27, y + 14 + sized(12.4f), row->label, set(13, 600, fade(theme.subtle, a)));
   }
   const Chat *now = room(row->chat->id);
   Row it = *row;
@@ -517,7 +517,7 @@ static void draw_row(const Row *row, float y, float a, int n) {
   draw_chat(it.chat, NULL, at, a, n < 0 ? 0 : CH_ROW, n);
 }
 
-static float head_at(void);
+static float list_top(void);
 static void draw_rows(float top, float foot, float a) {
   a *= clampf(shown.at, 0, 1);
   float y0 = top - scroll.at;
@@ -573,7 +573,7 @@ static float ring_goes(void);
 static Spring ring_at, ring_in;                             // what is chosen: one ground that goes from picture to picture, and is drawn out as it does
 static void draw_space(int what, int i, const Space *s, float x, float y, bool on, float a) {   // x: its middle
   bool up = s && az_carries(&carry, i);
-  float in = az_sprung(what, i), lit = az_raised(what, i, on), side = 42 * (1 - .10f * in + (up ? .12f * clampf(carry.lift.at, 0, 1) : 0)), m = y + 30;
+  float in = az_sprung(what, i), lit = az_raised(what, i, on), side = 44 * (1 - .10f * in + (up ? .12f * clampf(carry.lift.at, 0, 1) : 0)), m = y + 30;
   Rect r = {x - side / 2, m - side / 2, side, side};
   if (up) az_shadow(flip((Rect){r.x, r.y + 6, r.w, r.h}), 13, 18, fade(BLACK, .3f * clampf(carry.lift.at, 0, 1) * a));
   put_face(r, s->face, s->name, s->id, true, a * mixf(1, mixf(.45f, 1, lit), clampf(ring_in.at, 0, 1)));
@@ -581,11 +581,11 @@ static void draw_space(int what, int i, const Space *s, float x, float y, bool o
   if (s) space_badge(s, &mentions, &chats);
   int n = mentions ? mentions : chats;
   if (n > 0) {
-    TextStyle t = {.size = 11, .weight = 700, .color = fade(mentions ? theme.accent_fg : theme.main, a), .flags = TEXT_CENTER | TEXT_DIGITS};
+    TextStyle t = {.size = 11, .weight = 700, .color = fade(theme.accent_fg, a), .flags = TEXT_CENTER | TEXT_DIGITS};
     const char *text = n > 99 ? "99+" : say("%d", n);
-    float wide = maxf(18, az_text_width(text, t) + 9), right = x + 21 + 6, top = m - 21 - 5;
+    float wide = maxf(18, az_text_width(text, t) + 9), right = x + 22 + 6, top = m - 22 - 5;
     put_fill((Rect){right - wide - 2, top - 2, wide + 4, 22}, 11, fade(theme.main, a));
-    put_fill((Rect){right - wide, top, wide, 18}, 9, fade(mentions ? theme.accent : theme.muted, a));
+    put_fill((Rect){right - wide, top, wide, 18}, 9, fade(theme.accent, a));
     put_text(right - wide / 2, top + 9 + t.size * .352f, text, t);
   }
   if (a <= .5f) return;
@@ -605,10 +605,10 @@ static void draw_spaces(float y, float a) {
   const char *name = me->name ? me->name : me->id ? me->id : "?", *place = at_space();
   const Space *const *all;
   int n = spaces_top(&all), on = 0;
-  float side = 38, in = 1.5f * az_sprung(CH_ME, 0), mx = W - MARGIN - side, m = y + 30;
+  float side = 44, in = 1.5f * az_sprung(CH_ME, 0), mx = W - MARGIN - side, m = y + 30;
   Rect view = {0, y, mx - 10, strip_high()};
   az_clip(flip(view));
-  float x = MARGIN - 6 + STEP / 2 - gone_by(&strip);
+  float x = MARGIN - 7 + STEP / 2 - gone_by(&strip);
   for (int i = 0; i < n; i++) if (place && !strcmp(place, all[i]->id)) on = i + 1;
   ring_in.to = on > 0;
   if (on) { if (ring_in.at < .05f) ring_at = (Spring){(float)on, (float)on, 0}; ring_at.to = (float)on; }
@@ -626,8 +626,8 @@ static void draw_spaces(float y, float a) {
   if (a > .5f) across_area(&strip, view, 10 + STEP * n - view.w);
 
   me_at = flip((Rect){mx, m - side / 2, side, side});
-  put_face((Rect){mx + in, m - side / 2 + in, side - 2 * in, side - 2 * in}, me->face, name, me->id ? me->id : "", false, a);
-  float busy = maxf(clampf(syncs.at, 0, 1), clampf(away.at, 0, 1));   // a dot only while something isn't as it should be
+  put_face((Rect){mx + in, m - side / 2 + in, side - 2 * in, side - 2 * in}, me->face, name, me->id ? me->id : "", false, az_menu_out() ? 0 : a);   // while the settings are open it is there
+  float busy = az_menu_out() ? 0 : maxf(clampf(syncs.at, 0, 1), clampf(away.at, 0, 1));   // a dot only while something isn't as it should be
   if (busy > .01f) {
     float d = 11 * busy, dx = mx + side - 5, dy = m + side / 2 - 5;
     put_fill((Rect){dx - d / 2 - 2, dy - d / 2 - 2, d + 4, d + 4}, d, fade(theme.main, a));
@@ -785,13 +785,13 @@ static void draw_found(float top, float foot, float a) {
     y -= more;
     if (y < foot && y + more > top) {
       const char *s = say("%d more chats", left);
-      put_text(MARGIN + FACE + 12, y + more / 2 + sized(14) * .352f, s, set(14, 560, fade(theme.muted, a * (1 - .4f * az_press(CH_MORE, 0)))));
+      put_text(27 + FACE + 12, y + more / 2 + sized(14) * .352f, s, set(14, 560, fade(theme.muted, a * (1 - .4f * az_press(CH_MORE, 0)))));
       if (a > .5f) put_hot((Rect){SIDE, y, W - 2 * SIDE, more}, CH_MORE, 0, s);
     }
   }
   if (chats) {
     y -= label;
-    if (y < foot && y + label > top) put_text(MARGIN, y + 14 + sized(12.4f), "Chats", set(13, 600, fade(theme.subtle, a)));
+    if (y < foot && y + label > top) put_text(27, y + 14 + sized(12.4f), "Chats", set(13, 600, fade(theme.subtle, a)));
   }
   int first = (int)maxf((y - foot) / hit, 0);
   for (int i = first; i < f->count; i++) {
@@ -802,7 +802,7 @@ static void draw_found(float top, float foot, float a) {
   y -= f->count * hit;
   if (f->count) {
     y -= label;
-    if (y < foot && y + label > top) put_text(MARGIN, y + 14 + sized(12.4f), "Messages", set(13, 600, fade(theme.subtle, a)));
+    if (y < foot && y + label > top) put_text(27, y + 14 + sized(12.4f), "Messages", set(13, 600, fade(theme.subtle, a)));
   }
   if (f->failed) pill(y -= more + 8, "Search failed. Try again", a, CH_AGAIN);
   else if (says) words_at(y - line + 12, "Older messages are still arriving", a);
@@ -819,15 +819,17 @@ static void draw_found(float top, float foot, float a) {
 
 static bool asks_to_verify(void) { return you()->verified == 0; }
 static Spring verify;                                         // it comes and goes
+static Stands bar_;                                            // where the bar at the foot stands
 static float bar_top(float *field) {
-  float below = maxf(az_keyboard(), foot_at), high = maxf(BAR, sized(16) + 26);
-  *field = H - below - 8 - high;
+  float below = maxf(az_keyboard(), foot_at), high = maxf(BAR, sized(17) + 27);
+  bar_ = kit_stands(below, foot_at);
+  *field = H - below - bar_.over - high;
   return *field - 8 - clampf(verify.at, 0, 1) * 54 - clampf(seek.at, 0, 1) * (sifter_high() + 4);
 }
 static void draw_bar(void) {
-  float y, top = bar_top(&y), high = maxf(BAR, sized(16) + 26), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
+  float y, top = bar_top(&y), high = maxf(BAR, sized(17) + 27), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
   kit_melt((Rect){0, top - 32, W, H - top + 32}, foot_at * .7f, theme.main, true);
-  az_keyboard_rides((Rect){0, top - 32, W, y + high + 8 - top + 32}, 32, theme.main);    // the system moves it with the keyboard
+  az_keyboard_rides((Rect){0, top - 32, W, y + high + bar_.over - top + 32}, 32, theme.main);    // the system moves it with the keyboard
   az_behind((Rect){0, top, W, H - top});
   az_hot((Rect){0, top, W, H - top}, CH_GROUND, -1, NULL);     // no chat is touched through it
   if (v > .01f) {
@@ -840,10 +842,10 @@ static void draw_bar(void) {
     put_text(r.x + 42, r.y + tall / 2 + t.size * .352f, text, t);
     if (v > .5f) put_hot(r, CH_VERIFY, 0, text);
   }
-  if (s > .01f) sifter_draw(&sifter, term(), y - 4 - sifter_high(), W, s, CH_SIFT);
+  if (s > .01f) sifter_draw(&sifter, term(), y - 4 - sifter_high(), W, ease(s, .5f, 1), CH_SIFT);   // once the last of the rows is out of its way
   const char *place = space_name(at_space());
-  look_field((Rect){MARGIN, y, W - 2 * MARGIN - BAR - 8, high}, FIELD, query, place ? say("Search %s", place) : "Search", 1, CH_FIELD, 0);
-  float x = W - MARGIN - BAR, m = y + high / 2;
+  look_field((Rect){bar_.side, y, W - 2 * bar_.side - BAR - 8, high}, FIELD, query, place ? say("Search %s", place) : "Search", 1, CH_FIELD, 0);
+  float x = W - bar_.side - BAR, m = y + high / 2;
   int what = about_to_search() ? CH_ENDS : CH_NEW;
   put_piece((Rect){x, m - BAR / 2, BAR, BAR}, what, 0, 1);
   if (s < .99f) put_icon(AZ_SQUARE_PEN, x + BAR / 2, m - 1, 17.5f * mixf(1, .6f, s), fade(theme.fg, 1 - s));
@@ -856,7 +858,7 @@ static void draw_bar(void) {
 
 static float safe_top;
 static bool drawn;                                            // since the last step: it can be seen, if only beside a chat
-static float head_at(void) { return safe_top + strip_high(); }   // the same while it is searched: what is there leaves, and nothing is pushed about
+static float list_top(void) { return safe_top + strip_high(); }   // the same while it is searched: what is there leaves, and nothing is pushed about
 bool my_face(Rect *r) {                                       // where your picture stands: the settings come out of it
   if (!me_at.w || at_chat()) return false;
   return *r = me_at, true;
@@ -899,7 +901,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   drawn = true;
   W = mirror_wide = w, H = h, safe_top = safe.y, foot_at = maxf(h - safe.y - safe.h, 0);
   look();
-  float field, foot = bar_top(&field), top = head_at(), s = clampf(seek.at, 0, 1), high = safe.y + 8;
+  float field, foot = bar_top(&field), top = list_top(), s = clampf(seek.at, 0, 1), high = safe.y + 8;
   put_fill((Rect){0, 0, w, h}, 0, theme.main);
   // The page leaves where it stands, faster and faster and only a little, and what is found takes its place: neither pushes the other.
   float gone = 1 - ease(s, 0, 1);
@@ -1015,8 +1017,8 @@ static bool held_where(void *of, Rect *r) {                   // it may have mov
   if (finds()) return false;
   for (int i = 0; i < list.count; i++)
     if (list.rows[i].kind == ROW_CHAT && !strcmp(list.rows[i].chat->id, held.id)) {
-      *r = (Rect){SIDE, head_at() + list.rows[i].y - scroll.at, W - 2 * SIDE, list.rows[i].high};
-      return r->y + r->h > head_at() && r->y < H;
+      *r = (Rect){SIDE, list_top() + list.rows[i].y - scroll.at, W - 2 * SIDE, list.rows[i].high};
+      return r->y + r->h > list_top() && r->y < H;
     }
   return false;
 }

@@ -1,6 +1,7 @@
 // The settings, as rows for aza's menu. A page is made again whenever something it shows is another, and only while it is open.
 //
-// Whatever can't be taken back stands on a page of its own that says what it does, and is asked for twice there: nothing of the kind is one touch away.
+// The first page is you: the picture it all came out of, and your name. The same picture stands on the page of your account, and doesn't move as that one comes.
+// What a page is there to do is one button at its foot. Whatever can't be taken back is asked for in a sheet that says what is lost, away from the finger.
 #include "settings.h"
 #include "color.h"
 #include "editor.h"
@@ -37,7 +38,6 @@ static AzRow *row(AzRowKind kind, const char *id, const char *title) {
 }
 static void head(const char *title) { row(AZ_ROW_HEAD, "", title); }
 static void note(const char *text) { row(AZ_ROW_NOTE, "", text); }
-static void lead(const char *text) { note(text), head(""); }  // over what it is about
 static AzRow *page(const char *id, const char *title, AzIcon icon) {
   AzRow *r = row(AZ_ROW_PAGE, id, title);
   r->icon = icon;
@@ -66,6 +66,22 @@ static AzRow *drawn(const char *id, float high, bool bare) {
   return r;
 }
 static float page_wide = 361;                                 // a row's, as it was last drawn
+static const float EDGE = 16, PICTURE = 96, FILLS = 50, OFF = 28;   // a card's edge to its words; your picture; a button at the foot, and how far from the sides and the foot it stays
+static float snug(float w, const char *text) {                // so wide that the lines of 17 are about alike, and the last isn't one word
+  float high = kit_words(0, 0, w, text, 17, 400, (Color){}, false), least = w * .5f;
+  if (high < sized(17) * 2) return w;
+  for (int i = 0; i < 6; i++) {
+    float mid = (least + w) / 2;
+    if (kit_words(0, 0, mid, text, 17, 400, (Color){}, false) > high + 1) least = mid;
+    else w = mid;
+  }
+  return w;
+}
+static void says(const char *text) {                          // what a page is about, before anything can be done on it
+  drawn(say("says %s", text), kit_words(0, 0, page_wide - EDGE, text, 17, 400, (Color){}, false) + 20, true);
+}
+// What the page is there to do: a button at the foot of the screen, over the keyboard, or after all else where that fills the screen. Which one, foot_of() says as it is drawn.
+static void foot(const char *what, bool two) { drawn(say("foot %s", what), 24 + FILLS + (two ? GAP + 44 : 0), true); }
 
 static const char *server(void) {                             // without what every address has
   const char *s = you()->homeserver ? you()->homeserver : "";
@@ -80,59 +96,62 @@ static bool only_here(void) { return you()->recovery != RECOVERY_ON && you()->ot
 
 // ==== pages ========================================================================================
 
-static float me_high(void) { return profile()->banner ? 84 + sized(47) + 16 : 32 + maxf(60, sized(47)); }
-static float account_high(void) { return (profile()->banner || profile()->busy == PROFILE_BANNER ? 156 - 56 : 4) + 108 + 8 + sized(40) + sized(32) + 8; }
+static float save_high(void) { return GAP + 44; }
+static float who_high(void) { return PICTURE + 14 + sized(34) + sized(22); }
+static float row_high(void) { return maxf(52, 28 + sized(24)); }
 
 static void first(void) {
-  drawn("me", me_high(), false);
+  drawn("me", who_high(), true)->value = "Settings";
   head("");
   page("notifications", "Notifications", AZ_BELL);
-  AzRow *look = page("appearance", "Appearance", AZ_PALETTE);
-  look->value = looks.mode == LOOK_LIGHT ? "Light" : looks.mode == LOOK_DARK ? "Dark" : "System";
+  page("appearance", "Appearance", AZ_PALETTE);
+  page("gestures", "Messages", AZ_MESSAGE_CIRCLE);
   page("emoji", "Emoji", AZ_SMILE);
-  AzRow *r = page("security", "Security", AZ_SHIELD_CHECK);
-  r->value = key_made()->key ? "Keep your new key" : you()->verified == 0 ? "Not verified" : you()->recovery == RECOVERY_INCOMPLETE ? "Key needed" : "";
-  r->tint = theme.warning;
-  page("sessions", "Sessions", AZ_MONITOR_SMARTPHONE);
-  page("gestures", "Gestures", AZ_POINTER);
-  page("icon", "App icon", AZ_APP_WINDOW);
-  page("signout", "Sign out", AZ_LOG_OUT)->red = true;
+  head("");
+  AzRow *r = page("security", "Privacy and security", AZ_LOCK);
+  r->value = key_made()->key ? "Save your key" : you()->verified == 0 ? "Not trusted" : you()->recovery == RECOVERY_INCOMPLETE ? "Key needed" : "";
+  if (*r->value) r->tint = theme.warning;
+  page("sessions", "Devices", AZ_SMARTPHONE);
+  head("");
+  row(AZ_ROW_ACTION, "leave", "Sign out")->red = true;
   drawn("version", sized(18) + 28, true);
 }
 
 static void account(void) {
-  drawn("account", account_high(), true);
-  head("Name colour");
-  drawn("name colour", swatches_high(), false);
-  head("Signed in");
+  drawn("account", who_high() + (naming ? save_high() : 0), true)->value = "Account";
+  head("Colour of your name");
+  drawn("name colour", swatches_high(page_wide), false);
+  head("");
+  drawn("banner", row_high(), false);
+  note("Shown behind your picture when somebody opens your profile.");
+  head("");
   value("Server", server(), 0);
-  action("device", "Device", 0)->value = you()->device ? you()->device : "";
   if (profile()->page) action("manage", "Manage account", 0)->value = "↗";
 }
 
 static void notifications(void) {
   const TellsNow *t = tells();
   if (host_may_notify() == 0) {
-    lead("iOS doesn’t let Chat notify you, whatever is chosen here.");
-    action("ios", "Allow it in iOS Settings", AZ_BELL_OFF);
+    says("iOS doesn’t let Chat notify you, whatever is chosen here.");
+    action("ios", "Allow it in iOS Settings", 0);
   }
-  head("By default");
-  drawn("groups", parts_high(page_wide, PART_GROUPS), false);
+  head("Notify me of");
   drawn("dms", parts_high(page_wide, PART_DMS), false);
-  head("Notify me about");
+  drawn("groups", parts_high(page_wide, PART_GROUPS), false);
+  note("What you choose in a chat’s own details comes before this.");
+  head("Always notify me of");
   toggle("mention", "Mentions of me", t->mention || !t->known)->off = !t->known;
-  toggle("everyone", "@room", t->everyone || !t->known)->off = !t->known;
-  toggle("invites", "Invites", t->invites || !t->known)->off = !t->known;
+  toggle("everyone", "Mentions of everyone", t->everyone || !t->known)->off = !t->known;
+  toggle("invites", "Invitations", t->invites || !t->known)->off = !t->known;
   toggle("calls", "Calls", t->calls || !t->known)->off = !t->known;
-  head("");
   AzRow *r = page("keywords", "Keywords", 0);
   r->off = !t->known;
   r->value = !t->word_count ? "" : t->word_count == 1 ? t->words[0] : say("%d", t->word_count);
 }
 static void keywords(void) {
   const TellsNow *t = tells();
-  drawn("word", maxf(54, sized(44)), false);
-  for (int i = t->word_count; i--;) drawn(say("word %s", t->words[i]), maxf(54, sized(44)), false);   // the last one stands under the field it came from
+  drawn("word", row_high(), false);
+  for (int i = t->word_count; i--;) drawn(say("word %s", t->words[i]), row_high(), false);   // the last one stands under the field it came from
   note("A message with one of these words notifies you, in any chat that isn’t off.");
 }
 
@@ -140,161 +159,176 @@ static void appearance(void) {
   drawn("preview", preview_high(page_wide), true)->stays = true;
   drawn("mode", parts_high(page_wide, PART_MODE), false);
   drawn("layout", parts_high(page_wide, PART_ROWS), false);
-  head("Accent");
-  drawn("accent", swatches_high(), false);
-  if (!looks.rows) {
-    head("Your bubbles");
-    drawn("mine", swatches_high(), false);
-    head("Everyone else’s");
-    drawn("theirs", swatches_high(), false);
+  page("colours", "Colours", 0);
+  if (looks.mode != LOOK_DARK) {                              // those that can be seen as it is
+    head(looks.mode == LOOK_LIGHT ? "Theme" : "Light theme");
+    drawn("light", themes_high(page_wide, false), false);
   }
-  head("Light");
-  drawn("light", themes_high(page_wide, false), true);
-  head("Dark");
-  drawn("dark", themes_high(page_wide, true), true);
-  head("");
-  toggle("deleted", "Show deleted messages", prefs.deleted);
-  toggle("updates", "Show chat updates", prefs.updates);
+  if (looks.mode != LOOK_LIGHT) {
+    head(looks.mode == LOOK_DARK ? "Theme" : "Dark theme");
+    drawn("dark", themes_high(page_wide, true), false);
+  }
+  head("App icon");
+  drawn("icon", icons_high(), false);
+}
+static void colours(void) {
+  drawn("preview", preview_high(page_wide), true)->stays = true;
+  head("Accent");
+  drawn("accent", swatches_high(page_wide), false);
+  if (looks.rows) return;
+  head("Your bubbles");
+  drawn("mine", swatches_high(page_wide), false);
+  head("Everyone else’s");
+  drawn("theirs", swatches_high(page_wide), false);
 }
 
 static void gestures(void) {
-  drawn("gestures", gestures_high(), true);
+  drawn("gestures", gestures_high(page_wide), true);
   toggle("reply", "Swipe to reply", prefs.swipe_to_reply);
   if (prefs.swipe_to_reply) drawn("way", parts_high(page_wide, PART_WAY), false);
   toggle("react", "Double-tap to react", prefs.double_tap);
   bool taken = prefs.swipe_to_reply && prefs.reply_rightwards;   // to the right means something else then
   toggle("back", "Swipe anywhere to go back", prefs.swipe_back && !taken)->off = taken;
+  if (taken) note("While a swipe to the right replies, swipe from the screen’s edge to go back.");
+  head("Show in chats");
+  toggle("deleted", "Deleted messages", prefs.deleted);
+  toggle("updates", "Joins and other changes", prefs.updates);
   head("");
   toggle("haptics", "Haptics", prefs.haptics);
 }
 
-static void icon(void) { drawn("icon", icons_high(), false); }
 static void enter_key(void) { page("recovery", "Enter recovery key", AZ_KEY); }
 static void security(void) {
   const You *y = you();
-  head("This device");
-  AzRow *r = value("Verification", y->verified < 0 ? "Checking…" : verified() ? "Verified" : "Not verified", AZ_SHIELD_CHECK);
-  r->tint = y->verified < 0 ? (Color){} : verified() ? theme.success : theme.warning;
+  AzRow *r;
   if (y->verified == 0) {
-    if (y->other_devices != 0) action("verify", "Verify with another device", AZ_MONITOR_SMARTPHONE);
+    r = row(AZ_ROW_VALUE, "trust", "This iPhone isn’t trusted yet");
+    r->icon = AZ_SHIELD_ALERT, r->tint = theme.warning;
+    r->detail = "Older encrypted messages can’t be read on it";
+    if (y->other_devices != 0) action("verify", "Use another device", AZ_SMARTPHONE);
     enter_key();
+  } else {
+    r = row(AZ_ROW_VALUE, "trust", y->verified < 0 ? "Checking this iPhone…" : "This iPhone is trusted");
+    r->icon = y->verified < 0 ? AZ_SHIELD : AZ_SHIELD_CHECK;
   }
-  head("Recovery");
-  r = value("Key backup", y->recovery == RECOVERY_ON ? "On" : y->recovery == RECOVERY_INCOMPLETE ? "Key needed" : y->recovery == RECOVERY_OFF ? "Off" : "…", AZ_CLOUD);
-  if (y->recovery == RECOVERY_ON) r->tint = theme.success;
-  if (y->recovery == RECOVERY_INCOMPLETE) r->tint = theme.warning;
-  if (key_made()->key || key_made()->busy) page("key", key_made()->key ? "Your new recovery key" : "A new recovery key", AZ_KEY);
-  else if (y->recovery == RECOVERY_OFF) page("key", "Set up recovery", AZ_CIRCLE_PLUS);
-  else if (y->recovery == RECOVERY_ON) page("key", "Get a new recovery key", AZ_REFRESH_CW);
-  else if (y->recovery == RECOVERY_INCOMPLETE && y->verified != 0) enter_key();   // offered once: with this device not verified it stands above
-  head("Privacy");
+  if (key_made()->key || key_made()->busy) r = page("key", "Recovery key", AZ_KEY), r->value = key_made()->key ? "Save it" : "Being made", r->tint = key_made()->key ? theme.warning : (Color){};
+  else if (y->recovery == RECOVERY_OFF || y->recovery == RECOVERY_ON) page("key", "Recovery key", AZ_KEY)->value = y->recovery == RECOVERY_ON ? "On" : "Off";
+  else if (y->recovery == RECOVERY_INCOMPLETE && y->verified != 0) enter_key();   // offered once: with this device not trusted it stands above
   if (y->known) {
-    toggle("receipts", "Send read receipts", y->receipts);
-    toggle("typing", "Show when you’re typing", y->typing);
-    toggle("presence", "Show when you’re online", y->presence);
+    head("Others can see");
+    toggle("receipts", "What I have read", y->receipts);
+    toggle("typing", "When I’m typing", y->typing);
+    toggle("presence", "When I’m online", y->presence);
   }
+  head("Links");
   toggle("links", "Link previews", prefs.previews);
-  if (prefs.previews) toggle("links.encrypted", "In encrypted chats", prefs.previews_encrypted);
+  if (prefs.previews) toggle("links.encrypted", "Previews in encrypted chats", prefs.previews_encrypted);
   const char *const *all;
   int n = ignored(&all);
   if (n) head("Ignored");
-  for (int i = 0; i < n && i < 128; i++) drawn(say("ignored %s", all[i]), maxf(54, sized(44)), false);
-  head("Identity");
-  r = page("reset", "Reset identity", AZ_ROTATE_CCW);
-  r->red = true;
+  for (int i = 0; i < n && i < 128; i++) drawn(say("ignored %s", all[i]), row_high(), false);
+  head("");
+  page("reset", "Start over", 0)->red = true;
+  note("For when your recovery key and every other device are lost.");
 }
 
 static void recovery(void) {
-  lead("Enter your recovery key to read your encrypted messages here.");
-  AzRow *r = row(AZ_ROW_SECRET, "recovery.key", "Recovery key");
+  says("With it, your encrypted messages can be read on this iPhone.");
+  AzRow *r = row(AZ_ROW_TEXT, "recovery.key", "Recovery key");
   r->value = secret;
   r->field = AZ_FIELD_CODE;
   r->off = trying;
-  if (wrong) note("That key didn’t work");
-  head("");
-  size_t n = aza_trim(aza_str(az_typing_is("recovery.key") ? az_typed() : secret)).length;
-  r = action("recover", trying ? "Verifying" : "Verify", AZ_KEY);
-  r->off = n < 8 && !trying;
-  r->busy = trying;
+  if (wrong) {
+    note("That isn’t your recovery key. Look for a letter that is missing or mixed up.");
+    rows[count - 1].tint = theme.danger;
+  }
+  foot("recover", false);
 }
 
+static int key_columns(float w) {                             // groups of four side by side
+  int n = 4;
+  while (n > 2 && (w - 2 * EDGE) / (n * 4 + (n - 1) * .8f) < sized(17) * .74f) n--;
+  return n;
+}
+static int key_groups(void) {
+  int n = 0;
+  for (const char *c = key_made()->key; c && *c; c++) n += *c != ' ' && (c == key_made()->key || c[-1] == ' ');
+  return n;
+}
 static void key(void) {
   const KeyMade *k = key_made();
   if (k->key) {
-    drawn("key", 0, true)->high = 16 + sized(20) + 12 + kit_words(0, 0, page_wide - 32, "•••• •••• •••• •••• •••• •••• •••• •••• •••• •••• •••• ••••", 16, 500, (Color){}, false) + 14 + 44 + 16;
-    lead("Keep it somewhere you can reach without this iPhone, such as a password manager. Once you are done it can’t be shown again.");
-    action("key.done", "Done", AZ_CHECK)->red = !kept;
-    return;
-  }
-  if (k->busy) {
+    int across = key_columns(page_wide);
+    says("This is your recovery key. Keep it somewhere you can reach without this iPhone, such as a password manager.");
+    drawn("key", 20 + (key_groups() + across - 1) / across * sized(32) + 14 + 44 + EDGE, false);
+    note("Once you are done it can’t be shown again.");
+    foot("key.done", false);
+  } else if (k->busy) {
     if (k->of) {
       AzRow *r = row(AZ_ROW_PROGRESS, "key.busy", k->step ? k->step : "Backing up keys");
       r->value = say("%lld of %lld", (long long)k->done, (long long)k->of);
       r->progress = (float)k->done / (float)k->of;
-    } else row(AZ_ROW_VALUE, "key.waits", k->step ? k->step : "Making a key")->busy = true;
-    return;
-  }
-  if (you()->recovery == RECOVERY_ON) {
-    lead("The new key opens your encrypted messages on a new device. Your old key stops working.");
-    action("key.another", "New key", AZ_REFRESH_CW)->red = true;
+    } else says(k->step ? k->step : "Making a key…");
+  } else if (you()->recovery == RECOVERY_ON) {
+    says("Your recovery key opens your encrypted messages on a new device.");
+    says("If you no longer have it, or somebody else does, replace it.");
+    foot("key.another", false);
   } else {
-    lead("A recovery key opens your encrypted messages when you have no other device at hand. You get it once, to keep somewhere safe.");
-    action("key.first", "Make a recovery key", AZ_KEY);
+    says("A recovery key opens your encrypted messages when you have no other device at hand. You see it once, to keep somewhere safe.");
+    foot("key.first", false);
   }
 }
 
 static void reset(void) {
   switch (reset_step()) {
   case RESET_PASSWORD:
-    lead("Confirm with your password");
+    says("Your server asks for your password to go on.");
     AzRow *field = row(AZ_ROW_SECRET, "reset.password", "Password");
     field->value = secret, field->field = AZ_FIELD_PASSWORD;
-    head("");
-    {
-      AzRow *r = action("reset.confirm", "Reset", AZ_ROTATE_CCW);
-      r->red = true;
-      r->off = !*(az_typing_is("reset.password") ? az_typed() : secret);
-    }
-    action("reset.cancel", "Cancel", 0);
+    foot("reset.confirm", true);
     break;
   case RESET_PAGE:
-    lead("Allow it on your account’s page. It goes ahead here as soon as you have.");
-    row(AZ_ROW_VALUE, "reset.waits", "Waiting for your approval")->busy = true;
-    action("reset.page", "Open the page again", AZ_GLOBE);
-    head("");
-    action("reset.cancel", "Cancel", 0);
+    says("Allow it on your account’s page. It goes ahead here as soon as you have.");
+    foot("reset.page", true);
     break;
   default:
-    lead("Your other sessions will need verifying again, and messages that aren’t in key backup can’t be read anymore.");
-    AzRow *r = action("reset.start", reset_step() == RESET_BUSY ? "Resetting" : "Reset", AZ_ROTATE_CCW);
-    r->red = reset_step() != RESET_BUSY;
-    r->busy = reset_step() == RESET_BUSY;
+    says("Chat makes new keys for you, and a new recovery key can be set up.");
+    says("Encrypted messages that aren’t backed up can’t be read any more, and each of your other devices has to be trusted again.");
+    foot("reset.start", false);
   }
 }
 
 static AzIcon device_icon(const Device *d) { return d->kind == DEVICE_PHONE ? AZ_SMARTPHONE : d->kind == DEVICE_TABLET ? AZ_TABLET : d->kind == DEVICE_LAPTOP ? AZ_LAPTOP : AZ_GLOBE; }
+static const char *used(const Device *d) {                    // when it was last, without where
+  if (!d->seen) return "";
+  const char *all = device_detail(d);
+  int64_t dot = aza_find(aza_str(all), AZA_STR(" · "));
+  return dot < 0 ? all : say("%.*s", (int)dot, all);
+}
+static const char *last_used(const Device *d) {
+  const char *when = used(d);
+  bool word = !strncmp(when, "Last", 4) || !strncmp(when, "Yest", 4) || !strncmp(when, "Now", 3);   // of a sentence now, and not its first
+  return *when ? say("Last used %c%s", word ? *when + 32 : *when, when + 1) : "";
+}
+static const char *device_named(const Device *d) { return d->name ? d->name : "Unnamed device"; }   // one without a name is called that: its id is no title
 static void sessions(void) {
   const Device *all;
   int n = devices(&all), i = 0;
   if (n && all->here) {
-    head("This session");
-    AzRow *r = page(say("session %s", all->id), all->name ? all->name : "Unnamed session", device_icon(all));
-    r->detail = all->id;
-    r->value = you()->verified < 0 ? "" : verified() ? "Verified" : "Not verified";
-    r->tint = verified() ? theme.success : theme.warning;
+    AzRow *r = page(say("session %s", all->id), device_named(all), device_icon(all));
+    r->detail = "This iPhone · now";
+    if (you()->verified == 0) r->value = "Not trusted", r->tint = theme.warning;
     i = 1;
   }
   int others_ = n - i;
   if (!others_) return;
-  head(say("Other sessions · %d", others_));
-  for (; i < n && i < 128; i++) {                             // one without a name is called that: its id is no title
-    AzRow *r = page(say("session %s", all[i].id), all[i].name ? all[i].name : "Unnamed session", device_icon(all + i));
-    r->detail = device_detail(all + i);
-  }
+  head("Other devices");
+  for (; i < n && i < 128; i++) page(say("session %s", all[i].id), device_named(all + i), device_icon(all + i))->detail = used(all + i);
+  if (others_ < 2) return;                                    // the one there is is signed out on its own page
   head("");
-  AzRow *r = page("others", others_ == 1 ? "Sign out the other session" : "Sign out all other sessions", AZ_LOG_OUT);
-  r->red = true;
-  r->busy = devices_busy();
+  AzRow *r = row(AZ_ROW_ACTION, "others.out", devices_busy() ? "Signing out…" : "Sign out all other devices");
+  r->red = !devices_busy();
+  r->off = devices_busy();
 }
 static const Device *device_of(const char *p) {               // a page's id may have been cut
   const Device *all;
@@ -304,64 +338,37 @@ static const Device *device_of(const char *p) {               // a page's id may
 }
 static void session(const char *p) {
   const Device *d = device_of(p);
-  if (!d) {
-    note("This session is signed out.");
-    return;
-  }
+  if (!d) return says("This device is signed out.");
+  drawn(say("device %s", d->id), 64 + 12 + sized(34) + sized(22) + (renaming ? save_high() : 0), true)->value = device_named(d);
   head("");
-  AzRow *named = row(AZ_ROW_TEXT, "session.name", "Name");
-  named->value = renaming ? session_name : d->name ? d->name : "", named->field = AZ_FIELD_NAME;
-  if (renaming) {                                             // return saves it too; leaving never does
-    action("session.save", "Save", AZ_CHECK)->off = !aza_trim(aza_str(session_name)).length;
-    action("session.keep", "Cancel", AZ_X);
-    head("");
-  }
-  if (d->seen) value("Last used", d->here ? "Now" : aza_find(aza_str(device_detail(d)), AZA_STR(" · ")) < 0 ? device_detail(d) : say("%.*s", (int)aza_find(aza_str(device_detail(d)), AZA_STR(" · ")), device_detail(d)), 0);
+  if (d->here && you()->verified >= 0) value("Trusted", verified() ? "Yes" : "Not yet", 0);
   if (d->ip) value("Address", d->ip, 0);
   action("session.id", "ID", 0)->value = d->id;
   if (d->here) return;
   head("");
-  AzRow *r = action("session.out", devices_busy() ? "Signing out" : "Sign out", AZ_LOG_OUT);
+  AzRow *r = row(AZ_ROW_ACTION, "session.out", devices_busy() ? "Signing out…" : "Sign out");
   r->red = !devices_busy();
-  r->busy = devices_busy();
-  note("It will need to sign in again, and verify to read encrypted messages.");
-}
-static void others_out(void) {
-  const Device *all;
-  int n = devices(&all) - 1;
-  lead("They’ll need to sign in again, and verify to read encrypted messages.");
-  AzRow *r = action("others.out", devices_busy() ? "Signing out" : n == 1 ? "Sign out 1 session" : say("Sign out %d sessions", n), AZ_LOG_OUT);
-  r->off = n < 1;
-  r->red = !devices_busy();
-  r->busy = devices_busy();
+  r->off = devices_busy();
 }
 static void password(void) {
-  lead("Confirm with your password");
+  says("Your server asks for your password to sign that device out.");
   AzRow *field = row(AZ_ROW_SECRET, "out.password", "Password");
   field->value = secret, field->field = AZ_FIELD_PASSWORD;
-  head("");
-  AzRow *r = action("out.confirm", devices_busy() ? "Signing out" : "Sign out", AZ_LOG_OUT);
-  r->busy = devices_busy();
-  r->red = !r->busy;
-  r->off = !*(az_typing_is("out.password") ? az_typed() : secret) && !r->busy;
+  foot("out.confirm", false);
 }
 
+// Only seen where something would be lost that can still be kept; else signing out is asked for at once.
 static void sign_out(void) {
-  if (key_made()->key) {
-    lead("Your new recovery key hasn’t been kept yet: without it nothing encrypted can be read again.");
-    page("key", "Your new recovery key", AZ_KEY);
-    head("");
-  } else if (only_here() && you()->recovery != RECOVERY_UNKNOWN) {
-    lead("Your encrypted messages can be read on this iPhone alone: there is no key backup, and no other device of yours. Once you sign out they are lost for good.");
-    if (you()->recovery == RECOVERY_OFF) page("key", "Set up recovery", AZ_CIRCLE_PLUS), head("");
-  } else lead("Messages in encrypted rooms need your recovery key or another device to read again.");
-  action("out", "Sign out", AZ_LOG_OUT)->red = true;
+  if (key_made()->key) says("You haven’t saved your new recovery key yet. Without it, nothing encrypted can be read again once you sign out.");
+  else if (only_here()) says("Your encrypted messages can be read on this iPhone alone: there is no recovery key, and no other device of yours. Once you sign out they are lost for good.");
+  else says("To read encrypted messages again you’ll need your recovery key or another device.");
+  foot("signout", true);
 }
 
 static const struct { const char *id, *title; void (*make)(void); } PAGES[] = {
     {"", "Settings", first}, {"account", "Account", account}, {"notifications", "Notifications", notifications}, {"keywords", "Keywords", keywords}, {"appearance", "Appearance", appearance},
-    {"gestures", "Gestures", gestures}, {"icon", "App icon", icon}, {"security", "Security", security}, {"recovery", "Verify this device", recovery}, {"key", "Recovery key", key}, {"reset", "Reset identity", reset},
-    {"sessions", "Sessions", sessions}, {"others", "Sign out", others_out}, {"password", "Password", password}, {"signout", "Sign out", sign_out}};
+    {"colours", "Colours", colours}, {"gestures", "Messages", gestures}, {"security", "Privacy and security", security}, {"recovery", "Recovery key", recovery}, {"key", "Recovery key", key}, {"reset", "Start over", reset},
+    {"sessions", "Devices", sessions}, {"password", "Password", password}, {"signout", "Sign out", sign_out}};
 enum { PAGE_COUNT = sizeof PAGES / sizeof *PAGES };
 
 static const MenuPages *whose(const char *p) {
@@ -391,11 +398,13 @@ static void make(const char *p) {
   az_menu_rows(p, rows, count);
 }
 
+static struct { double at; float x; } account_me;             // when the account's page was last drawn, and how far it was from its place
 static void forget_secret(void) {
   aza_wipe(secret, sizeof secret);
   if (!az_typing()) az_text_changed("");                      // the field's own memory of it
 }
 static void opened(const char *p) {
+  if (!strcmp(p, "account")) account_me = (typeof(account_me)){az_time(), 0};   // from the first frame on that page draws you
   int i = 0;
   while (i < open_count && strcmp(open_pages[i], p)) i++;
   if (i == 8) memmove(open_pages, open_pages + 1, sizeof open_pages - sizeof *open_pages), i = --open_count;
@@ -405,14 +414,14 @@ static void opened(const char *p) {
   if (IS("sessions")) devices_load();
   if (IS("notifications")) tells_load();
   if (IS("gestures")) gestures_play();
-  if (IS("icon")) icons_read();
+  if (IS("appearance")) icons_read();
   if (IS("keywords")) *word = 0;
   if (IS("recovery") || IS("reset") || IS("password")) {
     az_type_end();
     forget_secret();
     trying = wrong = false;
   }
-  if (IS("recovery")) az_type_as("recovery.key", "", true, AZ_FIELD_CODE);      // it is what one came for
+  if (IS("recovery")) az_type_as("recovery.key", "", false, AZ_FIELD_CODE);      // it is what one came for
   if (IS("password")) az_type_as("out.password", "", true, AZ_FIELD_PASSWORD);
   if (!strncmp(p, "session ", 8)) {
     const Device *d = device_of(p);
@@ -459,7 +468,6 @@ static void signed_out(void *of, SignedOut how) {
   forget_leaving();
   forget_secret();
   az_menu_leave("password");
-  az_menu_leave("others");
   if (how == OUT_DONE)
     for (int i = 0; i < open_count; i++)
       if (!strncmp(open_pages[i], "session ", 8) && !device_of(open_pages[i])) az_menu_leave(open_pages[i]);
@@ -467,6 +475,49 @@ static void signed_out(void *of, SignedOut how) {
 static void sign_out_these(const char *with) { devices_sign_out((const char *const *)leaving, leaving_count, with, signed_out, NULL); }
 static void leaves(const Device *d) {
   if (leaving_count < 256) leaving[leaving_count++] = aza_text(aza_str(d->id));
+}
+
+// ---- what is lost by it, in a sheet, before it is done
+static void asks(const char *title, const char *text, const char *yes, void (*did_)(void *of, bool yes), void *of) {
+  az_type_end();
+  az_ask(&(AzAsk){.title = title, .text = text, .yes = yes, .no = "Cancel", .red = true, .did = did_, .of = of});
+}
+static void out_yes(void *of, bool yes) {
+  if (!yes) return;
+  az_menu_close();
+  you_sign_out();
+}
+static void ask_out(void) {
+  asks("Sign out of Chat?", key_made()->key ? "Your new recovery key isn’t saved. Encrypted messages are lost for good." : only_here() && you()->recovery != RECOVERY_UNKNOWN ? "Your encrypted messages are on this iPhone alone, and are lost for good."
+       : "To read encrypted messages again you’ll need your recovery key or another device.", "Sign out", out_yes, NULL);
+}
+static void device_yes(void *of, bool yes) {
+  const Device *d = yes ? device(of) : NULL;
+  free(of);
+  if (!d || d->here || devices_busy()) return;
+  forget_leaving();
+  leaves(d);
+  sign_out_these(NULL);
+}
+static void others_yes(void *of, bool yes) {
+  const Device *all;
+  if (!yes || devices_busy()) return;
+  forget_leaving();
+  for (int i = 0, n = devices(&all); i < n; i++)
+    if (!all[i].here) leaves(all + i);
+  sign_out_these(NULL);
+}
+static void another_yes(void *of, bool yes) {
+  if (yes) kept = false, key_make(true);
+  again = true;
+}
+static void unkept_yes(void *of, bool yes) {
+  if (yes) key_put_away(), az_menu_leave("key");
+  again = true;
+}
+static void reset_yes(void *of, bool yes) {
+  if (yes) reset_start();
+  again = true;
 }
 
 static void recovered(void *of, const char *problem) {
@@ -520,19 +571,20 @@ static void did(const char *p, const char *id, bool on, const char *text) {
   if (IS("ios")) return host_open_settings();
   if (IS("device")) return copied(you()->device ? you()->device : "");
   if (IS("manage") && profile()->page) return host_web_page(profile()->page);
-  if (IS("verify")) return trust_ask();
   if (IS("recover")) return recover();
 
-  if (IS("key.first") || IS("key.another")) {
+  if (IS("verify")) return trust_ask();
+  if (IS("leave")) return key_made()->key || (only_here() && you()->recovery != RECOVERY_UNKNOWN) ? az_menu_open("signout", "Sign out") : ask_out();
+  if (IS("signout")) return az_menu_open("key", "Recovery key");
+  if (IS("signout.out")) return ask_out();
+  if (IS("key.first")) {
     kept = false;
-    return key_make(IS("key.another"));
+    return key_make(false);
   }
-  if (IS("key.done")) {
-    key_put_away();
-    return az_menu_leave("key");
-  }
+  if (IS("key.another")) return asks("Replace your recovery key?", "The one you have stops working at once.", "Replace key", another_yes, NULL);
+  if (IS("key.done")) return kept ? unkept_yes(NULL, true) : asks("Leave without saving it?", "The key can’t be shown again. Without it and your other devices, encrypted messages are lost.", "Leave it", unkept_yes, NULL);
 
-  if (IS("reset.start")) return reset_start();
+  if (IS("reset.start")) return asks("Start over with new keys?", "Encrypted messages that aren’t backed up can’t be read any more. This can’t be undone.", "Start over", reset_yes, NULL);
   if (IS("reset.page")) return reset_page_again();
   if (IS("reset.confirm")) {
     az_type_end();
@@ -547,32 +599,14 @@ static void did(const char *p, const char *id, bool on, const char *text) {
 
   const Device *d = !strncmp(p, "session ", 8) ? device_of(p) : NULL;
   if (IS("session.id") && d) return copied(d->id);
-  if (IS("session.save") && d) return session_renames(d);
-  if (IS("session.keep") && d) {
-    az_copy_text(session_name, sizeof session_name, d->name ? d->name : "");
-    renaming = false;
-    return;
-  }
-  if (IS("session.out") && d && !d->here && !devices_busy()) {
-    forget_leaving();
-    leaves(d);
-    return sign_out_these(NULL);
-  }
-  if (IS("others.out") && !devices_busy()) {
-    const Device *all;
-    forget_leaving();
-    for (int i = 0, n = devices(&all); i < n; i++)
-      if (!all[i].here) leaves(all + i);
-    return sign_out_these(NULL);
-  }
+  if (IS("session.save") && d) return az_type_end(), session_renames(d);
+  if (IS("session.out") && d && !d->here && !devices_busy())
+    return asks(say("Sign out %s?", device_named(d)), "To use Chat there again you’ll sign in anew, and need your recovery key or another device to read encrypted messages.", "Sign out", device_yes, strdup(d->id));
+  if (IS("others.out") && !devices_busy()) return asks("Sign out all other devices?", "On each you’ll sign in anew, and need your recovery key or another device to read encrypted messages.", "Sign out all", others_yes, NULL);
   if (IS("out.confirm") && !devices_busy() && *secret) {
     az_type_end();
     sign_out_these(secret);
     return forget_secret();
-  }
-  if (IS("out")) {
-    az_menu_close();
-    you_sign_out();
   }
 #undef SETS
 }
@@ -634,15 +668,18 @@ static void photo_choices(bool banner) {
 }
 
 // ---- colours
+static const char *const NAMED[] = {"red", "orange", "yellow", "green", "blue", "purple", "pink"};
 static const char *name_choice(char out[24]) {                // the theme's own that yours was made from, if it was
   const Profile *p = profile();
   if (!p->on_dark) return NULL;
-  Swatch s[16];
-  for (int i = 0, n = swatches(&theme, s); i < n; i++) {
+  for (int i = 0; i < 7; i++) {
     char hex[8], on_dark[8], on_light[8];
-    hex_of(s[i].color, hex);
+    Color c;
+    snprintf(out, 24, "p:%s", NAMED[i]);
+    if (!theme_color(&theme, out, &c)) continue;
+    hex_of(c, hex);
     color_pair(hex, on_dark, on_light);
-    if (!strcasecmp(on_dark, p->on_dark)) return snprintf(out, 24, "p:%s", s[i].id), out;
+    if (!strcasecmp(on_dark, p->on_dark)) return out;
   }
   return p->on_light;
 }
@@ -665,8 +702,8 @@ static void color_take(int which, const char *choice, bool done) {
 }
 static void color_picked(void *of, const char *hex, bool done) { color_take((int)(intptr_t)of, hex, done); }
 static void color_touched(int which, int i) {
-  char id[24], own[24];
-  const char *its = swatch_choice(i, id);
+  char own[24];
+  const char *its = swatch_choice(which, i);
   if (its) return color_take(which, its, true);
   const char *now = which == INK_ACCENT ? looks.accent : which == INK_MINE ? looks.mine : which == INK_THEIRS ? looks.theirs : name_choice(own);
   host_pick_color(now && *now == '#' ? now : NULL, color_picked, (void *)(intptr_t)which);
@@ -690,17 +727,50 @@ static void part_touched(int group, int i) {
 static char undone[128];
 static void word_back(void) { tells_word(undone, true); }
 
+// ---- the button at the foot of a page
+typedef struct { const char *id, *first, *second, *does; PillKind kind; bool can; } Foot;   // second: a quieter word under it, that does `does`
+static bool written(const char *field) { return *(az_typing_is(field) ? az_typed() : secret); }
+static Foot foot_of(int i) {
+  switch (i) {
+  case 0: return (Foot){"recover", trying ? "Checking…" : "Use this key", .kind = PILL_FIRST, .can = !trying && aza_trim(aza_str(az_typing_is("recovery.key") ? az_typed() : secret)).length >= 8};
+  case 1: return (Foot){"key.first", "Make a recovery key", .kind = PILL_FIRST, .can = true};
+  case 2: return (Foot){"key.another", "Replace key", .kind = PILL, .can = true};
+  case 3: return (Foot){"key.done", "Done", .kind = PILL_FIRST, .can = true};
+  case 4: return (Foot){"reset.start", reset_step() == RESET_BUSY ? "Starting over…" : "Start over", .kind = PILL_RED, .can = reset_step() != RESET_BUSY};
+  case 5: return (Foot){"reset.confirm", "Continue", "Cancel", "reset.cancel", PILL_FIRST, written("reset.password")};
+  case 6: return (Foot){"reset.page", "Open the page again", "Cancel", "reset.cancel", PILL_FIRST, true};
+  case 7: return (Foot){"out.confirm", devices_busy() ? "Signing out…" : "Sign out", .kind = PILL_FIRST, .can = !devices_busy() && written("out.password")};
+  case 8: return (Foot){"signout", key_made()->key ? "Save your recovery key" : only_here() ? "Set up a recovery key" : NULL, "Sign out", "signout.out", PILL_FIRST, true};
+  }
+  return (Foot){};
+}
+static void foot_pressed(int n) {
+  Foot f = foot_of(n >> 1);
+  if (f.id) did("", n & 1 ? f.does : f.id, true, "");
+}
+
 static void act(AzHot h, float x, float y) {
-  if (az_typing() && h.what != SET_NAME && h.what != SET_WORD && h.what != SET_WORD_ADD) az_type_end();
+  if (h.what == SET_READ) return;
+  if (az_typing() && h.what != SET_NAME && h.what != SET_SAVE && h.what != SET_FOOT && h.what != SET_WORD && h.what != SET_WORD_ADD) az_type_end();
   switch (h.what) {
   case SET_ME: az_menu_open("account", "Account"); break;
-  case SET_BANNER: photo_choices(true); break;
-  case SET_FACE: photo_choices(false); break;
-  case SET_ADD: host_pick_picture(photo_picked, &of_banner); break;
-  case SET_NAME:
-    if (!az_typing_is("settings.name")) az_type_as("settings.name", name, false, AZ_FIELD_NAME);
+  case SET_BANNER:
+    if (profile()->banner) photo_choices(true);
+    else host_pick_picture(photo_picked, &of_banner);
     break;
-  case SET_SAVE: profile_name(name); break;
+  case SET_FACE: photo_choices(false); break;
+  case SET_NAME:                                              // yours; n: the device's whose page it is
+    if (h.n && !az_typing_is("session.name")) az_type_as("session.name", session_name, false, AZ_FIELD_NAME);
+    if (!h.n && !az_typing_is("settings.name")) az_type_as("settings.name", name, false, AZ_FIELD_NAME);
+    break;
+  case SET_SAVE:
+    az_type_end();
+    if (!h.n) profile_name(name);
+    for (int i = 0; h.n && i < open_count; i++)
+      if (!strncmp(open_pages[i], "session ", 8) && device_of(open_pages[i])) session_renames(device_of(open_pages[i]));
+    break;
+  case SET_FOOT: foot_pressed(h.n); break;
+  case SET_PLAY: gestures_play(); break;
   case SET_ID: copied(you()->id ? you()->id : ""); break;
   case SET_PART: part_touched(h.n >> 4, h.n & 15); break;
   case SET_SWATCH: color_touched(h.n >> 8, h.n & 255); break;
@@ -740,145 +810,181 @@ static void act(AzHot h, float x, float y) {
 
 // ==== rows drawn by hand ===========================================================================
 
-static void lit(Rect r, int what, int n, float a) {           // as the menu's own rows are
-  float in = az_press(what, n);
-  if (in > .004f || az_chosen(what, n)) az_fill((Rect){r.x + 5, r.y + 5, r.w - 10, r.h - 10}, 21, fade(theme.fg, .08f * maxf(in, az_chosen(what, n)) * a));
-}
 static TextStyle style(float size, float weight, Color c, float a) { return (TextStyle){.size = sized(size), .weight = weight, .color = fade(c, a)}; }
-static void banner_draw(Rect r, AzCorners round, float a) {
-  az_photo(say("media:%s", profile()->banner), r, &(AzPhoto){.round = round, .alpha = a, .ground = theme.raised});
+static float line_of(float m, float size) { return m + sized(size) * .355f; }   // the baseline of words whose capitals have their middle there
+
+// A name in the middle of the page, 28 bold from `y` on, that is changed where it stands. `sign`: 0 as on the first page, where it leads on, 1 where it can be written.
+static float name_draw(float mid, float y, float w, const char *is, const char *hint, const char *field, Color ink, float sign, float a) {
+  TextStyle t = style(28, 700, *is ? ink : theme.subtle, a);
+  bool typing = az_typing_is(field);
+  if (typing) is = az_typed(), t.color = fade(*is ? ink : theme.subtle, a);
+  if (!*is) is = hint;
+  float room_ = w - 2 * 28, wide = az_text_width(is, t);
+  while (t.size > sized(17) && wide > room_) t.size -= .5f, wide = az_text_width(is, t);
+  t.max = room_, wide = minf(wide, room_);
+  float base = y + sized(17) + t.size * .355f;
+  float x = mid - wide / 2;
+  if (!typing || !*az_typed()) az_text(x, base, is, t);
+  if (typing) t.max = minf(wide + 8, room_ + 8), t.color = fade(ink, a), az_field(*az_typed() ? x : mid, base, az_typed(), t);
+  else {                                                      // one sign makes room for the other
+    float leads = clampf(1 - 2 * sign, 0, 1), writes = clampf(2 * sign - 1, 0, 1);
+    if (leads > 0) az_icon(AZ_RIGHT, x + wide + 12, y + sized(17), 13, fade(theme.subtle, .8f * leads * a));
+    if (writes > 0) az_icon(AZ_PENCIL, x + wide + 16, y + sized(17), 14, fade(theme.subtle, writes * a));
+  }
+  return y + sized(34);
+}
+static void save_draw(float mid, float y, bool can, int n, float a, bool live) {   // where it stays as the name grows
+  float w = az_text_width("Save", style(15, 600, theme.fg, 1)) + 48;
+  kit_pill((Rect){mid - w / 2, y + GAP, w, 44}, AZ_NONE, "Save", PILL_FIRST, can, a, live ? SET_SAVE : 0, n);
 }
 
-static void draw_me(Rect r, float a, bool live) {
-  const You *y = you();
-  bool banner = profile()->banner;
-  if (banner) banner_draw((Rect){r.x, r.y, r.w, 72}, (AzCorners){CORNER, CORNER, 0, 0}, a);
-  else lit(r, SET_ME, 0, a);
-  float m = banner ? r.y + 84 + sized(47) / 2 : r.y + r.h / 2, cy = banner ? r.y + 84 : m, x = r.x + 20 + 60 + 14, right = r.x + r.w - 40;
-  if (banner) az_fill((Rect){r.x + 16, cy - 34, 68, 68}, 34, fade(theme.floating, a));   // the card's colour round it lifts it off the picture
-  az_menu_lands = (Rect){r.x + 20, cy - 30, 60, 60};
-  avatar(az_menu_lands, y->face, y->name ? y->name : y->id ? y->id : "?", y->id ? y->id : "", a);
-  TextStyle t = style(21, 700, theme.fg, a), u = style(14.5f, 430, theme.subtle, a);
-  t.track = -.5f;
-  t.max = u.max = right - x;
-  az_text(x, m - sized(4), y->name ? y->name : y->id ? y->id : "", t);
-  az_text(x, m + sized(18), y->id ? y->id : "", u);
-  az_icon(AZ_RIGHT, r.x + r.w - 24, m, 12, fade(theme.subtle, a));
-  if (live) az_hot(r, SET_ME, 0, say("Account, %s", y->name ? y->name : y->id ? y->id : ""));
-}
-
-static void draw_account(Rect r, float a, bool live) {
+// You. The first page and the one of your account begin with the same: as the one comes, or is drawn back by a finger, it stands still and only what can be changed there comes up on it.
+static struct { double at; float y; } first_me;               // where the first page has it in this frame
+static void draw_who(Rect r, float a, bool live, bool account_) {
   const You *y = you();
   const Profile *p = profile();
-  bool banner = p->banner || p->busy == PROFILE_BANNER;
-  float top = r.y + (banner ? 156 - 56 : 4), k = 1 - .02f * az_sprung(SET_BANNER, 0);
-  if (banner) {
-    Rect b = {r.x + r.w * (1 - k) / 2, r.y + 156 * (1 - k) / 2, r.w * k, 156 * k};
-    float busy = p->busy == PROFILE_BANNER ? .5f : 1;
-    if (p->banner) banner_draw(b, (AzCorners)AZ_ROUND(CORNER), a * busy);
-    else az_fill(b, CORNER, fade(theme.sunken, a));
-    if (live && !p->busy) az_hot((Rect){r.x, r.y, r.w, 156}, SET_BANNER, 0, "Change banner");
+  float wide = r.w + 2 * MARGIN, on = 0;                      // how much of the account's page is there
+  if (!account_) {
+    first_me = (typeof(first_me)){az_time(), r.y};
+    if (!az_still && az_time() - account_me.at < .1 && account_me.x < wide * .98f && account_me.at > 0 && az_menu_words > 0) return;   // that one draws it
   } else {
-    float w = az_text_width("Add banner", style(14, 600, theme.fg, 1)) + 24 + 28;
-    kit_pill((Rect){r.x + r.w - w, r.y, w, 44}, AZ_IMAGE_PLUS, "Add banner", PILL, !p->busy, a, live ? SET_ADD : 0, 0);
+    account_me = (typeof(account_me)){az_time(), r.x - MARGIN};
+    on = clampf(1 - (r.x - MARGIN) / wide, 0, 1);
+    if (first_me.at == az_time() && !az_still) r.x = MARGIN, r.y = mixf(first_me.y, r.y, on);
   }
-  // Your picture, over the banner's foot, on the text line of the rows below.
-  k = 1 - .03f * az_sprung(SET_FACE, 0);
-  float cx = r.x + 18 + 48, cy = top + 6 + 48;
-  az_fill((Rect){cx - 54 * k, cy - 54 * k, 108 * k, 108 * k}, 54 * k, fade(theme.main, a));
-  avatar((Rect){cx - 48 * k, cy - 48 * k, 96 * k, 96 * k}, y->face, y->name ? y->name : y->id ? y->id : "?", y->id ? y->id : "", a * (p->busy == PROFILE_FACE ? .5f : 1));
-  Rect cam = {cx + 48 - 32, cy + 48 - 32, 34, 34};
-  az_fill(cam, 17, fade(theme.floating, a));
-  az_stroke(cam, 17, .5f, fade(theme.line_strong, a));
-  az_icon(AZ_CAMERA, cam.x + 17, cam.y + 17, 15, fade(theme.fg, a));
-  if (live && !p->busy) az_hot((Rect){cx - 54, cy - 54, 108, 108}, SET_FACE, 0, "Change profile picture");
-
-  // Your name is changed where it shows, in the colour it shows in.
-  float base = top + 108 + 8 + sized(30), x = r.x + 18, room_ = r.w - 36;
+  float word = a * az_menu_words, mid = r.x + r.w / 2, by = PICTURE * .03f * az_sprung(account_ ? SET_FACE : SET_ME, 0), dim = account_ && p->busy == PROFILE_FACE ? .5f : 1;
+  const char *is = y->name ? y->name : y->id ? y->id : "", *id = y->id ? y->id : "";
+  Rect face = {mid - PICTURE / 2 + by, r.y + by, PICTURE - 2 * by, PICTURE - 2 * by};
+  az_menu_lands = face;
+  avatar(face, y->face, *is ? is : "?", id, a * dim);
+  float edits = on * word;
+  if (edits > .01f) {                                         // with a rim of the page's own ground, so that it stands off the picture
+    Rect cam = {mid + PICTURE / 2 - 30, r.y + PICTURE - 30, 32, 32};
+    az_fill((Rect){cam.x - 2, cam.y - 2, 36, 36}, 18, fade(az_menu_ground, edits));
+    az_fill(cam, 16, fade(mix(az_menu_group, .10f, theme.fg), edits));
+    az_icon(AZ_CAMERA, cam.x + 16, cam.y + 16, 15, fade(theme.fg, edits));
+  }
   Color ink = theme.fg;
   if (p->on_dark) theme_color(&theme, theme.dark ? p->on_dark : p->on_light, &ink);
-  TextStyle t = style(28, 740, ink, a * (p->busy == PROFILE_NAME ? .5f : 1));
-  t.track = -.8f;
-  bool typing = az_typing_is("settings.name");
-  float save = naming ? maxf(az_text_width("Save", style(15, 600, theme.fg, 1)) + 40, 72) : 44, w;
-  t.max = room_ - save - 10;
-  if (!*name && !typing) t.color = fade(theme.subtle, a), w = az_text(x, base, "Your name", t);
-  else if (typing) {
-    if (!*az_typed()) az_text(x, base, "Your name", (TextStyle){.size = t.size, .weight = t.weight, .track = t.track, .color = fade(theme.subtle, a)});
-    w = az_field(x, base, az_typed(), t);
-  } else w = az_text(x, base, name, t);
-  float m = base - sized(10);
-  if (naming) kit_pill((Rect){minf(x + w + 12, r.x + r.w - save), m - 22, save, 44}, AZ_NONE, "Save", PILL_FIRST, p->busy == PROFILE_NOTHING, a, live ? SET_SAVE : 0, 0);
-  else if (!typing) az_icon(AZ_PENCIL, x + w + 22, m, 15 * (1 - .16f * az_sprung(SET_NAME, 0)), fade(mix(theme.fg, az_press(SET_NAME, 0), theme.subtle), a));
-  if (live) az_hot((Rect){r.x, m - 22, (naming ? minf(x + w + 8, r.x + r.w - save - 4) : r.x + r.w) - r.x, 44}, SET_NAME, 0, "Edit name");
-
-  float foot = base + sized(28);
-  TextStyle u = style(15, 430, theme.subtle, a * (1 - .4f * az_press(SET_ID, 0)));
-  u.max = room_ - 24;
-  w = az_text(x, foot, y->id ? y->id : "", u);
-  az_icon(AZ_COPY, x + w + 14, foot - sized(5), 12, u.color);
-  if (live) az_hot((Rect){r.x, foot - sized(5) - 20, w + 48, 44}, SET_ID, 0, say("Copy user ID, %s", y->id ? y->id : ""));
+  float top = r.y + PICTURE + 14, at = name_draw(mid, top, r.w, account_ ? name : is, "Your name", account_ ? "settings.name" : "", mix(theme.fg, on, ink), on, word * (p->busy == PROFILE_NAME && account_ ? .5f : 1));
+  TextStyle u = style(15, 400, theme.subtle, word * (1 - .4f * az_press(SET_ID, 0)));
+  u.max = r.w - 2 * 28, u.flags = TEXT_CENTER;
+  float m = at + sized(10), w = minf(az_text_width(id, u), u.max);
+  az_text(mid, line_of(m, 15), id, u);
+  if (edits > .01f) az_icon(AZ_COPY, mid + w / 2 + 14, m, 13, fade(theme.subtle, edits));
+  if (account_ && naming) save_draw(mid, r.y + who_high(), p->busy == PROFILE_NOTHING, 0, word * on, live);
+  if (!live) return;
+  if (!account_) return az_hot((Rect){r.x, r.y, r.w, r.h}, SET_ME, 0, say("Account, %s", is));
+  if (!p->busy) az_hot((Rect){face.x - 4, face.y - 4, PICTURE + 8, PICTURE + 8}, SET_FACE, 0, "Change profile picture");
+  az_hot((Rect){r.x, top - 4, r.w, sized(34) + 4}, SET_NAME, 0, "Edit name");
+  az_hot((Rect){mid - w / 2 - 24, at, w + 60, maxf(sized(22), 36)}, SET_ID, 0, say("Copy address, %s", id));
+}
+static void draw_banner(Rect r, float a, bool live) {
+  const Profile *p = profile();
+  float m = r.y + r.h / 2, end = r.x + r.w - EDGE;
+  bool busy = p->busy == PROFILE_BANNER;
+  az_fill(r, CORNER, fade(theme.fg, .08f * az_press(SET_BANNER, 0) * a));
+  az_text(r.x + EDGE, line_of(m, 17), "Banner", style(17, 400, theme.fg, a));
+  if (p->banner) {
+    Rect at = {end - 84, m - 17, 84, 34};
+    az_photo(say("media:%s", p->banner), at, &(AzPhoto){.round = AZ_ROUND(9), .alpha = a * (busy ? .5f : 1), .ground = theme.raised});
+  } else {
+    TextStyle t = style(17, 400, busy ? theme.subtle : theme.accent, a);
+    t.flags = TEXT_RIGHT;
+    az_text(end, line_of(m, 17), busy ? "Adding…" : "Add", t);
+  }
+  if (live && !p->busy) az_hot(r, SET_BANNER, 0, p->banner ? "Change banner" : "Add banner");
+}
+static void draw_device(Rect r, const Device *d, float a, bool live) {
+  float mid = r.x + r.w / 2, word = a;
+  if (!d) return;
+  az_icon(device_icon(d), mid, r.y + 32, 52, fade(theme.muted, a));
+  float at = name_draw(mid, r.y + 64 + 12, r.w, renaming || az_typing_is("session.name") ? session_name : d->name ? d->name : "", "Unnamed device", "session.name", theme.fg, 1, word);
+  TextStyle u = style(15, 400, theme.subtle, word);
+  u.flags = TEXT_CENTER, u.max = r.w - 2 * EDGE;
+  az_text(mid, line_of(at + sized(10), 15), d->here ? "This iPhone" : last_used(d), u);
+  if (renaming) save_draw(mid, at + sized(22), aza_trim(aza_str(session_name)).length, 1, word, live);
+  if (live) az_hot((Rect){r.x, r.y + 64 + 4, r.w, sized(34) + 12}, SET_NAME, 1, "Edit the device’s name");
+}
+static void draw_says(Rect r, const char *text, float a) {
+  kit_words(r.x, r.y, snug(r.w - EDGE, text), text, 17, 400, fade(theme.fg, a), false);
+  az_hot(r, SET_READ, 0, text);                               // to be read out: touched, it does nothing
+}
+static void draw_foot(Rect r, const char *what, float a, bool live) {
+  Foot f = {};
+  int i = 0;
+  while ((f = foot_of(i)).id && strcmp(f.id, what)) i++;
+  if (!f.id) return;
+  // Clear of the foot, or of the keyboard; where the page is longer than the screen it comes after everything else.
+  float keys = az_keyboard(), rests = mixf(OFF, keys + 16, clampf((keys - 34) / 64, 0, 1)), high = (f.first ? FILLS : 0) + (f.second ? 44 + (f.first ? GAP : 0) : 0);
+  float y = maxf(r.y + 24, screen_high - rests - high), x = r.x - MARGIN + OFF, w = r.w + 2 * MARGIN - 2 * OFF;
+  if (f.first) kit_pill((Rect){x, y, w, FILLS}, AZ_NONE, f.first, f.kind, f.can, a, live ? SET_FOOT : 0, i << 1), y += FILLS + GAP;
+  if (!f.second) return;
+  bool red = !strcmp(f.does, "signout.out");
+  TextStyle t = style(17, 400, red ? theme.danger : theme.accent, a * (1 - .4f * az_press(SET_FOOT, i << 1 | 1)));
+  t.flags = TEXT_CENTER;
+  az_text(x + w / 2, line_of(y + 22, 17), f.second, t);
+  if (live) az_hot((Rect){x, y, w, 44}, SET_FOOT, i << 1 | 1, f.second);
 }
 
+static float row_word(float end, float m, const char *text, Color c, int what, int n, float a) {   // a word at a row's end that does something; gives back how wide it is
+  TextStyle t = style(17, 400, c, a * (1 - .4f * az_press(what, n)));
+  t.flags = TEXT_RIGHT;
+  return az_text(end, line_of(m, 17), text, t);
+}
 static void draw_word_field(Rect r, float a, bool live) {
-  float m = r.y + r.h / 2, x = r.x + 60, base = m + sized(5.8f);
+  float m = r.y + r.h / 2, x = r.x + EDGE, base = line_of(m, 17), end = r.x + r.w - EDGE;
   bool typing = az_typing_is("settings.word");
   const char *text = typing ? az_typed() : word;
   bool some = aza_trim(aza_str(text)).length;
-  TextStyle t = style(16, 450, theme.fg, a);
-  t.max = r.x + r.w - 18 - x - (some ? 70 : 0);
-  az_icon(AZ_PLUS, r.x + 28, m, 15, fade(theme.subtle, a));
-  if (!*text) az_text(x, base, "Add a word that notifies you", (TextStyle){.size = t.size, .weight = t.weight, .max = t.max, .color = fade(theme.subtle, a)});
+  float add = some ? row_word(end, m, "Add", theme.accent, SET_WORD_ADD, 0, a) + 12 : 0;
+  TextStyle t = style(17, 400, theme.fg, a), hint = style(17, 400, theme.subtle, a);
+  t.max = hint.max = end - x - add;
+  if (!*text) az_text(x, base, "Add a keyword", hint);
   if (typing) az_field(x, base, text, t);
   else if (*text) az_text(x, base, text, t);
-  if (live) az_hot(r, SET_WORD, 0, "Add a word that notifies you");
-  if (!some) return;
-  TextStyle u = style(15, 620, theme.accent, a * (1 - .4f * az_press(SET_WORD_ADD, 0)));
-  u.flags = TEXT_RIGHT;
-  az_text(r.x + r.w - 20, base, "Add", u);
-  if (live) az_hot((Rect){r.x + r.w - 70, r.y, 70, r.h}, SET_WORD_ADD, 0, "Add");
+  if (live) az_hot(r, SET_WORD, 0, "Add a keyword");
+  if (some && live) az_hot((Rect){end - add, r.y, add + EDGE, r.h}, SET_WORD_ADD, 0, "Add");
 }
+static void between(Rect r, float a) { az_fill((Rect){r.x + EDGE, r.y, r.w - 2 * EDGE, .5f}, 0, fade(theme.line, a)); }
 static void draw_word(Rect r, const char *w, float a, bool live) {
   float m = r.y + r.h / 2;
   int n = 0;
   while (n < tells()->word_count && strcmp(tells()->words[n], w)) n++;
-  az_icon(AZ_TEXT_SEARCH, r.x + 28, m, 18, fade(theme.muted, a));
-  TextStyle t = style(16.5f, 520, theme.fg, a);
-  t.max = r.w - 60 - 56;
-  az_text(r.x + 60, m + sized(6), w, t);
-  az_icon(AZ_CLEAR, r.x + r.w - 28, m, 12 * (1 - .1f * az_sprung(SET_WORD_GONE, n)), fade(theme.subtle, a));
+  TextStyle t = style(17, 400, theme.fg, a);
+  t.max = r.w - 2 * EDGE - 32;
+  az_text(r.x + EDGE, line_of(m, 17), w, t);
+  az_icon(AZ_CLEAR, r.x + r.w - EDGE - 6, m, 12 * (1 - .1f * az_sprung(SET_WORD_GONE, n)), fade(theme.subtle, a));
   if (live) az_hot((Rect){r.x + r.w - 56, r.y, 56, r.h}, SET_WORD_GONE, n, say("Remove %s", w));
 }
 static void draw_ignored(Rect r, const char *id, float a, bool live) {
   const char *const *all;
   int n = 0, count_ = ignored(&all);
   while (n < count_ && strcmp(all[n], id)) n++;
-  float m = r.y + r.h / 2, w = az_text_width("Unignore", style(15, 600, theme.fg, 1)) + 32;
-  az_icon(AZ_USER_X, r.x + 28, m, 18, fade(theme.muted, a));
-  TextStyle t = style(16, 480, theme.fg, a);
-  t.max = r.w - 60 - w - 24;
-  az_text(r.x + 60, m + sized(6), id, t);
-  kit_pill((Rect){r.x + r.w - 10 - w, m - 22, w, 44}, AZ_NONE, "Unignore", PILL, true, a, live ? SET_UNIGNORE : 0, n);
+  float m = r.y + r.h / 2, end = r.x + r.w - EDGE, w = row_word(end, m, "Stop ignoring", theme.accent, SET_UNIGNORE, n, a);
+  TextStyle t = style(17, 400, theme.fg, a);
+  t.max = r.w - 2 * EDGE - w - 16;
+  while (t.size > sized(13) && az_text_width(id, t) > t.max) t.size -= .5f;
+  az_text(r.x + EDGE, line_of(m, 17), id, t);
+  if (live) az_hot((Rect){end - w - EDGE, r.y, w + 2 * EDGE, r.h}, SET_UNIGNORE, n, say("Stop ignoring %s", id));
 }
+// Its groups in columns, every letter in a place as wide as the next one's: so it is compared, and copied by hand.
 static void draw_key(Rect r, float a, bool live) {
   const char *k = key_made()->key;
   if (!k) return;
-  // Never on the screen: dots, in the key's groups. Copy and Save give the key itself.
-  char dots[1024];
-  size_t n = 0;
-  for (const char *c = k; *c && n < sizeof dots - 4; c++) {
-    if (*c == ' ') dots[n++] = ' ';
-    else memcpy(dots + n, "•", 3), n += 3;
+  int across = key_columns(r.w);
+  float cell = minf((r.w - 2 * EDGE) / (across * 4 + (across - 1) * .8f), sized(17) * .86f), wide = cell * (across * 4 + (across - 1) * .8f), x0 = r.x + (r.w - wide) / 2, line = sized(32);
+  TextStyle t = {.size = minf(sized(19), cell * 1.24f), .weight = 500, .color = fade(theme.fg, a), .flags = TEXT_CENTER};
+  int g = 0, in = 0;
+  for (const char *c = k; *c; c++) {
+    if (*c == ' ') { g += in > 0, in = 0; continue; }
+    az_text(x0 + g % across * cell * 4.8f + (in + .5f) * cell, line_of(r.y + 20 + g / across * line + line / 2, 19), (char[2]){*c}, t);
+    if (++in == 4 && c[1] && c[1] != ' ') g++, in = 0;
   }
-  dots[n] = 0;
-  az_fill(r, CORNER, fade(theme.warning, .12f * a));
-  az_stroke(r, CORNER, 1, fade(theme.warning, .4f * a));
-  az_text(r.x + 16, r.y + 16 + sized(15), "Your new recovery key", style(14, 620, theme.fg, a));
-  kit_words(r.x + 16, r.y + 16 + sized(20) + 12, r.w - 32, dots, 16, 500, fade(theme.fg, a), false);
-  az_hot((Rect){r.x + 16, r.y + 16, r.w - 32, r.h - 90}, IN_SETTINGS + 99, 0, "Recovery key, hidden");
-  float w = (r.w - 32 - GAP) / 2, y = r.y + r.h - 16 - 44;
-  kit_pill((Rect){r.x + 16, y, w, 44}, AZ_COPY, "Copy", PILL, true, a, live ? SET_COPY : 0, 0);
-  kit_pill((Rect){r.x + 16 + w + GAP, y, w, 44}, AZ_SHARE, "Save", PILL, true, a, live ? SET_SHARE : 0, 0);
+  az_hot((Rect){r.x + EDGE, r.y + 12, r.w - 2 * EDGE, r.h - 80}, SET_READ, 1, say("Recovery key: %s", k));
+  float w = (r.w - 2 * EDGE - GAP) / 2, y = r.y + r.h - EDGE - 44;
+  kit_pill((Rect){r.x + EDGE, y, w, 44}, AZ_COPY, "Copy", PILL, true, a, live ? SET_COPY : 0, 0);
+  kit_pill((Rect){r.x + EDGE + w + GAP, y, w, 44}, AZ_SHARE, "Save", PILL, true, a, live ? SET_SHARE : 0, 0);
 }
 
 static void draw_row(const char *p, const char *id, Rect r, float a, bool live) {
@@ -889,11 +995,14 @@ static void draw_row(const char *p, const char *id, Rect r, float a, bool live) 
   int groups = !t->known ? -1 : t->groups == TELLS_ALL ? 0 : t->groups == TELLS_NOTHING ? 2 : 1, dms = !t->known ? -1 : t->dms == TELLS_ALL ? 0 : t->dms == TELLS_NOTHING ? 2 : 1;
   Looks plain = looks;                                        // the theme's own colours: what each picker's Default gives
   char own[24];
-  if (IS("me")) draw_me(r, a, live);
-  else if (IS("account")) draw_account(r, a, live);
+  if (IS("me") || IS("account")) draw_who(r, a, live, IS("account"));
+  else if (!strncmp(id, "says ", 5)) draw_says(r, id + 5, a);
+  else if (!strncmp(id, "foot ", 5)) draw_foot(r, id + 5, a, live);
+  else if (!strncmp(id, "device ", 7)) draw_device(r, device(id + 7), a, live);
+  else if (IS("banner")) draw_banner(r, a, live);
   else if (IS("name colour")) swatches_draw(r, INK_NAME, name_choice(own), theme.fg, a, live);
   else if (IS("version")) {
-    TextStyle u = style(12.5f, 430, theme.subtle, a);
+    TextStyle u = style(13, 400, theme.subtle, a);
     u.flags = TEXT_CENTER;
     az_text(r.x + r.w / 2, r.y + 18 + sized(10), say("Chat %s", app_version()), u);
   } else if (IS("groups")) parts_draw(r, PART_GROUPS, groups, t->known, a, live);
@@ -909,10 +1018,13 @@ static void draw_row(const char *p, const char *id, Rect r, float a, bool live) 
     else swatches_draw(r, INK_THEIRS, looks.theirs, base.raised, a, live);
   } else if (IS("light") || IS("dark")) themes_draw(r, IS("dark"), a, live);
   else if (IS("preview")) preview_draw(r, a);
-  else if (IS("gestures")) gestures_draw(r, a);
+  else if (IS("gestures")) {
+    gestures_draw(r, a);
+    if (live) az_hot((Rect){r.x, r.y, r.w, r.h - 12}, SET_PLAY, 0, "Show the gestures again");
+  }
   else if (IS("icon")) icons_draw(r, a, live);
   else if (IS("word")) draw_word_field(r, a, live);
-  else if (!strncmp(id, "word ", 5)) draw_word(r, id + 5, a, live);
+  else if (!strncmp(id, "word ", 5)) between(r, a), draw_word(r, id + 5, a, live);
   else if (!strncmp(id, "ignored ", 8)) draw_ignored(r, id + 8, a, live);
   else if (IS("key")) draw_key(r, a, live);
 }
@@ -955,7 +1067,8 @@ static bool step(float dt, double now) {
   for (int i = 0; i < open_count; i++)
     if (az_menu_has(open_pages[i])) memmove(open_pages[n++], open_pages[i], sizeof *open_pages);
   open_count = n;
-  if (renaming) {                                             // its page was left: it was given up
+  naming &= az_menu_has("account");                           // its page was left: it was given up
+  if (renaming) {
     bool there = false;
     for (int i = 0; i < n; i++) there |= !strncmp(open_pages[i], "session ", 8);
     renaming = there;
@@ -978,7 +1091,7 @@ static void ended(void) {
 }
 // Where you are signed in may be another list by the time the app is seen again, or somebody pulls it down to be sure.
 static void came_back(bool on) {
-  if (on && (az_menu_has("sessions") || az_menu_has("others"))) devices_again();
+  if (on && az_menu_has("sessions")) devices_again();
 }
 static bool pulled(const char *p, bool now) {
   if (strcmp(p, "sessions")) return false;
@@ -1021,5 +1134,5 @@ void open_recovery(void) {
   az_hand_ends();
   az_type_end();
   write_focus(false);
-  az_menu_open("recovery", "Verify this device");
+  az_menu_open("recovery", "Recovery key");
 }

@@ -273,19 +273,19 @@ export class Phone {
 	/** A message of a chat that is so. */
 	has = (room: string, what: string, is: (m: Said) => boolean, thread?: string, seconds = 32) => this.until(what, async () => (await this.talk(room, thread)).items.find(is), seconds);
 	/** The field of the chat is touched, so that it can be written in. */
-	field = () => this.tap('Message ');
+	field = () => this.tap('Message');
 	/** Written and sent, as it is by hand. */
-	async write(text: string, field = 'Message ') {
+	async write(text: string, field = 'Message') {
 		await this.tap(field);
 		await this.say(`type ${text}`);
 		await this.tap('Send');
 	}
 	/** From the first screen into the chats. */
 	async signIn(user: string, password = PASSWORD) {
-		await this.sees('Continue');
+		await this.sees('Sign in');
 		await this.tap('Server');
 		await this.say(`type ${this.by.url}`);
-		await this.tap('Continue');
+		await this.tap('Sign in');
 		await this.sees('Password');
 		await this.say(`type ${user}`);
 		await this.tap('Password');
@@ -367,6 +367,8 @@ async function together(names: string[]) {
 async function invites(p: Phone, others: string[], name?: string) {
 	const known = new Set((await p.chats()).map((c) => c.id));
 	await p.tap('New chat');
+	const many = others.length > 1;
+	if (many) await p.tap('New group');
 	for (const o of others) {
 		await p.tap('Name or @address');
 		await p.say(`type @${o}:test.local`);
@@ -375,10 +377,10 @@ async function invites(p: Phone, others: string[], name?: string) {
 		await p.tap(o);
 	}
 	if (name) {
-		await p.tap('Name');
+		await p.tap('Group name');
 		await p.say(`type ${name}`);
 	}
-	await p.tap('Start');
+	await p.tap(many ? 'Start group' : 'Start chat');
 	return (await p.until('the new chat is there', async () => (await p.chats()).find((c) => !known.has(c.id))))?.id ?? '';
 }
 async function joins(p: Phone, room: string) {
@@ -520,16 +522,16 @@ const leaves = (p: Phone) => p.home();
 /** What Security says of this device. */
 async function says(p: Phone, what: string) {
 	await leaves(p);
-	await settings(p, 'Security');
+	await settings(p, 'Privacy and security');
 	await p.sees(what);
 	await leaves(p);
 }
 /** `b` asks to be verified, and `a` has it on the screen. */
 async function asksFor(b: Phone, a: Phone) {
 	await leaves(b);
-	await settings(b, 'Security', 'Verify with another device');
-	await a.sees('Verification request');
-	await b.sees('Open Chat on another device');
+	await settings(b, 'Privacy and security', 'Use another device');
+	await a.sees('Continue only if you’re signing in on it now');
+	await b.sees('Open Chat on your other device');
 	await a.say('wait 1.2');
 }
 
@@ -537,7 +539,7 @@ steps.verifying = async () => {
 	await account('vera');
 	const a = await device('vera-a', 'vera');
 	await a.until('the first device is trusted from the start', async () => (await a.you()).verified === 1);
-	await says(a, 'Verified');
+	await says(a, 'This iPhone is trusted');
 	const b = await device('vera-b', 'vera');
 	await b.until('the second isn’t yet, and knows of the first', async () => ((y) => y.verified === 0 && y.others === 1)(await b.you()));
 
@@ -545,42 +547,42 @@ steps.verifying = async () => {
 		await asksFor(b, a);
 		await a.picture('asked');
 		await a.tap('Ignore');
-		await b.sees('Verification cancelled');
+		await b.sees('Verification stopped');
 		await b.picture('refused');
 		await b.tap('Close');
-		await says(b, 'Not verified');
+		await says(b, 'This iPhone isn’t trusted yet');
 	});
 	await part('given up here', async () => {
 		await asksFor(b, a);
 		await a.tap('Continue');
-		await a.sees('Scan this with the other device');
+		await a.sees('Scan this with your other device');
 		await a.picture('ready');
 		await b.sees('Compare emoji');
-		await b.tap('Cancel');
-		await a.sees('Verification cancelled');
+		await b.tap('Close');
+		await b.tap('Stop');
+		await a.sees('Verification stopped');
 		await a.tap('Close');
-		await says(b, 'Not verified');
+		await says(b, 'This iPhone isn’t trusted yet');
 	});
 	await part('not the same emoji', async () => {
 		await asksFor(b, a);
 		await a.tap('Continue');
-		await b.sees('Show emoji');
-		await b.tap('Show emoji');
+		await b.sees('Compare emoji');
+		await b.tap('Compare emoji');
 		await a.sees('Do these match?');
 		await b.sees('Do these match?');
 		await a.tap('They don’t match');
-		await b.sees('match', 16);
 		await b.until('it isn’t verified by that', async () => ['differs', 'cancelled', 'failed'].includes((await trust(b)).step));
 		await b.picture('differs');
 		await b.tap('Close');
 		await leaves(a);
-		await says(b, 'Not verified');
+		await says(b, 'This iPhone isn’t trusted yet');
 	});
 	await part('by emoji', async () => {
 		await asksFor(b, a);
 		await a.tap('Continue');
-		await b.sees('Show emoji');
-		await b.tap('Show emoji');
+		await b.sees('Compare emoji');
+		await b.tap('Compare emoji');
 		await Promise.all([a.sees('Do these match?'), b.sees('Do these match?')]);
 		const [mine, yours] = await Promise.all([trust(a), trust(b)]);
 		so(mine.emoji.length === 7 && mine.emoji.join() === yours.emoji.join(), `seven, and the same on both: ${mine.emoji.join(' ')} · ${yours.emoji.join(' ')}`);
@@ -588,11 +590,11 @@ steps.verifying = async () => {
 		await Promise.all([a.say('wait 1.2'), b.say('wait 1.2')]);
 		await a.tap('They match');
 		await b.tap('They match');
-		await Promise.all([a.sees('can now read your encrypted messages'), b.sees('This device can read your encrypted messages')]);
+		await Promise.all([a.sees('can now read your encrypted messages'), b.sees('This iPhone can now read your encrypted messages')]);
 		await b.picture('verified');
 		await Promise.all([a.tap('Done'), b.tap('Done')]);
 		await b.until('it knows that', async () => (await b.you()).verified === 1);
-		await says(b, 'Verified');
+		await says(b, 'This iPhone is trusted');
 	});
 	const c = await device('vera-c', 'vera');
 	await c.until('a third isn’t verified', async () => (await c.you()).verified === 0);
@@ -601,24 +603,24 @@ steps.verifying = async () => {
 		await asksFor(c, a);
 		await a.tap('Continue');
 		const { qr } = await a.until('a code to show', async () => ((t) => t.qr && t)(await trust(a)));
-		await c.sees('Scan the other device’s code');
+		await c.sees('Scan its code');
 		await c.say(`scans ${Buffer.from('https://example.org/something else').toString('hex')}`);
-		await c.tap('Scan the other device’s code');
-		await c.sees('Scan the other device’s code');                 // that one was none: it can be tried again
+		await c.tap('Scan its code');
+		await c.sees('Scan its code');                 // that one was none: it can be tried again
 		await c.picture('no code');
 		await c.say(`scans ${qr}`);
-		await c.tap('Scan the other device’s code');
-		await a.sees('Does the other device say it worked?');
+		await c.tap('Scan its code');
+		await a.sees('Did you just scan this?');
 		await a.picture('scanned');
 		await a.say('wait 1.2');
-		await a.tap('Yes');
-		await Promise.all([a.sees('can now read your encrypted messages'), c.sees('This device can read your encrypted messages')]);
+		await a.tap('Yes, it was me');
+		await Promise.all([a.sees('can now read your encrypted messages'), c.sees('This iPhone can now read your encrypted messages')]);
 		await Promise.all([a.tap('Done'), c.tap('Done')]);
-		await says(c, 'Verified');
+		await says(c, 'This iPhone is trusted');
 	});
 	await part('the sessions are named', async () => {
-		await settings(a, 'Sessions');
-		await a.sees('Other sessions · 2');
+		await settings(a, 'Devices');
+		await a.sees('Other devices');
 		await a.picture('sessions');
 		await leaves(a);
 	});
@@ -639,16 +641,16 @@ steps.recovery = async () => {
 	await leaves(a);
 	let key = '';
 	await part('a key is made', async () => {
-		await settings(a, 'Security');
+		await settings(a, 'Privacy and security');
 		await a.sees('Off');
-		await a.tap('Set up recovery');
+		await a.tap('Recovery key');
 		await a.picture('set up');
 		await a.tap('Make a recovery key');
-		await a.sees('Your new recovery key');
+		await a.sees('This is your recovery key');
 		await a.picture('made');
 		key = await a.say('key');
 		so(key.replaceAll(' ', '').length >= 48, `it is one: ${key.length} letters`);
-		so(!(await a.say('words')).includes(key.split(' ')[1]), 'it isn’t on the screen');
+		so((await a.say('words')).includes(key.split(' ')[1]), 'it can be read, to be written down');
 		await a.tap('Copy');
 		so((await a.say('hostdid')).includes('copy secret'), 'it is copied as a secret');
 		await a.tap('Done');
@@ -668,15 +670,15 @@ steps.recovery = async () => {
 	await part('a wrong key', async () => {
 		await b.tap('Verify this device');
 		await b.say('type EsTb AAAA BBBB CCCC DDDD EEEE FFFF GGGG HHHH JJJJ KKKK LLLL');
-		await b.tap('Verify');
-		await b.sees('That key didn’t work');
+		await b.tap('Use this key');
+		await b.sees('That isn’t your recovery key');
 		await b.picture('wrong key');
 		so((await b.you()).verified === 0, 'nothing is verified by it');
 	});
 	await part('the right one', async () => {
 		await b.tap('Recovery key');
 		await b.say(`type ${key}`);
-		await b.tap('Verify');
+		await b.tap('Use this key');
 		await b.until('verified', async () => ((y) => y.verified === 1 && y.recovery === 'on')(await b.you()));
 		await b.has(room, 'what was written before it', same('Before there was a key'));
 		await b.has(room, 'and what was answered', same('An answer from then'));
@@ -692,11 +694,10 @@ steps.recovery = async () => {
 	await b.quit();
 	let next = '';
 	await part('another key in place of the old', async () => {
-		await settings(a, 'Security', 'Get a new recovery key');
-		await a.tap('New key');
+		await settings(a, 'Privacy and security', 'Recovery key', 'Replace key');
 		so(!(await a.say('key')), 'not at the first touch');
-		await a.tap('New key');
-		await a.sees('Your new recovery key');
+		await a.tap('Replace key');
+		await a.sees('This is your recovery key');
 		next = await a.say('key');
 		so(next && next !== key, 'it is another');
 		await a.tap('Copy');
@@ -708,11 +709,11 @@ steps.recovery = async () => {
 		await c.sees('Verify this device', 32);
 		await c.tap('Verify this device');
 		await c.say(`type ${key}`);
-		await c.tap('Verify');
-		await c.sees('That key didn’t work');
+		await c.tap('Use this key');
+		await c.sees('That isn’t your recovery key');
 		await c.tap('Recovery key');
 		await c.say(`type ${next}`);
-		await c.tap('Verify');
+		await c.tap('Use this key');
 		await c.until('verified', async () => (await c.you()).verified === 1);
 		await c.has(room, 'all that was said', same('Before there was a key'));
 	});
@@ -739,8 +740,8 @@ steps.identity = async () => {
 	await a.write('From before the reset');
 	await ned.has(room, 'it came', same('From before the reset'));
 	await leaves(a);
-	await settings(a, 'Security', 'Set up recovery', 'Make a recovery key');
-	await a.sees('Your new recovery key');
+	await settings(a, 'Privacy and security', 'Recovery key', 'Make a recovery key');
+	await a.sees('This is your recovery key');
 	const old = await a.say('key');
 	await a.tap('Copy');
 	await a.tap('Done');
@@ -749,18 +750,16 @@ steps.identity = async () => {
 	await b.sees('Verify this device', 32);
 	await b.tap('Verify this device');
 	await b.say(`type ${old}`);
-	await b.tap('Verify');
+	await b.tap('Use this key');
 	await b.until('verified', async () => (await b.you()).verified === 1);
 	await leaves(b);
 
 	await part('said before, and given up in the middle', async () => {
-		await settings(a, 'Security', 'Reset identity');
-		await a.sees('messages that aren’t in key backup can’t be read anymore');
-		await a.tap('Reset');
-		await a.sees('Confirm');
+		await settings(a, 'Privacy and security', 'Start over', 'Start over');
+		await a.sees('Encrypted messages that aren’t backed up can’t be read any more');
 		so((await trust(a)).reset === 0, 'nothing goes at the first touch');
-		await a.tap('Reset');
-		await a.sees('Confirm with your password');
+		await a.tap('Start over');
+		await a.sees('asks for your password');
 		await a.picture('password');
 		await a.tap('Cancel');
 		await a.until('it is over', async () => (await trust(a)).reset === 0);
@@ -769,20 +768,16 @@ steps.identity = async () => {
 		so((await b.you()).verified === 1, 'also on the other device');
 	});
 	await part('by password, a wrong one first', async () => {
-		await settings(a, 'Security', 'Reset identity');
-		await a.tap('Reset');
-		await a.tap('Reset');
-		await a.sees('Confirm with your password');
+		await settings(a, 'Privacy and security', 'Start over', 'Start over', 'Start over');
+		await a.sees('asks for your password');
 		await a.tap('Password');
 		await a.say('type not that one');
-		await a.tap('Reset');
-		await a.tap('Reset');
+		await a.tap('Continue');
 		await a.until('it is asked for again', async () => (await trust(a)).reset === 2);
 		await a.picture('wrong password');
 		await a.tap('Password');
 		await a.say(`type ${PASSWORD}`);
-		await a.tap('Reset');
-		await a.tap('Reset');
+		await a.tap('Continue');
 		await a.until('it went through', async () => (await trust(a)).reset === 0);
 		await a.picture('reset');
 		await leaves(a);
@@ -792,7 +787,7 @@ steps.identity = async () => {
 		await b.until('the other isn’t any more', async () => (await b.you()).verified === 0);
 		const after = await a.you();
 		so(after.recovery !== 'on', `the old key holds the old identity: recovery can’t be “on” (it is ${after.recovery})`);
-		await settings(a, 'Security');
+		await settings(a, 'Privacy and security');
 		await a.picture('security after');
 		await leaves(a);
 		await a.say(`go ${room}`);
@@ -802,12 +797,12 @@ steps.identity = async () => {
 		await leaves(a);
 	});
 	await part('a new key, and a new device with it', async () => {
-		await settings(a, 'Security');
-		await a.tap((await a.reads('Set up recovery')) ? 'Set up recovery' : 'Get a new recovery key');
+		await settings(a, 'Privacy and security');
+		await a.tap('Recovery key');
 		const first = await a.reads('Make a recovery key');
-		await a.tap(first ? 'Make a recovery key' : 'New key');
-		if (!first) await a.tap('New key');
-		await a.sees('Your new recovery key', 32);
+		await a.tap(first ? 'Make a recovery key' : 'Replace key');
+		if (!first) await a.tap('Replace key');
+		await a.sees('This is your recovery key', 32);
 		const next = await a.say('key');
 		await a.tap('Copy');
 		await a.tap('Done');
@@ -818,11 +813,11 @@ steps.identity = async () => {
 		await c.sees('Verify this device', 32);
 		await c.tap('Verify this device');
 		await c.say(`type ${old}`);
-		await c.tap('Verify');
-		await c.sees('That key didn’t work');
+		await c.tap('Use this key');
+		await c.sees('That isn’t your recovery key');
 		await c.tap('Recovery key');
 		await c.say(`type ${next}`);
-		await c.tap('Verify');
+		await c.tap('Use this key');
 		await c.until('verified', async () => (await c.you()).verified === 1);
 		await c.has(room, 'what came after', same('From after the reset'));
 		await c.has(room, 'and what was before, which that device had', same('From before the reset'));
@@ -838,10 +833,8 @@ steps.identity = async () => {
 			const { session } = (await (await again()).json()) as { session?: string };
 			return again({ type: 'm.login.password', session, identifier: { type: 'm.id.user', user: 'ida' }, password: PASSWORD });
 		};
-		await settings(a, 'Security', 'Reset identity');
-		await a.tap('Reset');
-		await a.tap('Reset');
-		await a.sees('Waiting for your approval');
+		await settings(a, 'Privacy and security', 'Start over', 'Start over', 'Start over');
+		await a.sees('Allow it on your account’s page');
 		so((await a.say('hostdid')).includes('page https://account.test.local/allow'), 'the page was opened');
 		await a.picture('page');
 		await a.say('wait 5');
@@ -874,7 +867,7 @@ steps.leaving = async () => {
 		await lea.tap('Sign out');
 		so((await lea.you()).are === 'ready', 'not at the first touch');
 		await lea.tap('Sign out');
-		await lea.sees('Continue', 16);
+		await lea.sees('Sign in', 16);
 		so(!(await lea.reads('Sign in again')), 'it was his own wish: nobody is asked back');
 		await lea.until('the server knows', async () => !(await devices('lea')).length);
 		await lea.until('its store is gone', async () => !stores(lea).length, 8);
@@ -898,7 +891,7 @@ steps.leaving = async () => {
 		await settings(lea, 'Sign out');
 		await lea.tap('Sign out');
 		await lea.tap('Sign out');
-		await lea.sees('Continue', 40);
+		await lea.sees('Sign in', 40);
 		await lea.until('its store is gone all the same', async () => !stores(lea).length, 40);
 		lea.by.open();
 	});
@@ -914,16 +907,16 @@ steps.leaving = async () => {
 		await pat.sees(words);
 		await leaves(lea);
 		const l = await device(name, 'lea');
-		await settings(l, 'Sessions');
-		await l.tap((await l.reads('Sign out all other')) ? 'Sign out all other' : 'Sign out the other');
-		await l.tap('Sign out ');
-		await l.tap('Sign out ');
-		await l.sees('Confirm with your password');
+		await settings(l, 'Devices');
+		const many = await l.reads('Sign out all other');
+		if (!many) await l.tap('Chat on iPhone');
+		await l.tap(many ? 'Sign out all other' : 'Sign out');
+		await l.tap(many ? 'Sign out all' : 'Sign out');
+		await l.sees('asks for your password');
 		await l.say(`type ${PASSWORD}`);
 		await l.tap('Sign out');
-		await l.tap('Sign out');
 		await l.until('it is alone', async () => (await devices('lea')).length === 1);
-		await l.sees('Sessions');
+		await l.sees('Devices');
 		await lea.sees('Sign in again', 40);
 		so((await lea.say('you')).includes('"ended":true'), `it knows that it is for good; the server: ${lea.by.ended}`);
 		so(await lea.reads('signed this iPhone out for good'), 'and says so');
@@ -935,7 +928,7 @@ steps.leaving = async () => {
 		await lea.picture('ended for good');
 	});
 	await part('and by signing in again it is all kept', async () => {
-		await lea.tap('Continue');
+		await lea.tap('Sign in');
 		await lea.sees('Password');
 		await lea.say(`type ${PASSWORD}`);
 		await lea.tap('Sign in');
@@ -952,12 +945,12 @@ steps.leaving = async () => {
 	});
 	await part('once more', () => ends('lea-c', 'What will be deleted'));
 	await part('deleted when he says so', async () => {
-		await lea.tap('Delete them from this iPhone');
+		await lea.tap('Delete everything from this iPhone');
 		await lea.sees('Delete everything of');
 		await lea.picture('delete');
 		await lea.tap('Cancel');
 		so(stores(lea).length === 1, 'not when he doesn’t');
-		await lea.tap('Delete them from this iPhone');
+		await lea.tap('Delete everything from this iPhone');
 		await lea.tap('Delete');
 		await lea.loses('Sign in again');
 		await lea.until('it is gone', async () => !stores(lea).length, 8);
@@ -985,7 +978,7 @@ steps.softly = async () => {
 		await p.say(`attach ${room} ${file}`);
 		await p.tap('Send');
 		await p.say('wait 1');
-		await p.tap('Message ');
+		await p.tap('Message');
 		await p.say('type Half a thought');
 		await p.picture('waiting');
 		p.by.on = (url, req) => {                                       // whatever it shows, also to have it renewed, until somebody signs in
@@ -995,12 +988,12 @@ steps.softly = async () => {
 		p.by.open();
 		await p.sees('Sign in again', 60);
 		await p.picture('again');
-		so(await p.reads('your messages and keys are still here'), 'it says that nothing is lost');
+		so(await p.reads('Your messages and keys are still here'), 'it says that nothing is lost');
 		so(await p.reads('@sofia:test.local'), 'and who');
 		so(stores(p).join() === at, 'nor is it');
 	});
 	await part('signed in again it goes on', async () => {
-		await p.tap('Continue');
+		await p.tap('Sign in');
 		await p.sees('Password');
 		await p.picture('password');
 		await p.say(`type ${PASSWORD}`);
@@ -1058,7 +1051,7 @@ steps.network = async () => {
 	await part('a slow one', async () => {
 		nora.by.ms = 300;
 		await nora.say(`go ${room}`);
-		await nora.tap('Message ');
+		await nora.tap('Message');
 		await nora.say('type Over a slow way');
 		await nora.tap('Send');
 		await nora.sees('Over a slow way', 0.2);
@@ -1078,7 +1071,7 @@ steps.network = async () => {
 	};
 	await part('20 MiB, broken off by the background', async () => {
 		await nora.say(`attach ${room} ${await big(20, 'twenty.bin')}`);
-		await nora.tap('Message ');
+		await nora.tap('Message');
 		await nora.say('type Twenty with words');
 		nora.by.ms = 6000;
 		await nora.tap('Send');
@@ -1110,7 +1103,7 @@ steps.network = async () => {
 		await nora.say(`go ${room}`);
 		await held(nora, 'Which one was it?', 'Reply');
 		await nora.say(`attach ${room} ${await big(129, 'large.bin')}`);
-		await nora.tap('Message ');
+		await nora.tap('Message');
 		await nora.say('type Large with words');
 		await onTheWay();
 		await nora.say('left 4');
@@ -1134,7 +1127,7 @@ steps.network = async () => {
 		await nora.say(`go ${room}`);
 		await held(nora, 'And the other?', 'Reply');
 		await nora.say(`attach ${room} ${await big(129, 'ended.bin')}`);
-		await nora.tap('Message ');
+		await nora.tap('Message');
 		await nora.say('type Ended with words');
 		await onTheWay();
 		await nora.say('left 4');
@@ -1454,18 +1447,18 @@ steps.web = async () => {
 	await account('karl');
 	const karl = await device('karl', 'karl'), w = await new Phone('wanda', way()).start(), page = pages(w.by, 'wanda');
 	await w.say('signs page');
-	await w.sees('Continue');
+	await w.sees('Sign in');
 	await w.tap('Server');
 	await w.say(`type ${w.by.url}`);
 	const tries = async (mode: typeof page.mode) => {
 		page.mode = mode;
 		page.asked.length = 0;
-		await w.tap('Continue');
+		await w.tap('Sign in');
 		await w.until('the page was asked for', async () => page.asked.includes('/authorize'));
 	};
 	const again = async () => {
 		await w.until('it is as before', async () => (await w.you()).are === 'signed out');
-		await w.sees('Continue');
+		await w.sees('Sign in');
 		so(!stores(w).length, 'nothing is left of it');
 	};
 	const page_words = async () => (await w.say('words')).split('\n').map((l) => l.slice(11)).sort().join('\n');
@@ -1536,7 +1529,7 @@ steps.web = async () => {
 		await w.sees('can be read on this iPhone alone');
 		await w.tap('Sign out');
 		await w.tap('Sign out');
-		await w.sees('Continue', 16);
+		await w.sees('Sign in', 16);
 		await w.until('both were given back', async () => page.revoked === 2, 16);
 		await w.until('the server knows', async () => !(await devices('wanda')).length);
 		await w.until('its store is gone', async () => !stores(w).length, 8);
@@ -1631,8 +1624,8 @@ steps.long = async () => {
 		await max.has(room, 'lou’s last', (m) => !!m.text?.endsWith(`number ${MANY - 101}`), undefined, 240);
 		await lou.has(room, 'max’s last', (m) => !!m.text?.endsWith(`number ${MANY - 1}`), undefined, 240);
 	});
-	await settings(lou, 'Security', 'Set up recovery', 'Make a recovery key');
-	await lou.sees('Your new recovery key', 90);
+	await settings(lou, 'Privacy and security', 'Recovery key', 'Make a recovery key');
+	await lou.sees('This is your recovery key', 90);
 	const key = await lou.say('key');
 	await lou.tap('Copy');
 	await lou.tap('Done');
@@ -1640,7 +1633,7 @@ steps.long = async () => {
 	await b.sees('Verify this device', 32);
 	await b.tap('Verify this device');
 	await b.say(`type ${key}`);
-	await b.tap('Verify');
+	await b.tap('Use this key');
 	await b.until('verified', async () => (await b.you()).verified === 1, 60);
 	await leaves(b);
 	await part('opened on a new device', async () => {

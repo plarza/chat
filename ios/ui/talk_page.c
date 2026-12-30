@@ -9,7 +9,7 @@ enum { ROWS = 2048, HASHED = 4096, PAGES = 16, LEFT = 32, SOON = 16, GLIDES = 64
 static const float TOP = 8, FOOT = 8;                         // clear of the bars at its ends
 static const float REPLIES = 55, LANE = 64;                   // points a message is pulled to answer it; the room its sign has
 static const float TIMES = 64;                                // how far the page is pulled aside for them
-static const float FLIES = .64f, LANDS = .12f;                // a message on its way out of the field; and until its bubble is there
+static const float FLIES = .64f, LANDS = .05f;                // a message on its way out of the field; and until its bubble is there
 static const float FLASHES = 1.5f, TWICE = .30f;
 static const double WAITS = 16;                               // for a message that is still on its way to a new phone
 
@@ -251,7 +251,7 @@ static float long_guess(const Line *l, BubbleLook k) {
   const char *s = l->item->m.text ? l->item->m.text : "";
   size_t n = strnlen(s, WORDS_SHOWN), letters = 0;
   for (size_t i = 0; i < n; i++) letters += (s[i] & 0xc0) != 0x80;
-  float em = 16.5f * k.text;
+  float em = 17 * k.text;
   return ceilf(letters * .5f * em / maxf(k.width - 125, 80)) * em * 1.22f + 32;
 }
 static float its_high(void *of, int64_t page, int row, float w) {
@@ -366,7 +366,7 @@ static void its_draw(void *of, int64_t page, int row, Rect r, float alpha) {
     if (l->item->m.mine || p->look.rows) x += text_right ? seen : -seen;
   }
   float gives = p->touch.what && p->touch.n == n ? az_holding(p->touch.what, n) : 0;   // it will be held in a moment: it shows
-  float age = age_of(q->key), grows = age < .5f ? 1 - .5f * left_after(age, .70f, 26) : 1;
+  float age = age_of(q->key), grows = age < .5f ? 1 - .5f * az_left(AZ_FEEL_ARRIVES, age) : 1;
   bool comes = age < .5f;
   if (comes) alpha *= clampf(age / .08f, 0, 1), az_more();
   int card = gives > 0 || comes ? az_card_begin() : -1;
@@ -874,6 +874,7 @@ static void performs(void *of, uint64_t key, const Item *item, Do what, const ch
     if (l) chooses(p, l, true);
     break;
   case DO_RETRY: talk_retry(p->talk, item); break;
+  case DO_OTHERS: break;                                      // held.c's own
   case DO_DELETE: asks_to_delete(p, &item, 1); break;
   }
   az_wake();
@@ -1217,16 +1218,6 @@ static AzValue value(int what, int n) {
 
 // ==== a frame ======================================================================================
 
-__attribute__((unused)) static float curve(float x, float ax, float ay, float bx, float by) {   // a cubic Bézier of time, as CSS has it
-  float t = x;
-  for (int i = 0; i < 8; i++) {
-    float u = 1 - t, at = 3 * u * u * t * ax + 3 * u * t * t * bx + t * t * t - x, slope = 3 * u * u * ax + 6 * u * t * (bx - ax) + 3 * t * t * (1 - bx);
-    if (fabsf(slope) < 1e-5f) break;
-    t = clampf(t - at / slope, 0, 1);
-  }
-  float u = 1 - t;
-  return 3 * u * u * t * ay + 3 * u * t * t * by + t * t * t;
-}
 // What was sent is the field's own words, moved: never faded in.
 bool talk_flies(void) { return az_time() - took_off < LANDS && az_time() >= took_off; }
 static void flies(TalkPage *p) {
@@ -1237,7 +1228,7 @@ static void flies(TalkPage *p) {
   az_more();
   if (rows[n].used != frame || t < 0) return;
   Row *q = rows + n;
-  float since = t * FLIES, across = 1 - left_after(since, .92f, 19), up = 1 - left_after(since - .017f, .73f, 11.9f), there = clampf(since / LANDS, 0, 1);
+  float since = t * FLIES, across = 1 - az_left(AZ_FEEL_SENT_ACROSS, since), up = 1 - az_left(AZ_FEEL_SENT_UP, since - .017f), there = clampf(since / LANDS, 0, 1);
   AzCorners round;
   Rect b = bubble_lift(q->bubble, &round), from = p->flight.from;
   Vec2 in = {};
@@ -1526,7 +1517,7 @@ void peek_draw(Peek *k, Rect r, float alpha) {
   kit_melt((Rect){0, 0, r.w, 80}, 8, theme.main, false);
   if (c) {
     avatar((Rect){MARGIN, 12, 32, 32}, c->face, c->name, c->dm && c->with ? c->with : c->id, alpha);
-    kit_text(MARGIN + 42, 28 + sized(16.5f) * .355f, c->name, 16.5f, 600, fade(theme.fg, alpha), r.w - MARGIN * 2 - 42);
+    kit_text(MARGIN + 42, 28 + sized(17) * .355f, c->name, 17, 600, fade(theme.fg, alpha), r.w - MARGIN * 2 - 42);
   }
   az_card_end(card, r, CORNER, 1, (Vec2){r.x, r.y});
   az_unmark(before);

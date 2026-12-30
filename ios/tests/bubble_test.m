@@ -260,13 +260,13 @@ static void check_one(const Line *l, const char *name, BubbleLook k) {
   for (int i = 0; i < n; i++) if (all[i].what == HIT_REACTION) pills = minf(pills, all[i].r.y);
   float low = -1e9f;
   for (int i = 0; i < n; i++) if (all[i].what == HIT_REACTION) low = maxf(low, all[i].r.y + all[i].r.h);
-  if (pills < 1e8 && (k.rows ? pills < r.y + r.h - 8 : fabsf(low - (r.y + 11)) > 7 || pills < -8)) wrong(name, k, "its reactions don't hang on its edge");
+  if (pills < 1e8 && (k.rows ? pills < r.y + r.h - 8 : low < r.y + r.h - 1 || low > r.y + r.h + 8)) wrong(name, k, "its reactions don't stand under it");   // what is lifted ends with them
   for (int i = 0; i < n; i++) {
     const AzHot *a = all + i;
     if (a->n != 7) wrong(name, k, "something in it has another row's number");
     if (a->what == HIT_LINK || a->what == HIT_ROW) continue;
     if (minf(a->r.w, a->r.h) < 36 || maxf(a->r.w, a->r.h) < 44) snprintf(s, sizeof s, "“%s” is %.0f by %.0f", a->label, a->r.w, a->r.h), wrong(name, k, s);
-    if (a->r.x + a->r.w / 2 < 0 || a->r.x + a->r.w / 2 > k.width) wrong(name, k, "something to touch is off the screen");
+    if (a->r.x + a->r.w / 2 < 0 || a->r.x + a->r.w / 2 > k.width) snprintf(s, sizeof s, "“%s” is off the screen, at %.0f, %.0f wide", a->label, a->r.x, a->r.w), wrong(name, k, s);
     if (!a->label || !*a->label) wrong(name, k, "something to touch has no name");
     int part = bubble_part(b, a->what, a->r.x + a->r.w / 2, a->r.y + a->r.h / 2);
     if ((a->what == HIT_MEDIA || a->what == HIT_REACTION) && part < 0) wrong(name, k, "a touch in the middle of it finds nothing");

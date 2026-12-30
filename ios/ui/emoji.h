@@ -58,4 +58,8 @@ AzGrab emoji_settings_grab(const AzHand *h);
 uint64_t emoji_settings_which(int what, int n);
 void emoji_settings_nudge(int what, int n, int by);
 AzValue emoji_settings_value(int what, int n);
+bool emoji_settings_hold(AzHot h);
+bool emoji_settings_step(float dt);
+int emoji_settings_actions(int what, int n, const char **names, int most);
+void emoji_settings_acted(int what, int n, int i);
 void emoji_settings_start(void);

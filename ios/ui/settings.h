@@ -4,7 +4,7 @@
 #include "yours.h"
 
 enum {
-  SET_ME = IN_SETTINGS, SET_BANNER, SET_FACE, SET_ADD, SET_NAME, SET_SAVE, SET_ID, SET_PART, SET_SWATCH, SET_THEME, SET_ICON, SET_WORD, SET_WORD_ADD, SET_WORD_GONE, SET_UNIGNORE, SET_COPY, SET_SHARE
+  SET_ME = IN_SETTINGS, SET_BANNER, SET_FACE, SET_NAME, SET_SAVE, SET_ID, SET_PART, SET_SWATCH, SET_THEME, SET_ICON, SET_WORD, SET_WORD_ADD, SET_WORD_GONE, SET_UNIGNORE, SET_COPY, SET_SHARE, SET_FOOT, SET_PLAY, SET_READ
 };
 
 // Pages of the menu that aren't settings.c's own: every one whose id begins with `page`. All but `rows` may be NULL. Said once, from x_start().
@@ -23,19 +23,19 @@ enum { PART_MODE, PART_ROWS, PART_GROUPS, PART_DMS, PART_WAY, PARTS };
 float parts_high(float w, int group);
 void parts_draw(Rect r, int group, int on, bool can, float alpha, bool live);   // on: -1: not known
 
-// ---- colours, in two rows of seven: what there is without choosing, the theme's own, and one of one's own
+// ---- colours, eight of them: what there is without choosing, six of the theme's own, and one of one's own
 enum { INK_ACCENT, INK_MINE, INK_THEIRS, INK_NAME };
-float swatches_high(void);
+float swatches_high(float w);
 void swatches_draw(Rect r, int which, const char *choice, Color without, float alpha, bool live);   // choice: "theme", NULL: without
-const char *swatch_choice(int i, char out[24]);               // "theme", "p:red"; NULL: one's own is to be picked
+const char *swatch_choice(int which, int i);                         // "theme", "p:red"; NULL: one's own is to be picked
 
-// ---- themes, each a small conversation in it
+// ---- themes, each in its colours, with its name
 float themes_high(float w, bool dark);
 void themes_draw(Rect r, bool dark, float alpha, bool live);
 
 float preview_high(float w);                                  // two messages as they look now
 void preview_draw(Rect r, float alpha);
-float gestures_high(void);                                    // two that show what a finger does
+float gestures_high(float w);                                 // the same two, that show what a finger does
 void gestures_draw(Rect r, float alpha);
 void gestures_play(void);                                     // from its beginning, once
 

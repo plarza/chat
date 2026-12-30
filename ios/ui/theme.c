@@ -116,7 +116,7 @@ static void shown(void) {                                     // the parts of th
   az_skin_set(&(AzSkin){.light = !t->dark, .ground = t->main, .raised = t->floating, .ink = t->fg, .faint = solid(t->muted, t->main), .fainter = solid(t->subtle, t->main), .line = t->line,
                         .accent = t->accent, .on_accent = t->accent_fg, .red = t->danger, .group = t->sunken, .text = text_scale});
   az_menu_accent = t->accent;
-  az_menu_ground = t->dark ? t->main : mix(t->main, .05f, RGB(0x000040)), az_menu_group = t->dark ? mix(t->main, .115f, WHITE) : t->main;   // rows on cards, as a page of settings is
+  az_menu_ground = t->dark ? t->main : t->main.b > .999f ? RGB(0xf2f2f7) : mix(t->main, .05f, RGB(0x000040)), az_menu_group = t->dark ? maxf(t->main.r, t->main.g) < .02f ? RGB(0x1c1c1e) : mix(t->main, .08f, WHITE) : t->main;   // rows on cards, as a page of settings is
   theme_turn++;
 }
 void theme_again(void) { shown(); }

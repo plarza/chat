@@ -1,5 +1,5 @@
-// The settings' page for your emoji: your four reactions, your custom emoji and stickers, and the rooms' packs you use everywhere. It is a page of aza's menu whose
-// rows are drawn here; naming a new one is a sheet of its own.
+// The settings' page for your emoji: your four reactions, your custom emoji and stickers, and other chats' packs that you use everywhere. It is a page of aza's menu whose
+// rows are drawn here; one of yours, and one that is new, is a sheet of its own.
 #define Rect MacRect                                          // Apple has one of its own
 #include <ImageIO/ImageIO.h>
 #undef Rect
@@ -10,19 +10,20 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-enum { SE_SLOT = EM_SET, SE_ADD, SE_FIELD, SE_CLEAR, SE_NAME, SE_KIND, SE_DELETE, SE_LEAVE, SE_NEW, SE_NEW_ADD, SE_NEW_CANCEL };
+enum { SE_SLOT = EM_SET, SE_ADD, SE_FIELD, SE_CLEAR, SE_ONE, SE_LEAVE, SE_NAME, SE_USE, SE_DELETE, SE_SAVE, SE_BAR };
 #define FIND "emoji.mine"
 #define NAME "emoji.name"
-#define NEW "emoji.new"
-enum { SLOTS = 4, SEARCHED = 6, KEEPS = 1 << 20, SMALL = 256, PLAIN = 512 };   // KEEPS: bytes a moving picture may have; SMALL: what others are made; PLAIN: the side up to which a PNG is as it is
-static const float CIRCLE = 46;
+enum { SLOTS = 4, SEARCHED = 32, KEEPS = 1 << 20, SMALL = 256, PLAIN = 512 };   // SEARCHED: more than so many and there is a field to find one; KEEPS: bytes a moving picture may have; SMALL: what others are made; PLAIN: the side up to which a PNG is as it is
+static const float INSET = 16, SIZE = 34, LARGE = 96;
 
-static char query[128], naming[256];                          // naming: the one whose name is typed in
+static char query[128];
 static uint64_t made_of;
 static double seen = -1;
 static bool reading;                                          // a picture is being read
-static struct { char *path; const char *mime; int w, h; char name[256]; } fresh;   // the one that is being named
+// The one that is on the sheet: a new one has a file yet, one of yours the name it had.
+static struct { char *path; const char *mime; int w, h; char code[256], name[256], url[1024]; bool emoji, sticker; } its;
 
+static float pic(void) { return clampf(roundf(sized(32)), 32, 44); }
 static float line(float size) { return roundf(sized(size) * 1.3f); }
 static float foot(float m, float size) { return m + sized(size) * .355f; }
 static TextStyle type(float size, float weight, Color c, float a) { return (TextStyle){.size = sized(size), .weight = weight, .color = fade(c, a)}; }
@@ -58,12 +59,16 @@ static void hand(const AzHand *h) {
   for (int i = 0; i < SLOTS; i++) drag.at[i] = (Spring){stood[i], 0, 0};
   if (drag.from != drag.to) reactions_move(drag.from, drag.to);
 }
-AzGrab emoji_settings_grab(const AzHand *h) { return h->on.what == SE_SLOT && (h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD || h->way == AZ_LIFTS || h->way == AZ_CARRIED) ? hand : NULL; }
+static void swipes(const AzHand *h);
+AzGrab emoji_settings_grab(const AzHand *h) {
+  if (h->on.what == SE_ONE && h->way == AZ_LEFTWARD) return swipes;
+  return h->on.what == SE_SLOT && (h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD || h->way == AZ_LIFTS || h->way == AZ_CARRIED) ? hand : NULL;
+}
 void emoji_settings_nudge(int what, int n, int by) {
   if (what == SE_SLOT && n + by >= 0 && n + by < SLOTS) reactions_move(n, n + by);
 }
 AzValue emoji_settings_value(int what, int n) {               // adjusted by VoiceOver it goes to another place
-  AzValue v = {.kind = what == SE_SLOT ? AZ_SLIDER : AZ_BUTTON};
+  AzValue v = {.kind = what == SE_SLOT ? AZ_SLIDER : what == SE_USE ? AZ_SWITCH : AZ_BUTTON, .on = what == SE_USE && (n ? its.sticker : its.emoji)};
   if (what == SE_SLOT) az_copy_text(v.text, sizeof v.text, n ? say("%d of %d. Double-tap to change it.", n + 1, SLOTS) : "First: a double tap adds it. Double-tap to change it.");
   return v;
 }
@@ -86,12 +91,9 @@ static void slots(Rect r, float a, bool live) {
   for (int k = 0; k < SLOTS; k++) {                           // the one that is carried last: it is over the others
     int i = !drag.on ? k : k == SLOTS - 1 ? drag.from : k + (k >= drag.from);
     bool up = drag.on && i == drag.from;
-    float x = r.x + 6 + ((float)i + .5f) * slot_step + drag.at[i].at, y = r.y + r.h / 2, size = CIRCLE * (up ? 1.08f : 1 - .06f * az_sprung(SE_SLOT, i));
-    Rect c = {x - size / 2, y - size / 2, size, size};
-    if (up) az_shadow((Rect){c.x, c.y + 5, size, size}, size / 2, 18, fade(BLACK, (theme.dark ? .5f : .18f) * a));
-    az_fill(c, size / 2, fade(theme.main, a));
-    if (strncmp(reactions[i], "mxc://", 6)) emoji_draw_scaled(reactions[i], x, y, 28, size / CIRCLE, a);
-    else kit_emoji(reactions[i], x, y, 28 * size / CIRCLE, a);
+    float x = r.x + 6 + ((float)i + .5f) * slot_step + drag.at[i].at, y = r.y + r.h / 2, scale = 1 + .15f * az_raised(SE_SLOT, i, up) - .06f * (up ? 0 : az_sprung(SE_SLOT, i)), size = SIZE * scale;
+    if (strncmp(reactions[i], "mxc://", 6)) emoji_draw_scaled(reactions[i], x, y, SIZE, scale, a);
+    else az_photo(say("emote:%s", reactions[i]), (Rect){x - size / 2, y - size / 2, size, size}, &(AzPhoto){.fit = AZ_FITS, .alpha = a, .round = AZ_ROUND(6)});
     const char *name = !strncmp(reactions[i], "mxc://", 6) ? "Custom emoji" : reactions[i];
     if (live) az_hot((Rect){x - slot_step / 2, r.y, slot_step, r.h}, SE_SLOT, i, name);   // its name alone: by that VoiceOver goes along with one that it moves
   }
@@ -110,113 +112,187 @@ static int found(const Emote *const **out) {                  // those the searc
   for (int i = 0; i < m.count; i++) {
     char code[256];
     emotes_clean(m.all[i].code, code, sizeof code);
-    if (!*words || strstr(code, words) || strstr(m.all[i].code, query)) all[n++] = m.all + i;
+    if (m.count <= SEARCHED || !*words || strstr(code, words) || strstr(m.all[i].code, query)) all[n++] = m.all + i;
   }
   *out = all;
   return n;
 }
-static float row_high(void) { return maxf(48, line(15) + 16); }
-static float none_high(float w) { return 24 + kit_words(0, 0, w - 80, "No custom emoji yet", 17, 600, (Color){}, true) + 40 + 14 + 18 + 44 + 24; }
-static float mine_high(float w) {
-  EmotesMine m = emotes_mine();
+static AzSwipe swipe;
+static float row_high(void) { return maxf(52, maxf(line(17), pic()) + 20); }
+static float mine_high(void) {
   const Emote *const *all;
-  if (!m.known) return 128;
-  if (!m.count) return none_high(w);
-  int n = found(&all);
-  return 8 + 44 + 6 + (n ? (float)n * row_high() : maxf(52, line(14) + 24)) + 8;
+  return (float)(1 + found(&all) + (*query && !found(&all))) * row_high();
 }
-static const char *use_name(const Emote *e) { return e->emoji && e->sticker ? "Both" : e->sticker ? "Sticker" : "Emoji"; }
-static void picture(const char *url, Rect r, float a) {
+static void picture(const char *url, Rect r, float round, float a) {
   const char *file = !strncmp(url, "file:", 5) ? url : NULL, *here = emotes_file(url);
   if (!file && here) file = say("file:%s", here);             // it was picked on this phone: it isn't fetched to be seen
-  if (!az_photo(file ? file : say("emote:%s", url), r, &(AzPhoto){.fit = AZ_FITS, .alpha = a})) az_fill(r, 8, fade(theme.active, a));
+  az_photo(file ? file : say("emote:%s", url), r, &(AzPhoto){.fit = AZ_FITS, .alpha = a, .round = AZ_ROUND(round)});
 }
+static void pressed(Rect r, int what, int n, float a) {
+  float in = az_press(what, n);
+  if (in > .004f) az_fill((Rect){r.x + 4, r.y + 3, r.w - 8, r.h - 6}, 22, fade(theme.active, in * a));
+}
+static void line_over(Rect r, float a) { az_fill((Rect){r.x + INSET + pic() + 12, r.y, r.w - 2 * INSET - pic() - 12, .5f}, 0, fade(theme.line, a)); }
 static void one(const Emote *e, int i, Rect r, float a, bool live) {
-  float m = r.y + r.h / 2, end = r.x + r.w - 40, pressed = az_press(SE_DELETE, i);
-  bool on = az_typing_is(NAME) && !strcmp(naming, e->code);
-  picture(e->url, (Rect){r.x + 4, m - 16, 32, 32}, a);
-  if (pressed > .004f) az_fill((Rect){end, m - 20, 40, 40}, 20, fade(theme.active, pressed * a));
-  az_icon(AZ_TRASH, end + 20, m, 15, fade(theme.subtle, a));
-  if (live) az_hot((Rect){end - 2, m - 22, 44, 44}, SE_DELETE, i, say("Delete :%s:", e->code));
-
-  TextStyle t = type(13, 560, theme.muted, a);
-  const char *use = use_name(e);
-  float wide = az_text_width(use, t) + 28, lit = az_press(SE_KIND, i);
-  end -= wide;
-  if (lit > .004f) az_fill((Rect){end, m - 18, wide - 2, 36}, 18, fade(theme.active, lit * a));
-  az_text(end + 8, foot(m, 13), use, t);
-  az_icon(AZ_CHEVRON_DOWN, end + wide - 12, m, 9, fade(theme.muted, .6f * a));
-  if (live) az_hot((Rect){end, m - 22, wide - 2, 44}, SE_KIND, i, say("Use :%s: as %s", e->code, use));
-
-  Rect name = {r.x + 40, m - 20, end - r.x - 40 - 4, 40};
-  float in = on ? 1 : .5f * az_press(SE_NAME, i);
-  if (in > .004f) az_fill(name, 20, fade(theme.main, in * a));
-  if (on) az_stroke(name, 20, 1, fade(theme.accent, a));
-  TextStyle colon = type(15, 430, theme.subtle, a), its = type(15, 430, theme.fg, a);
-  float x = name.x + 12, dot = az_text_width(":", colon);
-  its.max = name.w - 24 - 2 * dot;
-  az_text(x, foot(m, 15), ":", colon);
-  float w = on ? az_field(x + dot, foot(m, 15), az_typed(), its) : az_text(x + dot, foot(m, 15), e->code, its);
-  az_text(x + dot + minf(w, its.max) + (on ? 3 : 0), foot(m, 15), ":", colon);
-  if (live) az_hot((Rect){name.x, m - 22, name.w, 44}, SE_NAME, i, say("Name of :%s:", e->code));
+  float x = r.x + az_swipe_row(&swipe, SE_ONE, i, r, (AzSide){AZ_TRASH, theme.danger, WHITE}, (AzSide){}), m = r.y + r.h / 2, end = x + r.w - INSET;
+  pressed((Rect){x, r.y, r.w, r.h}, SE_ONE, i, a);
+  picture(e->url, (Rect){x + INSET, m - pic() / 2, pic(), pic()}, 6, a);
+  az_icon(AZ_RIGHT, end - 4, m, 13 * pic() / 32, fade(theme.subtle, .7f * a));
+  end -= 20;
+  const char *only = e->emoji && e->sticker ? "" : e->sticker ? "Sticker" : "Emoji";   // most are both, and that needs no word
+  TextStyle t = type(17, 400, theme.subtle, a), name = type(17, 400, theme.fg, a);
+  float wide = az_text_width(only, t);
+  if (*only) az_text(end - wide, foot(m, 17), only, t), end -= wide + 12;
+  name.max = end - x - INSET - pic() - 12;
+  az_text(x + INSET + pic() + 12, foot(m, 17), e->code, name);
+  if (live) az_hot(r, SE_ONE, i, say(*only ? "%s, %s" : "%s", e->code, only));
 }
 static void mine(Rect r, float a, bool live) {
-  EmotesMine m = emotes_mine();
   const Emote *const *all;
-  if (!m.known) return;
-  const char *add = "Add images";
-  float wide = az_text_width(add, type(15, 600, theme.fg, 1)) + 28 + 24;
-  if (!m.count) {
-    float y = r.y + 24;
-    az_icon(AZ_SMILE, r.x + r.w / 2, y + 20, 34, fade(theme.subtle, a));
-    y += 40 + 14;
-    y += kit_words(r.x + 40, y, r.w - 80, "No custom emoji yet", 17, 600, fade(theme.fg, a), true) + 18;
-    kit_pill((Rect){r.x + (r.w - wide) / 2, y, wide, 44}, AZ_IMAGE_PLUS, add, PILL_FIRST, !reading && live, a, SE_ADD, 0);
-    return;
-  }
   int n = found(&all);
-  float x = r.x + 8, y = r.y + 8, w = r.w - 16, high = row_high();
-  wide = az_text_width("Add", type(15, 600, theme.fg, 1)) + 28 + 28;
-  kit_pill((Rect){x + w - wide, y, wide, 44}, AZ_IMAGE_PLUS, "Add", PILL_FIRST, !reading && live, a, SE_ADD, 0);
-  if (m.count > SEARCHED) {
-    Rect f = {x, y, w - wide - GAP, 44};
-    az_fill(f, 22, fade(theme.main, a));
-    look_field(f, FIND, query, say("Search %d images", m.count), live ? a : a * .5f, SE_FIELD, SE_CLEAR);
-  } else kit_text(x + 10, foot(y + 22, 13), say("%d %s", m.count, m.count == 1 ? "image" : "images"), 13, 430, fade(theme.subtle, a), w - wide - 20);
-  y += 44 + 6;
-  for (int i = 0; i < n; i++, y += high)
-    if (visible(y, high)) one(all[i], i, (Rect){x, y, w, high}, a, live);
-  if (!n) az_text(r.x + r.w / 2, foot(y + maxf(52, line(14) + 24) / 2, 14), say("Nothing called “%s”", query), (TextStyle){.size = sized(14), .weight = 430, .color = fade(theme.subtle, a), .flags = TEXT_CENTER, .max = w - 24});
+  float high = row_high();
+  Rect add = {r.x, r.y, r.w, high};
+  float m = add.y + high / 2, on = !reading && emotes_mine().known ? 1 : .4f;
+  az_clip(r);
+  pressed(add, SE_ADD, 0, a);
+  az_icon(AZ_PLUS, r.x + INSET + pic() / 2, m, 19 * pic() / 32, fade(theme.accent, a * on));
+  az_text(r.x + INSET + pic() + 12, foot(m, 17), "Add emoji", type(17, 400, theme.accent, a * on));
+  if (live && on == 1) az_hot(add, SE_ADD, 0, "Add emoji");
+  for (int i = 0; i < n; i++) {
+    Rect row = {r.x, r.y + (float)(i + 1) * high, r.w, high};
+    if (!visible(row.y, high)) continue;
+    one(all[i], i, row, a, live);
+    line_over(row, a);
+  }
+  if (*query && !n) az_text(r.x + r.w / 2, foot(r.y + high * 1.5f, 17), say("Nothing called “%s”", query), (TextStyle){.size = sized(17), .weight = 400, .color = fade(theme.subtle, a), .flags = TEXT_CENTER, .max = r.w - 2 * INSET});
+  az_unclip();
 }
 
-// ---- changing one
+// ---- taking one away
 
 static char asked[256];                                       // about which
-static AzChoice use_at(int i) {
-  static const char *const names[] = {"Emoji", "Sticker", "Both"};
-  static const AzIcon icons[] = {AZ_SMILE, AZ_STICKER, AZ_LAYERS_2};
-  EmotesMine m = emotes_mine();
-  bool on = false;
-  for (int k = 0; k < m.count; k++) on |= !strcmp(m.all[k].code, asked) && !strcmp(use_name(m.all + k), names[i]);
-  return (AzChoice){.icon = icons[i], .title = names[i], .ticked = on};
-}
-static void use_did(int i) {
-  static const EmoteUse uses[] = {EMOTE_EMOJI, EMOTE_STICKER, EMOTE_BOTH};
-  az_felt(AZ_TICK);
-  emotes_use(asked, uses[i]);
-}
 static void deletes(void *of, bool yes) {
-  if (yes) emotes_remove(asked);
+  if (!yes) return;
+  emotes_remove(asked);
+  if (*its.code && !strcmp(its.code, asked) && az_typing_is(NAME)) az_type_end();
+  if (of && *its.code) az_sheet_close();                      // it was asked from its own sheet
+}
+static void asks_to_delete(const char *code, bool sheet) {
+  az_copy_text(asked, sizeof asked, code);
+  az_ask(&(AzAsk){.title = say("Delete “%s”?", asked), .text = "It stops showing in messages that use it.", .yes = "Delete", .no = "Cancel", .red = true, .did = deletes, .of = sheet ? asked : NULL});
+}
+static int swiped_n;
+static void swipes(const AzHand *h) {
+  if (h->phase == AZ_TOUCH) swiped_n = h->on.n;
+  az_swipe_hand(&swipe, h, emoji_settings_which(SE_ONE, swiped_n), true, false);
+  const Emote *const *all;
+  int way = az_swiped(&swipe, h), n = found(&all);
+  if (way && swiped_n < n) asks_to_delete(all[swiped_n]->code, false);
+}
+bool emoji_settings_step(float dt) { return az_swipe_step(&swipe, dt, swipe.what ? emoji_settings_which(SE_ONE, swipe.n) : 0); }
+
+// ==== the sheet of one: a new one, or one of yours =================================================
+
+static bool taken(const char *code) { return *code && strcmp(code, its.code) && emotes_taken(code); }
+static bool as_it_was(EmotesMine m, const char *code) {
+  for (int i = 0; i < m.count; i++)
+    if (!strcmp(m.all[i].code, its.code)) return !strcmp(code, its.code) && m.all[i].emoji == its.emoji && m.all[i].sticker == its.sticker;
+  return true;                                                // it isn't there any more
+}
+static AzScroll sheet_list;
+static float sheet_at(float w, float a, float foot_) {        // gives back how high it is; `a` 0: only that. foot_: where the sheet ends for the eye
+  bool new = its.path;
+  char code[256];
+  emotes_clean(its.name, code, sizeof code);
+  bool is_taken = taken(code), can = *code && (new || (!is_taken && !as_it_was(emotes_mine(), code)));
+  Color page = theme.main;
+  theme.main = theme.sunken;                                  // what goes under the bar melts into this ground, not a conversation's
+  KitBar bar = {.title = new ? "New emoji" : "Edit emoji", .close = true, .what = SE_BAR};
+  float wide = w - 2 * MARGIN, y = kit_bar(w, &bar, 0) + 4 - (a > 0 ? sheet_list.at : 0);
+  if (a > 0) picture(new ? say("file:%s", its.path) : its.url, (Rect){(w - LARGE) / 2, y, LARGE, LARGE}, 12, a);
+  y += LARGE + 24;
+
+  float high = row_high();
+  if (a > 0) {
+    Rect f = {MARGIN, y, wide, high};
+    TextStyle t = type(17, 400, theme.fg, a);
+    t.max = wide - 2 * INSET;
+    az_fill(f, CORNER, kit_ground);
+    pressed(f, SE_NAME, 0, a);
+    if (az_typing_is(NAME)) az_field(f.x + INSET, foot(y + high / 2, 17), az_typed(), t);
+    else if (*its.name) az_text(f.x + INSET, foot(y + high / 2, 17), its.name, t);
+    if (!*its.name) t.color = fade(theme.subtle, a), az_text(f.x + INSET, foot(y + high / 2, 17), "Name", t);
+    az_hot(f, SE_NAME, 0, "Name");
+  }
+  y += high + 8;
+  const char *note = is_taken ? say(new ? "You already have “%s”. This one replaces it." : "You already have “%s”.", code) : *code ? "In a message, type : and its name." : "Letters, numbers, - and _.";
+  y += maxf(kit_words(MARGIN + INSET, y, wide - 2 * INSET, note, 13, 400, fade(theme.subtle, a), false), line(13)) + 20;
+  if (!new) {
+    KitRow rows[] = {{.icon = AZ_SMILE, .title = "Use as emoji", .toggle = true, .on = its.emoji, .what = SE_USE, .n = 0}, {.icon = AZ_STICKER, .title = "Use as sticker", .toggle = true, .on = its.sticker, .what = SE_USE, .n = 1, .last = true}};
+    float all = kit_row_high(wide, rows) + kit_row_high(wide, rows + 1);
+    y = kit_group(MARGIN, y, wide, NULL, all, a);
+    for (int i = 0; i < 2; i++) y += kit_row(MARGIN, y, wide, rows + i, a);
+    y += 20;
+    KitRow delete = {.icon = AZ_TRASH, .title = "Delete", .red = true, .what = SE_DELETE, .last = true};
+    all = kit_row_high(wide, &delete);
+    y = kit_group(MARGIN, y, wide, NULL, all, a);
+    y += kit_row(MARGIN, y, wide, &delete, a) + 8;
+  }
+  y += 12;
+  if (a > 0) {                                                // on a small phone, or over the keyboard, the rest goes by under the bar and the button
+    float end = y + 50 + GAP + sheet_list.at;
+    az_scroll_area(&sheet_list, (Rect){0, 0, w, foot_}, end - foot_);
+    if (end > foot_ + 1) az_wash_out((Rect){0, foot_ - 106, w, 170}, 122, theme.sunken, 1, true);
+    y = foot_ - 50 - GAP;
+    kit_bar(w, &bar, a);
+  }
+  theme.main = page;
+  if (a > 0) kit_pill((Rect){28, y, w - 56, 50}, AZ_NONE, !new ? "Save" : is_taken ? "Replace" : "Add", PILL_FIRST, can, a, SE_SAVE, 0);
+  return y + 50 + GAP;
+}
+static void sheet_draw(void *of, float w, float h, Rect safe) {
+  az_fill((Rect){0, 0, w, h + 64}, 0, theme.sunken);
+  kit_ground = theme.dark ? fade(WHITE, .08f) : WHITE;
+  sheet_at(w, 1, safe.y + safe.h);
+  kit_ground = (Color){};
+}
+static float sheet_high(void *of, float w) { return sheet_at(w, 0, 0); }
+static void sheet_gone(void *of) {
+  if (of != (void *)its.path) return;                         // another was opened meanwhile
+  if (its.path) unlink(its.path), free(its.path);
+  its = (typeof(its)){};
+}
+static void sheet_opens(void) { sheet_list = (AzScroll){}, az_sheet_open((AzSheetPage){.name = its.path ? "New emoji" : "Edit emoji", .draw = sheet_draw, .high = sheet_high, .gone = sheet_gone, .of = its.path}); }
+static void edits(const Emote *e) {
+  if (!strncmp(e->url, "file:", 5)) return az_felt(AZ_NO);    // it is on its way to the server yet
+  if (its.path) unlink(its.path), free(its.path);
+  its = (typeof(its)){.emoji = e->emoji, .sticker = e->sticker};
+  az_copy_text(its.code, sizeof its.code, e->code), az_copy_text(its.name, sizeof its.name, e->code), az_copy_text(its.url, sizeof its.url, e->url);
+  sheet_opens();
+}
+static void saves(void) {
+  char code[256];
+  emotes_clean(its.name, code, sizeof code);
+  if (!*code || (!its.path && taken(code))) return;
+  az_type_end();
+  if (its.path) {
+    emotes_add(code, its.path, its.mime, its.w, its.h);
+    free(its.path);                                           // the file is the pack's now
+    its.path = NULL;
+  } else {
+    if (!as_it_was(emotes_mine(), its.code)) emotes_use(its.code, (EmoteUse)((its.emoji ? EMOTE_EMOJI : 0) | (its.sticker ? EMOTE_STICKER : 0)));
+    emotes_rename(its.code, code);
+  }
+  az_felt(AZ_DONE);
+  az_sheet_close();
 }
 static void typed_name(const char *text, bool done) {
   char clean[256];
   emotes_clean(text, clean, sizeof clean);
-  if (!done) {
-    if (strcmp(clean, text)) az_type_as(NAME, clean, false, AZ_FIELD_CODE);
-    return;
-  }
-  if (*naming && *clean) emotes_rename(naming, clean);        // one that is taken stays what it was, and that is said
-  *naming = 0;
+  if (!its.path && !*its.code) return;
+  az_copy_text(its.name, sizeof its.name, clean);
+  if (!done && strcmp(clean, text)) az_type_as(NAME, clean, false, AZ_FIELD_CODE);
+  if (done && az_returned) saves();
 }
 static void typed_find(const char *text, bool done) {
   if (!strcmp(query, text)) return;
@@ -224,76 +300,26 @@ static void typed_find(const char *text, bool done) {
   menu_again();
 }
 
-// ==== a new one ====================================================================================
+// ---- what holding one offers
 
-static float new_draw_at(float w, float a, bool live) {       // gives back how high it is; `a` 0: only that
-  char code[256];
-  emotes_clean(fresh.name, code, sizeof code);
-  bool taken = *code && emotes_taken(code);
-  float y = 32, side = w - 2 * MARGIN;
-  const char *key = fresh.path ? say("file:%s", fresh.path) : "";
-  if (a > 0) az_photo(key, (Rect){w / 2 - 44, y, 88, 88}, &(AzPhoto){.fit = AZ_FITS, .alpha = a});
-  y += 88 + 14;
-  y += kit_words(MARGIN, y, side, "New emoji", 22, 700, fade(theme.fg, a), true) + 12;
-  // How it will sit in a message.
-  TextStyle t = type(16, 430, theme.mine_fg, a);
-  float nice = az_text_width("nice", t), pic = sized(22), wide = nice + 5 + pic + 28, high = maxf(38, line(16) + 16);
-  if (a > 0) {
-    Rect b = {(w - wide) / 2, y, wide, high};
-    az_fill(b, high / 2, fade(theme.mine, a));
-    az_text(b.x + 14, foot(y + high / 2, 16), "nice", t);
-    az_photo(key, (Rect){b.x + 14 + nice + 5, y + (high - pic) / 2, pic, pic}, &(AzPhoto){.fit = AZ_FITS, .alpha = a});
-  }
-  y += high + 24;
-  // Its name, between the colons it will be typed with.
-  high = maxf(52, line(20) + 20);
-  if (a > 0) {
-    Rect f = {MARGIN, y, side, high};
-    TextStyle c = type(20, 600, theme.subtle, a), n = type(20, 600, theme.fg, a);
-    float dot = az_text_width(":", c), most = side - 48 - 2 * dot;
-    n.max = most;
-    bool on = az_typing_is(NEW);
-    const char *text = *fresh.name ? fresh.name : "name";
-    float its = minf(az_text_width(text, n), most), x = w / 2 - its / 2;
-    az_fill(f, high / 2, fade(theme.sunken, a));
-    az_text(x - dot - 2, foot(y + high / 2, 20), ":", c);
-    if (!*fresh.name) n.color = c.color, az_text(x, foot(y + high / 2, 20), text, n), n.color = fade(theme.fg, a);
-    else if (!on) az_text(x, foot(y + high / 2, 20), text, n);
-    if (on) az_field(x, foot(y + high / 2, 20), az_typed(), n);
-    az_text(x + its + 2, foot(y + high / 2, 20), ":", c);
-    if (live) az_hot(f, SE_NEW, 0, "Name");
-  }
-  y += high + 8;
-  const char *note = taken ? say("You already have :%s:. Adding replaces it.", code) : *code ? say("Type :%s: in any chat to use it.", code) : "Letters, numbers, - and _.";
-  y += maxf(kit_words(MARGIN, y, side, note, 13, 430, fade(taken ? theme.warning : theme.subtle, a), true), line(13)) + 28;
-  if (a > 0) {
-    kit_pill((Rect){MARGIN, y, side, 48}, AZ_NONE, taken ? "Replace" : "Add", PILL_FIRST, *code, a, SE_NEW_ADD, 0);
-    kit_pill((Rect){MARGIN, y + 48 + GAP, side, 48}, AZ_NONE, "Cancel", PILL, true, a, SE_NEW_CANCEL, 0);
-  }
-  return y + 48 + GAP + 48;
+static AzChoice held_at(int i) { return i ? (AzChoice){.icon = AZ_TRASH, .title = "Delete", .red = true} : (AzChoice){.icon = AZ_PENCIL, .title = "Edit"}; }
+static void held_did(int i) {
+  EmotesMine m = emotes_mine();
+  if (i) return asks_to_delete(asked, false);
+  for (int k = 0; k < m.count; k++)
+    if (!strcmp(m.all[k].code, asked)) return edits(m.all + k);
 }
-static void new_draw(void *of, float w, float h, Rect safe) { new_draw_at(w, 1, true); }
-static float new_high(void *of, float w) { return new_draw_at(w, 0, false) + GAP; }
-static void new_gone(void *of) {
-  if (fresh.path && of == (void *)fresh.path) unlink(fresh.path), free(fresh.path), fresh = (typeof(fresh)){};
+bool emoji_settings_hold(AzHot h) {
+  const Emote *const *all;
+  if (h.what != SE_ONE || h.n >= found(&all)) return false;
+  az_copy_text(asked, sizeof asked, all[h.n]->code);
+  open_choices(&(AzChoices){.title = asked, .count = 2, .at = held_at, .did = held_did});
+  return true;
 }
-static void new_adds(void) {
-  char code[256];
-  emotes_clean(fresh.name, code, sizeof code);
-  if (!*code || !fresh.path) return;
-  az_type_end();
-  emotes_add(code, fresh.path, fresh.mime, fresh.w, fresh.h);
-  free(fresh.path);                                           // the file is the pack's now
-  fresh.path = NULL;
-  az_sheet_close();
-}
-static void typed_new(const char *text, bool done) {
-  char clean[256];
-  emotes_clean(text, clean, sizeof clean);
-  if (!fresh.path) return;
-  az_copy_text(fresh.name, sizeof fresh.name, clean);
-  if (!done && strcmp(clean, text)) az_type_as(NEW, clean, false, AZ_FIELD_CODE);
-  if (done && az_returned) new_adds();
+int emoji_settings_actions(int what, int n, const char **names, int most) { return what == SE_ONE && most ? names[0] = "Delete", 1 : 0; }
+void emoji_settings_acted(int what, int n, int i) {
+  const Emote *const *all;
+  if (what == SE_ONE && n < found(&all)) asks_to_delete(all[n]->code, false);
 }
 
 // A moving picture stays as it is, so that it keeps moving, and a small PNG too; anything else becomes a small PNG, which has its see-through parts.
@@ -346,10 +372,10 @@ static void reads(void *of) {
     unlink(path ? path : q->path);
     free(path);
   } else {
-    if (fresh.path) unlink(fresh.path), free(fresh.path);
-    fresh = (typeof(fresh)){.path = path, .mime = mime, .w = w, .h = h};
-    az_sheet_open((AzSheetPage){.name = "New emoji", .draw = new_draw, .high = new_high, .gone = new_gone, .of = path});
-    az_type_as(NEW, "", false, AZ_FIELD_CODE);
+    if (its.path) unlink(its.path), free(its.path);
+    its = (typeof(its)){.path = path, .mime = mime, .w = w, .h = h};
+    sheet_opens();
+    az_type_as(NAME, "", false, AZ_FIELD_CODE);
   }
   az_wake();
   az_unlock();
@@ -364,57 +390,71 @@ static void got(void *of, const char *path) {                 // with the lock
   run_aside(reads, q);
 }
 
-// ==== the rooms' packs =============================================================================
+// ==== other chats' packs ===========================================================================
 
-static float room_high(void) { return maxf(60, line(16) + line(13) + 22); }
+static float room_high(void) { return maxf(60, line(17) + line(13) + 22); }
+static struct { char room[256], key[256]; } leaves;
+static void leaves_it(void *of, bool yes) {
+  if (yes) emotes_drop_room(leaves.room, leaves.key);
+}
+static const char *pack_name(const EmoteRoom *p) {            // one that has no name is its chat's
+  const Chat *its = room(p->room);
+  return !strcmp(p->name, "Room emoji") && its && its->name ? its->name : p->name;
+}
 static void room_rows(Rect r, float a, bool live) {
   EmotesMine m = emotes_mine();
-  float high = room_high(), y = r.y, wide = az_text_width("Remove", type(15, 600, theme.fg, 1)) + 32;
+  TextStyle word = type(17, 400, theme.accent, a);
+  float high = room_high(), y = r.y, wide = az_text_width("Remove", word);
   for (int i = 0; i < m.room_count; i++, y += high) {
     const EmoteRoom *p = m.rooms + i;
     const Chat *its = room(p->room);
-    float top = y + (high - line(16) - line(13) - 2) / 2, most = r.w - 40 - wide - 12;
+    float top = y + (high - line(17) - line(13) - 2) / 2, most = r.w - 2 * INSET - wide - 16;
     if (!visible(y, high)) continue;
-    kit_text(r.x + 20, foot(top + line(16) / 2, 16), p->name, 16, 430, fade(theme.fg, a), most);
-    kit_text(r.x + 20, foot(top + line(16) + 2 + line(13) / 2, 13), say("%s · %d %s", its && its->name ? its->name : p->room, p->count, p->count == 1 ? "image" : "images"), 13, 430, fade(theme.subtle, a), most);
-    kit_pill((Rect){r.x + r.w - 12 - wide, y + high / 2 - 18, wide, 36}, AZ_NONE, "Remove", PILL, live, a, SE_LEAVE, i);
-    if (i) az_fill((Rect){r.x + 20, y, r.w - 40, .5f}, 0, fade(theme.line, a));
+    kit_text(r.x + INSET, foot(top + line(17) / 2, 17), pack_name(p), 17, 400, fade(theme.fg, a), most);
+    kit_text(r.x + INSET, foot(top + line(17) + 2 + line(13) / 2, 13), its && its->name && strcmp(its->name, pack_name(p)) ? say("%s · %d emoji", its->name, p->count) : say("%d emoji", p->count), 13, 400, fade(theme.subtle, a), most);
+    word.color = fade(theme.accent, a * (1 - .5f * az_press(SE_LEAVE, i)));
+    az_text(r.x + r.w - INSET - wide, foot(y + high / 2, 17), "Remove", word);
+    if (live) az_hot((Rect){r.x + r.w - 2 * INSET - wide, y, wide + 2 * INSET, high}, SE_LEAVE, i, say("Remove %s", pack_name(p)));
+    if (i) az_fill((Rect){r.x + INSET, y, r.w - 2 * INSET, .5f}, 0, fade(theme.line, a));
   }
 }
 
 // ==== the page =====================================================================================
 
 static AzRow row(AzRowKind kind, const char *id, const char *title, float high) { return (AzRow){.kind = kind, .id = id, .title = title, .value = "", .detail = "", .art = "", .high = high}; }
-static float page_wide = 340;
 static void rows(const char *p) {
-  AzRow all[8];
+  AzRow all[12];
   int n = 0;
   bool only = strcmp(p, "emoji") != 0;                        // the reactions alone
   if (az_time() - seen > .5 && !only) {                       // it was just opened
-    *query = *naming = 0;
+    *query = 0;
     emotes_edit();
   }
   seen = az_time();
   EmotesMine m = emotes_mine();
   made_of = emotes_turn();
   if (!only) all[n++] = row(AZ_ROW_HEAD, "", "Reactions", 0);
-  all[n++] = row(AZ_ROW_DRAWN, "reactions", "", CIRCLE + 24);
-  if (only) all[n++] = row(AZ_ROW_NOTE, "", "Touch one to change it, or drag it to another place. The first is what a double tap adds.", 0);
-  else {
+  all[n++] = row(AZ_ROW_DRAWN, "reactions", "", 72);
+  all[n++] = row(AZ_ROW_NOTE, "", "Touch one to change it, or drag it to another place. A double tap on a message adds the first.", 0);
+  if (!only) {
     all[n++] = row(AZ_ROW_HEAD, "", "Your emoji", 0);
-    all[n++] = row(AZ_ROW_DRAWN, "mine", "", mine_high(page_wide));
+    if (m.count > SEARCHED) all[n] = row(AZ_ROW_DRAWN, "find", "", BAR + 12), all[n++].bare = true;
+    all[n++] = row(AZ_ROW_DRAWN, "mine", "", mine_high());
+    if (m.known && !m.count) all[n++] = row(AZ_ROW_NOTE, "", "Any picture can be an emoji or a sticker of yours, in every chat.", 0);
     if (m.room_count) {
-      all[n++] = row(AZ_ROW_HEAD, "", "From rooms, in every room", 0);
+      all[n++] = row(AZ_ROW_HEAD, "", "From other chats", 0);
       all[n++] = row(AZ_ROW_DRAWN, "rooms", "", (float)m.room_count * room_high());
+      all[n++] = row(AZ_ROW_NOTE, "", "You can use these in every chat.", 0);
     }
   }
   az_menu_rows(p, all, n);
 }
 static void drawn(const char *p, const char *id, Rect r, float a, bool live) {
   static float scale;
-  if (made_of != emotes_turn() || page_wide != r.w || scale != text_scale) page_wide = r.w, scale = text_scale, made_of = emotes_turn(), menu_again();
+  if (made_of != emotes_turn() || scale != text_scale) scale = text_scale, made_of = emotes_turn(), menu_again();
   seen = az_time();
   if (!strcmp(id, "reactions")) slots(r, a, live);
+  else if (!strcmp(id, "find")) mirror_wide = r.w + 2 * r.x, look_field((Rect){r.x, r.y, r.w, BAR}, FIND, query, say("Search %d emoji", emotes_mine().count), live ? a : a * .5f, SE_FIELD, SE_CLEAR);
   else if (!strcmp(id, "mine")) mine(r, a, live);
   else if (!strcmp(id, "rooms")) room_rows(r, a, live);
 }
@@ -422,37 +462,33 @@ static void drawn(const char *p, const char *id, Rect r, float a, bool live) {
 void emoji_settings_act(AzHot h) {
   const Emote *const *all;
   EmotesMine m = emotes_mine();
-  int n = found(&all);
-  if (h.what == SE_NAME || h.what == SE_KIND || h.what == SE_DELETE) {
-    if (h.n >= n) return;
-    if (h.what != SE_NAME) az_type_end();
-    if (h.what != SE_NAME && h.n >= found(&all)) return;      // that may have renamed one
-    az_copy_text(asked, sizeof asked, all[h.n]->code);
-  }
   switch (h.what) {
   case SE_SLOT: return open_emoji(NULL, PICK_EMOJI, slot_picked, (void *)(intptr_t)h.n);
   case SE_ADD:
     az_type_end();
     return host_pick_picture(got, NULL);
-  case SE_FIELD:
-    az_type_end();                                            // a name that was being written is done
-    return az_type_as(FIND, query, false, AZ_FIELD_SEARCH);
+  case SE_FIELD: return az_type_as(FIND, query, false, AZ_FIELD_SEARCH);
   case SE_CLEAR:
     if (az_typing_is(FIND)) az_type_as(FIND, "", false, AZ_FIELD_SEARCH);
     return typed_find("", false);
-  case SE_NAME:
-    if (az_typing_is(NAME) && !strcmp(naming, asked)) return;
+  case SE_ONE:
     az_type_end();
-    az_copy_text(naming, sizeof naming, asked);
-    return az_type_as(NAME, naming, false, AZ_FIELD_CODE);
-  case SE_KIND: return open_choices(&(AzChoices){.title = say(":%s:", asked), .detail = "Use as", .count = 3, .at = use_at, .did = use_did});
-  case SE_DELETE: return az_ask(&(AzAsk){.title = say("Delete :%s:?", asked), .text = "It stops showing in messages that use it.", .yes = "Delete", .no = "Cancel", .red = true, .did = deletes});
+    if (h.n < found(&all)) edits(all[h.n]);
+    return;
   case SE_LEAVE:
     if (h.n >= m.room_count) return;
-    return emotes_drop_room(m.rooms[h.n].room, m.rooms[h.n].key);
-  case SE_NEW: return az_type_as(NEW, fresh.name, false, AZ_FIELD_CODE);
-  case SE_NEW_ADD: return new_adds();
-  case SE_NEW_CANCEL:
+    az_copy_text(leaves.room, sizeof leaves.room, m.rooms[h.n].room), az_copy_text(leaves.key, sizeof leaves.key, m.rooms[h.n].key);
+    return az_ask(&(AzAsk){.title = say("Remove “%s”?", pack_name(m.rooms + h.n)), .text = "Its emoji stay in the chat they come from.", .yes = "Remove", .no = "Cancel", .red = true, .did = leaves_it});
+  case SE_NAME: return az_type_as(NAME, its.name, false, AZ_FIELD_CODE);
+  case SE_USE: {                                              // one of the two it always is
+    bool *it = h.n ? &its.sticker : &its.emoji, *other = h.n ? &its.emoji : &its.sticker;
+    az_felt(AZ_TICK);
+    *it = !*it, *other |= !*it;
+    return;
+  }
+  case SE_DELETE: return asks_to_delete(its.code, true);
+  case SE_SAVE: return saves();
+  case SE_BAR:
     az_type_end();
     return az_sheet_close();
   }
@@ -460,7 +496,7 @@ void emoji_settings_act(AzHot h) {
 uint64_t emoji_settings_which(int what, int n) {
   const Emote *const *all;
   EmotesMine m = emotes_mine();
-  if (what == SE_NAME || what == SE_KIND || what == SE_DELETE) return n < found(&all) ? key_of(all[n]->code) : 0;
+  if (what == SE_ONE) return n < found(&all) ? key_of(all[n]->code) : 0;
   if (what == SE_LEAVE && n < m.room_count) return key_of(m.rooms[n].room) ^ key_of(m.rooms[n].key) << 1;
   return 0;
 }
@@ -468,7 +504,6 @@ void emoji_settings_start(void) {
   menu_pages(&(MenuPages){.page = "emoji", .rows = rows, .drawn = drawn});
   ui_typed(FIND, typed_find);
   ui_typed(NAME, typed_name);
-  ui_typed(NEW, typed_new);
 }
 void open_emoji_settings(void) { az_menu_open("emoji", "Emoji"); }
 void open_reactions_settings(void) { az_menu_open("emoji reactions", "Reactions"); }
