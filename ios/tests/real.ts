@@ -1524,7 +1524,7 @@ steps.web = async () => {
 	});
 	await part('taken back by the account server, it says so', async () => {
 		page.refuses = true;
-		await w.sees('Sign in again', 32);
+		await w.sees('Sign in again', 64);                     // it is only told with its next request: renewed 4 s from here on, and a sync may hang for 30
 		await w.picture('taken back');
 		await tries('good');
 		await w.until('signed in', async () => (await w.you()).are === 'ready');

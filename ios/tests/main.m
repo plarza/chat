@@ -469,13 +469,21 @@ static bool plays(void) { return false; }
 static bool wanders(int what) { return false; }
 static bool leaves(const char *label) { return false; }
 static bool silent(int what) { return what == IN_VIEWER; }      // the picture itself
+static AzApp bare;                                            // as the phone's view does it: whatever a hand does has the lock
+static void locked_touch(AzPhase phase, float x, float y, double t) { az_lock(), bare.touch(phase, x, y, t), az_unlock(); }
+static bool locked_step(float dt, double t) { az_lock(); bool more = bare.step(dt, t); return az_unlock(), more; }
+static bool locked_key(int key, bool command) { az_lock(); bool its = bare.key && bare.key(key, command); return az_unlock(), its; }
+static void locked_wheel(AzWheel how, float dx, float dy, float x, float y) { az_lock(), bare.wheel(how, dx, dy, x, y), az_unlock(); }
 static int robot(int steps, int only) {                       // only: one of the three sizes, so that they can go side by side
   int bad = 0;
   begin();
+  bare = app;
+  AzApp its = app;
+  its.touch = locked_touch, its.step = locked_step, its.key = locked_key, its.wheel = locked_wheel;
   for (int i = 0; i < 3; i++) {
     if (only >= 0 && i != only) continue;
     W = (float[]){402, 320, 440}[i], H = (float[]){874, 568, 956}[i];
-    bad += az_robot(&(AzRobot){.app = app, .w = W, .h = H, .run = run, .look = look, .now = what_time, .fresh = fresh, .plays = plays, .wanders = wanders, .leaves = leaves, .silent = silent}, steps, 7);
+    bad += az_robot(&(AzRobot){.app = its, .w = W, .h = H, .run = run, .look = look, .now = what_time, .fresh = fresh, .plays = plays, .wanders = wanders, .leaves = leaves, .silent = silent}, steps, 7);
   }
   return bad > 0;
 }

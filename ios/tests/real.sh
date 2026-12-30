@@ -15,4 +15,9 @@ fi
 [ -f build/mac/libchat_engine.dylib ] || { echo "first: cd sdk && cargo xtask apple --only mac"; exit 1; }
 [ "${1:-}" = as-it-is ] && shift || { tests/build.sh >/dev/null; tests/build.sh with "$PWD/tests/real.sh" link; }
 [ "${1:-}" = built ] && { echo "$P"; exit; }
+if [ $# = 0 ]; then                                          # all of them, each with a homeserver of its own: SIDE=4, so many at once
+  export me="$PWD/tests/real.sh" out="$PWD/build/mac/real"; mkdir -p "$out"
+  printf '%s\n' talks verifying recovery identity leaving softly network search days voice web names long | xargs -P "${SIDE:-4}" -I{} sh -c '"$me" as-it-is {} >"$out/{}.log" 2>&1; how=$?; if [ $how = 0 ]; then grep "^✓" "$out/{}.log"; else grep "✗" "$out/{}.log" || echo "✗ {}, exit $how"; exit 1; fi'
+  exit
+fi
 exec bun tests/real.ts "$@"
