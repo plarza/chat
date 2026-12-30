@@ -1,5 +1,6 @@
 // Small things only the system does: opening, copying, sharing, saving, looking at files, the icon, light and dark, what the hand feels, time in the background, and
 // whom you write to.
+#import "stranger.h"
 #import "here.h"
 #include "opens.h"
 #define Rect AzRect
@@ -113,7 +114,9 @@ void host_copy_picture(const char *source) {
     // As it is where every app reads it, so that a GIF still moves; and as a PNG where not.
     if (type && [@[UTTypePNG.identifier, UTTypeJPEG.identifier, UTTypeGIF.identifier] containsObject:type]) item[type] = [NSData dataWithData:d];
     if (!item.count || [type isEqual:UTTypeGIF.identifier]) {
-      NSData *png = UIImagePNGRepresentation([UIImage imageWithData:d]);
+      CGImageRef drawn = az_stranger_small(d.bytes, d.length, 4096);
+      NSData *png = drawn ? UIImagePNGRepresentation([UIImage imageWithCGImage:drawn]) : nil;
+      CGImageRelease(drawn);
       if (png) item[UTTypePNG.identifier] = png;
     }
     if (s) CFRelease(s);
@@ -366,11 +369,8 @@ static NSData *drawn_face(NSString *room, NSString *name) {   // its initial on 
   }];
 }
 static NSData *small_face(NSString *path) {                   // the system keeps each: no more of it than it shows
-  CGImageSourceRef s = path ? CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL) : NULL;
-  if (!s) return nil;
-  CGImageRef small = CGImageSourceCreateThumbnailAtIndex(s, 0, (__bridge CFDictionaryRef)@{(__bridge id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-    (__bridge id)kCGImageSourceCreateThumbnailWithTransform: @YES, (__bridge id)kCGImageSourceThumbnailMaxPixelSize: @192});
-  CFRelease(s);
+  NSData *d = path ? [NSData dataWithContentsOfFile:path options:NSDataReadingMappedIfSafe error:NULL] : nil;
+  CGImageRef small = d ? az_stranger_small(d.bytes, d.length, 192) : NULL;   // a stranger's, too: looked at before it is decoded
   if (!small) return nil;
   NSData *png = UIImagePNGRepresentation([UIImage imageWithCGImage:small]);
   CGImageRelease(small);
