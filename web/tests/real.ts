@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { chromium, type Page } from '../../bench/node_modules/playwright-core';
 import { homeserver, PASSWORD } from '../../ios/tests/real';
 
-const root = join(import.meta.dir, '../build/page'), keep = process.argv[2];
+// SITE=DIR: the built site, as it is served, instead of web/build/page.
+const site = process.env.SITE, root = site ?? join(import.meta.dir, '../build/page'), first = site ? '/new.html' : '/', keep = process.argv[2];
 let bad = 0, shots = 0;
 const began = Date.now(), so = (is: unknown, what: string) => (console.log(`${is ? '✓' : '✗'} ${what}  ${((Date.now() - began) / 1000).toFixed(1)} s`), is || bad++, !!is);
 const newest = async () => { const all = [...new Bun.Glob('chromium-*/chrome-mac-arm64/*.app/Contents/MacOS/*').scanSync(`${process.env.HOME}/Library/Caches/ms-playwright`)].sort(); return `${process.env.HOME}/Library/Caches/ms-playwright/${all.at(-1)}`; };
@@ -15,7 +16,7 @@ const register = async (user: string) => {
 	const all = { username: user, password: PASSWORD, initial_device_display_name: 'by hand' }, { session } = await api('POST', '/register', '', all);
 	return (await api('POST', '/register', '', { ...all, auth: { type: 'm.login.registration_token', token: 'real', session } })).access_token as string;
 };
-const page_ = Bun.serve({ port: 0, async fetch(r) { const p = new URL(r.url).pathname, f = Bun.file(join(root, p === '/' ? 'index.html' : p)); return (await f.exists()) ? new Response(f) : new Response('', { status: 404 }); } });
+const page_ = Bun.serve({ port: 0, async fetch(r) { const p = new URL(r.url).pathname, f = Bun.file(join(root, p === '/' ? 'index.html' : decodeURIComponent(p))); return (await f.exists()) ? new Response(f) : new Response('', { status: 404 }); } });
 
 type Hot = { name: string; x: number; y: number; w: number; h: number };
 class Screen {
@@ -42,7 +43,7 @@ class Screen {
 }
 const screen = async (who: string) => {
 	const c = await browser.newContext({ viewport: { width: 1280, height: 820 } }), p = await c.newPage(), s = new Screen(p, who);
-	await p.goto(page_.url.href);
+	await p.goto(new URL(first, page_.url).href);
 	return s;
 };
 async function signIn(s: Screen, user: string) {
@@ -79,7 +80,7 @@ try {
 	await a.shot('talk'), await b.shot('talk');
 
 	// A photo out of the picker, with words under it; a file that is dropped; a video; a voice.
-	const photo = join(root, '../photo.jpg');
+	const photo = join(import.meta.dir, '../build/photo.jpg');
 	if (!(await Bun.file(photo).exists())) await Bun.$`magick -size 3000x2000 plasma:teal-orange -quality 90 ${photo}`.quiet();
 	await a.click(/^Attach/);
 	const [chooser] = await Promise.all([a.p.waitForEvent('filechooser'), a.click(/^Photos$/)]);
@@ -118,6 +119,12 @@ try {
 	await Bun.sleep(384), await b.shot('menu');
 	await b.click(/^React ❤/);
 	so(await a.sees(/❤/, 16384, 320), 'he reacted, and she sees it');
+	if (site) {
+		await a.click(/^Call$/);
+		const frame = await a.p.waitForSelector('iframe[title=Call]', { timeout: 8192 }).catch(() => undefined), inside = await frame?.contentFrame();
+		so(await inside?.waitForSelector('button', { timeout: 16384 }).catch(() => undefined), 'a call opens over the conversation');
+		await Bun.sleep(1024), await a.shot('call');
+	}
 	const at = Date.now();
 	await a.p.reload();
 	so(await a.sees(/^kitchen/, 16384), `after a reload she is still signed in (${Date.now() - at} ms)`);
@@ -125,7 +132,7 @@ try {
 	so(await a.sees(/Half a pot/), 'and reads what was said');
 	await a.shot('again');
 	const second = new Screen(await a.p.context().newPage(), 'mira’s second tab');
-	await second.p.goto(page_.url.href);
+	await second.p.goto(new URL(first, page_.url).href);
 	so(await second.sees(/^kitchen/, 16384), 'a second tab has the same account');
 	await a.click(/^Settings/);
 	await a.click(/^Sign out/);

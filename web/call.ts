@@ -2,7 +2,7 @@
 import { call, callTopic } from './engine.ts';
 
 export function calling(says: (room: string | null) => void) {
-	let frame: HTMLIFrameElement | undefined, id = '', topic: { stop(): void } | undefined;
+	let frame: HTMLIFrameElement | undefined, room = '', id = '', topic: { stop(): void } | undefined;
 	const ends = () => {
 		if (id) void call('endCall', id).catch(() => {});
 		topic?.stop(), frame?.remove();
@@ -18,7 +18,8 @@ export function calling(says: (room: string | null) => void) {
 	});
 	return {
 		async begins(roomId: string, joins: boolean) {
-			if (frame) ends();
+			if (frame) { ends(); if (room === roomId) return; }          // the same button leaves it
+			room = roomId;
 			const f = (frame = Object.assign(document.createElement('iframe'), { title: 'Call', allow: 'camera; microphone; display-capture; autoplay; clipboard-write; screen-wake-lock' }));
 			f.style.cssText = 'position:fixed;border:0;display:none;box-shadow:0 8px 40px #0004';
 			document.body.append(f);

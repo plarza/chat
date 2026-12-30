@@ -8,7 +8,7 @@
 
 On iPhone every screen is written in C and drawn by [aza's own engine](https://git.aza.network/aza/ui):
 its glass, its springs, and nothing between a finger and what it moves. The web app is Svelte today;
-[`web/`](web/) is the iPhone app itself in Chrome, which will take its place.
+[`web/`](web/) is the iPhone app itself in Chrome, at /new.html until it takes its place.
 
 Open a chat, read its latest messages or search back to the first one. Chat keeps an encrypted
 copy on each device. Search works offline for messages the device has already read and decrypted.
@@ -34,22 +34,39 @@ that way, so the browser stops asking leave (a CORS preflight) before each reque
 
 ## The iPhone app in Chrome
 
+At [chat.aza.network/new.html](https://chat.aza.network/new.html), beside the app in `src/` until it takes its place. Whoever
+is signed in on one is on the other.
+
 ```sh
-web/make.sh                # needs Zig; prints the folder to serve
+web/make.sh                # needs Zig and Bun; prints the folder to serve
+web/make.sh fake           # with the tests' made-up account and no engine
+bun web/tests/real.ts      # two people on a throwaway homeserver, by mouse and keyboard, in half a minute
 ```
 
-The screens in `ios/ui` and all they know in `ios/core`, compiled to WebAssembly (1 MB compressed) and drawn
-with WebGPU. What iOS does for the phone the page does here:
+The screens in `ios/ui` and all they know in `ios/core`, compiled to WebAssembly (0.9 MB compressed) and drawn with WebGPU.
+In a window with a mouse the chats stand on the left, the conversation beside them and its details on the right; pulled
+narrow, it is the phone's layout.
+
+| Keys | |
+|---|---|
+| ⌘K, ⌘⇧K | Search everything; a new chat |
+| ⌥↓, ⌥↑ | The next chat and the one before |
+| ⌘F, ⌘I | Search this chat; its details |
+| ⌘, | Settings |
+| Esc, the browser's Back, two fingers to the right | One step back |
+
+What iOS does for the phone the page does here:
 
 | | |
 |---|---|
 | `shim/` | The few headers of Apple's that the C includes, answered by Chrome: dates, languages, letters |
-| `system.c` | Work without threads: each piece is done between two frames |
-| `host.c`, `host.js` | What `ios/host` is on a phone: opening, copying, what is kept, files |
+| `system.c`, `page.ts` | Threads that take turns. Each has a stack of its own, and C stops in the middle of a call until the page has answered (WebAssembly JSPI, so Chrome only) |
+| `engine.c`, `engine.ts` | `sdk/include/chat_engine.h`, asked of the worker in `src/lib/worker`, which one tab runs for all |
+| `files.c`, `files.ts`, `ogg.ts` | Photos, films, files, voice messages, notifications and signing in |
+| `call.ts` | Element Call, over the conversation it is in |
+| `host.c`, `host.js` | What else `ios/host` is on a phone: opening, copying, what is kept |
 
-So far it shows the chat list of the tests' made-up account. Still to come: a layout for a wide window, a mouse and
-a keyboard, the engine with a real account, attachments, voice messages, films, GIFs and notifications. Until
-then chat.aza.network is the app in `src/`.
+Not there yet: what a screen reader needs, and the old app's editor for emoji packs of a chat.
 
 ## How a message gets to the screen
 
