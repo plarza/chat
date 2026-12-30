@@ -799,6 +799,7 @@ static char *call(const char *method, const AzaJson *a) {     // with the lock; 
     }
     if (aza_find(path, AZA_STR("media/config")) >= 0) return strdup("{\"m.upload.size\":104857600}");
     if (aza_find(path, AZA_STR("preview_url")) >= 0) return strdup("{\"og:title\":\"A long title of a page that somebody linked to\",\"og:description\":\"What the page says about itself, in a line or two.\",\"og:site_name\":\"example.org\",\"og:image\":\"mxc://demo/manifold.png\",\"og:image:width\":256,\"og:image:height\":256}");
+    if (aza_find(path, AZA_STR("/profile/")) >= 0 && aza_find(path, AZA_STR("jules")) < 0 && !getenv("FAKE_PROFILE")) return strdup("{}");
     if (aza_find(path, AZA_STR("/profile/")) >= 0) return strdup(getenv("FAKE_PROFILE") ? getenv("FAKE_PROFILE") : "{\"m.color_preference\":{\"on_dark\":\"#88a6e0\",\"on_light\":\"#4a6fa5\"}}");
     if (aza_find(path, AZA_STR("/devices")) >= 0) return strdup("{\"devices\":[{\"device_id\":\"FAKE\",\"display_name\":\"Chat on iPhone\",\"last_seen_ts\":1767000000000,\"last_seen_ip\":\"10.0.0.2\"},{\"device_id\":\"OTHER\",\"display_name\":\"Chat on the web\",\"last_seen_ts\":1766900000000}]}");
     return strdup("{}");
@@ -1148,7 +1149,7 @@ void fake_fail(const char *method, const char *problem) {
 }
 void fake_offline(bool on) {
   WORLD(offline = on; free(fail_all); fail_all = on ? strdup("You’re offline") : NULL;
-    state_set("session", on ? "{\"status\":\"ready\",\"userId\":\"" FAKE_ME "\",\"displayName\":\"Jules\",\"avatarUrl\":\"mxc://demo/jules.png\",\"sync\":\"offline\",\"syncing\":false}" : "{\"status\":\"ready\",\"userId\":\"" FAKE_ME "\",\"displayName\":\"Jules\",\"avatarUrl\":\"mxc://demo/jules.png\",\"sync\":\"live\",\"syncing\":true}"));
+    state_set("session", on ? "{\"status\":\"ready\",\"userId\":\"" FAKE_ME "\",\"displayName\":\"Jules\",\"avatarUrl\":\"mxc://demo/jules.png\",\"sync\":\"offline\",\"syncing\":false}" : "{\"status\":\"ready\",\"userId\":\"" FAKE_ME "\",\"displayName\":\"Jules\",\"avatarUrl\":\"mxc://demo/jules.png\",\"sync\":\"live\",\"syncing\":false}"));
 }
 void fake_settle(void) { chat_start(); for (int i = 0; i < 4; i++) dispatch_group_wait(under_way, DISPATCH_TIME_FOREVER), dispatch_sync(engine, ^{}); }
 void fake_reset(void) {                                       // what was is left where it is: a test ends soon

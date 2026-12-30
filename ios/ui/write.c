@@ -12,6 +12,7 @@
 enum { FIELD = IN_WRITE, PLUS, FACES, SEND, STOP, DROP, QUOTED, UNQUOTE, TILE, UNTILE, NAMED, SIGN, CAMERA, PHOTOS, FILES, RECENT, MAY };
 #define ID "write"                                            // the field's name, whichever chat it is for
 enum { SLOTS = 4, EACH = 4096, MOST_PHOTOS = 16, MOST_RECENT = 64, MOST_FOUND = 8, ROWS = 4 };
+static const float INSIDE = 17;                               // from the card's side to what is written
 static const float ICONS = 22, WORDS = 48;                    // the card's two columns: what can be touched is centred on the first, words begin at the second
 static const float TILE_SIDE = 72, TRAY = 82, TAIL = 24, OVER_KEYS = 8, ABOVE = 4;
 static const float LOCKS = 64, THROWS = 96;                   // points up and to the left while the microphone is held
@@ -963,7 +964,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   if (w->fresh) emotes_want(w->room);
   if (!recent.asked) recent.asked = true, host_recent_photos(MOST_RECENT, got_recent, NULL);
   if (*w->root) strcpy(w->hint, "Reply in thread");
-  else snprintf(w->hint, sizeof w->hint, "Message %.*s", 200, r && r->name ? r->name : "");
+  else strcpy(w->hint, "Message");
 
   // Something is answered or corrected from now on.
   const Item *target = d->edit ? d->edit : d->reply;
@@ -990,14 +991,14 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   float keys = az_keyboard(), high_panel = panel_high(safe_foot, h);
   if (keys > 128 && !az_keyboard_moves()) keys_high = keys;
   float foot = maxf(maxf(keys, safe_foot), high_panel * maxf(w->panel.at, 0));
-  float x = MARGIN, wide = w_ - 2 * MARGIN, line = maxf(44, sized(16.5f) * 1.1934f + 22), bottom = h - foot - OVER_KEYS;
+  float x = MARGIN + BAR + GAP, wide = w_ - MARGIN - x, line = maxf(44, sized(16.5f) * 1.1934f + 22), bottom = h - foot - OVER_KEYS;
   AzEditPicture *pictures = NULL;
   int count = pictures_in(w, d, text, &pictures);
   AzEditor e = {.id = ID, .hint = talk_flies() ? "" : w->hint, .size = sized(16.5f), .weight = 400, .ink = theme.fg, .faint = theme.subtle, .accent = theme.accent, .most = 8, .pictures = pictures, .picture_count = count};
-  float width = wide - WORDS - 88, least = sized(16.5f) * 1.1934f;
+  float width = wide - INSIDE - 88, least = sized(16.5f) * 1.1934f;
   if ((w->fresh || w->other) && ours) {                       // laid out once unseen: a field that is too low for its words by a frame would scroll them
     int unseen = az_card_begin();
-    w->field.to = maxf(line, ceilf(az_editor((Rect){x + WORDS, 0, width, least}, &e, 0)) + 22);
+    w->field.to = maxf(line, ceilf(az_editor((Rect){x + INSIDE, 0, width, least}, &e, 0)) + 22);
     az_card_end(unseen, (Rect){-2, -2, 0, 0}, 0, 1, (Vec2){});
     if (w->fresh) w->field.at = w->field.to;
     w->other = false;
@@ -1011,11 +1012,15 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   float found = maxf(w->found_high.at, 0), high = found + quote + tray + field, y = bottom - high;
   Rect card = {x, y, wide, high};
 
-  kit_fade((Rect){0, y - TAIL, w_, h - y + TAIL}, theme.main, true);
+  Color ground = ground_at(light_who(w->room), 1);
+  kit_fade((Rect){0, y - TAIL, w_, h - y + TAIL}, ground, true);
   if (w->panel.at > .004f) draw_panel(w, w_, h - foot, foot, safe_foot, alpha * clampf(w->panel.at * 2, 0, 1));
-  az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, theme.main);   // the system moves it with the keyboard
-  az_behind((Rect){x - 8, y - 8, wide + 16, high + 16});
+  az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, ground);   // the system moves it with the keyboard
+  az_behind((Rect){0, y - 8, w_, high + 16});
   bar_glass(card, bar_round(high), alpha);
+  float quiet_ = 1 - clampf(w->voice.at, 0, 1);
+  Rect plus = {MARGIN, bottom - line / 2 - BAR / 2.f, BAR, BAR};
+  if (quiet_ > .01f) bar_piece(plus, PLUS, N(w, 0), alpha * quiet_);
   az_hot(card, FIELD, N(w, 0), w->hint);                      // anywhere on it that is nothing else is the field
   az_clip(card);
   if (found > 1) {
@@ -1030,7 +1035,7 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   at += tray;
 
   // The words. The field has its new height at once and the card comes after it, so that the caret is never scrolled out of its sight.
-  float quiet = 1 - clampf(w->voice.at, 0, 1), left = x + WORDS, mid = bottom - line / 2;
+  float quiet = 1 - clampf(w->voice.at, 0, 1), left = x + INSIDE, mid = bottom - line / 2;
   float has = maxf(w->field.to - 22, least);
   w->words = (Rect){left, at + (line - least) / 2, width, has};
   float wants;
@@ -1046,9 +1051,11 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
 
   if (quiet > .5f) {
     float open = clampf(w->panel.to ? w->panel.at : 0, 0, 1), k = 1 - .14f * az_sprung(PLUS, N(w, 0));
-    az_icon(AZ_PLUS, x + ICONS, mid, 18 * k * (1 - .4f * open), fade(theme.muted, alpha * (1 - open)));
-    az_icon(AZ_X, x + ICONS, mid, 16 * k * (.6f + .4f * open), fade(theme.muted, alpha * open));
-    az_hot((Rect){x, bottom - line, 44, line}, PLUS, N(w, 0), w->panel.to > 0 ? "Close" : "Attach");
+    az_unclip();
+    az_icon(AZ_PLUS, plus.x + BAR / 2.f, mid, 19 * k * (1 - .4f * open), fade(theme.fg, alpha * (1 - open)));
+    az_icon(AZ_X, plus.x + BAR / 2.f, mid, 16 * k * (.6f + .4f * open), fade(theme.fg, alpha * open));
+    az_hot((Rect){plus.x, bottom - line, BAR, line}, PLUS, N(w, 0), w->panel.to > 0 ? "Close" : "Attach");
+    az_clip(card);
     az_icon(AZ_SMILE, x + wide - 66, mid, 18.5f * (1 - .14f * az_sprung(FACES, N(w, 0))), fade(theme.muted, alpha * quiet));
     az_hot((Rect){x + wide - 88, bottom - line, 44, line}, FACES, N(w, 0), "Emoji");
   }

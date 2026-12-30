@@ -61,11 +61,19 @@ static uint64_t key_of(int kind, const char *text) { return aza_hash(aza_str(tex
 
 // ---- faces
 
-Color face_tint(const char *id) {
-  static const uint32_t tints[8] = {0xe5484d, 0xf76b15, 0xffc53d, 0x30a46c, 0x12a594, 0x0090ff, 0x6e56cf, 0xd6409f};
+static uint32_t tint_of(const char *id) {
   uint32_t h = 0;
   for (const uint8_t *b = (const uint8_t *)(id ? id : ""); *b; b++) h = h * 31 + *b;
-  return RGB(tints[h % 8]);
+  return h % 8;
+}
+// Their name in the same hue, made to be read: on white, and on nearly black.
+Color name_tint(const char *id, bool dark) {
+  static const uint32_t light[8] = {0xd23f45, 0xc9620c, 0x9a6d00, 0x23894f, 0x0b8577, 0x0a72d1, 0x6d50d3, 0xc2358c}, black[8] = {0xff7b7f, 0xff9d5c, 0xf0c24f, 0x5fd193, 0x4fd2c2, 0x66b0ff, 0xab92ff, 0xff83c4};
+  return RGB((dark ? black : light)[tint_of(id)]);
+}
+Color face_tint(const char *id) {
+  static const uint32_t tints[8] = {0xe5484d, 0xf76b15, 0xffc53d, 0x30a46c, 0x12a594, 0x0090ff, 0x6e56cf, 0xd6409f};
+  return RGB(tints[tint_of(id)]);
 }
 // The first letter of a name, large, whatever that is in its writing: an é of two parts, a flag, a family.
 static const char *initial(const char *name) {
@@ -107,7 +115,7 @@ void avatar_here(Rect r, const char *user, Color ground, float a) {
   int seen = now == HERE_ONLINE ? 1 : now == HERE_AWAY ? 2 : 0, was = 0;
   float in = settles(key_of(1, user), seen != 0, AZ_FEEL_LIVELY, seen, &was);
   if (in < .01f || !was || a <= 0) return;
-  float size = maxf(9, r.w * .28f), x = r.x + r.w - size / 2 + 1, y = r.y + r.h - size / 2 + 1, d = size * in, o = (size + 4) * in;
+  float size = clampf(r.w * .28f, 9, 15), x = r.x + r.w - size / 2 + 1, y = r.y + r.h - size / 2 + 1, d = size * in, o = (size + 4) * in;
   az_fill((Rect){x - o / 2, y - o / 2, o, o}, o / 2, fade(ground, a));
   az_fill((Rect){x - d / 2, y - d / 2, d, d}, d / 2, fade(was == 1 ? theme.success : theme.warning, a));
 }
@@ -306,6 +314,7 @@ float kit_row(float x, float y, float w, const KitRow *r, float a) {
   if (can && a > .5f) az_hot((Rect){x, y, w, high}, r->what, r->n, r->title && *r->title ? r->title : r->value ? r->value : "");
   return high;
 }
+Color kit_ground;
 float kit_group(float x, float y, float w, const char *title, float high, float a) {
   if (title && *title) {
     float line = leading(13);
@@ -315,7 +324,7 @@ float kit_group(float x, float y, float w, const char *title, float high, float 
   }
   if (high <= 0 || a <= 0) return y;
   // A single row is a capsule as everything low here is; from there on the corners are the group's.
-  az_fill((Rect){x, y, w, high}, CORNER, fade(theme.sunken, a));
+  az_fill((Rect){x, y, w, high}, CORNER, fade(kit_ground.a > 0 ? kit_ground : theme.sunken, a));
   return y;
 }
 float kit_note(float x, float y, float w, const char *text, float a) {

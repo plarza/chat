@@ -1240,7 +1240,7 @@ static float draws_bar(TalkPage *p, float w, float h, float bottom, float alpha)
   int at = place_of(p);
   float y = h - maxf(bottom, 12) - 52, m = y + 26, right = w - MARGIN - 4;
   Rect r = {MARGIN, y, w - 2 * MARGIN, 52};
-  kit_fade((Rect){0, y - 16, w, h - y + 16}, fade(theme.main, alpha), true);
+  kit_fade((Rect){0, y - 16, w, h - y + 16}, fade(ground_at(light_who(p->room), 1), alpha), true);
   az_behind((Rect){0, y - 8, w, 68});
   bar_glass(r, 26, alpha);
   bool live = alpha > .5f && (p->choosing || p->found);
@@ -1338,7 +1338,8 @@ static void draw(void *of, float w, float h, Rect safe) {
     foot = write_draw(p->talk, d, w, h, safe, 1);
     az_card_end(card, (Rect){-2, -2, 0, 0}, 0, 1, (Vec2){});
   }
-  az_fill((Rect){0, 0, w, h}, 0, theme.main);
+  screen_high = h;
+  ground_draw((Rect){0, 0, w, h}, light_who(p->room), 1);
   Rect view = {0, 0, w, h};
   az_hot(view, HIT_CANCEL, place_of(p), NULL);                // the ground: a tap there puts the keyboard away
   az_keyboard_follows((Rect){0, 0, w, h - foot});

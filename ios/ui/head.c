@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-enum { BACK = IN_HEAD, WHO, LOOK_FOR, PINNED };
+enum { BACK = IN_HEAD, WHO, FACE_, PINNED };
 enum { FEW = 32 };                                            // in a chat of no more it is said how many of them are here now
 static const float UNDER = 6, TAIL = 16;                      // room below the glass, and how far the ground fades out past that
 
@@ -88,7 +88,7 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   float high = maxf(BAR, sized(16.5f + 12.5f) * 1.2f + 8);     // the pill holds two lines; the round ones stay as they are, at its middle
   float y = safe.y, x = MARGIN, m = y + high / 2, foot = y + high + UNDER;
   // Solid: messages go under it cleanly, none is half read behind the name.
-  kit_fade((Rect){0, 0, w, foot + TAIL}, theme.main, false);
+  kit_fade((Rect){0, 0, w, foot + TAIL}, ground_at(light_who(id), 0), false);
   az_behind((Rect){0, y - 8, w, high + 16});
 
   int waiting = thread ? 0 : rooms_waiting(id);
@@ -109,49 +109,48 @@ float head_draw(Talk *t, float w, Rect safe, float alpha) {
   az_hot(back, BACK, n, !waiting ? "Back" : waiting == 1 ? "Back, 1 chat waiting" : say("Back, %d chats waiting", waiting));
   x += back.w + GAP;
 
-  // From the right: what is pinned, then search. What is left is the name's, and where that is too little its face says it.
+  // From the right: whose chat it is, then what is pinned. The name stands in the middle of the screen for as long as there is room for it there.
   h->pins.to = !thread && r && r->pinned_count > 0;
   if (first) h->pins.at = h->pins.to;
   float right = w - MARGIN, pins = clampf(h->pins.at, 0, 1);
-  if (pins > .01f) {
-    const char *name = r && r->pinned_count > 1 ? say("%d pinned messages", r->pinned_count) : "Pinned message";
-    round_button(right - BAR, m - BAR / 2, AZ_PINS, h->pins.at, PINNED, n, name, alpha);
-    right -= (BAR + GAP) * pins;
-  }
+  if (!r) return foot;
   if (!thread) {
-    round_button(right - BAR, m - BAR / 2, AZ_SEARCH, 1, LOOK_FOR, n, "Search", alpha);
+    Rect face = {right - BAR, m - BAR / 2, BAR, BAR};
+    float in = 1.5f * az_sprung(FACE_, n);
+    bar_glass(face, BAR / 2, alpha);
+    Rect p = {face.x + 2.5f + in, face.y + 2.5f + in, BAR - 5 - 2 * in, BAR - 5 - 2 * in};
+    avatar(p, r->face, r->name, r->dm && r->with ? r->with : r->id, alpha);
+    if (r->dm && r->with) avatar_here(p, r->with, ground_at(light_who(id), 0), alpha);
+    az_hot(face, FACE_, n, "Details");
     right -= BAR + GAP;
   }
-  if (!r) return foot;
+  if (pins > .01f) {
+    const char *title = r->pinned_count > 1 ? say("%d pinned messages", r->pinned_count) : "Pinned message";
+    round_button(right - BAR, m - BAR / 2, AZ_PINS, h->pins.at, PINNED, n, title, alpha);
+    right -= (BAR + GAP) * pins;
+  }
 
   const char *name = thread ? "Thread" : r->name ? r->name : "", *under = under_name(h, r, thread);
   if (!under) under = "";
-  TextStyle big = {.size = sized(16.5f), .weight = 600, .track = -.2f, .color = fade(theme.fg, alpha)}, small = {.size = sized(12.5f), .weight = 400, .color = fade(theme.subtle, alpha)};
-  bool lock = r->encrypted && !thread;
-  float most = right - x, words = most - 4 - 34 - 10 - 16, name_wide = az_text_width(name, big), lock_wide = lock ? 14 : 0;
-  float wants = maxf(name_wide + lock_wide, az_text_width(under, small)), has = minf(wants, words);
-  bool tight = words < 40;
-  Rect pill = {x, y, tight ? BAR : 4 + 34 + 10 + has + 16, high};
+  TextStyle big = {.size = sized(16.5f), .weight = 650, .track = -.2f, .color = fade(theme.fg, alpha), .flags = TEXT_CENTER}, small = {.size = sized(12), .weight = 430, .color = fade(theme.muted, alpha), .flags = TEXT_CENTER};
+  float most = right - x, words = most - 32, wants = maxf(az_text_width(name, big), az_text_width(under, small)), has = minf(wants, words), wide = maxf(has + 32, 88);
+  Rect pill = {clampf(w / 2 - wide / 2, x, maxf(right - wide, x)), y, minf(wide, most), high};
   bar_piece(pill, WHO, n, alpha);
-  Rect face = {x + (tight ? 5 : 4), m - 17, 34, 34};
-  avatar(face, r->face, r->name, r->dm && r->with ? r->with : r->id, alpha);
-  if (r->dm && r->with && !thread) avatar_here(face, r->with, theme.floating, alpha);
-  if (!tight) {
-    float tx = x + 48, off;
+  {
+    float tx = pill.x + pill.w / 2, off;
     bool was = false;
     // Whether somebody is here changes without a jump, and the name goes up or down with it.
     float turned = az_turns(&h->under, aza_hash(aza_str(under)), under, "");
     if (turned < 1) was = *h->under.was[0], az_more();
     off = mixf(was, *under != 0, turned) * sized(7.5f);
-    big.max = has - lock_wide;
-    float drawn = minf(az_text(tx, m + sized(5.8f) - off, name, big), big.max);
-    if (lock) az_icon(AZ_LOCK, tx + drawn + 4 + 4.5f, m - off, 10, fade(theme.subtle, alpha));
+    big.max = has;
+    az_text(tx, m + sized(5.8f) - off, name, big);
     small.max = has;
-    if (turned < 1 && was) small.color = fade(theme.subtle, alpha * (1 - turned)), az_text(tx, m + sized(13), h->under.was[0], small);
-    small.color = fade(theme.subtle, alpha * turned);
-    if (*under) az_text(tx, m + sized(13), under, small);
+    if (turned < 1 && was) small.color = fade(theme.muted, alpha * (1 - turned)), az_text(tx, m + sized(12.5f), h->under.was[0], small);
+    small.color = fade(theme.muted, alpha * turned);
+    if (*under) az_text(tx, m + sized(12.5f), under, small);
   }
-  const char *spoken = say("%s%s%s%s", name, lock ? ", encrypted" : "", *under ? ", " : "", under);
+  const char *spoken = say("%s%s%s%s", name, r->encrypted ? ", encrypted" : "", *under ? ", " : "", under);
   az_hot(pill, WHO, n, spoken);
   return foot;
 }
@@ -169,8 +168,7 @@ static void act(AzHot hot, float x, float y) {
   if (hot.n < 0 || hot.n >= 4 || !*heads[hot.n].room) return;
   Head *h = heads + hot.n;
   if (hot.what == BACK) go_back();
-  else if (hot.what == WHO && !talk_root(h->of)) open_info(h->room);
-  else if (hot.what == LOOK_FOR) open_room_search(h->room);
+  else if ((hot.what == WHO || hot.what == FACE_) && !talk_root(h->of)) open_info(h->room);
   else if (hot.what == PINNED) open_pinned(h->room);
 }
 void head_start(void) {

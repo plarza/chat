@@ -36,6 +36,13 @@ extern Looks looks;
 void looks_set(const Looks *l);
 void looks_system(bool dark);
 const Theme *themes(bool dark, int *count);
+// What is behind a conversation has the light of whoever it is with, and your own words one colour for the whole screen, deeper further down: a bubble has what is there
+// where it stands. `y` is on the screen.
+void ground_draw(Rect r, const char *who, float alpha);
+Color ground_at(const char *who, float part);                 // about what it is so far down, 0 to 1: for what comes out of it
+Color mine_at(float y);
+const char *light_who(const char *room);                      // whose light a chat has: the person's, or the chat's own
+extern float screen_high;
 typedef struct { const char *id, *name; Color color; } Swatch;
 int swatches(const Theme *t, Swatch out[16]);
 Color on_color(Color c, float least);                         // white or near black, whichever reads
@@ -147,6 +154,7 @@ typedef struct { const char *title; bool close, back; const char *done; bool can
 float kit_bar(float w, const KitBar *b, float alpha);
 typedef struct { AzIcon icon; const char *title, *detail, *value; bool on, toggle, go, red, off, last; int what, n; const char *face, *face_id; } KitRow;   // icon AZ_NONE: none
 float kit_row(float x, float y, float w, const KitRow *r, float alpha);
+extern Color kit_ground;                                      // of the groups on a page that has light behind it; a 0: as ever
 float kit_group(float x, float y, float w, const char *title, float high, float alpha);   // the ground its rows stand on; gives back where they begin
 AzIcon file_icon(const char *name);
 void open_choices(const AzChoices *c);
@@ -191,6 +199,7 @@ float kit_head(float w, float y, AzIcon icon, const char *title, const char *tex
 void kit_space_badge(float right, float top, int mentions, int chats, float alpha);
 void kit_still(Rect r, const char *source, bool video, float round, float alpha);   // a message's picture, small, where the message is a line
 void kit_switch(float x, float y, bool on, float alpha, int what, int n);           // it goes over by itself when `on` changes
+Color name_tint(const char *id, bool dark);                  // for their name in a chat
 Color face_tint(const char *id);                              // whose picture is a letter: the colour of it
 
 // ---- over everything but what is held, the menus and what is said (ui.c): a photo that fills the screen, also over a sheet. One at a time; it says az_cover itself.

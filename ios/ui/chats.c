@@ -7,7 +7,7 @@
 
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
 static const float SIDE = 8;                                  // rows reach so near the screen's edge: their ground when they are pressed goes past what is on them
-static const float FACE = 48, STEP = 64;                      // a chat's picture; from one space to the next
+static const float FACE = 56, STEP = 58;                      // a chat's picture; from one space to the next
 static const char *const FIELD = "chats";
 
 float mirror_wide;
@@ -212,7 +212,7 @@ static Spring shown;                                          // 0 until there i
 static struct { char id[8][256]; int count; } joining;        // invites that are being answered
 
 static float label_high(void) { return sized(16) + 18; }
-static float row_high(void) { return maxf(64, sized(36.5f) + 27); }
+static float row_high(void) { return maxf(78, sized(60) + 18); }
 static bool is_joining(const char *id) {
   for (int i = 0; i < joining.count; i++)
     if (!strcmp(joining.id[i], id)) return true;
@@ -227,15 +227,7 @@ static AzRich *invite_by(const Chat *r) { return marked(invite_says(r), &(Marked
 static float invite_high(const Chat *r) { return maxf(44, az_rich_size(invite_name(r)).y + 2 + az_rich_size(invite_by(r)).y) + 20 + 6; }
 
 static const char *label_of(const Section *all, int n, int i) {
-  bool pinned = false, invites = false;
-  for (int k = 0; k < n; k++) pinned |= all[k].group == GROUP_PINNED, invites |= all[k].group == GROUP_INVITES;
-  switch (all[i].group) {
-  case GROUP_INVITES: return "Invites";
-  case GROUP_PINNED: return "Pinned";
-  case GROUP_RECENT: return pinned ? "Recent" : invites ? "Chats" : NULL;
-  case GROUP_LOW: return "Low priority";
-  }
-  return NULL;
+  return all[i].group == GROUP_LOW ? "Low priority" : NULL;     // what the others are is seen
 }
 static float head_at(void);
 static bool finds(void);
@@ -270,6 +262,7 @@ static void lay_out(void) {
       *push_row(&list.rows, &list.count, &room_) = (Row){.kind = invite ? ROW_INVITE : ROW_CHAT, .key = key_of(r->id), .chat = aza_snap_hold(r), .y = y, .high = high};
       y += high;
     }
+    if (all[i].group == GROUP_INVITES) y += 8;
   }
   list.room = room_, list.high = y;
 
@@ -371,22 +364,27 @@ static const char *in_one_line(const char *s) {
     if (*c == '\n' || *c == '\r') *c = ' ';
   return out;
 }
-// Muted, how many, or only that there is something. Gives back how wide it is.
+// Muted, how many, or only that there is something; that you are named stands before it. Gives back how wide it is.
 static float status(const Chat *r, float right, float y, float a) {
-  if (r->tells == TELLS_NOTHING) return put_icon(AZ_BELL_OFF, right - 7, y, 12, fade(theme.subtle, a)), 14;
+  float from = right;
+  if (r->tells == TELLS_NOTHING) put_icon(AZ_BELL_OFF, right - 7, y, 13, fade(theme.subtle, a)), right -= 14 + 6;
   Badge b = room_badge(r);
   if (b.count > 0) {
-    bool named = b.mention && !r->dm;
-    TextStyle t = set(12, 600, fade(b.mention ? theme.accent_fg : theme.muted, a));
+    bool loud = r->tells != TELLS_NOTHING;
+    TextStyle t = set(13, 600, fade(loud ? theme.accent_fg : theme.main, a));
     t.flags = TEXT_CENTER | TEXT_DIGITS;
-    const char *s = say(named ? "@ %d" : "%d", b.count);
-    float high = maxf(20, sized(12) + 8), wide = maxf(high, az_text_width(s, t) + (named ? 16 : 12));
-    put_fill((Rect){right - wide, y - high / 2, wide, high}, high / 2, fade(b.mention ? theme.accent : theme.raised, a));
+    const char *s = b.count > 999 ? "999+" : say("%d", b.count);
+    float high = maxf(22, sized(13) + 9), wide = maxf(high, az_text_width(s, t) + 13);
+    put_fill((Rect){right - wide, y - high / 2, wide, high}, high / 2, fade(loud ? theme.accent : theme.subtle, a));
     put_text(right - wide / 2, y + t.size * .352f, s, t);
-    return wide;
-  }
-  if (b.dot) return put_fill((Rect){right - 9, y - 4.5f, 9, 9}, 4.5f, fade(theme.accent, a)), 9;
-  return 0;
+    right -= wide + 5;
+    if (b.mention && !r->dm) {
+      put_fill((Rect){right - high, y - high / 2, high, high}, high / 2, fade(theme.accent, a));
+      put_text(right - high / 2, y + t.size * .33f, "@", t);
+      right -= high + 5;
+    }
+  } else if (b.dot) put_fill((Rect){right - 10, y - 5, 10, 10}, 5, fade(theme.accent, a)), right -= 10 + 5;
+  return from - right;
 }
 static const char *spoken(const Chat *r, const char *line) {
   Badge b = room_badge(r);
@@ -403,33 +401,35 @@ static void draw_chat(const Chat *r, const char *words, Rect at, float a, int wh
   put_face(face, r->face, r->name, r->with ? r->with : r->id, false, a);
   if (r->dm && r->with) avatar_here(flip(face), r->with, theme.main, a);
   x += FACE + 12;
-  float top = m - (sized(36.5f) + 2) / 2, first = top + sized(15.3f), second = top + sized(19) + 2 + sized(13.8f), mid = second - sized(5.1f);
+  float top = m - sized(59) / 2, first = top + sized(16.2f), under_ = top + sized(22), second = under_ + sized(15), mid = second - sized(5.3f);
+  if (what == CH_ROW && a > .5f) put_fill((Rect){x, at.y + at.h - .5f, W - x, .5f}, 0, theme.line);
 
   const Latest *l = latest_of(r);
   float end = right;
   if (l) {
-    TextStyle t = set(12.5f, 500, fade(unread ? theme.accent : theme.subtle, a));
+    TextStyle t = set(14, 400, fade(theme.subtle, a));
     t.flags = TEXT_RIGHT | TEXT_DIGITS;
-    end -= put_text(right, first, list_time(l->at), t) + 12;
+    end -= put_text(right, first, list_time(l->at), t) + 10;
+    if (r->favourite) put_icon(AZ_PINS, end + 2, first - sized(5), 11, fade(theme.subtle, a)), end -= 14;
   }
   if (words && *words) {
-    AzRich *name = marked(r->name, &(Marked){.words = words, .size = 16, .weight = unread ? 700 : 500, .lines = 1, .width = maxf(end - x, 16), .ink = theme.muted, .lit = theme.fg});
+    AzRich *name = marked(r->name, &(Marked){.words = words, .size = 17, .weight = 600, .lines = 1, .width = maxf(end - x, 16), .ink = theme.muted, .lit = theme.fg});
     rich_at(name, x, first - az_rich_first(name), theme.fg, a);
-  } else put_words(x, first, r->name, 16, unread ? 700 : 500, fade(theme.fg, a), maxf(end - x, 16));
+  } else put_words(x, first, r->name, 17, 600, fade(theme.fg, a), maxf(end - x, 16));
 
   float wide = status(r, right, mid, a);
-  end = right - (wide ? wide + 10 : 0);
+  end = right - (wide ? wide + 6 : 0);
   Color ink = fade(unread ? theme.muted : theme.subtle, a);
   const Draft *d = draft(r->id, NULL);
   const char *written = d ? draft_text(d) : NULL, *line;
   bool waits = d && !d->edit && ((written && *aza_trim(aza_str(written)).at && aza_trim(aza_str(written)).length) || d->file_count || d->reply);
   if (r->typing_count) {
-    put_words(x, second, line = who_types(r), 14.5f, 430, fade(theme.accent, a), maxf(end - x, 16));
+    put_words(x, second, line = who_types(r), 15, 400, fade(theme.accent, a), maxf(end - x, 16));
   } else if (waits) {
-    TextStyle t = set(14.5f, 430, fade(theme.danger, a));
+    TextStyle t = set(15, 400, fade(theme.danger, a));
     x += put_text(x, second, "Draft: ", t);
     line = written && aza_trim(aza_str(written)).length ? in_one_line(written) : d->file_count > 1 ? say("%d attachments", d->file_count) : d->file_count ? d->files[0]->kind == ATTACH_IMAGE ? "Photo" : d->files[0]->name : "Reply";
-    put_words(x, second, line, 14.5f, 430, ink, maxf(end - x, 16));
+    put_words(x, second, line, 15, 400, ink, maxf(end - x, 16));
     line = say("Draft: %s", line);
   } else {
     if (l && l->mine && !l->update) {                         // yours says where it stands: on its way, or there
@@ -444,7 +444,15 @@ static void draw_chat(const Chat *r, const char *words, Rect at, float a, int wh
       x += side + 6;
     }
     line = !l ? r->topic ? r->topic : "" : l->update || l->mine || r->dm || !l->who ? l->text ? l->text : "" : say("%s: %s", l->who, l->text ? l->text : "");
-    if (*line) put_words(x, second, line = in_one_line(line), 14.5f, 430, ink, maxf(end - x, 16));
+    if (*line) {                                              // two lines of it, unless a sign or a picture stands before them
+      line = in_one_line(line);
+      if (x > at.x + MARGIN - SIDE + FACE + 13) put_words(x, second, line, 15, 400, ink, maxf(end - x, 16));
+      else {
+        Color plain = unread ? theme.muted : theme.subtle;
+        AzRich *both = marked(line, &(Marked){.size = 15, .weight = 400, .lines = 2, .width = maxf(end - x, 16), .ink = plain, .lit = plain});
+        rich_at(both, x, second - az_rich_first(both), plain, a);
+      }
+    }
   }
   if (a > .5f && what) put_hot(at, what, n, spoken(r, line));
 }
@@ -528,6 +536,7 @@ static AzScroll strip = {.across = true};
 static AzCarry carry;
 static Spring syncs, away;                                    // of the dot on your picture: hollow while it syncs, red while there is no network
 
+static void put_stroke_(Rect r, float round, float wide, Color c) { az_stroke(flip(r), round, wide, c); }
 static uint64_t space_key(int i) {
   const Space *const *all;
   return i < spaces_top(&all) ? key_of(all[i]->id) : 0;
@@ -542,76 +551,66 @@ static const char *space_name(const char *id) {
     if (!strcmp(all[i]->id, id)) return all[i]->name;
   return NULL;
 }
-static float small_name(void) { return minf(sized(11), 12.5f); }   // a strip of six: its names grow a little, not out of it
-static float strip_high(void) { return 8 + 46 + 2 + small_name() * 1.25f + 7; }
-static void draw_name(float x, float y, const char *name, bool on, float a) {
-  TextStyle t = {.size = small_name(), .weight = on ? 700 : 500};
-  float wide = az_text_width(name, t), most = STEP - 4;
-  t.color = fade(on ? theme.fg : theme.muted, a), t.max = most;
-  put_text(x - minf(wide, most) / 2, y + 8 + 46 + 2 + t.size * .98f, name, t);
-}
-static void draw_space(int i, const Space *s, float x, float y, bool on, float a) {
-  bool up = az_carries(&carry, i);
-  float ring = az_raised(CH_SPACE, i, on), grown = 1 + .1f * (up ? clampf(carry.lift.at, 0, 1) : 0) - .06f * az_sprung(CH_SPACE, i), m = y + 31, side = 40 * grown;
+static float strip_high(void) { return 62; }
+static Spring ring_at;                             // what is chosen: one ground that goes from picture to picture, and is drawn out as it does
+static void draw_space(int what, int i, const Space *s, float x, float y, bool on, float a) {   // x: its middle
+  bool up = s && az_carries(&carry, i);
+  float in = az_sprung(what, i), lit = az_raised(what, i, on), side = 42 * (1 - .10f * in + (up ? .12f * clampf(carry.lift.at, 0, 1) : 0)), m = y + 30;
   Rect r = {x - side / 2, m - side / 2, side, side};
-  if (up) az_shadow(flip((Rect){r.x, r.y + 6, r.w, r.h}), 12, 18, fade(BLACK, .35f * carry.lift.at * a));
-  put_face(r, s->face, s->name, s->id, true, a);
-  float box = 46 * mixf(.86f, 1, ring);
-  if (ring > .01f) az_stroke(flip((Rect){x - box / 2, m - box / 2, box, box}), box * .3f, 1.5f, fade(theme.fg, ring * a));
-  draw_name(x, y, s->name, on, a);
-  int mentions, chats;
-  space_badge(s, &mentions, &chats);
+  if (up) az_shadow(flip((Rect){r.x, r.y + 6, r.w, r.h}), 13, 18, fade(BLACK, .3f * clampf(carry.lift.at, 0, 1) * a));
+  if (s) put_face(r, s->face, s->name, s->id, true, a * mixf(.82f, 1, lit));
+  else {
+    put_fill(r, side * .3f, fade(mix(mix(theme.raised, .06f, theme.fg), lit, theme.accent), a));
+    put_icon(AZ_MESSAGES_FILL, x, m, 18 * (1 + .06f * lit), fade(mix(theme.muted, lit, theme.accent_fg), a));
+  }
+  int mentions = 0, chats = 0;
+  if (s) space_badge(s, &mentions, &chats);
   int n = mentions ? mentions : chats;
   if (n > 0) {
-    TextStyle t = {.size = minf(sized(10.5f), 12), .weight = 700, .color = fade(mentions ? theme.accent_fg : theme.fg, a), .flags = TEXT_CENTER | TEXT_DIGITS};
+    TextStyle t = {.size = 11, .weight = 700, .color = fade(mentions ? theme.accent_fg : theme.main, a), .flags = TEXT_CENTER | TEXT_DIGITS};
     const char *text = n > 99 ? "99+" : say("%d", n);
-    float wide = maxf(17, az_text_width(text, t) + 8), right = x + 23 + 5, top = y + 8 - 3;
-    put_fill((Rect){right - wide - 2, top - 2, wide + 4, 21}, 10.5f, fade(theme.main, a));
-    put_fill((Rect){right - wide, top, wide, 17}, 8.5f, fade(mentions ? theme.accent : mix(theme.line_strong, .4f, theme.main), a));
-    put_text(right - wide / 2, top + 8.5f + t.size * .352f, text, t);
+    float wide = maxf(18, az_text_width(text, t) + 9), right = x + 21 + 6, top = m - 21 - 5;
+    put_fill((Rect){right - wide - 2, top - 2, wide + 4, 22}, 11, fade(theme.main, a));
+    put_fill((Rect){right - wide, top, wide, 18}, 9, fade(mentions ? theme.accent : theme.muted, a));
+    put_text(right - wide / 2, top + 9 + t.size * .352f, text, t);
   }
-  if (a > .5f) put_hot((Rect){x - STEP / 2, y + 4, STEP, strip_high() - 4}, CH_SPACE, i, say("%s%s%s", s->name, mentions ? say(", %d mentions", mentions) : chats ? say(", %d unread", chats) : "", on ? ", Selected" : ""));
-}
-static void draw_me(float y, float a) {
-  const You *me = you();
-  const char *name = me->name ? me->name : me->id ? me->id : "?";
-  float x = W - MARGIN - 40, m = y + 31, in = 1.5f * az_sprung(CH_ME, 0);
-  put_face((Rect){x + in, m - 20 + in, 40 - 2 * in, 40 - 2 * in}, me->face, name, me->id ? me->id : "", false, a);
-  float sync = clampf(syncs.at, 0, 1), off = clampf(away.at, 0, 1);
-  Rect dot = {x + 30, m + 10, 11, 11};
-  put_fill((Rect){dot.x - 2, dot.y - 2, 15, 15}, 7.5f, fade(theme.main, a));
-  put_fill(dot, 5.5f, fade(mix(mix(theme.success, off, theme.danger), sync, theme.subtle), a));
-  if (sync > .01f) {                                          // hollow for as long as it catches up
-    float hole = 7 * sync;
-    put_fill((Rect){dot.x + 5.5f - hole / 2, dot.y + 5.5f - hole / 2, hole, hole}, hole / 2, fade(theme.main, a));
-  }
-  if (off > .01f) put_text(x + 20, y + 8 + 46 + 2 + small_name() * .98f, "Offline", (TextStyle){.size = small_name(), .weight = 500, .color = fade(theme.danger, a * off), .flags = TEXT_CENTER});
-  if (a > .5f) put_hot((Rect){x - 8, y + 4, 40 + 8 + MARGIN, strip_high() - 4}, CH_ME, 0, me->syncing ? "Settings, Syncing" : me->offline ? "Settings, Offline" : "Settings");
+  if (a <= .5f) return;
+  Rect touch = {x - STEP / 2, y + 2, STEP, 56};
+  if (!s) put_hot(touch, CH_ALL, 0, on ? "All chats, Selected" : "All chats");
+  else put_hot(touch, CH_SPACE, i, say("%s%s%s", s->name, mentions ? say(", %d mentions", mentions) : chats ? say(", %d unread", chats) : "", on ? ", Selected" : ""));
 }
 static void draw_spaces(float y, float a) {
+  const You *me = you();
+  const char *name = me->name ? me->name : me->id ? me->id : "?", *place = at_space();
   const Space *const *all;
-  int n = spaces_top(&all);
-  const char *place = at_space();
-  Rect view = {0, y, W - MARGIN - 40 - 12, strip_high()};
+  int n = spaces_top(&all), on = 0;
+  float side = 38, in = 1.5f * az_sprung(CH_ME, 0), mx = W - MARGIN - side, m = y + 30;
+  Rect view = {0, y, mx - 10, strip_high()};
   az_clip(flip(view));
-  float x = 6 + STEP / 2 - gone_by(&strip), on = az_raised(CH_ALL, 0, !place), press = 2 * az_sprung(CH_ALL, 0);
-  put_fill((Rect){x - 20 + press, y + 11 + press, 40 - 2 * press, 40 - 2 * press}, 12, fade(mix(theme.raised, on, theme.fg), a));
-  put_icon(AZ_MESSAGES_FILL, x, y + 31, 16, fade(mix(theme.muted, on, theme.main), a));
-  draw_name(x, y, "All", !place, a);
-  if (a > .5f) put_hot((Rect){x - STEP / 2, y + 4, STEP, strip_high() - 4}, CH_ALL, 0, place ? "All chats" : "All chats, Selected");
+  float x = MARGIN - 6 + STEP / 2 - gone_by(&strip);
+  for (int i = 0; i < n; i++) if (place && !strcmp(place, all[i]->id)) on = i + 1;
+  ring_at.to = (float)on;
+  float rx = x + STEP * ring_at.at, wide = 50 + minf(fabsf(ring_at.speed) * 1.6f, 26), high = 50 - minf(fabsf(ring_at.speed) * .5f, 7);
+  put_stroke_((Rect){rx - wide / 2, m - high / 2, wide, high}, 15.5f, 2.25f, fade(theme.accent, a));
+  draw_space(CH_ALL, 0, NULL, x, y, !place, a);
   int carried = -1;
   for (int i = 0; i < n; i++) {
-    if (az_carries(&carry, i)) {
-      carried = i;
-      continue;
-    }
+    if (az_carries(&carry, i)) { carried = i; continue; }
     float at = x + STEP * (i + 1) + az_carry_row(&carry, i);
-    if (at > -STEP && at < view.w + STEP) draw_space(i, all[i], at, y, place && !strcmp(place, all[i]->id), a);
+    if (at > -STEP && at < view.w + STEP) draw_space(CH_SPACE, i, all[i], at, y, on == i + 1, a);
   }
-  if (carried >= 0) draw_space(carried, all[carried], x + STEP * (carried + 1) + az_carry_row(&carry, carried), y, place && !strcmp(place, all[carried]->id), a);
+  if (carried >= 0) draw_space(CH_SPACE, carried, all[carried], x + STEP * (carried + 1) + az_carry_row(&carry, carried), y, on == carried + 1, a);
   az_unclip();
-  if (a > .5f) across_area(&strip, view, 12 + STEP * (n + 1) - view.w);
-  draw_me(y, a);
+  if (a > .5f) across_area(&strip, view, 10 + STEP * (n + 1) - view.w);
+
+  put_face((Rect){mx + in, m - side / 2 + in, side - 2 * in, side - 2 * in}, me->face, name, me->id ? me->id : "", false, a);
+  float busy = maxf(clampf(syncs.at, 0, 1), clampf(away.at, 0, 1));   // a dot only while something isn't as it should be
+  if (busy > .01f) {
+    float d = 11 * busy, dx = mx + side - 5, dy = m + side / 2 - 5;
+    put_fill((Rect){dx - d / 2 - 2, dy - d / 2 - 2, d + 4, d + 4}, d, fade(theme.main, a));
+    put_fill((Rect){dx - d / 2, dy - d / 2, d, d}, d, fade(mix(theme.subtle, clampf(away.at, 0, 1), theme.danger), a));
+  }
+  if (a > .5f) put_hot((Rect){mx - 8, y + 2, side + 8 + MARGIN, 56}, CH_ME, 0, me->syncing ? "Settings, Syncing" : me->offline ? "Settings, Offline" : "Settings");
 }
 
 // ==== searching ====================================================================================
@@ -891,7 +890,7 @@ static void draw(void *of, float w, float h, Rect safe) {
   }
   az_keyboard_follows(view);
   az_hot((Rect){0, 0, w, top}, CH_GROUND, -2, NULL);
-  put_fill((Rect){0, 0, w, top}, 0, theme.main);               // nothing runs behind the clock or the spaces
+  kit_fade((Rect){0, 0, w, top + 8}, theme.main, false);       // nothing runs behind the clock or the spaces
   if (s < .99f) draw_spaces(safe.y, 1 - s);
   draw_bar();
   make_ready();
@@ -1257,7 +1256,10 @@ static bool step(float dt, double now) {
   moving |= az_moves(&away, dt, AZ_FEEL_QUICK);
   moving |= az_swipe_step(&swipe, dt, swipe.what ? which(CH_ROW, swipe.n) : 0);
   const Space *const *all;
-  moving |= az_carry_step(&carry, dt, spaces_top(&all), space_key, text_right ? NULL : &strip, 0, W - MARGIN - 52);
+  moving |= az_carry_step(&carry, dt, spaces_top(&all), space_key, text_right ? NULL : &strip, 0, W - MARGIN - 48);
+  static bool ringed;                                         // where it is at first it hasn't come from anywhere
+  if (!ringed) ringed = true, ring_at.at = ring_at.to;
+  moving |= az_moves(&ring_at, dt, AZ_FEEL_LIVELY);
   if (rows_move) {
     rows_move = false;
     for (int i = 0; i < list.count; i++) {

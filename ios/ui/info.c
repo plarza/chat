@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-enum { CARD = IN_INFO, TOPIC_LINK, ADDRESS, TELLS_ROW, ACCESS, MEDIA_ALL, STILL, FIND, FIND_ENDS, ADD, PERSON, PROFILE_ROW, LEAVE, SAVE_BAR, SAVE_BAR_BACK, SAVE_BAR_DONE, FACE, NAME, TOPIC, ACCESS_BAR, ACCESS_BAR_BACK, ACCESS_BAR_DONE, JOIN, READ, LOCK,
+enum { CARD = IN_INFO, TOPIC_LINK, ADDRESS, TELLS_ROW, QUIETS, EDITS, WHOLE, LOOKS, ACCESS, MEDIA_ALL, STILL, FIND, FIND_ENDS, ADD, PERSON, PROFILE_ROW, LEAVE, SAVE_BAR, SAVE_BAR_BACK, SAVE_BAR_DONE, FACE, NAME, TOPIC, ACCESS_BAR, ACCESS_BAR_BACK, ACCESS_BAR_DONE, JOIN, READ, LOCK,
        MEDIA_BAR, MEDIA_BAR_BACK, MEDIA_BAR_DONE, CHIP, SHOT, THING };
 #define TOPIC_FIELD "edit"
 #define NAME_FIELD "info.name"
@@ -212,34 +212,56 @@ float info_rows(float x, float y, float w, const char *title, KitRow *rows, int 
 }
 static float words_at(float mid, float size) { return mid + sized(size) * .355f; }
 
+// Who or what it is, as large as that deserves, and what one mostly comes here to do.
 static float draw_card(Info *i, const Chat *r, float x, float y, float w) {
   const Crowd *c = i->crowd;
   bool can = c->can[NEEDS_NAME] || c->can[NEEDS_TOPIC] || c->can[NEEDS_FACE];
-  float tx = x + 16 + 60 + 14, tw = w - 16 - 60 - 14 - 16 - (can ? 20 : 0), name = sized(21) * 1.2f, about = 0;
-  if (r->topic && *r->topic) {
-    uint64_t is = aza_hash(aza_str(r->topic)) ^ (uint64_t)(tw * 8) << 32 ^ (uint64_t)(text_scale * 64) << 2 ^ i->whole;
-    if (!i->topic || i->topic_is != is) az_rich_drop(i->topic), i->topic = rich_of(r->topic, NULL, NULL, (AzSet){.size = sized(14.5f), .weight = 400, .width = tw, .lines = i->whole ? 0 : 4}), i->topic_is = is;
-    about = az_rich_size(i->topic).y + 4;
-  }
-  float high = maxf(60, name + about) + 32;
-  y = kit_group(x, y, w, NULL, high, 1);
-  float lit = az_press(CARD, 0);
-  bool does = can || about > 0;                               // without the right to change it, a touch shows all of what it is about
-  if (lit > .004f && does) az_fill((Rect){x, y, w, high}, CORNER, fade(theme.active, lit));
-  if (does) az_hot((Rect){x, y, w, high}, CARD, 0, can ? say("%s. Edit", r->name) : r->name);
-  Rect face = {x + 16, y + 16, 60, 60};
+  float mid = x + w / 2, side = 112, in = 1.5f * az_sprung(CARD, 0);
+  Rect face = {mid - side / 2 + in, y + in, side - 2 * in, side - 2 * in};
   if (r->space) avatar_space(face, r->face, r->name, r->id, 1);
   else avatar(face, r->face, r->name, r->dm && r->with ? r->with : r->id, 1);
-  if (i->face) az_photo(say("file:%s", i->face), face, &(AzPhoto){.round = AZ_ROUND(r->space ? 18 : 30), .alpha = 1});
-  if (r->dm && r->with) avatar_here(face, r->with, theme.sunken, 1);
-  float top = y + (high - name - about) / 2;
-  az_text(tx, words_at(top + name / 2, 21), r->name ? r->name : "", (TextStyle){.size = sized(21), .weight = 700, .track = -.5f, .color = theme.fg, .max = tw});
-  if (about > 0) {
-    az_rich_draw(i->topic, tx, top + name + 4, &(AzInk){.ink = theme.subtle, .link = theme.accent, .name = theme.accent}, 1);
-    az_rich_hots(i->topic, tx, top + name + 4, TOPIC_LINK);
+  if (i->face) az_photo(say("file:%s", i->face), face, &(AzPhoto){.round = AZ_ROUND(r->space ? 34 : 56), .alpha = 1});
+  if (r->dm && r->with) avatar_here(face, r->with, ground_at(light_who(i->room), 0), 1);
+  az_hot(face, CARD, 0, can ? say("%s. Edit", r->name) : r->name);
+  y += side + 14;
+  y += kit_words(x + 8, y, w - 16, r->name ? r->name : "", 28, 720, theme.fg, true);
+  int now_ = 0;
+  for (int k = 0; !r->dm && c->count <= 64 && k < c->count; k++) now_ += here(c->all[k].id) == HERE_ONLINE;
+  Here is = r->dm && r->with ? here(r->with) : HERE_UNKNOWN;
+  const char *under = r->dm ? is == HERE_ONLINE ? "Online" : is == HERE_AWAY ? "Away" : NULL : now_ > 1 ? say("%d members, %d online", r->members, now_) : r->members == 1 ? "1 member" : say("%d members", r->members);
+  if (under) y += 2 + kit_words(x, y + 2, w, under, 15, 400, theme.muted, true);
+  if (r->topic && *r->topic) {
+    float tw = minf(w - 24, 320);
+    uint64_t is_ = aza_hash(aza_str(r->topic)) ^ (uint64_t)(tw * 8) << 32 ^ (uint64_t)(text_scale * 64) << 2 ^ i->whole;
+    if (!i->topic || i->topic_is != is_) az_rich_drop(i->topic), i->topic = rich_of(r->topic, NULL, NULL, (AzSet){.size = sized(15), .weight = 400, .width = tw, .lines = i->whole ? 0 : 3, .align = TEXT_CENTER}), i->topic_is = is_;
+    Vec2 size = az_rich_size(i->topic);
+    y += 10;
+    az_hot((Rect){mid - tw / 2, y - 4, tw, size.y + 8}, WHOLE, 0, "What it is about");
+    az_rich_draw(i->topic, mid - size.x / 2, y, &(AzInk){.ink = theme.fg, .link = theme.accent, .name = theme.accent}, 1);
+    az_rich_hots(i->topic, mid - size.x / 2, y, TOPIC_LINK);
+    y += size.y;
   }
-  if (can) az_icon(AZ_RIGHT, x + w - 20, y + high / 2, 12, fade(theme.subtle, .7f));
-  return y + high;
+  y += 18;
+  bool quiet = r->tells == TELLS_NOTHING;
+  struct { AzIcon icon; const char *name; int what; } does[4];
+  int n = 0;
+  if (!r->space) does[n].icon = AZ_SEARCH, does[n].name = "Search", does[n++].what = LOOKS;
+  if (!r->space) does[n].icon = quiet ? AZ_BELL : AZ_BELL_OFF, does[n].name = quiet ? "Unmute" : "Mute", does[n++].what = QUIETS;
+  if (c->invite && !r->dm) does[n].icon = AZ_USER_PLUS, does[n].name = "Add", does[n++].what = ADD;
+  if (r->dm && r->with) does[n].icon = AZ_USER, does[n].name = "Profile", does[n++].what = PROFILE_ROW;
+  if (can) does[n].icon = AZ_PENCIL, does[n].name = "Edit", does[n++].what = EDITS;
+  float gap = 8, wide = minf((w - gap * 3) / 4, 88), high = 46 + sized(12), at = mid - (n * wide + (n - 1) * gap) / 2;
+  for (int k = 0; k < n; k++, at += wide + gap) {
+    float by = 1.5f * az_sprung(does[k].what, 0);
+    Rect b = {at + by, y + by, wide - 2 * by, high - 2 * by};
+    az_fill(b, 20, kit_ground);
+    float lit = az_press(does[k].what, 0);
+    if (lit > .004f) az_fill(b, 20, fade(theme.active, lit));
+    az_icon(does[k].icon, at + wide / 2, y + 21, 20, theme.accent);
+    az_text(at + wide / 2, y + high - 11, does[k].name, (TextStyle){.size = sized(12), .weight = 550, .color = theme.accent, .flags = TEXT_CENTER, .max = wide - 8});
+    az_hot((Rect){at, y, wide, high}, does[k].what, 0, does[k].name);
+  }
+  return n ? y + high : y;
 }
 
 static void search_people(Info *i) {
@@ -259,7 +281,7 @@ static void search_people(Info *i) {
 static float draw_people(Info *i, float x, float y, float w, float h) {
   Crowd *c = i->crowd;
   search_people(i);
-  bool looks = c->in > 8, none = !i->found_count && *i->find, adds = c->invite && !*i->find;
+  bool looks = c->in > 8, none = !i->found_count && *i->find, adds = false;
   float row = maxf(56, sized(16 + 12.5f) * 1.2f + 16), field = 48;
   KitRow add = {.icon = AZ_USER_PLUS, .title = "Add people", .what = ADD, .last = !i->found_count};
   float adding = adds ? kit_row_high(w, &add) : 0, high = (looks ? field : 0) + adding + (none ? 48 + sized(15) : i->found_count * row);
@@ -335,15 +357,24 @@ static float draw_media(Info *i, float x, float y, float w) {
   return y + kit_row(x, y, w, &all, 1);
 }
 
+static const char *const tell_ways[] = {"Default", "All messages", "Mentions only", "Mute"};
+static AzChoice tell_choice(int k) {
+  const Chat *r = now ? room(now->room) : NULL;
+  bool on = r && (int)r->tells == k;
+  return (AzChoice){.icon = on ? AZ_CHECK : (AzIcon)AZ_NONE, .title = tell_ways[k], .ticked = on};
+}
+static void told(int k) { if (now) room_tell(now->room, (Tells)k), az_felt(AZ_TICK); }
+
 static void info_draw(void *of, float w, float h, Rect safe) {
   Info *i = of;
   const Chat *r = room(i->room);
-  az_fill((Rect){0, 0, w, h}, 0, theme.main);
+  ground_draw((Rect){0, 0, w, h}, light_who(i->room), 1);
   if (!r) return;                                             // it was left meanwhile
+  kit_ground = theme.dark ? fade(WHITE, .08f) : WHITE;
   // Asked anew only then: whoever was just taken out is in the engine's list until the server's word of it has come round.
   if (i->adds && az_sheets() <= i->sheets) i->adds = false, crowd_again(i->crowd);
   Crowd *c = i->crowd;
-  float x = MARGIN, wide = w - 2 * MARGIN, y = TOP - i->scroll.at, foot = maxf(h - safe.y - safe.h, az_keyboard());
+  float x = MARGIN, wide = w - 2 * MARGIN, y = TOP + 14 - i->scroll.at, foot = maxf(h - safe.y - safe.h, az_keyboard());
   y = draw_card(i, r, x, y, wide);
 
   // Under it the chat's address, or who it is with: a touch copies it.
@@ -356,15 +387,12 @@ static void info_draw(void *of, float w, float h, Rect safe) {
     y += 44 + GAP;
   } else y += 20;
 
-  static const char *const ways[4] = {"Default", "All messages", "Mentions only", "Mute"};
-  static const Tells means[4] = {TELLS_DEFAULT, TELLS_ALL, TELLS_MENTIONS, TELLS_NOTHING};
   KitRow rows[8];
   int n = 0;
-  for (; n < 4; n++) rows[n] = (KitRow){.icon = AZ_NONE, .title = ways[n], .on = r->tells == means[n], .what = TELLS_ROW, .n = means[n]};
-  if (!r->space) y = info_rows(x, y, wide, "Notifications", rows, n) + 20, y = draw_media(i, x, y, wide) + 20;
+  if (!r->space) y = draw_media(i, x, y, wide) + 20;
 
   n = 0;
-  if (r->dm && r->with) rows[n++] = (KitRow){.icon = AZ_USER, .title = "Profile", .go = true, .what = PROFILE_ROW};
+  if (!r->space) rows[n++] = (KitRow){.icon = AZ_BELL, .title = "Notifications", .value = tell_ways[r->tells], .go = true, .what = TELLS_ROW};
   bool encrypts = c->can[NEEDS_LOCK] && !r->encrypted && !r->space;
   if (c->can[NEEDS_JOIN] || c->can[NEEDS_READ] || encrypts) rows[n++] = (KitRow){.icon = AZ_LOCK, .title = "Access", .go = true, .what = ACCESS};
   if (n) y = info_rows(x, y, wide, NULL, rows, n) + 20;
@@ -374,8 +402,10 @@ static void info_draw(void *of, float w, float h, Rect safe) {
   y = info_rows(x, y, wide, NULL, rows, 1) + 24;
 
   // It goes under the grabber without its words crossing it.
-  az_gradient((Rect){0, 0, w, 24}, 0, theme.main, fade(theme.main, 0), 0, 1);
+  Color top = ground_at(light_who(i->room), 0);
+  az_gradient((Rect){0, 0, w, 24}, 0, top, fade(top, 0), 0, 1);
   az_scroll_area(&i->scroll, (Rect){0, 0, w, h}, y + i->scroll.at + foot - h);
+  kit_ground = (Color){};
 }
 
 void open_info(const char *id) {
@@ -699,7 +729,17 @@ static void act(AzHot h, float x, float y) {
       break;
     }
     case ADDRESS: host_copy(r->dm ? r->with : r->alias), az_felt(AZ_TICK), az_say("Copied", NULL, NULL); break;
-    case TELLS_ROW: az_felt(AZ_TICK), room_tell(i->room, (Tells)h.n); break;
+    case TELLS_ROW: open_choices(&(AzChoices){.title = "Notifications", .detail = r->name, .count = 4, .at = tell_choice, .did = told}); break;
+    case QUIETS: az_felt(AZ_TICK), room_tell(i->room, r->tells == TELLS_NOTHING ? TELLS_DEFAULT : TELLS_NOTHING); break;
+    case EDITS: open_edit(i); break;
+    case WHOLE: i->whole = !i->whole; break;
+    case LOOKS: {
+      char id[256];
+      az_copy_text(id, sizeof id, i->room);
+      az_sheet_close_all(false);
+      open_room_search(id);
+      break;
+    }
     case PROFILE_ROW: open_member(i->room, r->with); break;
     case ACCESS: az_scroll_reset(&i->access), shows(i, (AzSheetPage){.name = "Access", .draw = access_draw, .high = access_high}); break;
     case MEDIA_ALL: open_media(i); break;
