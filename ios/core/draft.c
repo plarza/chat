@@ -25,6 +25,7 @@ enum { SAVED_AFTER = 256 };                                   // ms after the la
 typedef struct {
   char *id, *txn;                                             // the name it went out under; the engine's for it, once its row was seen
   char *path, *file;                                          // what was kept: its name in the folder, and all of it as put_file says it
+  char *words;                                                // what was written with it, as it was sent; or NULL
   int64_t bytes;
   bool here;                                                  // sent since the app began: the engine has it in memory
 } Went;
@@ -292,7 +293,7 @@ static void save(void) {
       for (size_t j = 0; j < k->went.count; j++) {
         const Went *g = k->went.items + j;
         aza_json_open(&o);
-        put_text(&o, "id", g->id), put_text(&o, "txn", g->txn), put_int(&o, "bytes", g->bytes), aza_json_key(&o, "file"), aza_json_put_raw(&o, aza_str(g->file));
+        put_text(&o, "id", g->id), put_text(&o, "txn", g->txn), put_int(&o, "bytes", g->bytes), put_text(&o, "words", g->words), aza_json_key(&o, "file"), aza_json_put_raw(&o, aza_str(g->file));
         aza_json_close(&o);
       }
       aza_json_close_list(&o);
@@ -469,7 +470,7 @@ static void begun(void) {
       AzaBuf b = {};
       aza_json_put(&(AzaJsonOut){.buf = &b}, f);
       AZA_PUSH(&k->went, ((Went){.id = aza_text(aza_str(text_at(g, "id"))), .txn = aza_text(aza_str(text_at(g, "txn"))), .path = aza_text(aza_str(text_at(f, "path"))), .file = b.at,
-                                 .bytes = aza_json_int(aza_json_get(g, "bytes"), 0)}));
+                                 .bytes = aza_json_int(aza_json_get(g, "bytes"), 0), .words = aza_text(aza_str(text_at(g, "words")))}));
     }
     const AzaJson *files = aza_json_get(one, "files");
     if (!files || !files->count) continue;
@@ -485,7 +486,7 @@ static void begun(void) {
   if (moves_in || another || written) save();
 }
 
-static void went_free(Went *g) { free(g->id), free(g->txn), free(g->path), free(g->file); }
+static void went_free(Went *g) { free(g->id), free(g->txn), free(g->path), free(g->file), free(g->words); }
 // An account's, on the disk: those of others stay, with their files. Also of one that wasn't opened since the app began (`id` NULL): the file says whose it is. And if
 // what was to be written last couldn't be, the file still speaks of whoever was there before: then theirs stays, and this one's is among the others.
 static void forget_it(void *id) {
@@ -606,14 +607,16 @@ static Kept *kept_in(const char *room, const char *root) {
   aza_free(&key);
   return k;
 }
-void draft_file_went(const char *room, const char *root, const Attachment *a) {
+void draft_file_went(const char *room, const char *root, const Attachment *a, const char *words) {
   if (!a->path) return;
   Kept *k = kept_in(room, root);
   AzaBuf file = {}, name = {};
   put_file(&(AzaJsonOut){.buf = &file}, a);
   file_name(&name, a);
-  AZA_PUSH(&k->went, ((Went){.id = aza_text(aza_str(a->id)), .path = name.at, .file = file.at, .bytes = a->bytes, .here = true}));
+  AZA_PUSH(&k->went, ((Went){.id = aza_text(aza_str(a->id)), .path = name.at, .file = file.at, .words = words && *words ? aza_text(aza_str(words)) : NULL, .bytes = a->bytes, .here = true}));
 }
+static void words_back(Draft *d, const char *text);
+static char *names_back(Draft *d, const char *text);
 void drafts_meet(Talk *t, const Items *rows) {
   begun();
   Kept *k = NULL;
@@ -641,8 +644,17 @@ void drafts_meet(Talk *t, const Items *rows) {
     other = true;
     if (back) {
       AzaArena arena = {};
-      file_returns(k, aza_json_read(&arena, aza_str(gone.file), NULL));
+      const AzaJson *f = aza_json_read(&arena, aza_str(gone.file), NULL);
+      file_returns(k, f);
+      const char *name = text_at(f, "name");
+      say_problem(say("%s wasn’t sent. It’s back in your draft", name && *name ? name : "Your file"));   // or it would only jump back, and nobody knew why
       aza_arena_free(&arena);
+      if (gone.words) {
+        char *text = names_back(&k->d, gone.words);
+        words_back(&k->d, text);
+        free(text);
+      }
+      az_wake();
     } else {
       AzaBuf path = {};
       file_path(&path, aza_str(gone.path));
@@ -947,22 +959,25 @@ void draft_send_gif(Draft *d, Talk *t, const char *url, const char *name, int w,
 }
 
 // What couldn't go is there again, before whatever was written since.
+static void words_back(Draft *d, const char *text) {
+  AzaBuf b = {};
+  aza_add_text(&b, text);
+  int moved = (int)b.length;
+  if (d->text && *d->text) aza_add_byte(&b, '\n'), aza_add_text(&b, d->text), moved++;
+  if (!d->edit) {
+    bool had = d->text && *d->text;
+    d->from = had ? d->from + moved : moved, d->to = had ? d->to + moved : moved;
+  }
+  set(&d->text, aza_all(&b));
+  aza_free(&b);
+  d->room_mention = names_room(draft_text(d));
+}
 void draft_back(const char *room, const char *root, Job *j) {
   Draft *d = draft(room, root);
   if (!j->begun && !blank(j->words.text)) {
-    AzaBuf b = {};
-    aza_add_text(&b, j->words.text);
-    int moved = (int)b.length;
-    if (d->text && *d->text) aza_add_byte(&b, '\n'), aza_add_text(&b, d->text), moved++;
-    if (!d->edit) {
-      bool had = d->text && *d->text;
-      d->from = had ? d->from + moved : moved, d->to = had ? d->to + moved : moved;
-    }
-    set(&d->text, aza_all(&b));
-    aza_free(&b);
+    words_back(d, j->words.text);
     for (size_t i = 0; i < j->words.emotes.count; i++) pair_put(&d->emotes, &d->emote_count, j->words.emotes.items[i].a, j->words.emotes.items[i].b, false);
     for (size_t i = 0; i < j->words.mentions.count; i++) pair_put(&d->mentions, &d->mention_count, j->words.mentions.items[i].a, j->words.mentions.items[i].b, false);
-    d->room_mention = names_room(draft_text(d));
   }
   if (!j->begun && j->reply && !d->reply && !d->edit) d->reply = j->reply, j->reply = NULL;
   if (j->file_count) {

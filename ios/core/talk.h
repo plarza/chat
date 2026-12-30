@@ -192,6 +192,6 @@ void talk_ask(const Talk *t, const char *method, const char *more, bool loud);  
 
 void draft_back(const char *room, const char *root, Job *j);  // what couldn't go; takes its files, words and reply
 void draft_file_gone(const Attachment *a);                   // nobody wants it: what was kept of it, in case the app ends, goes
-void draft_file_went(const char *room, const char *root, const Attachment *a);   // the engine has it: that is kept until its event has an id
+void draft_file_went(const char *room, const char *root, const Attachment *a, const char *words);   // words: what went with it, as it was sent, or NULL. The engine has it: that is kept until its event has an id
 void drafts_meet(Talk *t, const Items *rows);                 // which of those have one by now, and which will never go: they come back
 void drafts_read(void);                                       // without the lock: their file, before somebody needs it

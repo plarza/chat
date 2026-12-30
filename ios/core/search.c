@@ -95,8 +95,7 @@ static Page page_of(const ChatBytes *bytes) {
         strcpy(kept, still);
         free(still);
         h->still = kept;
-        aza_snap_also(h, kept);
-        aza_snap_drop(kept);
+        aza_snap_also(h, kept);                               // which has it from here
       }
   }
   return p;

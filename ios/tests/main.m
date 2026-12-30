@@ -214,16 +214,16 @@ static void does(NSString *line) {
   else if (IS("state")) fake_state(w[1].UTF8String, from(2).UTF8String), fake_settle(), run(.05);
   else if (IS("fail")) fake_fail(w[1].UTF8String, from(2).UTF8String);
   else if (IS("did")) printf("%s", fake_did), fake_did_clear();
+  else if (IS("asked")) {                                     // what is made on other threads takes as long as the machine lets it
+    for (int i = 0; i < 4096 && !strstr(fake_did, rest_of); i++) frame(1 / 120.f, false, nil, NULL, NULL), fake_settle(), usleep(8000);
+    if (!strstr(fake_did, rest_of)) printf("the engine was never asked “%s”\n", rest_of), wrong++;
+  }
 #endif
   else if (IS("grows")) {                                     // NAME FRAMES TEXT: the field has it, and each frame from then on
     const char *t = from(3).UTF8String;
     int n = (int)strlen(t);
     az_lock(), az_editor_text("write", t, n, n), az_editor_changed("write", t, n, n), az_unlock();
     for (int i = 0; i < (int)num(2); i++) draws_into([NSString stringWithFormat:@"%@-%03d", w[1], i]);
-  }
-  else if (IS("asked")) {                                     // what is made on other threads takes as long as the machine lets it
-    for (int i = 0; i < 4096 && !strstr(fake_did, rest_of); i++) frame(1 / 120.f, false, nil, NULL, NULL), fake_settle(), usleep(8000);
-    if (!strstr(fake_did, rest_of)) printf("the engine was never asked “%s”\n", rest_of), wrong++;
   }
   else if (IS("still")) az_still = true;
   else if (IS("gives")) { for (host_gives_count = 0; host_gives_count + 1 < (int)w.count && host_gives_count < 16; host_gives_count++) host_gives[host_gives_count] = strdup(w[host_gives_count + 1].UTF8String); }

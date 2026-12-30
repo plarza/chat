@@ -270,7 +270,7 @@ static bool still_there(Job *j) {
   return false;
 }
 static void file_out(Job *j, int f, bool went) {
-  if (went) draft_file_went(j->box->room, j->box->root, j->files[f]); else draft_file_gone(j->files[f]);
+  if (went) draft_file_went(j->box->room, j->box->root, j->files[f], f || j->begun ? NULL : j->says); else draft_file_gone(j->files[f]);
   attach_free(j->files[f]);
   memmove(j->files + f, j->files + f + 1, (size_t)(--j->file_count - f) * sizeof *j->files);
   if (!f) j->begun = true;                                    // the words were its

@@ -158,7 +158,12 @@ void kit_ring(float x, float y, float size, float part, float a) {
 }
 void kit_still(Rect r, const char *source, bool video, float round, float a) {
   if (!source || a <= 0) return;
-  az_photo(say("still:%s", source), r, &(AzPhoto){.round = AZ_ROUND(round), .alpha = a, .ground = theme.raised, .still = true});
+  // What lies on the phone is there at once, but only of pictures that were seen before, and it is small: a larger square, or one of a picture nobody has opened yet,
+  // is the picture itself, with that one first.
+  const char *small = say("still:%s", source);
+  AzPhoto how = {.round = AZ_ROUND(round), .alpha = a, .ground = theme.raised, .still = true};
+  if (r.w <= 64 && !az_photo_failed(small)) az_photo(small, r, &how);
+  else how.small = small, az_photo(say("media:%s", source), r, &how);
   az_stroke(r, round, .5f, fade(theme.line, a));
   if (!video) return;
   float x = r.x + r.w / 2, y = r.y + r.h / 2, size = maxf(7, r.w * .34f);

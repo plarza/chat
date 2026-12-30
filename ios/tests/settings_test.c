@@ -126,6 +126,8 @@ static void verifying(void) {
   CHECK(step() == TRUST_ASKING && asked("requestVerification") == 1);
   fake_did_clear();
   az_lock(), az_back(), az_unlock(), run(.8);
+  CHECK(!asked("cancelVerification") && step() == TRUST_ASKING);   // a swipe too far costs nothing: it asks
+  tap("Stop"), run(.8);
   CHECK(asked("cancelVerification") == 1 && step() == TRUST_NONE);
 
   // How it can end.
@@ -167,7 +169,7 @@ static void keys(void) {
   tap("Done");
   CHECK(key_made()->key);                                     // it wasn't copied yet: gone would be gone
   tap("Copy");
-  CHECK(strstr(host_did, "copy EsTb"));
+  CHECK(strstr(host_did, "copy secret"));                      // which doesn't stay on the clipboard
   tap("Done"), run(.6);
   CHECK(!key_made()->key && !az_menu_has("key") && az_menu_has("security"));
 
