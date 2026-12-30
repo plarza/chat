@@ -47,9 +47,12 @@ static void warm(void) {
 }
 
 static void take_shared(void);
+static void clear_incoming(void);
 static void ended(void) {                                     // what was meant for that account, and whom it wrote to
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ inbox_discard(); });
-  host_forget(NULL);
+  bool keeps = you_keeps();                                   // the server ended the session and the same person will be back: what was shared waits for them
+  if (!keeps) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ inbox_discard(); });
+  clear_incoming();
+  if (!keeps) host_forget(NULL);
   host_clear(NULL);
 }
 
@@ -57,6 +60,7 @@ static void begin(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
     warm();
+    clear_incoming();
     chat_start();
     system_start();
     az_lock();
@@ -72,6 +76,12 @@ static void begin(void) {
 
 // ---- what the share sheet left
 
+// It lies in the inbox until it is in a draft: an app that ends in between brings it again.
+static void taken(void *of) {
+  Shared *s = CFBridgingRelease(of);
+  if (you_keeps()) return inbox_back(s);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ inbox_done(s); });
+}
 static void take_shared(void) {
   static dispatch_queue_t one;
   static dispatch_once_t once;
@@ -81,23 +91,22 @@ static void take_shared(void) {
     bool may = you()->are == YOU_READY && host_shared;        // signed out, it waits for you to sign in
     az_unlock();
     if (!may) return;
-    for (Shared *s in inbox_waiting()) @autoreleasepool {
+    for (Shared *s in inbox_new()) @autoreleasepool {
       NSMutableArray<NSURL *> *files = [NSMutableArray array];
       NSMutableArray<NSString *> *lost = [NSMutableArray array];
       for (NSString *name in s.files) {
         NSString *shown = inbox_name(name);
-        NSURL *file = own([s.folder URLByAppendingPathComponent:name], shown);
+        NSURL *file = own_copy([s.folder URLByAppendingPathComponent:name], shown);
         if (file) [files addObject:file];
         else [lost addObject:shown];
       }
-      // Gone before it is handed over: whatever goes wrong from here on, it can't turn up twice.
-      [NSFileManager.defaultManager removeItemAtURL:s.folder error:NULL];
       const char **paths = calloc(files.count + 1, sizeof *paths);
       for (NSUInteger i = 0; i < files.count; i++) paths[i] = files[i].fileSystemRepresentation;
       with_lock(^{
-        if (you()->are != YOU_READY) return;
+        if (you()->are != YOU_READY) return inbox_back(s);
         for (NSString *name in lost) say_problem(say("Couldn’t read %s", name.UTF8String));
-        if (files.count || s.text.length) host_shared(&(HostShared){.room = s.room.UTF8String, .text = s.text.UTF8String, .files = paths, .file_count = (int)files.count});
+        if (files.count || s.text.length) host_shared(&(HostShared){.room = s.room.UTF8String, .text = s.text.UTF8String, .files = paths, .file_count = (int)files.count, .taken = taken, .of = (void *)CFBridgingRetain(s)});
+        else inbox_done(s);
       });
       free(paths);
     }
@@ -126,14 +135,19 @@ NSURL *own(NSURL *file, NSString *name) {
   NSFileManager *m = NSFileManager.defaultManager;
   return [m moveItemAtURL:file toURL:to error:NULL] || [m copyItemAtURL:file toURL:to error:NULL] ? to : nil;   // on one disk a copy costs nothing either
 }
-// Those nobody took, or whose message was never sent.
-static void clear_old(void) {
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
-    NSFileManager *m = NSFileManager.defaultManager;
-    for (NSURL *f in [m contentsOfDirectoryAtURL:incoming() includingPropertiesForKeys:@[NSURLCreationDateKey] options:0 error:NULL]) {
-      NSDate *made;
-      if ([f getResourceValue:&made forKey:NSURLCreationDateKey error:NULL] && -made.timeIntervalSinceNow > 1 << 17) [m removeItemAtURL:f error:NULL];   // a day and a half
-    }
+NSURL *own_copy(NSURL *file, NSString *name) {
+  NSNumber *plain;
+  if (![file getResourceValue:&plain forKey:NSURLIsRegularFileKey error:NULL] || !plain.boolValue) return nil;
+  NSURL *to = own_place(name);
+  return to && [NSFileManager.defaultManager copyItemAtURL:file toURL:to error:NULL] ? to : nil;
+}
+// Other people's words and pictures lie in them, opened: nothing of it stays over a start or an account. A draft has files of its own.
+static void clear_incoming(void) {
+  NSURL *all = incoming().URLByDeletingLastPathComponent;
+  rename(incoming().fileSystemRepresentation, [all URLByAppendingPathComponent:[@"in-gone-" stringByAppendingString:NSUUID.UUID.UUIDString]].fileSystemRepresentation);   // at once: what comes from now on is new
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:all.path error:NULL])
+      if ([name hasPrefix:@"in-gone-"]) [NSFileManager.defaultManager removeItemAtURL:[all URLByAppendingPathComponent:name] error:NULL];
   });
 }
 
@@ -291,7 +305,6 @@ static void take_over(UIApplication *a) {
   begin();
   take_over(a);
   push_start();
-  clear_old();
   // Started without a window, to answer a notification: what stays open then is closed again. Whether it is so can't be asked: until there is a window the app is
   // always said to be in the background.
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, LATE_S * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ app_unseen(); });

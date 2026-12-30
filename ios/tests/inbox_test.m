@@ -44,6 +44,14 @@ int main(int argc, char **argv) {
     assert([all[0].folder.lastPathComponent isEqual:early.lastPathComponent] && [all[1].folder.lastPathComponent isEqual:late.lastPathComponent]);
     assert(![m fileExistsAtPath:old.path]);
     assert([inbox_name(@"1-a-b.jpg") isEqual:@"a-b.jpg"] && [inbox_name(@"12-x") isEqual:@"x"] && [inbox_name(@"x") isEqual:@""]);
+    // Given out once, and there until it is in a draft: the next start finds it again.
+    NSArray<Shared *> *new = inbox_new();
+    assert(new.count == 2 && !inbox_new().count && inbox_waiting().count == 2);
+    inbox_back(new[1]);
+    assert(inbox_new().count == 1);
+    inbox_done(new[0]);
+    all = inbox_waiting();
+    assert(all.count == 1 && [all[0].text isEqual:@"late"]);
     inbox_discard();
     assert(![m fileExistsAtPath:inbox_root.path]);
     puts("inbox: good");

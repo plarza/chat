@@ -41,6 +41,8 @@ static void swipe(float x, float y, float by) {
   az_lock(), app.touch(AZ_UP, x + by, y, now), az_unlock();
   run(.8);
 }
+static int takes;
+static void took(void *of) { takes++; }
 int main(int argc, char **argv) {
   @autoreleasepool {
     NSData *font = [NSData dataWithContentsOfFile:[@(getenv("ENGINE")) stringByAppendingPathComponent:@"assets/SF.ttf"]];
@@ -80,22 +82,24 @@ int main(int argc, char **argv) {
     CHECK(strstr(keep_text("drafts") ?: [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"drafts"] description].UTF8String ?: "half a", "half a"));
 
     // Shared to a chat: after what is there already, and it opens. Shared to Chat: it asks, and nothing is lost by a second one that comes meanwhile.
-    DO(host_shared(&(HostShared){.room = ONE, .text = "https://example.org"}));
+    DO(host_shared(&(HostShared){.room = ONE, .text = "https://example.org", .taken = took}));
+    CHECK(takes == 1);                                        // it is in the draft: only now may it go from where it lay
     CHECK(!strcmp(here_now(), ONE));
     az_lock();
     CHECK(!strcmp(draft_text(draft(ONE, NULL)), "half a sentence\nhttps://example.org"));
     az_unlock();
-    DO(host_shared(&(HostShared){.text = "first"}));
+    DO(host_shared(&(HostShared){.text = "first", .taken = took}));
     CHECK(!*here_now() && az_sheets() == 1);
-    DO(host_shared(&(HostShared){.text = "second"}));
-    CHECK(az_sheets() == 1);
+    DO(host_shared(&(HostShared){.text = "second", .taken = took}));
+    CHECK(az_sheets() == 1 && takes == 1);                    // nobody has said to whom yet
     DO(share_to(TWO));
+    CHECK(takes == 3);
     CHECK(!strcmp(here_now(), TWO) && az_sheets() == 0);
     az_lock();
     CHECK(!strcmp(draft_text(draft(TWO, NULL)), "first\nsecond"));
     az_unlock();
     const char *missing[] = {"/nowhere/at/all.pdf"};
-    DO(host_shared(&(HostShared){.room = ONE, .files = missing, .file_count = 1}));   // it can't be read: that is said, and no chat opens for nothing
+    DO(host_shared(&(HostShared){.room = ONE, .files = missing, .file_count = 1, .taken = took}));   // it can't be read: that is said, and no chat opens for nothing
     CHECK(!strcmp(here_now(), TWO));
 
     // Everything that lies over the pages goes when one goes somewhere.

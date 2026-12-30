@@ -22,8 +22,9 @@ UIViewController *app_top(void);                              // the uppermost, 
 bool app_in_front(void);
 void app_unseen(void);                                        // if there never was a window nobody is here: the account is told so, and closed once nothing needs it
 void app_present(UIViewController *v);
-NSURL *own_place(NSString *name);                             // for a file of that name, in a folder of its own that is cleared away in time
+NSURL *own_place(NSString *name);                             // for a file of that name, in a folder of its own. Gone with the next start, and with the account
 NSURL *own(NSURL *file, NSString *name);                      // the file itself moved there, or copied where it can't be; nil: it can't be read
+NSURL *own_copy(NSURL *file, NSString *name);                 // where it has to stay as well
 // ---- system.m
 void system_start(void);
 void light_window(UIWindow *w);                               // as host_light last said

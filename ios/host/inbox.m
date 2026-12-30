@@ -52,6 +52,24 @@ NSArray<Shared *> *inbox_waiting(void) {
   return out;
 }
 
+static NSMutableSet<NSString *> *given;
+NSArray<Shared *> *inbox_new(void) {
+  NSMutableArray<Shared *> *out = [NSMutableArray array];
+  @synchronized(Shared.class) {
+    given = given ?: [NSMutableSet set];
+    for (Shared *s in inbox_waiting()) {
+      if ([given containsObject:s.folder.lastPathComponent]) continue;
+      [given addObject:s.folder.lastPathComponent];
+      [out addObject:s];
+    }
+  }
+  return out;
+}
+void inbox_back(Shared *s) {
+  @synchronized(Shared.class) { [given removeObject:s.folder.lastPathComponent]; }
+}
+void inbox_done(Shared *s) { [NSFileManager.defaultManager removeItemAtURL:s.folder error:NULL]; }
+
 NSString *inbox_name(NSString *kept) {
   NSRange dash = [kept rangeOfString:@"-"];
   return dash.length ? [kept substringFromIndex:NSMaxRange(dash)] : @"";

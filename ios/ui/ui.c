@@ -128,6 +128,10 @@ void go_thread(const char *room_, const char *root) {
   free(id), free(first);
   az_wake();
 }
+void go_here(const char *event) {
+  void *top = on_top();
+  if (top && event) talk_page_go(top, event);
+}
 static void one_back(void) {
   if (!stack || az_stack_count(stack) < 2) return;
   az_type_end();
@@ -155,13 +159,14 @@ void ui_over(const Over *o) {
 
 // ==== what the share sheet left ====================================================================
 
-typedef struct { char *room, *text; Attachment **files; int count, waits; bool over; } Arrival;   // over: the account it came for has ended
+typedef struct { char *room, *text; Attachment **files; int count, waits; bool over; void (*taken)(void *of); void *of; } Arrival;   // over: the account it came for has ended
 typedef struct { Arrival *of; int at; char *name; } Coming;
 static AZA_LIST(Arrival *) reading, unaddressed;
 
 static void arrival_free(Arrival *a) {
   for (int i = 0; i < a->count; i++)
     if (a->files[i]) attach_free(a->files[i]);
+  if (a->taken) a->taken(a->of);
   free(a->room), free(a->text), free(a->files), free(a);
 }
 static void puts_in(Arrival *a, const char *room_) {
@@ -178,6 +183,7 @@ static void puts_in(Arrival *a, const char *room_) {
     draft_set(d, all, (int)strlen(all), (int)strlen(all));
     free(all);
   }
+  drafts_flush();                                             // kept there, before it is gone from where it lay
   arrival_free(a);
 }
 static void arrived(Arrival *a) {
@@ -210,7 +216,7 @@ static void file_read(void *of, Attachment *file) {
 }
 static void shared(const HostShared *s) {
   Arrival *a = aza_alloc(sizeof *a);
-  *a = (Arrival){.room = s->room && *s->room ? strdup(s->room) : NULL, .text = s->text ? strdup(s->text) : NULL, .count = s->file_count, .waits = s->file_count + 1};
+  *a = (Arrival){.room = s->room && *s->room ? strdup(s->room) : NULL, .text = s->text ? strdup(s->text) : NULL, .count = s->file_count, .waits = s->file_count + 1, .taken = s->taken, .of = s->of};
   a->files = AZA_ARRAY(Attachment *, s->file_count + 1);
   AZA_PUSH(&reading, a);
   for (int i = 0; i < s->file_count; i++) {

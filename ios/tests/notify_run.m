@@ -4,6 +4,9 @@
 //   SIM=<udid> REAL=1 tests/notify.sh     with the engine itself, on the account that is signed in there: the app's Keychain, its store. NOTIFY="!room $event": a message of it
 // Says what would be shown, and how much memory that took at the worst: iOS gives 24 MB.
 #include "host.h"
+#ifndef REAL
+#include "fake.h"
+#endif
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
 #import <mach/mach.h>
@@ -78,6 +81,22 @@ int main(void) {
     for (int i = 0; i < 4; i++) dispatch_group_async(g, dispatch_get_global_queue(0, 0), ^{ if ([fill(two, false).body hasSuffix:@"Sunday?"]) __atomic_add_fetch(&right, 1, __ATOMIC_RELAXED); });
     dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
     IS(right == 4);
+    // The store is opened by one at a time, and each closed before the next.
+    for (const char *p = fake_did, *was = ""; (p = strpbrk(p, "oc")); p++) {
+      bool opens = !strncmp(p, "open", 4), closes = !strncmp(p, "close", 5);
+      if (!opens && !closes) continue;
+      IS(!(opens && !strncmp(was, "open", 4)));
+      was = p, p += 3;
+    }
+    // Too slow: it leaves by itself, with the store closed before iOS hears of it. Each step takes .7 s, and after 1 it goes.
+    fake_delay = .7;
+    fake_did_clear();
+    double began = CFAbsoluteTimeGetCurrent();
+    UNNotificationContent *slow = fill(two, false);
+    double took = CFAbsoluteTimeGetCurrent() - began - .3;
+    printf("slow: \"%s\" after %.1f s\n", slow.body.UTF8String, took);
+    IS(took > 1.6 && took < 4 && strstr(fake_did, "close"));
+    fake_delay = 0;
     signed_in = false;
     IS([fill(two, false).body isEqual:@"New message"]);
     printf("notify: good; %.1f MB at most, %.1f of them before anything was done\n", most(), before);

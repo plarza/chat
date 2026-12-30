@@ -16,6 +16,9 @@
 NSURL *inbox_folder(void);                                    // a new one; nil: there is nowhere to
 bool inbox_finish(Shared *s);                                 // last of all: a folder without share.json isn't finished
 NSArray<Shared *> *inbox_waiting(void);                       // oldest first. After an hour it is dropped: turning up in a message that late would be a surprise
+NSArray<Shared *> *inbox_new(void);                           // of those, what wasn't given out yet since the app was started
+void inbox_back(Shared *s);                                   // nobody could take it: it is new again
+void inbox_done(Shared *s);                                   // it is where it belongs
 NSString *inbox_name(NSString *kept);                         // without its number
 void inbox_discard(void);
 extern NSURL *inbox_root;                                     // for tests: elsewhere than in the app group

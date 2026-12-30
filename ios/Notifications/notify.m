@@ -11,6 +11,9 @@
 #import <mach/mach.h>
 #import <os/log.h>
 
+#ifndef LEAVE_S
+#define LEAVE_S 16                                            // of iOS's thirty seconds. The rest is for closing the store
+#endif
 enum { FACE = 128, FACE_MS = 2048 };                          // a sender's picture: pixels a side, and how long is waited for one that isn't on the phone
 
 @interface NotificationService : UNNotificationServiceExtension
@@ -24,7 +27,7 @@ enum { FACE = 128, FACE_MS = 2048 };                          // a sender's pict
 @property(nonatomic, strong) NSData *face;
 @property(nonatomic) ChatEngine *engine;
 @property(nonatomic) uint64_t began;
-@property(nonatomic) bool filled, faced, shown;
+@property(nonatomic) bool filled, faced, shown, late, leaves;   // late: nothing is asked for any more; leaves: its store is being closed
 @end
 @implementation Filling
 @end
@@ -75,6 +78,9 @@ static void show(Filling *f) {                                // once: what is t
   f.show(f.filled ? from_person(f) : f.content);
   os_log(OS_LOG_DEFAULT, "a notification was %{public}s after %llu ms, with %.1f MB at most", f.filled ? "filled in" : "left as it came", (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - f.began) / 1000000, most_memory());
   [waiting removeObject:f];
+}
+static void through(Filling *f) {                             // its store is closed, or never was open: only then may the next one open it
+  show(f);
   if (now == f) now = nil;
   next();
 }
@@ -82,13 +88,16 @@ static void show(Filling *f) {                                // once: what is t
 static void closed(void *of, const ChatProblem *problem, ChatBytes *answer) {
   Filling *f = CFBridgingRelease(of);
   chat_bytes_drop(answer);
-  dispatch_async(line(), ^{ show(f); });
+  dispatch_async(line(), ^{ through(f); });
 }
 static void leave(Filling *f) {                               // the files first, then the answer
+  if (f.leaves) return;
+  f.leaves = true;
+  f.faced = true;
   ChatEngine *e = f.engine;
   f.engine = NULL;
   if (e) chat_close(e, closed, (void *)CFBridgingRetain(f));
-  else show(f);
+  else through(f);
 }
 
 static void faced(void *of, const ChatProblem *problem, ChatBytes *bytes, const char *kind) {
@@ -121,7 +130,7 @@ static void told(void *of, const ChatProblem *problem, ChatBytes *answer) {
     }
     aza_arena_free(&arena);
     chat_bytes_drop(answer);
-    if (!face || !f.engine) return leave(f);
+    if (!face || f.late) return leave(f);
     ChatBytes *here = chat_preview(f.engine, face.UTF8String);   // most who write have one on the phone
     if (here) {
       f.face = [NSData dataWithBytes:chat_bytes_at(here) length:chat_bytes_length(here)];
@@ -142,7 +151,7 @@ static void opened(void *of, const ChatProblem *problem, ChatEngine *engine) {
   Filling *f = CFBridgingRelease(of);
   dispatch_async(line(), ^{
     f.engine = engine;
-    if (!engine || f.shown) return leave(f);                  // iOS lost patience meanwhile: only closed again
+    if (!engine || f.late) return leave(f);                   // too late: only closed again
     NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"roomId": f.room, @"eventId": f.event} options:NSJSONWritingWithoutEscapingSlashes error:NULL];
     chat_call(engine, "notification", [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String, told, (void *)CFBridgingRetain(f));
   });
@@ -173,7 +182,15 @@ static bool begin(Filling *f) {                               // the account the
 static void next(void) {
   if (now || !waiting.count) return;
   now = waiting[0];
-  if (!begin(now)) show(now);
+  if (!begin(now)) leave(now);
+}
+
+// Time to go: whatever is asked is left alone, and what is known by then is what is said. One whose turn never came says what the push said.
+static void hurry(Filling *f) {
+  if (f.shown || f.late) return;
+  f.late = true;
+  if (now != f) show(f);
+  else if (f.engine) leave(f);                                // or it is being opened, or closed: then it goes on from there by itself
 }
 
 @implementation NotificationService {
@@ -192,15 +209,13 @@ static void next(void) {
     [waiting addObject:f];
     next();
   });
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, LEAVE_S * NSEC_PER_SEC), line(), ^{ hurry(f); });
 }
-// Out of time: what is there now shows. The store is closed behind it.
+// Out of time altogether: the closing took longer than all that was left for it. What is there now shows.
 - (void)serviceExtensionTimeWillExpire {
   Filling *f = _filling;
   dispatch_sync(line(), ^{
-    ChatEngine *e = f.engine;
-    f.engine = NULL;
-    f.faced = true;
-    if (e) chat_close(e, closed, (void *)CFBridgingRetain(f));
+    hurry(f);
     show(f);
   });
 }

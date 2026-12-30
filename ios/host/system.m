@@ -1,8 +1,10 @@
 // Small things only the system does: opening, copying, sharing, saving, looking at files, the icon, light and dark, what the hand feels, time in the background, and
 // whom you write to.
 #import "here.h"
+#include "opens.h"
 #define Rect AzRect
 #include "media.h"
+#include "pages.h"
 #include "photo.h"
 #undef Rect
 #import "view.h"
@@ -12,6 +14,7 @@
 #import <Photos/Photos.h>
 #import <QuickLook/QuickLook.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <os/log.h>
 
 static void say_wrong(NSString *what) { with_lock(^{ say_problem(what.UTF8String); }); }
 static void say_done(NSString *what) {
@@ -23,16 +26,31 @@ static void say_done(NSString *what) {
 
 // ---- open, copy, share
 
-void host_open(const char *url) {
-  NSURL *u = [NSURL URLWithString:words(url) ?: @""];
-  if (!u) return say_problem("That link can’t be opened");
+static void open_it(NSURL *u) {
   on_main(^{ [UIApplication.sharedApplication openURL:u options:@{} completionHandler:^(BOOL ok) { if (!ok) say_wrong(@"No app here opens that link"); }]; });
 }
-void host_open_settings(void) { host_open(UIApplicationOpenSettingsURLString.UTF8String); }
+static void asked(void *of, bool yes) {
+  NSURL *u = CFBridgingRelease(of);
+  if (yes) open_it(u);
+}
+void host_open(const char *url) {
+  Opens how = opens(url);
+  NSURL *u = how == OPENS_NEVER ? nil : [NSURL URLWithString:words(url) ?: @""];
+  NSString *all = u.absoluteString;                           // letters that only look like others stand in it as they are sent, %D0%B0
+  if (!u || all.length > 960) return with_lock(^{ say_problem("That link can’t be opened"); });   // more isn't shown whole, and what isn't shown isn't asked for
+  if (how == OPENS_AT_ONCE) return open_it(u);
+  with_lock(^{ az_ask(&(AzAsk){.title = "Open this in another app?", .text = all.UTF8String, .yes = "Open", .no = "Cancel", .did = asked, .of = (void *)CFBridgingRetain(u)}); });
+}
+void host_open_settings(void) { open_it([NSURL URLWithString:UIApplicationOpenSettingsURLString]); }
 
 void host_copy(const char *text) {
   NSString *t = words(text) ?: @"";
   on_main(^{ UIPasteboard.generalPasteboard.string = t; });
+}
+// It goes away by itself. His other devices get it as well: a password manager may be there.
+void host_copy_secret(const char *text) {
+  NSString *t = words(text) ?: @"";
+  on_main(^{ [UIPasteboard.generalPasteboard setItems:@[@{UTTypeUTF8PlainText.identifier: t}] options:@{UIPasteboardOptionExpirationDate: [NSDate dateWithTimeIntervalSinceNow:1024]}]; });
 }
 
 void host_share(const char *text_or_path) {
@@ -44,7 +62,10 @@ void host_share(const char *text_or_path) {
     if ([t hasPrefix:@"/"] && [NSFileManager.defaultManager fileExistsAtPath:t]) {
       NSURL *file = [NSURL fileURLWithPath:t];                // whoever asked may let go of it while the sheet is up. A copy costs nothing on one disk
       copy = own_place(file.lastPathComponent);
-      if (!copy || ![NSFileManager.defaultManager copyItemAtURL:file toURL:copy error:NULL]) return say_wrong(@"Couldn’t share that file");
+      if (!copy || ![NSFileManager.defaultManager copyItemAtURL:file toURL:copy error:NULL]) {
+        if (copy) [NSFileManager.defaultManager removeItemAtURL:copy.URLByDeletingLastPathComponent error:NULL];
+        return say_wrong(@"Couldn’t share that file");
+      }
       what = copy;
     } else if (([t hasPrefix:@"https://"] || [t hasPrefix:@"http://"]) && ![t containsString:@" "] && [NSURL URLWithString:t]) what = [NSURL URLWithString:t];
     on_main(^{
@@ -260,21 +281,35 @@ static void felt(AzFelt what) {                               // with the lock, 
 // ---- time in the background
 
 static UIBackgroundTaskIdentifier held;                       // with the lock
-static bool holds;
+static bool holds, up;                                        // up: iOS has said that its time is over
 void host_let_sleep(void) {
   az_lock();
-  if (holds) holds = false, [UIApplication.sharedApplication endBackgroundTask:held];
+  if (holds) {
+    if (up) os_log(OS_LOG_DEFAULT, "closed, after iOS's time was up");
+    holds = up = false;
+    [UIApplication.sharedApplication endBackgroundTask:held];
+  }
   az_unlock();
 }
 void host_hold_awake(void) {
   az_lock();
   if (!holds && UIApplication.sharedApplication) {
-    held = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Closing the store" expirationHandler:^{ host_let_sleep(); }];
+    held = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Closing the store" expirationHandler:^{
+      // Asleep with a file of the group's open the app would be killed (0xdead10cc). So the time isn't given back now, but once the store is closed: session.c does that then.
+      os_log(OS_LOG_DEFAULT, "iOS's time is up, and the store is open");
+      az_lock();
+      up = holds;
+      you_out_of_time();
+      az_unlock();
+    }];
     holds = held != UIBackgroundTaskInvalid;
   }
   az_unlock();
 }
 double host_time_left(void) {
+#ifdef DEBUG
+  if ([NSUserDefaults.standardUserDefaults boolForKey:@"proof.timeless"]) return 1 << 20;   // to see what happens when iOS takes it all the same (tests/out_of_time.sh)
+#endif
   double t = UIApplication.sharedApplication.backgroundTimeRemaining;
   return t < 1 << 20 ? t : 1 << 20;                           // in front it is as long as there is
 }
