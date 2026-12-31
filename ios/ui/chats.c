@@ -834,7 +834,6 @@ static float bar_top(float *field) {
 static void draw_bar(void) {
   float y, top = bar_top(&y), high = maxf(48, sized(17) + 31), s = clampf(seek.at, 0, 1), v = clampf(verify.at, 0, 1);
   kit_melt((Rect){0, top - 32, W, H - top + 32}, foot_at * .7f, theme.main, true);
-  az_keyboard_rides((Rect){0, top - 32, W, y + high + bar_.over - top + 32}, 32, theme.main);    // the system moves it with the keyboard
   az_behind((Rect){0, top, W, H - top});
   az_hot((Rect){0, top, W, H - top}, CH_GROUND, -1, NULL);     // no chat is touched through it
   if (v > .01f) {
@@ -856,7 +855,6 @@ static void draw_bar(void) {
   if (s < .99f) put_icon(AZ_SQUARE_PEN, x + high / 2, m - 1, 17.5f * mixf(1, .6f, s), fade(theme.fg, 1 - s));
   if (s > .01f) put_icon(AZ_X, x + high / 2, m, 15 * mixf(.6f, 1, s), fade(theme.fg, s));
   put_hot((Rect){x, m - high / 2, high, high}, what, 0, what == CH_NEW ? "New chat" : "Stop searching");
-  az_keyboard_ridden();
 }
 
 // ==== the page =====================================================================================
@@ -1284,6 +1282,22 @@ static AzGrab grab(const AzHand *h) {
   return h->way == AZ_LEFTWARD || h->way == AZ_RIGHTWARD ? swipes : NULL;
 }
 
+// The search opens with the keyboard, on the same spring from the same moment on, and not before it. Where none comes, one with keys is there: known after the first time.
+static bool awaits_keys(void) {
+#ifdef __wasm__
+  return false;
+#else
+  static double since;
+  static bool none;
+  double now = az_time();
+  if (az_keyboard() > 0) return none = false, since = 0, false;
+  if (none) return false;
+  if (!since || now - since > 1) since = now;
+  if (now - since < .5) return true;
+  return none = true, since = 0, false;
+#endif
+}
+
 static bool step(float dt, double now) {
   bool moving = false;
   static bool warmed;
@@ -1291,7 +1305,7 @@ static bool step(float dt, double now) {
   if (warmed && !rooms_loaded()) warmed = false;
   // Going into a chat ends the writing. The spaces would unfold and push the list down beside the chat that comes: that waits until nobody sees it.
   bool seeks = about_to_search(), goes = !seeks && seek.to > 0 && at_chat() && !ui_beside();
-  if (!goes || !drawn) {
+  if ((!goes || !drawn) && !(seeks && !seek.to && (moving |= awaits_keys()))) {
     seek.to = seeks;
     verify.to = asks_to_verify() && !seeks;
     if (goes) seek = (Spring){}, verify.at = verify.to, verify.speed = 0;

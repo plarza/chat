@@ -1025,7 +1025,6 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   Color ground = theme.main;
   kit_melt((Rect){0, y - TAIL, w_, h - y + TAIL}, foot * .7f, ground, true);
   if (w->panel.at > .004f) draw_panel(w, w_, h - foot, foot, safe_foot, alpha * clampf(w->panel.at * 2, 0, 1));
-  az_keyboard_rides((Rect){0, y - TAIL, w_, h - foot - y + TAIL}, TAIL, ground);   // the system moves it with the keyboard
   az_behind((Rect){0, y - 8, w_, high + 16});
   bar_glass(card, high <= line + 1 ? high / 2 : -line / 2, alpha);
   float quiet_ = 1 - clampf(w->voice.at, 0, 1);
@@ -1087,7 +1086,6 @@ float write_draw(Talk *t, Draft *d, float w_, float h, Rect safe, float alpha) {
   }
   if (!dead) az_hot((Rect){cx - 22, bottom - line, 44, line}, SEND, N(w, 0), d->edit ? "Save" : can || records ? "Send" : "Record a voice message");
   az_unclip();
-  az_keyboard_ridden();
   if (held) draw_lock(cx, mid - 24, alpha);
   return high + stands.over + ABOVE + foot;
 }
