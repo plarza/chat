@@ -31,8 +31,8 @@ await new Promise((r) => apple.listen(0, '127.0.0.1', r));
 const free = () => new Promise((r) => { const s = http.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 const start = async (more) => {
 	const port = await free(), p = spawn(process.argv[2], { env: { PUSH_LISTEN: `127.0.0.1:${port}`, APNS_KEY_FILE: join(dir, 'key.p8'), APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', SSL_CERT_FILE: process.env.SSL_CERT_FILE ?? '/etc/ssl/cert.pem', ...more }, stdio: ['ignore', 'inherit', 'pipe'] });
-	p.said = '', p.stderr.on('data', (d) => (p.said += d));
-	for (let i = 0; i < 200 && !p.said.includes('listens'); i++) await new Promise((r) => setTimeout(r, 16));
+	p.on('exit', (code) => code && console.log('it ended', code, p.said)), p.said = '', p.stderr.on('data', (d) => (p.said += d));
+	for (let i = 0; i < 200 && !/listen/i.test(p.said); i++) await new Promise((r) => setTimeout(r, 16));
 	return { port, p };
 };
 const at = `http://127.0.0.1:${apple.address().port}`, { port, p } = await start({ APNS_PRODUCTION: at, APNS_SANDBOX: at });
@@ -46,6 +46,17 @@ const ask = (body, { method = 'POST', path = '/_matrix/push/v1/notify', headers 
 const token = (n) => n.toString(16).padStart(64, 'a'), device = (n, more) => ({ app_id: 'network.aza.chat.ios', pushkey: token(n), pushkey_ts: 1700000000, ...more });
 const n = (devices, more) => ({ notification: { event_id: '$event:x', room_id: '!room:x', room_name: 'Kitchen “☕️”', counts: { unread: 3 }, devices, ...more } });
 
+if (process.env.BENCH) {                                      // how much it takes: on Linux
+	const { readFileSync, statSync } = await import('node:fs'), stat = () => { const f = readFileSync(`/proc/${p.pid}/stat`, 'utf8').split(' '); return (+f[13] + +f[14]) * 10; }, held = () => +readFileSync(`/proc/${p.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024;
+	const idle = held(), one = [];
+	for (let i = 0; i < 500; i++) { const t0 = performance.now(); await ask(n([device(i)], { event_id: `$o${i}` })); one.push(performance.now() - t0); }
+	const c0 = stat(), t0 = performance.now(), took = [];
+	let k = 0;
+	await Promise.all(Array.from({ length: 64 }, async () => { while (k < 20000) { const i = k++, t1 = performance.now(); await ask(n([device(i)], { event_id: `$b${i}` })); took.push(performance.now() - t1); } }));
+	const ms = performance.now() - t0, q = (a, x) => a.sort((l, r) => l - r)[Math.floor(a.length * x)].toFixed(2);
+	console.log(`alone ${q(one, .5)} ms (p99 ${q(one, .99)}); 64 at once: ${Math.round(20000 / ms * 1e3)} a second, p99 ${q(took, .99)} ms; CPU ${((stat() - c0) / 20).toFixed(1)} µs each; memory ${idle.toFixed(1)} → ${held().toFixed(1)} MB; program ${(statSync(process.argv[2]).size / 1024).toFixed(0)} KB`);
+	p.kill(), process.exit(0);
+}
 let r = await ask(n([device(1, { tweaks: { sound: 'default' } })]));
 so(r.status === 200 && JSON.stringify(r.body) === '{"rejected":[]}', 'a message goes on to Apple');
 const { h, body } = seen[0], [a, b, c] = h.authorization.slice(7).split('.');

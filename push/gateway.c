@@ -415,7 +415,7 @@ int main(void) {
         if (t > a->until) { a->state = TOLD, r->later = true; continue; }
         SOON(a->until + 1);
         if (apple->fd < 0) { if (apple->not_before <= t) apple_begins(apple); if (apple->fd < 0) SOON(apple->not_before); }
-        if (apple->fd >= 0 && apple->open) ask(apple, r, a);
+        if (apple->fd >= 0 && apple->open && aza_h2_can(apple->h2)) ask(apple, r, a);
       }
       if (after == requests && after != r->next) break;       // the list is another
       request_over(r);
