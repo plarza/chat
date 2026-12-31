@@ -7,4 +7,4 @@ case $(uname -s) in
   *) set -- "$1" -include $P/linux/linux.h -I$P/linux -lm;;
 esac
 out=$1; shift
-${CC:-cc} -std=gnu23 -O2 ${SAN:+-g -fsanitize=$SAN -fno-sanitize-recover=all} -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter $files "$@" -o "$out"
+${CC:-cc} -std=gnu23 -O2 ${SAN:+-g -fsanitize=$SAN -fno-sanitize-recover=all} -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter -Wno-format -Wno-unused-result $files "$@" -o "$out"
