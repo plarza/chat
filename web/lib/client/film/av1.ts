@@ -39,6 +39,8 @@ export async function pictures(t: Track, told: (part: number) => void, gone: Abo
 	const n = shown.length;
 	if (!n) return;
 	const seconds = shown.length > 1 ? ((shown.at(-1)!.at - shown[0].at) / SCALE) * (n / (n - 1)) : 1 / 30, rate = Math.min(Math.max(n / Math.max(seconds, 1e-3), 1), 240);
+	// Each hand holds some thirty pictures, 256 bytes for every sample of luma: all of them, half of the memory at most.
+	hands = Math.max(1, Math.min(hands, Math.floor((((navigator as { deviceMemory?: number }).deviceMemory ?? 8) * 2 ** 29) / (wide * high * 256))));
 	// A whole picture and some groups of sixteen, so that every hand has a stretch.
 	const long = 1 + 16 * Math.min(Math.max(Math.floor((n / hands - 1) / 16), 1), 7), count = Math.ceil(n / long), wasm = await module();
 	const stretch = (number: number): Stretch => {
