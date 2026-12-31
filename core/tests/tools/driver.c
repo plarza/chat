@@ -31,6 +31,7 @@ static uint32_t units(const char *at, size_t length) {
 static void rows_js(char *r, size_t length) {
   if (length < 24) return;
   size_t n = (size_t)aza_le32(r) * aza_le32(r + 4), cells = 24 + (n + 7) / 8 * 8, text = aza_le32(r + 8), blobs = aza_le32(r + 12);
+  if (aza_le32(r + 16) != length || cells + n * 8 != text || blobs > length) return;  // other bytes, a page's shape
   uint32_t so_far = 0;
   for (size_t i = 0; i < n; i++) {
     char *at = r + cells + i * 8;
