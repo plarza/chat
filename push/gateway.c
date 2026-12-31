@@ -70,6 +70,7 @@ typedef struct {
 
 static Apple apples[2] = {{.host = "api.push.apple.com", .port = "443", .fd = -1}, {.host = "api.sandbox.push.apple.com", .port = "443", .fd = -1}};
 static Client clients[CLIENTS];
+static int top;                                               // none is in use from here on
 static Request *requests;
 static AzaBuf roots;
 static uint8_t key[32];
@@ -138,7 +139,7 @@ static void payload(AzaBuf *b, const AzaJson *n, const AzaJson *device) {
 
 static void answers(Client *c, int status, const char *reason, AzaStr body) {
   if (!c) return;
-  aza_add_format(&c->out, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s\r\n", status, reason, body.length, c->ends ? "Connection: close\r\n" : ""), aza_add(&c->out, body);
+  aza_add_format(&c->out, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s\r\n%.*s", status, reason, body.length, c->ends ? "Connection: close\r\n" : "", AZA_ARG(body));
   c->since = now();
 }
 static void problem(Client *c, int status, const char *reason, const char *code, const char *what) {
@@ -297,6 +298,7 @@ static void client_ends(Client *c) {
   if (c->asks) c->asks->client = NULL;
   close(c->fd), aza_free(&c->in), aza_free(&c->out);
   *c = (Client){.fd = -1};
+  while (top && clients[top - 1].fd < 0) top--;
 }
 static void client_takes(Client *c) {                         // one request after the other
   while (!c->asks && !c->ends) {
@@ -395,7 +397,7 @@ int main(void) {
   for (;;) {
     int64_t t = now(), next = t + 60000;
     if (stops && !ended) ended = t + 8000, close(ear), ear = -1;
-    if (ended && (!requests || t > ended)) { bool any = false; for (int i = 0; i < CLIENTS; i++) any |= clients[i].fd >= 0 && clients[i].out.length; if (!any || t > ended) return 0; }
+    if (ended && (!requests || t > ended)) { bool any = false; for (int i = 0; i < top; i++) any |= clients[i].fd >= 0 && clients[i].out.length; if (!any || t > ended) return 0; }
 #define SOON(at) (next = (at) < next ? (at) : next)
     // What is due.
     for (int i = 0; i < 2; i++) {
@@ -429,7 +431,7 @@ int main(void) {
       if (!a->open) SOON(a->since + ANSWER + 1);
       who[count] = -1 - i, all[count++] = (struct pollfd){a->fd, (short)(!a->up ? POLLOUT : POLLIN | (a->out.length ? POLLOUT : 0)), 0};
     }
-    for (int i = 0; i < CLIENTS; i++) {
+    for (int i = 0; i < top; i++) {
       Client *c = &clients[i];
       if (c->fd < 0) continue;
       if (!sends(c->fd, &c->out) || (c->ends && !c->out.length && !c->asks) || (!c->asks && t - c->since > IDLE)) { client_ends(c); continue; }
@@ -453,7 +455,7 @@ int main(void) {
           while (k < CLIENTS && clients[k].fd >= 0) k++;
           if (k == CLIENTS) { close(fd); break; }
           fcntl(fd, F_SETFL, O_NONBLOCK), fcntl(fd, F_SETFD, FD_CLOEXEC), setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &(int){1}, sizeof(int));
-          clients[k] = (Client){.fd = fd, .since = now()};
+          clients[k] = (Client){.fd = fd, .since = now()}, top = k >= top ? k + 1 : top;
         }
         continue;
       }
@@ -469,6 +471,6 @@ int main(void) {
         else c->ends = true;                                  // it has said all, and may still listen
       }
     }
-    for (int i = 0; i < CLIENTS; i++) if (clients[i].fd >= 0 && clients[i].in.length && !clients[i].asks) client_takes(&clients[i]);
+    for (int i = 0; i < top; i++) if (clients[i].fd >= 0 && clients[i].in.length && !clients[i].asks) client_takes(&clients[i]);
   }
 }

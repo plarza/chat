@@ -14,7 +14,7 @@ const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256
 writeFileSync(join(dir, 'key.p8'), privateKey.export({ type: 'pkcs8', format: 'pem' }));
 const seen = [], sessions = new Set();
 let how = () => ({ status: 200 });
-const apple = http2.createServer({ settings: { maxConcurrentStreams: 8 } });
+const apple = http2.createServer({ settings: { maxConcurrentStreams: process.env.BENCH ? 1000 : 8 } });
 apple.on('session', (s) => (sessions.add(s), s.on('close', () => sessions.delete(s)), s.on('error', () => {})));
 apple.on('stream', (s, h) => {
 	let body = '';
