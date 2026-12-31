@@ -26,6 +26,8 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           inherit (pkgs) lib;
+          # What makes WebAssembly: that is the same whichever machine did, so it is this one's own where that is known (`--impure`), and nothing is emulated.
+          here = if builtins ? currentSystem then nixpkgs.legacyPackages.${builtins.currentSystem} else pkgs;
           # The gateway's toolchain (push/rust-toolchain.toml): newer than nixpkgs' own.
           toolchain = (rust-overlay.lib.mkRustBin { } pkgs).stable."1.100.1".minimal;
           platform = pkgs.makeRustPlatform {
@@ -62,9 +64,9 @@
           # The two libraries in C that aren't ours, by what their packages hash to, as deps.sh has them.
           outer =
             package: version: sha256:
-            pkgs.runCommand package { } ''
+            here.runCommand package { } ''
               mkdir $out && tar -xzf ${
-                pkgs.fetchurl {
+                here.fetchurl {
                   url = "https://static.crates.io/crates/${package}/${package}-${version}.crate";
                   name = "${package}.tar.gz";
                   inherit sha256;
@@ -95,7 +97,7 @@
             + "ln -s ${sqlcipher} $out/sqlcipher; ln -s ${zstd} $out/zstd\n"
           );
           # Only the C of them, by what is in it: another shader or script of theirs compiles nothing anew.
-          depsC = pkgs.runCommand "chat-deps-c" { } (
+          depsC = here.runCommand "chat-deps-c" { } (
             lib.concatMapStrings (
               o:
               let
@@ -117,7 +119,7 @@
             export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
           '';
           # What isn't ours of the engine, compiled: by far the longest of it, and hardly ever another.
-          compiled = pkgs.stdenv.mkDerivation {
+          compiled = here.stdenv.mkDerivation {
             pname = "chat-outer";
             version = "1";
             src = lib.fileset.toSource {
@@ -128,7 +130,7 @@
                 ./web/shim
               ];
             };
-            nativeBuildInputs = [ pkgs.zig ];
+            nativeBuildInputs = [ here.zig ];
             dontConfigure = true;
             buildPhase = zig + ''
               mkdir .deps && ln -s ${sqlcipher} .deps/sqlcipher && ln -s ${zstd} .deps/zstd
@@ -139,7 +141,7 @@
             dontFixup = true;
           };
           # The app and its engine for Chrome (web/make.sh): built anew only when the C is another.
-          c = pkgs.stdenv.mkDerivation {
+          c = here.stdenv.mkDerivation {
             pname = "chat-c";
             version = "1";
             src = lib.fileset.toSource {
@@ -153,7 +155,7 @@
                 ./deps.sh
               ];
             };
-            nativeBuildInputs = [ pkgs.zig ];
+            nativeBuildInputs = [ here.zig ];
             dontConfigure = true;
             postPatch = "ln -s ${depsC} .deps";
             buildPhase = ''
