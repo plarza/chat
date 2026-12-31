@@ -6,7 +6,7 @@ void open_emoji_settings(void);                               // your emoji and 
 void open_reactions_settings(void);                           // the four alone
 
 // ==== every emoji there is, and finding one (core/meaning.c) =======================================
-typedef struct { const char *text, *label; int group, skins; } Emoji;   // group: emojibase's, 0 to 9 without 2; skins: how many others there are of it, 0, 5 or 25
+typedef struct { const char *text, *label; int group, skins; } Emoji;   // group: Unicode's, 0 to 9 without 2; skins: how many others there are of it, 0, 5 or 25
 int emoji_count(void);
 Emoji emoji_at(int i);
 const char *emoji_skin(int i, int k);                         // k below 5: light to dark; 25: of two people, the five that are alike first

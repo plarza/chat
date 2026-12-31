@@ -3,7 +3,7 @@
 // finds 🤪 for "quirky", though no emoji has "quirky" among its keywords). Both apps load it, so
 // they find the same emoji for the same words.
 //
-//   swift scripts/emoji-meaning.swift      (on a Mac, after `bun install`)
+//   bun scripts/emoji.ts | swift scripts/emoji-meaning.swift      (on a Mac)
 //
 // Every word in an emoji's name and keywords that the vectors know, and for each the words
 // nearest it: a word typed is matched to the emoji words it's near, with how near.
@@ -11,7 +11,7 @@ import Foundation
 import NaturalLanguage
 
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-let compact = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("node_modules/emojibase-data/en/compact.json"))) as! [[String: Any]]
+let all = try JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile()) as! [[String: Any]]
 guard let embedding = NLEmbedding.wordEmbedding(for: .english) else { fatalError("no English word vectors") }
 
 let stop: Set<String> = ["with", "and", "the", "for", "of", "on", "in", "a", "an", "to", "emoji", "emojis"]
@@ -22,8 +22,8 @@ func words(_ text: String) -> [String] {
 // The emoji's own words, each once.
 var vocabulary: [String] = []
 var seen = Set<String>()
-for e in compact where e["group"] != nil && (e["group"] as? Int) != 2 {
-    let text = ((e["label"] as? String) ?? "") + " " + ((e["tags"] as? [String]) ?? []).joined(separator: " ")
+for e in all where (e["group"] as? Int) != 2 {
+    let text = ((e["label"] as? String) ?? "") + " " + ((e["words"] as? [String]) ?? []).joined(separator: " ")
     for w in words(text) where !seen.contains(w) && embedding.contains(w) {
         seen.insert(w)
         vocabulary.append(w)

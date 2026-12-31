@@ -1,16 +1,13 @@
 #!/usr/bin/env bun
-// All the app knows of emoji, as one file it reads where it lies (core/emoji.bin, laid into the app by core/meaning.c, which says how it is read): every emoji in the web
-// app's groups and order, from the same data (emojibase), its names, its skin tones, and which words mean what its words mean (scripts/emoji-meaning.json, from
+// All the app knows of emoji, as one file it reads where it lies (core/emoji.bin, laid into the app by core/meaning.c, which says how it is read): every emoji in
+// Unicode's groups and order (scripts/emoji.ts), its names, its skin tones, and which words mean what its words mean (scripts/emoji-meaning.json, from
 // scripts/emoji-meaning.swift). What would be the same work at every start is done here: folding, where words begin, which word is which.
 //
-//   bun ios/scripts/emoji.ts [emojibase-data/en]        needs `bun install` at the repo's root, or where that data is
+//   bun ios/scripts/emoji.ts
 import { join } from "node:path";
+import { emojis } from "../../scripts/emoji.ts";
 
-type Emoji = { unicode: string; label: string; hexcode: string; group?: number; order?: number; tags?: string[]; skins?: Emoji[] };
 const ROOT = join(import.meta.dir, "../..");
-const DATA = process.argv[2] ?? join(ROOT, "node_modules/emojibase-data/en");
-const compact: Emoji[] = await Bun.file(join(DATA, "compact.json")).json();
-const codes: Record<string, string | string[]> = await Bun.file(join(DATA, "shortcodes/github.json")).json();
 const meaning: { words: string[]; near: Record<string, number[]>; rows: Record<string, number> } = await Bun.file(join(ROOT, "scripts/emoji-meaning.json")).json();
 
 // As meaning.c folds what is typed: without accents, small, and with plain quotes and dashes.
@@ -60,21 +57,19 @@ for (const [w, pairs] of Object.entries(meaning.near)) {
 }
 
 const nameRefs: number[] = [], wordRefs: number[] = [], skinRefs: number[] = [];
-const all = compact
-  .filter((e) => e.group != null && e.group !== 2)
-  .sort((a, b) => a.group! - b.group! || (a.order ?? 0) - (b.order ?? 0))
+const all = (await emojis())
+  .filter((e) => e.group !== 2)
   .map((e) => {
     const label = e.label.replace(/^flag: /, "");             // a flag by its country: by its initials "flag: Ireland" was "fire"
-    const sc = codes[e.hexcode] ?? [];
-    const every = [label, ...(typeof sc === "string" ? [sc] : sc).map((c) => c.replaceAll("_", " ")), ...(e.tags ?? [])];
+    const every = [label, ...e.codes.map((c) => c.replaceAll("_", " ")), ...e.words];
     for (const n of every) for (const w of words(n)) own.add(w), known.add(w);
     const refs = [...new Set(every.map(name))];
-    const means = [...new Set(words([label, ...(e.tags ?? [])].join(" ")).filter((w) => w.length >= 3))].map((w) => index.get(w)).filter((i) => i !== undefined);
+    const means = [...new Set(words([label, ...e.words].join(" ")).filter((w) => w.length >= 3))].map((w) => index.get(w)).filter((i) => i !== undefined);
     // Of two people: the five who are alike first, then each skin of the first with the others of the second.
-    const tones = (s: Emoji) => s.hexcode.match(/1F3F[B-F]/g) ?? [];
-    const alike = (s: Emoji) => new Set(tones(s)).size === 1;
-    const skins = (e.skins ?? []).toSorted((a, b) => Number(alike(b)) - Number(alike(a)) || (tones(a).join() < tones(b).join() ? -1 : 1)).map((s) => text(s.unicode));
-    const out = { text: text(e.unicode), label: text(e.label), group: e.group!, row: meaning.rows[e.unicode.replaceAll("\uFE0F", "")] ?? 11, names: nameRefs.length, words: wordRefs.length, skins: skinRefs.length, n: [refs.length, means.length, skins.length] };
+    const tones = (s: string) => s.match(/[\u{1F3FB}-\u{1F3FF}]/gu) ?? [];
+    const alike = (s: string) => new Set(tones(s)).size === 1;
+    const skins = e.skins.toSorted((a, b) => Number(alike(b)) - Number(alike(a)) || (tones(a).join() < tones(b).join() ? -1 : 1)).map(text);
+    const out = { text: text(e.text), label: text(e.label), group: e.group, row: meaning.rows[e.text.replaceAll("\uFE0F", "")] ?? 11, names: nameRefs.length, words: wordRefs.length, skins: skinRefs.length, n: [refs.length, means.length, skins.length] };
     nameRefs.push(...refs);
     wordRefs.push(...means);
     skinRefs.push(...skins);
