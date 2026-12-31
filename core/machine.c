@@ -1332,7 +1332,7 @@ void machine_forget(Machine *m) {
 
 void machine_close(Machine *m) {
   if (!m) return;
-  if (m->store) aza_store_close(m->store);
+  aza_keep_close(m->store);
   machine_forget(m);
   map_free(&m->rooms, outbound_free), map_free(&m->tracked, free), map_free(&m->failed, free);
   map_free(&m->claims, NULL), map_free(&m->wedged, NULL), map_free(&m->asked_claim, NULL), map_free(&m->asked_us, free);

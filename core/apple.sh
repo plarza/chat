@@ -2,19 +2,18 @@
 # The engine as the iPhone has it: ios/build/ChatEngine.xcframework, one dynamic framework for the app and its notification extension, on a phone and in the
 # simulator; and ios/build/mac/libchat_engine.dylib for the tests. core/include/chat_engine.h is all there is to import. core/apple.sh [phone|sim|mac]…
 set -eu
-cd "$(dirname "$0")"; ../deps.sh; P=../.deps/protocol/c CIPHER=../.deps/sqlcipher/sqlcipher ZSTD=../.deps/zstd/zstd/lib IOS="$PWD/../ios/build" HEADER=include/chat_engine.h
-export CIPHER ZSTD; . ./outer.sh
+cd "$(dirname "$0")"; ../deps.sh; P=../.deps/protocol/c IOS="$PWD/../ios/build" HEADER=include/chat_engine.h
+export P; . ./ours.sh
 ID=network.aza.chat.engine OS=27.0
 slice() { # name, SDK, target
   O=build/apple/$1; export O; mkdir -p "$O"
   export AS="-target $3 -isysroot $(xcrun --sdk "$2" --show-sdk-path) -flto=thin -ffile-prefix-map=$HOME=~"
-  export FLAGS="-std=gnu23 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -I$CIPHER -I$ZSTD"
-  [ "$O/outer/libouter.a" -nt ../.deps/sqlcipher/.rev ] && [ "$O/outer/libouter.a" -nt ../.deps/zstd/.rev ] && [ "$O/outer/libouter.a" -nt outer.sh ] || outer_built "$O/outer" "$AS"
+  export FLAGS="-std=gnu23 -O2 -g -Wall -Wextra -Wno-missing-field-initializers"
   newest=$(ls -t *.h *.inc apple.sh "$P"/*/*.h "$P"/base/*.inc | head -1); export newest
   ours | xargs -P 8 -n 1 sh -c 'o=$O/$(echo "$1" | sed "s|.*/protocol/c/||; s|/|-|g").o; [ "$o" -nt "$1" ] && [ "$o" -nt "$newest" ] || xcrun clang $AS $FLAGS -c "$1" -o "$o"' _
   name="@rpath/ChatEngine.framework/ChatEngine"; [ "$1" != mac ] || name=@rpath/libchat_engine.dylib
   xcrun clang $AS -O2 -dynamiclib -install_name "$name" -Wl,-exported_symbol,'_chat_*' -Wl,-dead_strip -Wl,-object_path_lto,"$O/lto.o" \
-    $(ours | sed "s|.*/protocol/c/||; s|/|-|g; s|.*|$O/&.o|") "$O/outer/libouter.a" -licucore -lz -framework Foundation -framework Network -framework Security -o "$O/ChatEngine"
+    $(ours | sed "s|.*/protocol/c/||; s|/|-|g; s|.*|$O/&.o|") -licucore -lz -framework Foundation -framework Network -framework Security -o "$O/ChatEngine"
   # Whatever the header declares is in it.
   nm -gU "$O/ChatEngine" | sed 's/.* _//' | sort > "$O/has"
   sed 's|//.*||' $HEADER | grep -o 'chat_[a-z_]*(' | tr -d '(' | sort -u | comm -23 - "$O/has" > "$O/lacks"

@@ -2,9 +2,9 @@
 // can't, the chat on screen first and then those last written in. And with it small pictures of all that's in them.
 
 #include <stdlib.h>
-#include <zstd.h>
 
 #include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/protocol/c/press/press.h"
 #include "engine.h"
 #include "media.h"
 #include "pack.h"
@@ -175,6 +175,7 @@ static Texts wanting(Engine *e, AzaArena *arena) {
 
 typedef enum { STREAM_ALL, STREAM_NONE, STREAM_CUT, STREAM_NOT_NOW } Streamed;
 
+static bool add_text(void *of, AzaStr part) { return aza_add(of, part), true; }
 static Streamed stream_once(Engine *e, size_t *got) {
   AzaArena arena = {0};
   Texts ids = wanting(e, &arena);
@@ -196,12 +197,11 @@ static Streamed stream_once(Engine *e, size_t *got) {
   pthread_mutex_init(&f.lock, NULL), pthread_cond_init(&f.changed, NULL);
   aza_free(&b);
   AzaThread *thread = aza_thread_new("history", AZA_BACKGROUND, flow_run, &f);
-  ZSTD_DStream *z = ZSTD_createDStream();
-  char *out = aza_alloc(1 << 18);
   AzaBuf text = {0};
+  AzaUnpress *z = aza_unpress_new(add_text, &text);
   Map touched = {0};
   size_t kept = 0, together = FIRST;
-  bool whole = false, bad = false, over = false;
+  bool bad = false, over = false;
   while (!over && !bad && !e->closed) {
     AzaBuf in;
     AWAY(e) {
@@ -209,14 +209,7 @@ static Streamed stream_once(Engine *e, size_t *got) {
       while (!f.bytes.length && !f.over) pthread_cond_wait(&f.changed, &f.lock);
       in = f.bytes, f.bytes = (AzaBuf){0}, over = f.over;
       pthread_mutex_unlock(&f.lock);
-      ZSTD_inBuffer from = {in.at, in.length, 0};
-      while (from.pos < from.size || (in.length && from.size)) {
-        ZSTD_outBuffer to = {out, 1 << 18, 0};
-        size_t left = ZSTD_decompressStream(z, &to, &from);
-        if (ZSTD_isError(left)) { bad = true; break; }
-        aza_add(&text, (AzaStr){out, to.pos}), whole = !left;
-        if (from.pos == from.size && to.pos < to.size) break;  // a full buffer may have more behind it
-      }
+      if (in.length) bad = !aza_unpress_more(z, aza_all(&in));
     }
     aza_free(&in);
     AzaStr rest = aza_all(&text);
@@ -235,10 +228,10 @@ static Streamed stream_once(Engine *e, size_t *got) {
   }
   if (!e->closed) store_some(e, &touched, NULL);
   AWAY(e) aza_thread_join(thread);
-  // Cut off, it looks like any end; only a whole one closes what it's packed in.
+  bool whole = aza_unpress_end(z);                            // cut off, it looks like any end; only a whole one closes what it's packed in
   Streamed is = f.good && !bad ? whole ? STREAM_ALL : STREAM_CUT : f.why.status == 404 || f.why.status == 405 ? STREAM_NONE : *got ? STREAM_CUT : STREAM_NOT_NOW;
   problem_free(&f.why), pthread_mutex_destroy(&f.lock), pthread_cond_destroy(&f.changed);
-  ZSTD_freeDStream(z), free(out), aza_free(&text), aza_free(&f.bytes), map_free(&touched, NULL), free(ids.items), aza_arena_free(&arena);
+  aza_free(&text), aza_free(&f.bytes), map_free(&touched, NULL), free(ids.items), aza_arena_free(&arena);
   return is;
 }
 
@@ -272,10 +265,6 @@ static void find_keys(Engine *e) {
   free(all.items), free(new.items), aza_arena_free(&arena);
 }
 
-static void tidy(Engine *e) {
-  for (bool more = true; more && !e->closed && !history(e)->wanted;) AWAY(e) if (!archive_compact(e->store, &more, NULL) || !more) archive_mend(e->store, &more, NULL);
-}
-
 void history_run(Engine *e, void *of) {
   (void)of;
   History *h = history(e);
@@ -289,7 +278,7 @@ void history_run(Engine *e, void *of) {
     Texts ids = wanting(e, &arena);
     if (!ids.count) {
       free(ids.items), aza_arena_free(&arena);
-      find_keys(e), tidy(e);
+      find_keys(e);
       feeds_set(e, "history", AZA_NONE, S("{\"reading\":false}"));
       uint64_t next = aza_ticks_ms() + (1ull << 40), now = aza_ticks_ms();
       MAP_EACH(k, &h->retry) if (*(uint64_t *)k->value < next) next = *(uint64_t *)k->value;

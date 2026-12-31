@@ -474,11 +474,6 @@ bool search_rows(Op *o, Changes *u) {
     aza_snap_drop(d);
     more = reading || hits.count > count;
     if (hits.count > count) hits.count = count;
-    // Row numbers go by eighths of a second, and a burst runs past its own: within a page, when it was sent decides, and the next page starts below
-    // all of it.
-    int64_t next = hits.count ? hits.items[hits.count - 1].cursor : 0;
-    for (size_t i = 1; i < hits.count; i++) for (size_t k = i; k && hits.items[k - 1].ts < hits.items[k].ts; k--) { Hit h = hits.items[k]; hits.items[k] = hits.items[k - 1], hits.items[k - 1] = h; }
-    if (hits.count) hits.items[hits.count - 1].cursor = next;
     for (size_t i = 0; i < hits.count; i++) {
       const Hit *h = &hits.items[i];
       Chat *c = chat_of(e, h->room);

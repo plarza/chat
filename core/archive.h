@@ -1,19 +1,15 @@
-// The account's own store: one encrypted SQLite file (chat.db) in its folder, the same one the Rust engine left. One connection writes and others
-// read, so opening a chat never waits for history being stored. Everything here blocks: never with the engine's lock held (engine.h).
+// The account's own store: one encrypted file (chat.keep) in its folder, of tables of our own (../.deps/protocol/c/keep). Whoever reads never waits
+// for who writes, so opening a chat doesn't wait for history being stored. Everything here blocks: never with the engine's lock held (engine.h).
+// archive_inside.h says what is in it. In short:
 //
-// - `rooms`: each room's record, and a number its events go by.
-// - `events`: every event of every room by its place there (`seq`); a 64-bit hash of its id, to find it by; while it can't be read, the session it
-//   waits for; for a message what it says, who said it and when, for search: an edit's text in place of what it edits, whichever came first. Its
-//   row number is when it was sent, in eighths of a second, so that a search answers the newest first and stops early.
-// - Their bytes are MessagePack (pack.h), compressed with a dictionary made from the account's own; a page of history that came whole is
-//   compressed in one piece (`packs`).
-// - `message_links`: the edits and redactions of a message. `words`: the search index.
-// - `pages`, `page_rows`, `links`: the chat as it's shown, ready made (archive_pages.c).
-// - `meta`: small values. `files`: attachments waiting to be sent.
-// Pictures seen before are in a file of their own (media.db): they can be fetched again, and storing them never holds up a message.
+// - Every event of every room by its place there (`seq`), found by a hash of its id too. Their bytes are MessagePack (pack.h); those of a page of
+//   history (256 places) are pressed in one piece once it's whole.
+// - What an event is about: its edits, reactions, replies.
+// - The chat as it's shown, ready made (archive_pages.c), which is also what a search looks in (archive_find.c).
+// Pictures seen before are in a file of their own (media.keep): they can be fetched again, and storing them never holds up a message.
 #pragma once
 
-#include "../.deps/protocol/c/store/store.h"
+#include "../.deps/protocol/c/keep/keep.h"
 #include "lists.h"
 #include "room.h"
 #include "says.h"
@@ -21,7 +17,6 @@
 typedef struct Archive Archive;
 Archive *archive_open(const char *folder, const uint8_t key[static 32], AzaError *error);  // NULL: it doesn't open
 void archive_close(Archive *a);
-AzaStore *archive_store(Archive *a);
 
 // ---- writing
 
@@ -60,10 +55,6 @@ typedef AZA_LIST(Missing) Missings;
 bool archive_missing(Archive *a, AzaArena *arena, Missings *out, AzaError *error);  // every session some event waits for
 bool archive_file(Archive *a, AzaArena *arena, AzaStr key, AzaStr *out, AzaError *error);
 bool archive_held(Archive *a, int64_t *events, int64_t *bytes, AzaError *error);
-
-// What nobody waits for, a step at a time; `more`: there is more to do.
-bool archive_compact(Archive *a, bool *more, AzaError *error);  // trains the dictionary, then compresses with it what came before
-bool archive_mend(Archive *a, bool *more, AzaError *error);     // puts together the pieces a search index was left in
 
 // Pictures.
 enum { MEDIA_ITEM = 1 << 24, MEDIA_ALL = 1 << 28 };

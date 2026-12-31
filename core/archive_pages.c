@@ -4,9 +4,9 @@
 //   its place alone, and history that comes later fills its own pages.
 // - A page's rows (says.h, ROW_COLUMNS) are the events there that show, with what is folded onto them from anywhere in the chat and what they
 //   quote. Who people are, and whose receipts lie there, is added as it's read (`People`): names change, pages don't.
-// - `pages` says which there are, how many rows each has, when it begins and what it takes to guess its height at any width (`shape`), then its
+// - T_PAGES says which there are, how many rows each has, when it begins and what it takes to guess its height at any width (`shape`), then its
 //   real height once it was laid out. Reading that table is all it takes to open a chat of any length.
-// - `links` is where everything about an event is: what's folded onto it, and what quotes it.
+// - T_LINKS is where everything about an event is: what's folded onto it, and what quotes it.
 // - Storing an event marks the pages it shows in as stale, in the same transaction. A stale page is made again in the background
 //   (`archive_index`), or by whoever reads it first.
 
@@ -15,11 +15,12 @@
 
 #include "../.deps/protocol/c/base/snap.h"
 #include "../.deps/protocol/c/base/unicode.h"
+#include "../.deps/protocol/c/press/press.h"
 #include "archive_inside.h"
 #include "pack.h"
 
 enum {
-  FORM = 3,           // changes with what a stored row looks like: pages made before are made again
+  FORM = 1,           // changes with what a stored row looks like: pages made before are made again
   COMING = 2,         // what the table says for `fresh` of a page none of whose events are here yet
   MOST_ROWS = 1 << 26,
 };
@@ -28,11 +29,49 @@ enum {
 enum { C_KIND = 1, C_TS, C_FLAGS, C_EVENT, C_SENDER = 6, C_NAME, C_PICTURE, C_SAYS, C_TEXT, C_FILE = 12, C_SOURCE, C_THUMBNAIL, C_WIDTH = 17, C_HEIGHT, C_REACTIONS = 23, C_READERS, C_REPLY, C_LATEST = 28 };
 enum { Q_STATE = 1, Q_SENDER, Q_NAME, Q_TEXT };
 
+// ---- the table of pages
+
+bool page_get(AzaTxn *t, int64_t room, int64_t at, Page *out) {
+  AzaKey k;
+  key_page(&k, room, at);
+  AzaStr v = aza_get(t, T_PAGES, aza_key(&k));
+  if (v.length < sizeof *out) return false;
+  memcpy(out, v.at, sizeof *out);
+  return true;
+}
+void page_put(AzaTxn *t, int64_t room, int64_t at, const Page *p, AzaStr look) {
+  AzaKey k;
+  AzaBuf b = {0};
+  key_page(&k, room, at), aza_add(&b, aza_bytes(p, sizeof *p)), aza_add(&b, look);
+  aza_set(t, T_PAGES, aza_key(&k), aza_all(&b)), aza_free(&b);
+}
+static void key_stale(AzaKey *k, int64_t room, int64_t at) { k->length = 0, aza_key_i64(k, at), aza_key_u32(k, (uint32_t)room); }
+static const Page UNMADE = {.height = -1};
+enum { WHOLE = 32 };                                          // so many of its events at once are a page of history
+
+void page_stale(AzaTxn *t, int64_t room, int64_t at, bool says) {
+  Page p;
+  AzaKey key;
+  key_page(&key, room, at);
+  AzaStr v = aza_get(t, T_PAGES, aza_key(&key));
+  if (v.length < sizeof p) return;
+  memcpy(&p, v.at, sizeof p);
+  uint32_t flags = p.flags & ~(PAGE_FRESH | (says ? PAGE_SIGNED : 0u));
+  if (flags == p.flags) return;
+  AzaBuf look = {0};                                          // about as high as it was, until it's known better
+  aza_add(&look, aza_from(v, sizeof p));
+  if (p.flags & PAGE_FRESH) { AzaKey k; key_stale(&k, room, at), aza_set(t, T_STALE, aza_key(&k), S("")); }
+  p.flags = flags, page_put(t, room, at, &p, aza_all(&look)), aza_free(&look);
+}
+static void page_new(AzaTxn *t, int64_t room, int64_t at) {
+  AzaKey k;
+  page_put(t, room, at, &UNMADE, AZA_NONE), key_stale(&k, room, at), aza_set(t, T_STALE, aza_key(&k), S(""));
+}
+
 // ---- made from its events
 
 typedef struct {
   Reads *reads;
-  AzaDb *db;
   int64_t room;
   const People *over;  // what was done here that isn't there yet; may be NULL
   Events events;       // of the page
@@ -40,8 +79,8 @@ typedef struct {
   Map ids;             // of `events`
 } Making;
 
-static const Event *as_shown(const Making *m, AzaQuery *q, int column) {
-  const Event *e = read_event(m->reads, q, column);
+static const Event *as_shown(const Making *m, int64_t seq) {
+  const Event *e = event_at(m->reads, m->room, seq);
   if (!e || e->rec.redacted_by.at || !m->over || !map_has(&m->over->gone, e->id)) return e;
   Record rec = e->rec;
   rec.redacted_by = S("local");
@@ -51,11 +90,13 @@ static const Event *as_shown(const Making *m, AzaQuery *q, int column) {
 }
 
 static void folded_onto(const Making *m, AzaStr id, Events *out) {
-  AzaQuery *q = aza_query(m->db, "SELECT e.room, e.seq, e.v FROM links l JOIN events e ON e.room = l.room AND e.seq = l.seq WHERE l.room = ?1 AND l.target = ?2 AND l.folds = 1 ORDER BY l.seq", "ii", m->room, id_hash(id));
-  while (aza_next(q)) {
-    const Event *e = as_shown(m, q, 0);
+  Places at = {0};
+  linked(m->reads->t, m->room, id_hash(id), LINK_FOLDS, &at);
+  for (size_t i = 0; i < at.count; i++) {
+    const Event *e = as_shown(m, at.items[i]);
     if (e) AZA_PUSH(out, e);
   }
+  free(at.items);
   if (m->over) for (size_t i = 0; i < m->over->pending.count; i++) {
     AzaStr how, to;
     if (event_relates(m->over->pending.items[i], &how, &to) && aza_same(to, id)) AZA_PUSH(out, aza_snap_hold(m->over->pending.items[i]));
@@ -66,12 +107,9 @@ static const Event *find_event(const Making *m, AzaStr id) {
   const Event *e = map_get(&m->ids, id);
   for (size_t i = 0; i < m->about.count && !e; i++) if (aza_same(m->about.items[i]->id, id)) e = m->about.items[i];
   if (e) return aza_snap_hold(e);
-  AzaQuery *q = aza_query(m->db, "SELECT room, seq, v FROM events WHERE h = ?1 AND room = ?2", "ii", id_hash(id), m->room);
-  while (aza_next(q)) {
-    const Event *one = e ? NULL : as_shown(m, q, 0);
-    if (one && aza_same(one->id, id)) e = one;
-    else if (one) aza_snap_drop(one);
-  }
+  int64_t seq;
+  if (!place_of(m->reads->t, m->room, id_hash(id), &seq)) return NULL;
+  if ((e = as_shown(m, seq)) && !aza_same(e->id, id)) aza_snap_drop(e), e = NULL;
   return e;
 }
 
@@ -92,37 +130,60 @@ static void quote_there(const Teller *t, AzaArena *arena, AzaStr id, Quote *out)
   map_free(&folds, folds_free), events_free(&related), aza_snap_drop(e);
 }
 
-static void make(AzaDb *db, Reads *reads, AzaStr me, int64_t room, int64_t at, const People *over, AzaBuf *out, Count *ts) {
-  Making m = {.reads = reads, .db = db, .room = room, .over = over};
-  AzaQuery *q = aza_query(db, "SELECT room, seq, v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3 ORDER BY seq", "iii", room, page_start(at), page_start(at + 1));
-  while (aza_next(q)) {
-    const Event *e = as_shown(&m, q, 0);
-    if (e) AZA_PUSH(&m.events, e);
+void page_made_free(PageMade *m) { aza_free(&m->rows), aza_free(&m->said), aza_free(&m->names); }
+
+static void rows_of(const Teller *t, const Events *shown, const Events *about, Said *said, AzaBuf *out) {
+  Map folds = {0};
+  folds_add(&folds, shown, about);
+  Cells all = {.columns = ROW_COLUMNS};
+  int64_t *seqs = AZA_ARRAY(int64_t, shown->count + 1);
+  for (size_t i = 0; i < shown->count; i++) {
+    AzaArena arena = {0};
+    Message one;
+    message_event(t, &arena, shown->items[i], map_get(&folds, shown->items[i]->id), &one);
+    const Row *row = message_row(t, &arena, &one);
+    cells_more(&all, row->cells), seqs[i] = shown->items[i]->rec.seq;
+    aza_snap_drop(row), aza_arena_free(&arena);
   }
-  *ts = m.events.count ? (Count){true, m.events.items[0]->ts} : (Count){0};
-  Events shown = {0};
+  cells_out(out, &all), cells_free(&all), map_free(&folds, folds_free);
+  AzaArena arena = {0};
+  if (said) said_add(said, &arena, aza_all(out), seqs);
+  aza_arena_free(&arena), free(seqs);
+}
+
+static void make(Reads *reads, AzaStr me, int64_t room, int64_t at, const People *over, PageMade *out) {
+  Making m = {.reads = reads, .room = room, .over = over};
+  *out = (PageMade){.lo = INT64_MAX, .hi = INT64_MIN};
+  events_between(reads, room, page_start(at), page_start(at + 1), &m.events);
+  for (size_t i = 0; over && i < m.events.count; i++) {       // as it is, but for what was done here
+    const Event *e = map_has(&over->gone, m.events.items[i]->id) ? as_shown(&m, m.events.items[i]->rec.seq) : NULL;
+    if (e) aza_snap_drop(m.events.items[i]), m.events.items[i] = e;
+  }
+  if (m.events.count) out->first = (Count){true, m.events.items[0]->ts};
+  Events shown = {0}, aside = {0};
   for (size_t i = 0; i < m.events.count; i++) {
     const Event *e = m.events.items[i];
     map_put(&m.ids, e->id, (void *)e);
-    if (event_shown(e) && !event_thread(e).at) AZA_PUSH(&shown, e);
+    if ((int64_t)e->ts < out->lo) out->lo = (int64_t)e->ts;
+    if ((int64_t)e->ts > out->hi) out->hi = (int64_t)e->ts;
+    if (!event_shown(e)) continue;
+    if (event_thread(e).at) AZA_PUSH(&aside, e); else AZA_PUSH(&shown, e);
   }
-  for (size_t i = 0; i < shown.count; i++) folded_onto(&m, shown.items[i]->id, &m.about);
-  Map folds = {0};
-  folds_add(&folds, &shown, &m.about);
   Teller t = {.me = me, .who = nobody, .quote = quote_there, .call = no_call, .of = &m};
-  Cells all = {.columns = ROW_COLUMNS};
-  for (size_t i = 0; i < shown.count; i++) {
-    AzaArena arena = {0};
-    Message one;
-    message_event(&t, &arena, shown.items[i], map_get(&folds, shown.items[i]->id), &one);
-    const Row *row = message_row(&t, &arena, &one);
-    cells_more(&all, row->cells);
-    aza_snap_drop(row), aza_arena_free(&arena);
+  Said said = {0};
+  for (size_t i = 0; i < shown.count; i++) folded_onto(&m, shown.items[i]->id, &m.about);
+  rows_of(&t, &shown, &m.about, over ? NULL : &said, &out->rows);
+  if (aside.count && !over) {                                 // replies in threads aren't shown there, but are found
+    Events about = {0};
+    AzaBuf rows = {0};
+    for (size_t i = 0; i < aside.count; i++) folded_onto(&m, aside.items[i]->id, &about);
+    rows_of(&t, &aside, &about, &said, &rows), events_free(&about), aza_free(&rows);
   }
-  cells_out(out, &all), cells_free(&all);
-  free(shown.items), map_free(&folds, folds_free), map_free(&m.ids, NULL);
+  said_done(&said, &out->said, &out->names);
+  free(shown.items), free(aside.items), map_free(&m.ids, NULL);
   events_free(&m.events), events_free(&m.about);
 }
+void page_make(Reads *r, int64_t room, int64_t at, PageMade *out) { make(r, S(""), room, at, NULL, out); }   // whose it is says nothing about what it is
 
 static void copy_row(Cells *to, AzaStr rows, uint32_t row) {
   for (uint32_t c = 0; c < ROW_COLUMNS; c++) cells_put(to, cell_at(rows, row, c));
@@ -130,7 +191,8 @@ static void copy_row(Cells *to, AzaStr rows, uint32_t row) {
 
 // ---- how much room it takes, whatever the width: little-endian u16s
 
-enum { MESSAGES, GROUPS, NOTICES, DAYS, TEXTS, QUOTES, REACTIONS, PICTURES, TALL, CARDS, LINES, SHAPE = LINES + 8 };
+enum { MESSAGES, GROUPS, NOTICES, DAYS, TEXTS, QUOTES, REACTIONS, PICTURES, TALL, CARDS, LINES };
+static_assert(SHAPE == LINES + 8);
 static const float EMS[] = {8, 12, 16, 24, 32, 48, 64, 96};  // a line may hold so many
 
 static float em(uint32_t c) {  // about how wide a letter is, in ems of a text face
@@ -191,92 +253,146 @@ static void shape_of(AzaStr rows, uint16_t s[static SHAPE]) {
 
 // ---- kept
 
-static void pressed_row(AzaBuf *out, AzaStr rows, uint32_t row) {
+static void row_out(AzaBuf *out, AzaStr rows, uint32_t row) {
   Cells c = {.columns = ROW_COLUMNS};
-  AzaBuf one = {0};
-  copy_row(&c, rows, row);
-  cells_out(&one, &c), squeeze(out, aza_all(&one));
-  cells_free(&c), aza_free(&one);
+  copy_row(&c, rows, row), cells_out(out, &c), cells_free(&c);
 }
 
-static void keep(AzaDb *db, int64_t room, int64_t at, AzaStr rows, Count ts) {
-  AzaBuf first = {0}, last = {0}, all = {0};
+static void keep(AzaTxn *t, int64_t room, int64_t at, const PageMade *m) {
+  AzaKey k, stale;
+  key_page(&k, room, at), key_stale(&stale, room, at);
+  AzaStr rows = aza_all(&m->rows);
   uint32_t n = rows_count(rows);
-  if (n) pressed_row(&first, rows, 0), pressed_row(&last, rows, n - 1);
-  squeeze(&all, rows);
-  uint16_t shape[SHAPE];
-  shape_of(rows, shape);
-  AzaValue v[] = {aza_value_int(room), aza_value_int(at), n ? aza_value_blob(aza_all(&first)) : (AzaValue){0}, n ? aza_value_blob(aza_all(&last)) : (AzaValue){0}, aza_value_blob(aza_all(&all))};
-  aza_sql_values(db, "INSERT OR REPLACE INTO page_rows (room, at, first, last, v) VALUES (?1, ?2, ?3, ?4, ?5)", v, 5);
-  // What it was measured to be holds only for what it was.
-  AzaValue p[] = {v[0], v[1], aza_value_int(n), ts.is ? aza_value_int((int64_t)ts.n) : (AzaValue){0}, aza_value_blob(aza_bytes(shape, sizeof shape))};
-  aza_sql_values(db, "UPDATE pages SET fresh = 1, linked = 1, rows = ?3, ts = ?4, shape = ?5, height = NULL WHERE room = ?1 AND at = ?2", p, 5);
-  aza_free(&first), aza_free(&last), aza_free(&all);
+  AzaBuf ends = {0}, b = {0};
+  if (n) {                                                    // the first, how long it is, the last
+    AzaBuf plain = {0};
+    char length[4];
+    row_out(&plain, rows, 0), aza_put_le32(length, (uint32_t)plain.length), row_out(&plain, rows, n - 1);
+    aza_add(&ends, aza_bytes(length, 4)), aza_press(&ends, aza_all(&plain)), aza_free(&plain);
+  }
+  aza_set(t, T_EDGES, aza_key(&k), aza_all(&ends)), aza_free(&ends);
+  aza_press(&b, rows), aza_set(t, T_ROWS, aza_key(&k), aza_all(&b)), aza_clear(&b);
+  aza_set(t, T_SAID, aza_key(&k), aza_all(&m->said)), aza_set(t, T_SAID_BY, aza_key(&k), aza_all(&m->names));
+  Sign s = {0};
+  sign_said(&s, aza_all(&m->said), &b);
+  aza_set(t, T_SIGNS, aza_key(&k), sign_done(&s)), aza_free(&b);
+  Page p = {.flags = PAGE_FRESH | PAGE_SIGNED, .rows = n, .first = m->first.is ? (int64_t)m->first.n : INT64_MIN, .lo = m->lo, .hi = m->hi, .height = -1, .shaped = 1};
+  shape_of(rows, p.shape);
+  page_put(t, room, at, &p, AZA_NONE);                        // what it was measured to be holds only for what it was
+  aza_unset(t, T_STALE, aza_key(&stale));
 }
 
-static void stale(AzaDb *db, int64_t room, int64_t id) {  // the pages where an event shows, or is quoted
-  aza_sql(db, "UPDATE pages SET fresh = 0 WHERE room = ?1 AND fresh = 1 AND at IN (SELECT seq >> 8 FROM events WHERE h = ?2 AND room = ?1)", "ii", room, id);
-  aza_sql(db, "UPDATE pages SET fresh = 0 WHERE room = ?1 AND fresh = 1 AND at IN (SELECT seq >> 8 FROM links WHERE room = ?1 AND target = ?2 AND folds = 0)", "ii", room, id);
+static void stale_quotes(AzaTxn *t, int64_t room, int64_t id) {  // what quoted it before it was here
+  AzaKey under = {0};
+  aza_key_u32(&under, (uint32_t)room), aza_key_u64(&under, (uint64_t)id), under.at[under.length++] = LINK_QUOTES;
+  Places at = {0};
+  AzaWalk w = {0};
+  for (bool on = aza_walk_from(&w, t, T_LINKS, aza_key(&under)); on && aza_starts(aza_walk_key(&w), aza_key(&under)); on = aza_walk_on(&w)) AZA_PUSH(&at, aza_key_i64_at(aza_walk_key(&w), 13));
+  aza_walk_done(&w);
+  for (size_t i = 0; i < at.count; i++) page_stale(t, room, page_of(at.items[i]), false);
+  free(at.items);
+}
+static void stale(AzaTxn *t, int64_t room, int64_t id, bool says) {  // the pages where an event shows, or is quoted
+  int64_t seq;
+  if (place_of(t, room, id, &seq)) page_stale(t, room, page_of(seq), says);
+  stale_quotes(t, room, id);
 }
 
-void pages_link(AzaDb *db, int64_t room, int64_t seq, const Abouts *about) {
+static bool changes_it(const Event *e) { return text_is(e->kind, "m.room.redaction") || event_is_edit(e); }
+void pages_link(AzaTxn *t, int64_t room, int64_t seq, const Event *e, const Abouts *about) {
   for (size_t i = 0; i < about->count; i++) {
-    int64_t target = id_hash(about->items[i].id), folds = about->items[i].changes;
-    bool new = aza_sql(db, "INSERT OR IGNORE INTO links (room, target, folds, seq) VALUES (?1, ?2, ?3, ?4)", "iiii", room, target, folds, seq);
-    if (new || folds) stale(db, room, target);
+    int64_t target = id_hash(about->items[i].id);
+    Link how = !about->items[i].changes ? LINK_QUOTES : changes_it(e) ? LINK_CHANGES : LINK_FOLDS;
+    AzaKey k = {0};
+    aza_key_u32(&k, (uint32_t)room), aza_key_u64(&k, (uint64_t)target), k.at[k.length++] = (uint8_t)how, aza_key_i64(&k, seq);
+    bool new = !aza_has(t, T_LINKS, aza_key(&k));
+    if (new) aza_set(t, T_LINKS, aza_key(&k), S(""));
+    if (new || how != LINK_QUOTES) stale(t, room, target, how == LINK_CHANGES);
   }
 }
 
-void pages_stored(AzaDb *db, int64_t room, const int64_t *seqs, const int64_t *ids, const Abouts *about, size_t count) {
-  int64_t last = INT64_MIN;
+// History that comes a page at a time is signed at once, so that it can be searched long before its pages are made. What an edit says goes with the
+// edit's own page as well as with its message's, which isn't signed until it's made again: `stale` saw to that.
+static void sign_events(AzaTxn *t, int64_t room, int64_t at) {
+  Reads r = {.t = t};
+  Events all = {0};
+  events_between(&r, room, page_start(at), page_start(at + 1), &all);
+  const Event *const *events = all.items;
+  size_t count = all.count;
+  if (!count) return;
+  Sign s = {0};
+  AzaBuf b = {0};
+  Page p = UNMADE;
+  p.lo = INT64_MAX, p.hi = INT64_MIN, p.first = (int64_t)events[0]->ts, p.flags = PAGE_SIGNED;
+  Places by = {0};
   for (size_t i = 0; i < count; i++) {
-    if (!i || page_of(seqs[i]) != last) aza_sql(db, "INSERT INTO pages (room, at) VALUES (?1, ?2) ON CONFLICT DO UPDATE SET fresh = 0", "ii", room, last = page_of(seqs[i]));
-    pages_link(db, room, seqs[i], &about[i]);
-    if (aza_one_int(db, 0, "SELECT 1 FROM links WHERE room = ?1 AND target = ?2 LIMIT 1", "ii", room, ids[i]))
-      aza_sql(db, "UPDATE pages SET fresh = 0 WHERE room = ?1 AND fresh = 1 AND at IN (SELECT seq >> 8 FROM links WHERE room = ?1 AND target = ?2 AND folds = 0)", "ii", room, ids[i]);
+    const Event *e = events[i];
+    if ((int64_t)e->ts < p.lo) p.lo = (int64_t)e->ts;
+    if ((int64_t)e->ts > p.hi) p.hi = (int64_t)e->ts;
+    linked(t, room, id_hash(e->id), LINK_CHANGES, &by);
+    if (!e->redacted && event_shown(e)) sign_add(&s, words_of(e->kind, e->content), &b);
+  }
+  if (!by.count) {              // edited or deleted: only the page made says what's there
+    AzaKey k;
+    key_page(&k, room, at), aza_set(t, T_SIGNS, aza_key(&k), sign_done(&s));
+    page_put(t, room, at, &p, AZA_NONE);
+  }
+  free(by.items), aza_free(&b), events_free(&all), reads_done(&r);
+}
+
+void pages_stored(AzaTxn *t, int64_t room, const int64_t *seqs, const int64_t *ids, const Event *const *events, const Abouts *about, size_t count) {
+  for (size_t i = 0, end; i < count; i = end) {               // by page: they're in order
+    int64_t at = page_of(seqs[i]);
+    for (end = i; end < count && page_of(seqs[end]) == at; end++);
+    Page p;
+    bool new = !page_get(t, room, at, &p), whole = end - i >= WHOLE && (new || (p.flags & PAGE_SIGNED && !(p.flags & PAGE_FRESH)));
+    if (new) page_new(t, room, at); else page_stale(t, room, at, true);
+    for (size_t x = i; x < end; x++) {
+      pages_link(t, room, seqs[x], events[x], &about[x]);
+      stale_quotes(t, room, ids[x]);
+    }
+    if (whole) sign_events(t, room, at);
   }
 }
 
-void pages_changed(AzaDb *db, int64_t room, const Event *e) {
+void pages_changed(AzaTxn *t, int64_t room, const Event *e) {
   AzaArena arena = {0};
   Abouts about = {0};
   event_about(e, &arena, &about);
-  stale(db, room, id_hash(e->id));
-  for (size_t i = 0; i < about.count; i++) stale(db, room, id_hash(about.items[i].id));
+  stale(t, room, id_hash(e->id), true);
+  for (size_t i = 0; i < about.count; i++) stale(t, room, id_hash(about.items[i].id), true);
   free(about.items), aza_arena_free(&arena);
 }
 
-void pages_cleared(AzaDb *db, AzaStr room) {
-  aza_sql(db, "DELETE FROM pages WHERE room = (SELECT n FROM rooms WHERE id = ?1)", "s", room);
-  aza_sql(db, "DELETE FROM page_rows WHERE room = (SELECT n FROM rooms WHERE id = ?1)", "s", room);
-  aza_sql(db, "DELETE FROM links WHERE room = (SELECT n FROM rooms WHERE id = ?1)", "s", room);
-}
-
-static bool new_form(AzaDb *db, void *of) {
-  AzaArena arena = {0};
-  AzaStr was = aza_one_str(db, &arena, "SELECT v FROM meta WHERE k = 'pages'", "");
-  if (!was.at || unpack_int(&(Unpack){.rest = was}) != FORM) {
-    aza_sql(db, "UPDATE pages SET fresh = 0 WHERE fresh = 1", "");
-    aza_sql(db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('pages', ?1)", "b", ((AzaStr){(char[]){FORM}, 1}));
-  }
-  aza_arena_free(&arena);
+static bool new_form(AzaTxn *t, void *of) {
   (void)of;
-  return aza_db_good(db);
+  AzaStr was = aza_get(t, T_META, S("pages"));
+  if (was.length == 1 && was.at[0] == FORM) return true;
+  AZA_LIST(Expected) all = {0};                               // room and page
+  AzaWalk w = {0};
+  for (bool on = aza_walk_from(&w, t, T_PAGES, AZA_NONE); on; on = aza_walk_on(&w)) AZA_PUSH(&all, ((Expected){aza_be32(aza_walk_key(&w).at), aza_key_i64_at(aza_walk_key(&w), 4)}));
+  aza_walk_done(&w);
+  for (size_t i = 0; i < all.count; i++) page_stale(t, all.items[i].lo, all.items[i].hi, true);
+  free(all.items);
+  aza_set(t, T_META, S("pages"), (AzaStr){(char[]){FORM}, 1});
+  return aza_txn_good(t);
 }
-bool pages_form(Archive *a, AzaError *error) { return aza_write(a->db, new_form, NULL, error); }
+bool pages_form(Archive *a, AzaError *error) { return aza_keep_write(a->db, new_form, NULL, error); }
 
-static bool stored_rows(AzaDb *db, int64_t room, int64_t at, AzaBuf *out) {
-  AzaQuery *q = aza_query(db, "SELECT r.v FROM page_rows r JOIN pages p USING (room, at) WHERE r.room = ?1 AND r.at = ?2 AND p.fresh = 1", "ii", room, at);
-  if (!aza_next(q)) return false;
-  bool good = unsqueeze(out, aza_col_str(q, 0), MOST_ROWS);
-  aza_done(q);
-  return good;
+static bool stored_rows(AzaTxn *t, int64_t room, int64_t at, AzaBuf *out) {
+  Page p;
+  if (!page_get(t, room, at, &p) || !(p.flags & PAGE_FRESH)) return false;
+  AzaKey k;
+  key_page(&k, room, at);
+  AzaStr v = aza_get(t, T_ROWS, aza_key(&k));
+  return v.at && unpress(out, v, MOST_ROWS);
 }
 
-void page_rows(Archive *a, AzaDb *db, Reads *r, int64_t room, int64_t at, AzaBuf *out) {
-  (void)a;
-  Count ts;
-  if (!stored_rows(db, room, at, out)) make(db, r, S(""), room, at, NULL, out, &ts);  // whose it is says nothing about what it is
+void page_rows(Reads *r, int64_t room, int64_t at, AzaBuf *out) {
+  if (stored_rows(r->t, room, at, out)) return;
+  PageMade m;
+  page_make(r, room, at, &m);
+  aza_free(out), *out = m.rows, m.rows = (AzaBuf){0}, page_made_free(&m);
 }
 
 // ---- as they're shown now
@@ -306,7 +422,7 @@ static const People *people_of(Archive *a, AzaStr room) {
 
 void people_free(Archive *a) {
   MAP_EACH(e, &a->people) aza_snap_drop(e->value);
-  map_free(&a->people, NULL), map_free(&a->expected, free);
+  map_free(&a->people, NULL), map_free(&a->expected, free), looked_free(a);
 }
 
 void archive_expect(Archive *a, AzaStr room, int64_t lo, int64_t hi) {
@@ -381,52 +497,58 @@ static bool fill(Cells *to, const People *p, AzaStr rows, uint32_t row, AzaStr r
 }
 
 // The nearest row beyond a page, for what it says about the page's first or last: a finished buffer, none when there is none.
-static bool beside(AzaDb *db, Reads *r, AzaStr me, int64_t room, int64_t at, bool after, AzaBuf *out) {
-  static const char *const sql[] = {
-    "SELECT p.at, p.fresh, r.last FROM pages p LEFT JOIN page_rows r USING (room, at) WHERE p.room = ?1 AND p.at < ?2 ORDER BY p.at DESC LIMIT 1",
-    "SELECT p.at, p.fresh, r.first FROM pages p LEFT JOIN page_rows r USING (room, at) WHERE p.room = ?1 AND p.at > ?2 ORDER BY p.at LIMIT 1"};
+static bool beside(Reads *r, AzaStr me, int64_t room, int64_t at, bool after, AzaBuf *out) {
+  AzaTxn *t = r->t;
+  AzaKey under = {0};
+  aza_key_u32(&under, (uint32_t)room);
   for (int tries = 0; tries < 16; tries++) {  // pages without a row are rare, and hardly ever follow one another
-    AzaQuery *q = aza_query(db, sql[after], "ii", room, at);
-    if (!aza_next(q)) return false;
-    at = aza_col_int(q, 0);
-    bool fresh = aza_col_int(q, 1) == 1, found = fresh && !aza_col_null(q, 2) && unsqueeze(out, aza_col_str(q, 2), MOST_ROWS);
-    aza_done(q);
-    if (found) return true;
-    if (fresh) continue;
-    AzaBuf rows = {0};
-    Count ts;
-    make(db, r, me, room, at, NULL, &rows, &ts);
-    uint32_t n = rows_count(aza_all(&rows));
-    if (n) {
-      Cells c = {.columns = ROW_COLUMNS};
-      copy_row(&c, aza_all(&rows), after ? 0 : n - 1);
-      cells_out(out, &c), cells_free(&c);
+    AzaKey k;
+    AzaWalk w = {0};
+    key_page(&k, room, after ? at + 1 : at);
+    bool is = after ? aza_walk_from(&w, t, T_PAGES, aza_key(&k)) : aza_walk_before(&w, t, T_PAGES, aza_key(&k));
+    is = is && aza_starts(aza_walk_key(&w), aza_key(&under));
+    Page p;
+    if (is) at = aza_key_i64_at(aza_walk_key(&w), 4), memcpy(&p, aza_walk_value(&w).at, sizeof p);
+    aza_walk_done(&w);
+    if (!is) return false;
+    if (p.flags & PAGE_FRESH) {
+      if (!p.rows) continue;
+      key_page(&k, room, at);
+      AzaStr v = aza_get(t, T_EDGES, aza_key(&k));
+      AzaBuf two = {0};
+      bool found = v.length > 4 && unpress(&two, aza_from(v, 4), MOST_ROWS) && aza_le32(v.at) <= two.length;
+      if (found) aza_add(out, after ? aza_upto(aza_all(&two), aza_le32(v.at)) : aza_from(aza_all(&two), aza_le32(v.at)));
+      aza_free(&two);
+      if (found) return true;
     }
-    aza_free(&rows);
+    PageMade m;
+    make(r, me, room, at, NULL, &m);
+    uint32_t n = rows_count(aza_all(&m.rows));
+    if (n) row_out(out, aza_all(&m.rows), after ? 0 : n - 1);
+    page_made_free(&m);
     if (n) return true;
   }
   return false;
 }
 
 // Whose receipt is on which row: at the event's own, or the nearest shown before it, but not on what they said themselves.
-static void readers_of(AzaDb *db, Reads *r, int64_t room, int64_t at, const People *p, AzaStr rows, Cells *out) {
-  Map index = {0};  // event → its row + 1
+static void readers_of(Reads *r, int64_t room, int64_t at, const People *p, AzaStr rows, Cells *out) {
+  AZA_LIST(int64_t) places = {0};                             // of each row, once somebody's receipt lies in here
   for (size_t i = 0; p && i < p->receipts.count; i++) {
     const Seen *s = &p->receipts.items[i];  // the latest first
     if (page_of(s->seq) != at) continue;
-    if (!index.count) for (uint32_t k = 0; k < rows_count(rows); k++) if (!map_has(&p->ignored, cell_at(rows, k, C_SENDER).s)) map_put(&index, cell_at(rows, k, C_EVENT).s, (void *)(uintptr_t)(k + 1));
-    AzaQuery *q = aza_query(db, "SELECT room, seq, v FROM events WHERE room = ?1 AND seq <= ?2 AND seq >= ?3 ORDER BY seq DESC", "iii", room, s->seq, page_start(at));
-    while (aza_next(q)) {
-      const Event *e = read_event(r, q, 0);
-      size_t row = e && e->id.length ? (size_t)map_get(&index, e->id) : 0;
-      if (e) aza_snap_drop(e);
-      if (!row) continue;
-      if (!aza_same(cell_at(rows, (uint32_t)row - 1, C_SENDER).s, s->user)) out[row - 1].columns = 2, cells_text(&out[row - 1], s->user), cells_int(&out[row - 1], (int64_t)s->ts);
-      aza_done(q);
+    if (!places.count) for (uint32_t k = 0; k < rows_count(rows); k++) {
+      int64_t seq = INT64_MAX;
+      if (map_has(&p->ignored, cell_at(rows, k, C_SENDER).s) || !place_of(r->t, room, id_hash(cell_at(rows, k, C_EVENT).s), &seq)) seq = INT64_MAX;
+      AZA_PUSH(&places, seq);
+    }
+    for (size_t k = places.count; k--;) {
+      if (places.items[k] > s->seq) continue;
+      if (!aza_same(cell_at(rows, (uint32_t)k, C_SENDER).s, s->user)) out[k].columns = 2, cells_text(&out[k], s->user), cells_int(&out[k], (int64_t)s->ts);
       break;
     }
   }
-  map_free(&index, NULL);
+  free(places.items);
 }
 
 // ---- asked by the screens
@@ -450,34 +572,40 @@ static void table_blank(Cells *c, int64_t at) {
   for (int i = 2; i < 7; i++) cells_null(c);
 }
 
-static bool view_table(AzaDb *db, void *of) {
+static bool view_table(AzaTxn *t, void *of) {
   View *v = of;
   Cells c = {.columns = 7};
-  int64_t room = room_number(db, v->room);
+  int64_t room = room_number(t, v->room);
+  AzaKey under = {0};
+  aza_key_u32(&under, (uint32_t)room);
+  AzaWalk w = {0};
   for (size_t i = 0; room && i < (v->at ? v->count : 1); i++) {  // all of them, or each by itself
     if (v->at && v->at[i] >= v->below) continue;
     int64_t from = v->at ? v->at[i] : INT64_MIN, to = v->at ? v->at[i] + 1 : v->below;
     int64_t next = v->coming.lo > from ? v->coming.lo : from, end = v->coming.hi < to ? v->coming.hi : to;
-    AzaQuery *q = aza_query(db, "SELECT at, fresh, rows, ts, shape, height, look FROM pages WHERE room = ?1 AND at < ?2 AND at >= ?3 ORDER BY at", "iii", room, to, from);
-    while (aza_next(q)) {
-      int64_t at = aza_col_int(q, 0);
+    AzaKey k;
+    key_page(&k, room, from);
+    for (bool on = aza_walk_from(&w, t, T_PAGES, aza_key(&k)); on && aza_starts(aza_walk_key(&w), aza_key(&under)); on = aza_walk_on(&w)) {
+      int64_t at = aza_key_i64_at(aza_walk_key(&w), 4);
+      if (at >= to) break;
       for (; next < at && next < end; next++) table_blank(&c, next);
       if (next <= at) next = at + 1;
-      for (int k = 0; k < 7; k++) {
-        AzaValue one = aza_col(q, k);
-        if (one.kind == AZA_VALUE_INT) cells_int(&c, one.integer);
-        else if (one.kind == AZA_VALUE_REAL) cells_real(&c, one.real);
-        else if (one.kind == AZA_VALUE_TEXT) cells_text(&c, one.bytes);
-        else if (one.kind == AZA_VALUE_BLOB) cells_blob(&c, one.bytes);
-        else cells_null(&c);
-      }
+      AzaStr value = aza_walk_value(&w), look = aza_from(value, sizeof(Page));
+      Page p;
+      memcpy(&p, value.at, sizeof p);
+      cells_int(&c, at), cells_int(&c, p.flags & PAGE_FRESH);
+      if (p.shaped) cells_int(&c, p.rows); else cells_null(&c);
+      if ((p.shaped || p.flags & PAGE_SIGNED) && p.first != INT64_MIN) cells_int(&c, p.first); else cells_null(&c);
+      if (p.shaped) cells_blob(&c, aza_bytes(p.shape, sizeof p.shape)); else cells_null(&c);
+      if (p.height >= 0 && look.length) cells_real(&c, p.height), cells_text(&c, look); else cells_null(&c), cells_null(&c);
     }
     for (; next < end; next++) table_blank(&c, next);
   }
+  aza_walk_done(&w);
   Changes u = {.bytes = *v->out};
   changes_begin(&u, true), changes_whole(&u, 0, &c);
   *v->out = u.bytes;
-  return aza_db_good(db);
+  return aza_txn_good(t);
 }
 
 bool archive_table(Archive *a, AzaStr room, int64_t below, const int64_t *only, size_t count, AzaBuf *out, AzaError *error) {
@@ -488,30 +616,33 @@ bool archive_table(Archive *a, AzaStr room, int64_t below, const int64_t *only, 
   const Expected *e = map_get(&a->expected, room);
   if (e && e->lo < e->hi && !(p && p->whole)) v.coming = (Expected){page_of(e->lo), page_of(e->hi - 1) + 1};
   pthread_mutex_unlock(&a->lock);
-  return aza_read(a->db, NULL, view_table, &v, error);
+  return aza_keep_read(a->db, view_table, &v, error);
 }
 
-static bool view_pages(AzaDb *db, void *of) {
+static bool view_pages(AzaTxn *t, void *of) {
   View *v = of;
   Changes u = {.bytes = *v->out};
   changes_begin(&u, true);
-  int64_t room = room_number(db, v->room);
+  int64_t room = room_number(t, v->room);
   Cells about = {.columns = 3};
-  Reads r = reads_from(v->a, db);
+  Reads r = {.t = t};
   const People *p = v->people;
   for (size_t i = 0; room && i < v->count; i++) {
     int64_t at = v->at[i];
     AzaBuf rows = {0}, side[2] = {0};
-    Count ts;
     bool over = false;
     for (size_t k = 0; p && k < p->pages.count; k++) over |= p->pages.items[k] == at;
-    if (over || !stored_rows(db, room, at, &rows)) aza_clear(&rows), make(db, &r, v->me, room, at, over ? p : NULL, &rows, &ts);
+    if (over || !stored_rows(t, room, at, &rows)) {
+      PageMade m;
+      make(&r, v->me, room, at, over ? p : NULL, &m);
+      aza_free(&rows), rows = m.rows, m.rows = (AzaBuf){0}, page_made_free(&m);
+    }
     Cells all = {.columns = ROW_COLUMNS};
     uint32_t n = rows_count(aza_all(&rows));
     // Receipts can lie on the rows beside it too, as those are shown.
-    bool before = beside(db, &r, v->me, room, at, false, &side[0]) && fill(&all, p, aza_all(&side[0]), 0, AZA_NONE);
+    bool before = beside(&r, v->me, room, at, false, &side[0]) && fill(&all, p, aza_all(&side[0]), 0, AZA_NONE);
     Cells *readers = AZA_ARRAY(Cells, n + 1);
-    readers_of(db, &r, room, at, p, aza_all(&rows), readers);
+    readers_of(&r, room, at, p, aza_all(&rows), readers);
     for (uint32_t k = 0; k < n; k++) {
       AzaBuf who = {0};
       if (readers[k].kinds.length) cells_out(&who, &readers[k]);
@@ -519,7 +650,7 @@ static bool view_pages(AzaDb *db, void *of) {
       cells_free(&readers[k]), aza_free(&who);
     }
     free(readers);
-    bool after = beside(db, &r, v->me, room, at, true, &side[1]) && fill(&all, p, aza_all(&side[1]), 0, AZA_NONE);
+    bool after = beside(&r, v->me, room, at, true, &side[1]) && fill(&all, p, aza_all(&side[1]), 0, AZA_NONE);
     cells_int(&about, at), cells_int(&about, before), cells_int(&about, after);
     changes_whole(&u, (uint32_t)i, &all);
     aza_free(&rows), aza_free(&side[0]), aza_free(&side[1]);
@@ -527,37 +658,59 @@ static bool view_pages(AzaDb *db, void *of) {
   if (room) changes_whole(&u, 100, &about);
   cells_free(&about), reads_done(&r);
   *v->out = u.bytes;
-  return aza_db_good(db);
+  return aza_txn_good(t);
 }
 
 bool archive_pages(Archive *a, AzaStr me, AzaStr room, const int64_t *at, size_t count, AzaBuf *out, AzaError *error) {
   const People *p = people_of(a, room);
-  bool good = aza_read(a->db, NULL, view_pages, &(View){.a = a, .me = me, .room = room, .at = at, .count = count, .out = out, .people = p}, error);
+  bool good = aza_keep_read(a->db, view_pages, &(View){.a = a, .me = me, .room = room, .at = at, .count = count, .out = out, .people = p}, error);
   if (p) aza_snap_drop(p);
   return good;
 }
 
-static bool view_find(AzaDb *db, void *of) {
+static int64_t page_first(Reads *r, int64_t room, int64_t at) {
+  Events one = {0};
+  events_between(r, room, page_start(at), page_start(at + 1), &one);
+  int64_t ts = one.count ? (int64_t)one.items[0]->ts : INT64_MIN;
+  events_free(&one);
+  return ts;
+}
+static bool view_find(AzaTxn *t, void *of) {
   View *v = of;
-  int64_t room = room_number(db, v->room);
-  if (!room) return aza_db_good(db);
-  AzaQuery *q = v->event.at ? aza_query(db, "SELECT seq >> 8 FROM events WHERE h = ?1 AND room = ?2", "ii", id_hash(v->event), room)
-    : aza_query(db, "SELECT at FROM pages WHERE room = ?1 AND ts <= ?2 ORDER BY at DESC LIMIT 1", "ii", room, (int64_t)v->ts);
-  if (aza_next(q)) *v->found = (Count){true, (uint64_t)aza_col_int(q, 0)}, aza_done(q);
-  return aza_db_good(db);
+  int64_t room = room_number(t, v->room), seq;
+  if (!room) return aza_txn_good(t);
+  if (v->event.at) {
+    if (place_of(t, room, id_hash(v->event), &seq)) *v->found = (Count){true, (uint64_t)page_of(seq)};
+    return aza_txn_good(t);
+  }
+  AzaKey k = {0}, under = {0};
+  aza_key_u32(&under, (uint32_t)room), aza_key_u32(&k, (uint32_t)room), aza_key_u64(&k, UINT64_MAX), aza_key_u32(&k, 0);
+  AzaWalk w = {0};
+  Reads r = {.t = t};
+  for (bool on = aza_walk_before(&w, t, T_PAGES, aza_key(&k)); on && aza_starts(aza_walk_key(&w), aza_key(&under)); on = aza_walk_back(&w)) {
+    Page p;
+    int64_t at = aza_key_i64_at(aza_walk_key(&w), 4);
+    memcpy(&p, aza_walk_value(&w).at, sizeof p);
+    if (!p.shaped && !(p.flags & PAGE_SIGNED)) p.first = page_first(&r, room, at);
+    if (p.first == INT64_MIN || p.first > (int64_t)v->ts) continue;
+    *v->found = (Count){true, (uint64_t)at};
+    break;
+  }
+  aza_walk_done(&w), reads_done(&r);
+  return aza_txn_good(t);
 }
 bool archive_find_page(Archive *a, AzaStr room, AzaStr event, uint64_t ts, Count *out, AzaError *error) {
   *out = (Count){0};
-  return aza_read(a->db, NULL, view_find, &(View){.room = room, .event = event, .ts = ts, .found = out}, error);
+  return aza_keep_read(a->db, view_find, &(View){.room = room, .event = event, .ts = ts, .found = out}, error);
 }
 
 typedef struct { size_t count; int64_t *at; double *heights; AzaStr room, look; AzaArena arena; } Measured;
-static bool write_measured(AzaDb *db, void *of) {
+static bool write_measured(AzaTxn *t, void *of) {
   Measured *m = of;
-  int64_t room = room_number(db, m->room);
-  for (size_t i = 0; room && i < m->count; i++)
-    aza_sql(db, "UPDATE pages SET height = ?3, look = ?4 WHERE room = ?1 AND at = ?2 AND fresh = 1", "iids", room, m->at[i], m->heights[i], m->look);
-  return aza_db_good(db);
+  int64_t room = room_number(t, m->room);
+  Page p;
+  for (size_t i = 0; room && i < m->count; i++) if (page_get(t, room, m->at[i], &p) && p.flags & PAGE_FRESH) p.height = m->heights[i], page_put(t, room, m->at[i], &p, m->look);
+  return aza_txn_good(t);
 }
 static void free_measured(void *of) {
   AzaArena arena = ((Measured *)of)->arena;
@@ -568,122 +721,140 @@ void archive_measured(Archive *a, AzaStr room, AzaStr look, const int64_t *at, c
   m->count = count, m->room = aza_put_str(&m->arena, room), m->look = aza_put_str(&m->arena, look);
   m->at = AZA_PUTS(&m->arena, int64_t, count), m->heights = AZA_PUTS(&m->arena, double, count);
   memcpy(m->at, at, count * sizeof *at), memcpy(m->heights, heights, count * sizeof *heights);
-  aza_write_lazy(a->db, write_measured, m, free_measured);
+  aza_keep_write_lazy(a->db, write_measured, m, free_measured);
 }
 
-typedef struct { Archive *a; AzaStr room, id; Events *out; } OneEvent;
-static bool view_about(AzaDb *db, void *of) {
+typedef struct { AzaStr room, id; Events *out; } OneEvent;
+static bool view_about(AzaTxn *t, void *of) {
   OneEvent *k = of;
-  int64_t room = room_number(db, k->room);
-  Reads r = reads_from(k->a, db);
-  if (room) folded_onto(&(Making){.reads = &r, .db = db, .room = room}, k->id, k->out);
+  int64_t room = room_number(t, k->room);
+  Reads r = {.t = t};
+  if (room) folded_onto(&(Making){.reads = &r, .room = room}, k->id, k->out);
   reads_done(&r);
-  return aza_db_good(db);
+  return aza_txn_good(t);
 }
-bool archive_about(Archive *a, AzaStr room, AzaStr id, Events *out, AzaError *error) { return aza_read(a->db, NULL, view_about, &(OneEvent){a, room, id, out}, error); }
+bool archive_about(Archive *a, AzaStr room, AzaStr id, Events *out, AzaError *error) { return aza_keep_read(a->db, view_about, &(OneEvent){room, id, out}, error); }
 
 // ---- made in the background
 
 typedef struct { Archive *a; AzaArena *arena; AzaStr me, first; uint32_t count; bool ends; Mades *out; } Index;
 
-static bool index_some(AzaDb *db, void *of) {
+static int64_t newest_page(AzaTxn *t, int64_t room) {
+  AzaKey k = {0};
+  aza_key_u32(&k, (uint32_t)room), aza_key_u64(&k, UINT64_MAX), aza_key_u32(&k, 0);
+  AzaWalk w = {0};
+  int64_t at = aza_walk_before(&w, t, T_PAGES, aza_key(&k)) ? aza_key_i64_at(aza_walk_key(&w), 4) : 0;
+  aza_walk_done(&w);
+  return at;
+}
+static bool index_some(AzaTxn *t, void *of) {
   Index *k = of;
-  typedef struct { int64_t room, at; bool linked; } Wanted;
-  AZA_LIST(Wanted) wanted = {0};
-  int64_t room = k->first.at ? room_number(db, k->first) : 0, ends = k->ends;
-  for (int look = room ? 0 : 1; look < 2 && !wanted.count; look++) {
-    AzaQuery *q = look ? aza_query(db, "SELECT room, at, linked FROM pages p WHERE fresh = 0 AND (?2 OR at < (SELECT max(at) FROM pages q WHERE q.room = p.room) - 1) ORDER BY at DESC LIMIT ?1", "ii", (int64_t)k->count, ends)
-      : aza_query(db, "SELECT room, at, linked FROM pages WHERE room = ?1 AND fresh = 0 AND (?3 OR at < (SELECT max(at) FROM pages WHERE room = ?1) - 1) ORDER BY at DESC LIMIT ?2", "iii", room, (int64_t)k->count, ends);
-    while (aza_next(q)) AZA_PUSH(&wanted, ((Wanted){aza_col_int(q, 0), aza_col_int(q, 1), aza_col_int(q, 2) == 1}));
-  }
-  for (size_t i = 0; i < wanted.count; i++) {
-    Wanted w = wanted.items[i];
-    Reads r = reads_from(k->a, db);
-    if (!w.linked) {
-      Events all = {0};
-      add_events(&r, aza_query(db, "SELECT room, seq, v FROM events WHERE room = ?1 AND seq >= ?2 AND seq < ?3", "iii", w.room, page_start(w.at), page_start(w.at + 1)), 0, &all);
-      for (size_t n = 0; n < all.count; n++) {
-        AzaArena arena = {0};
-        Abouts about = {0};
-        event_about(all.items[n], &arena, &about);
-        pages_link(db, w.room, all.items[n]->rec.seq, &about);
-        free(about.items), aza_arena_free(&arena);
-      }
-      events_free(&all);
+  int64_t first = k->first.at ? room_number(t, k->first) : 0;
+  for (int look = first ? 0 : 1; look < 2 && !k->out->count; look++) {  // the chat that is open before the others, the latest of each first
+    AZA_LIST(Expected) wanted = {0};                          // room and page
+    AzaWalk w = {0};
+    AzaKey end = {0};
+    aza_key_u64(&end, UINT64_MAX), aza_key_u64(&end, UINT64_MAX);
+    for (bool on = aza_walk_before(&w, t, T_STALE, aza_key(&end)); on && wanted.count < k->count; on = aza_walk_back(&w)) {
+      AzaStr key = aza_walk_key(&w);
+      int64_t at = aza_key_i64_at(key, 0), room = aza_be32(key.at + 8);
+      if ((!look && room != first) || (!k->ends && at >= newest_page(t, room) - 1)) continue;
+      AZA_PUSH(&wanted, ((Expected){room, at}));
     }
-    AzaBuf rows = {0};
-    Count ts;
-    make(db, &r, k->me, w.room, w.at, NULL, &rows, &ts);
-    keep(db, w.room, w.at, aza_all(&rows), ts);
-    aza_free(&rows), reads_done(&r);
-    AZA_PUSH(k->out, ((Made){aza_one_str(db, k->arena, "SELECT id FROM rooms WHERE n = ?1", "i", w.room), w.at}));
+    aza_walk_done(&w);
+    for (size_t i = 0; i < wanted.count && aza_txn_good(t); i++) {
+      int64_t room = wanted.items[i].lo, at = wanted.items[i].hi;
+      Reads r = {.t = t};
+      PageMade m;
+      if (at < newest_page(t, room) - 1) archive_pack(t, room, at);
+      make(&r, k->me, room, at, NULL, &m), keep(t, room, at, &m);
+      page_made_free(&m), reads_done(&r), looked_forget(k->a, room, at);
+      AZA_PUSH(k->out, ((Made){room_id(t, k->arena, room), at}));
+    }
+    free(wanted.items);
   }
-  free(wanted.items);
-  return aza_db_good(db);
+  return aza_txn_good(t);
 }
 bool archive_index(Archive *a, AzaArena *arena, AzaStr me, AzaStr first, uint32_t count, bool ends, Mades *out, AzaError *error) {
-  return aza_write(a->db, index_some, &(Index){a, arena, me, first, count, ends, out}, error);
+  return aza_keep_write(a->db, index_some, &(Index){a, arena, me, first, count, ends, out}, error);
 }
 
 // ---- small pictures
 
 typedef struct { AzaArena *arena; AzaStr open; const Unpictureds *but; size_t most; Unpictureds *out; } Wanting;
+typedef struct { int64_t room, at, first; AzaStr shape; bool open; } Pictureless;
+static int open_first(const void *a, const void *b) {
+  const Pictureless *x = a, *y = b;
+  return x->open != y->open ? y->open - x->open : (x->first < y->first) - (x->first > y->first);
+}
+static void key_small(AzaKey *k, AzaStr source) { k->length = 0, aza_key_u64(k, (uint64_t)id_hash(source)); }
 
-static bool view_unpictured(AzaDb *db, void *of) {
+static bool view_unpictured(AzaTxn *t, void *of) {
   Wanting *k = of;
-  int64_t open = k->open.at ? room_number(db, k->open) : 0;
-  // Bytes 14 and 15 of a shape say how many pictures there are.
-  AzaQuery *q = aza_query(db, "SELECT p.room, p.at, p.shape FROM pages p LEFT JOIN previewed d ON d.room = p.room AND d.at = p.at AND d.shape = p.shape "
-                              "WHERE p.fresh = 1 AND substr(p.shape, 15, 2) <> x'0000' AND d.at IS NULL ORDER BY p.room IS ?1 DESC, p.ts DESC", "i", open);
-  size_t first = k->out->count;
-  while (aza_next(q)) {
-    Unpictured u = {.room = aza_col_int(q, 0), .at = aza_col_int(q, 1), .shape = aza_col_str(q, 2)};
+  int64_t open = k->open.at ? room_number(t, k->open) : 0;
+  AZA_LIST(Pictureless) all = {0};
+  AzaWalk w = {0};
+  for (bool on = aza_walk_from(&w, t, T_PAGES, AZA_NONE); on; on = aza_walk_on(&w)) {
+    Page p;
+    memcpy(&p, aza_walk_value(&w).at, sizeof p);
+    if (!(p.flags & PAGE_FRESH) || !p.shape[PICTURES]) continue;
+    AzaStr shape = aza_bytes(p.shape, sizeof p.shape), key = aza_walk_key(&w);
+    if (aza_same(aza_get(t, T_SMALL_FOR, key), shape)) continue;
+    Pictureless one = {aza_be32(key.at), aza_key_i64_at(key, 4), p.first, shape, aza_be32(key.at) == open};
     bool known = false;
-    for (size_t i = 0; k->but && i < k->but->count && !known; i++) known = k->but->items[i].room == u.room && k->but->items[i].at == u.at && aza_same(k->but->items[i].shape, u.shape);
+    for (size_t i = 0; k->but && i < k->but->count && !known; i++) known = k->but->items[i].room == one.room && k->but->items[i].at == one.at && aza_same(k->but->items[i].shape, shape);
     if (known) continue;
-    u.shape = aza_put_str(k->arena, u.shape);
-    AZA_PUSH(k->out, u);
-    if (k->out->count - first == k->most) { aza_done(q); break; }
+    one.shape = aza_put_str(k->arena, shape);
+    AZA_PUSH(&all, one);
   }
-  for (size_t i = first; i < k->out->count; i++) {
-    Unpictured *u = &k->out->items[i];
+  aza_walk_done(&w);
+  if (all.count) qsort(all.items, all.count, sizeof *all.items, open_first);
+  for (size_t i = 0; i < all.count && i < k->most; i++) {
+    Unpictured u = {.room = all.items[i].room, .at = all.items[i].at, .shape = all.items[i].shape};
     AzaBuf rows = {0};
-    stored_rows(db, u->room, u->at, &rows);
+    stored_rows(t, u.room, u.at, &rows);
     for (uint32_t n = 0; n < rows_count(aza_all(&rows)); n++) {
       Says says = (Says)cell_at(aza_all(&rows), n, C_SAYS).n;
       AzaStr thumbnail = cell_at(aza_all(&rows), n, C_THUMBNAIL).s;
       AzaStr source = says == SAYS_VIDEO ? thumbnail : says == SAYS_IMAGE || says == SAYS_STICKER ? text_or(thumbnail, cell_at(aza_all(&rows), n, C_SOURCE).s) : AZA_NONE;
-      if (cell_at(aza_all(&rows), n, C_KIND).n || !source.at || texts_have(&u->missing, source)) continue;
-      if (!aza_one_int(db, 0, "SELECT 1 FROM previews WHERE k = ?1", "i", id_hash(source))) AZA_PUSH(&u->missing, aza_put_str(k->arena, source));
+      if (cell_at(aza_all(&rows), n, C_KIND).n || !source.at || texts_have(&u.missing, source)) continue;
+      AzaKey key;
+      key_small(&key, source);
+      if (!aza_has(t, T_SMALL, aza_key(&key))) AZA_PUSH(&u.missing, aza_put_str(k->arena, source));
     }
-    texts_sort(&u->missing);
+    texts_sort(&u.missing);
+    AZA_PUSH(k->out, u);
     aza_free(&rows);
   }
-  return aza_db_good(db);
+  free(all.items);
+  return aza_txn_good(t);
 }
 bool archive_unpictured(Archive *a, AzaArena *arena, AzaStr open, const Unpictureds *but, size_t most, Unpictureds *out, AzaError *error) {
-  return aza_read(a->db, NULL, view_unpictured, &(Wanting){arena, open, but, most, out}, error);
+  return aza_keep_read(a->db, view_unpictured, &(Wanting){arena, open, but, most, out}, error);
 }
 
 typedef struct { const Unpictured *page; const Small *pictures; size_t count; bool all; } Pictured;
-static bool write_pictured(AzaDb *db, void *of) {
+static bool write_pictured(AzaTxn *t, void *of) {
   Pictured *k = of;
-  for (size_t i = 0; i < k->count; i++) aza_sql(db, "INSERT OR REPLACE INTO previews (k, v) VALUES (?1, ?2)", "ib", id_hash(k->pictures[i].source), k->pictures[i].bytes);
-  if (k->all) aza_sql(db, "INSERT OR REPLACE INTO previewed (room, at, shape) VALUES (?1, ?2, ?3)", "iib", k->page->room, k->page->at, k->page->shape);
-  return aza_db_good(db);
+  AzaKey key;
+  for (size_t i = 0; i < k->count; i++) key_small(&key, k->pictures[i].source), aza_set(t, T_SMALL, aza_key(&key), k->pictures[i].bytes);
+  if (k->all) key_page(&key, k->page->room, k->page->at), aza_set(t, T_SMALL_FOR, aza_key(&key), k->page->shape);
+  return aza_txn_good(t);
 }
 bool archive_pictured(Archive *a, const Unpictured *page, const Small *pictures, size_t count, bool all, AzaError *error) {
-  return aza_write(a->db, write_pictured, &(Pictured){page, pictures, count, all}, error);
+  return aza_keep_write(a->db, write_pictured, &(Pictured){page, pictures, count, all}, error);
 }
 
 typedef struct { AzaArena *arena; AzaStr source, *out; } OneSmall;
-static bool view_small(AzaDb *db, void *of) {
+static bool view_small(AzaTxn *t, void *of) {
   OneSmall *k = of;
-  AzaQuery *q = aza_query(db, "SELECT v FROM previews WHERE k = ?1 AND v <> x''", "i", id_hash(k->source));
-  if (aza_next(q)) *k->out = aza_put_str(k->arena, aza_col_str(q, 0)), aza_done(q);
-  return aza_db_good(db);
+  AzaKey key;
+  key_small(&key, k->source);
+  AzaStr v = aza_get(t, T_SMALL, aza_key(&key));
+  if (v.length) *k->out = aza_put_str(k->arena, v);
+  return aza_txn_good(t);
 }
 bool archive_small(Archive *a, AzaArena *arena, AzaStr source, AzaStr *out, AzaError *error) {
   *out = AZA_NONE;
-  return aza_read(a->db, NULL, view_small, &(OneSmall){arena, source, out}, error);
+  return aza_keep_read(a->db, view_small, &(OneSmall){arena, source, out}, error);
 }

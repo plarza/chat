@@ -4,13 +4,13 @@
 // It's a plain SQLite file whose values are sealed one by one (XChaCha20-Poly1305), under a key that is sealed with ours; inside, MessagePack by field
 // name. In a browser it was IndexedDB, with JSON inside: web/core.ts writes what's in there into a file of lines. Goes when nobody has that engine any more.
 
-#include <sqlite3.h>
 #include <stdlib.h>
 
 #include "../.deps/protocol/c/crypto/curve25519.h"
 #include "../.deps/protocol/c/crypto/sha2.h"
 #include "base64.h"
 #include "machine.h"
+#include "old_sqlite.h"
 #include "pack.h"
 #include "pickle.h"
 
@@ -133,12 +133,11 @@ static const AzaJson *named(Old *o, AzaArena *arena, const char *name) {
   return NULL;
 }
 #else
-typedef struct { sqlite3 *db; uint8_t key[32]; bool bad; } Old;
+typedef struct { OldFile *f; uint8_t key[32]; bool bad; } Old;
 
-static const AzaJson *value(Old *o, AzaArena *arena, sqlite3_stmt *q, int column) {
+static const AzaJson *value(Old *o, AzaArena *arena, AzaStr bytes) {
   AzaBuf plain = {0};
   const AzaJson *v = NULL;
-  AzaStr bytes = {sqlite3_column_blob(q, column), (size_t)sqlite3_column_bytes(q, column)};
   if (bytes.at && open_value(o->key, unpack_json(&(Unpack){.rest = bytes}, arena), &plain)) {
     AzaStr text = aza_put_str(arena, aza_all(&plain));
     v = text.length && strchr("{[\"", text.at[0]) ? aza_json_read(arena, text, NULL) : NULL;  // a few are JSON, and no MessagePack we look for begins so
@@ -156,29 +155,36 @@ static void put_away(Machine *m) {
   if (!m->dirty.groups.count && !m->dirty.sessions.count && !m->dirty.devices.count && !m->dirty.identities.count) machine_forget(m);
 }
 
-static void each(Old *o, const char *sql, With *with, Machine *m) {
-  sqlite3_stmt *q;
-  if (sqlite3_prepare_v2(o->db, sql, -1, &q, NULL) != SQLITE_OK) return;  // a table it hadn't yet
-  size_t unread = 0, read = 0;
-  while (sqlite3_step(q) == SQLITE_ROW) {
-    AzaArena arena = {0};
-    const AzaJson *v = value(o, &arena, q, 0);
-    if (v) with(m, v, sqlite3_column_count(q) > 1 && sqlite3_column_int(q, 1));
-    else unread++;
-    aza_arena_wipe(&arena);
-    if (++read % BATCH == 0) put_away(m);
-  }
-  put_away(m);
-  if (unread) aza_log("%zu of the old keys didn't read: %s", unread, sql);
-  sqlite3_finalize(q);
+typedef struct { Old *o; With *with; Machine *m; int data, flag; size_t unread, read; } EachOld;
+static bool one_old(void *of, int64_t id, const OldValue *row, int count) {
+  EachOld *e = of;
+  AzaArena arena = {0};
+  const AzaJson *v = e->data < count ? value(e->o, &arena, row[e->data].s) : NULL;
+  (void)id;
+  if (v) e->with(e->m, v, e->flag >= 0 && e->flag < count && row[e->flag].n);
+  else e->unread++;
+  aza_arena_wipe(&arena);
+  if (++e->read % BATCH == 0) put_away(e->m);
+  return true;
+}
+static void each(Old *o, const char *table, With *with, Machine *m) {
+  EachOld e = {.o = o, .with = with, .m = m, .data = old_column(o->f, table, "data"), .flag = old_column(o->f, table, "backed_up")};
+  if (e.data < 0) return;                                     // a table it hadn't yet
+  old_each(o->f, table, one_old, &e), put_away(m);
+  if (e.unread) aza_log("%zu of the old keys didn't read: %s", e.unread, table);
+}
+typedef struct { AzaStr name; AzaBuf *out; } OneKv;
+static bool one_kv(void *of, int64_t id, const OldValue *v, int count) {
+  OneKv *k = of;
+  (void)id;
+  if (count < 2 || !aza_same(v[0].s, k->name)) return true;
+  return aza_add(k->out, v[1].s), false;
 }
 static const AzaJson *named(Old *o, AzaArena *arena, const char *name) {
-  sqlite3_stmt *q;
-  const AzaJson *v = NULL;
-  if (sqlite3_prepare_v2(o->db, "SELECT value FROM kv WHERE key = ?1", -1, &q, NULL) != SQLITE_OK) return NULL;
-  sqlite3_bind_text(q, 1, name, -1, SQLITE_STATIC);
-  if (sqlite3_step(q) == SQLITE_ROW) v = value(o, arena, q, 0);
-  sqlite3_finalize(q);
+  AzaBuf b = {0};
+  old_each(o->f, "kv", one_kv, &(OneKv){aza_str(name), &b});
+  const AzaJson *v = b.length ? value(o, arena, aza_put_str(arena, aza_all(&b))) : NULL;
+  aza_free(&b);
   return v;
 }
 #endif
@@ -331,25 +337,20 @@ bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bo
     if (good) memcpy(o.key, own.at, 32), aza_wipe(own.at, own.length);
     aza_free(&own), aza_wipe(first, 32), aza_wipe(outer, 32);
   }
-#define FROM(kind, sql) kind
 #else
   AzaStr path = CAT(&arena, aza_str(folder), S("/matrix-sdk-crypto.sqlite3"));
   if (!aza_exists(path.at)) { aza_arena_free(&arena); return true; }
-  bool good = sqlite3_open_v2(path.at, &o.db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK;
-  sqlite3_busy_timeout(o.db, 8192);
-  sqlite3_stmt *q = NULL;
-  AzaBuf keys = {0};
-  if (good) good = sqlite3_prepare_v2(o.db, "SELECT value FROM kv WHERE key = 'cipher'", -1, &q, NULL) == SQLITE_OK && sqlite3_step(q) == SQLITE_ROW;
+  AzaBuf keys = {0}, sealed = {0};
+  bool good = (o.f = old_open(path.at, NULL, NULL)) && old_each(o.f, "kv", one_kv, &(OneKv){S("cipher"), &sealed}) && sealed.length;
   if (good) {
-    const AzaJson *box = unpack_json(&(Unpack){.rest = {sqlite3_column_blob(q, 0), (size_t)sqlite3_column_bytes(q, 0)}}, &arena);
+    const AzaJson *box = unpack_json(&(Unpack){.rest = aza_all(&sealed)}, &arena);
     uint8_t outer[32];
     derived(key, S("matrix-sdk-store-encryption"), outer);
     good = open_value(text_is(aza_json_str(aza_json_get(box, "kdf_info")), "None") ? key : outer, aza_json_get(aza_json_get(box, "ciphertext_info"), "ChaCha20Poly1305"), &keys) && keys.length == 64;
     if (good) memcpy(o.key, keys.at, 32);
     aza_wipe(outer, 32);
   }
-  sqlite3_finalize(q);
-#define FROM(kind, sql) sql
+  aza_free(&sealed);
 #endif
   const AzaJson *own = good ? named(&o, &arena, "account") : NULL;
   if (own && (good = take_own(m, own))) {
@@ -360,8 +361,13 @@ bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bo
     if (private) take_private(m, private);
     AzaStr v = aza_json_str(version);
     if (v.at && ((aza_json_get(backup, "inner") && pickle_bytes(aza_json_get(backup, "inner"), m->backup.key, 32)) || pickle_bytes(backup, m->backup.key, 32) || base64_exactly(aza_json_str(backup), m->backup.key, 32))) m->backup.has = m->dirty.backup = true, m->backup.version = kept(v);
-    each(&o, FROM("device", "SELECT data FROM device"), take_device, m), each(&o, FROM("identities", "SELECT data FROM identity"), take_identity, m), each(&o, FROM("session", "SELECT data FROM session"), take_session, m);
-    each(&o, FROM("inbound_group_session", "SELECT data, backed_up FROM inbound_group_session"), take_group, m), each(&o, FROM("tracked_user", "SELECT data FROM tracked_user"), take_tracked, m), each(&o, FROM("direct_withheld_info", "SELECT data FROM direct_withheld_info"), take_withheld, m);
+#ifdef __wasm__
+#define FROM(kind, table) kind
+#else
+#define FROM(kind, table) table
+#endif
+    each(&o, FROM("device", "device"), take_device, m), each(&o, FROM("identities", "identity"), take_identity, m), each(&o, FROM("session", "session"), take_session, m);
+    each(&o, FROM("inbound_group_session", "inbound_group_session"), take_group, m), each(&o, FROM("tracked_user", "tracked_user"), take_tracked, m), each(&o, FROM("direct_withheld_info", "direct_withheld_info"), take_withheld, m);
     m->dirty.own = true, aza_log("the old engine's keys were taken over");
   }
   if (!good) problem(p, STORE, "The keys of the app before this one don't read");
@@ -370,7 +376,7 @@ bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bo
 #ifdef __wasm__
   aza_wipe(file.at, file.length), aza_free(&file);
 #else
-  sqlite3_close(o.db);
+  old_close(o.f);
 #endif
   return good;
 }

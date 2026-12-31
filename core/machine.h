@@ -1,11 +1,11 @@
 // The encryption of one device: its own keys, whom it knows and how far it trusts them, a session with each device, and the keys of every chat. It has no
 // network: it says what it wants asked (`Out`) and is told the answer. Everything of it belongs to whoever has the account's turn, and none of it waits
-// for more than its own small store (keys.db in the account's folder).
+// for more than its own small store (keys.keep in the account's folder).
 //
 // What it decides, it decides as the Rust library did (matrix-sdk-crypto 0.21).
 #pragma once
 
-#include "../.deps/protocol/c/store/store.h"
+#include "../.deps/protocol/c/keep/keep.h"
 #include "map.h"
 #include "olm.h"
 #include "problem.h"
@@ -89,7 +89,7 @@ typedef struct { OutKind kind; AzaStr id, type, room, body; } Post;  // to devic
 typedef struct Flow Flow;       // verify.h
 
 typedef struct Machine {
-  AzaStore *store;
+  AzaKeep *store;
   bool ours;                    // else nothing is written: another process has the keys
   AzaStr me, device;            // C strings
   OwnKeys own;
