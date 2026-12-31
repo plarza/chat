@@ -253,7 +253,7 @@ int main(void) {
     for (int i = 0; i < n; i++) {
       uint8_t *out;
       size_t size = take(in[i] + 40, got[i].msg_len, &who[i], &out, rooms[i], t);
-      if (size) to[count] = (struct iovec){out, size}, sends[count++].msg_hdr = (struct msghdr){.msg_name = &who[i], .msg_namelen = sizeof who[i], .msg_iov = &to[count], .msg_iovlen = 1};
+      if (size) to[count] = (struct iovec){out, size}, sends[count].msg_hdr = (struct msghdr){.msg_name = &who[i], .msg_namelen = sizeof who[i], .msg_iov = &to[count], .msg_iovlen = 1}, count++;
     }
     for (int did = 0, k; did < count; did += k) if ((k = sendmmsg(s, sends + did, (unsigned)(count - did), 0)) <= 0) k = 1;   // one that doesn't go is lost, as on any network
 #else
