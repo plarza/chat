@@ -378,7 +378,7 @@ static void film_says(Rect safe, float a) {
   }
   if (f.elsewhere) {
     az_icon(AZ_AIRPLAY, W / 2, H / 2 - 16, 36, fade(WHITE, a));
-    az_text(W / 2, H / 2 + 28, "On the television", (TextStyle){.size = sized(15), .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER});
+    az_text(W / 2, H / 2 + 28, "Playing on the television", (TextStyle){.size = sized(15), .weight = 600, .color = fade(WHITE, a), .flags = TEXT_CENTER});
   }
   float fast = clampf(v.fasts.at, 0, 1) * a, leap = clampf(v.leaps.at, 0, 1) * a;
   if (fast > .004f) {
