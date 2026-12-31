@@ -140,7 +140,7 @@ export async function startHomeserver(name: string, hs: Homeserver | { from: str
 		// pasta: another is tried.
 		const remote = 20000 + Math.floor(Math.random() * 40000);
 		const serve = `${prepare} && ${env} exec ${program} ${dir} ${LOCAL ? local : remote}`;
-		const ssh = Bun.spawn(LOCAL ? there(serve) : ['ssh', ...sshOptions, '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, serve], {
+		const ssh = Bun.spawn(LOCAL ? there(serve) : ['ssh', ...sshOptions, '-o', 'ControlPath=none', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, HOST, serve], {
 			stdin: 'pipe',
 			stdout: 'ignore',
 			stderr: 'pipe'

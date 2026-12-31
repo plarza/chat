@@ -230,6 +230,7 @@ static void settle(Run *r, Texts *elsewhere) {
     }
     Map folds = {0};
     line_words(r, l, latest(l->event, about, &folds));
+    l->body = aza_put_str(&r->arena, l->body);  // an edit's goes with the edit
     map_free(&folds, folds_free);
   }
   map_free(&at, NULL), map_free(&gone, NULL), map_free(&related, free_events);
