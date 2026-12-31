@@ -105,11 +105,10 @@ The iPhone app and its notification extension share one copy of it, 1.3 MB. On t
 ```sh
 core/apple.sh phone                    # the iPhone's framework, in ios/build
 core/make.sh                           # the engine on this Mac, for the tests. SAN=address,undefined: under that
-(cd bench && bun install)              # for the Chrome the tests use
 bun run check
 core/tests/tools/store_bench.sh        # what the store costs
 bun run test                           # the engine against a homeserver of its own, on azalab-1
-bun web/tests/real.ts                  # the web app
+bun web/tests/real.ts                  # the web app, two people in a Chrome driven by web/tests/chrome.ts
 ios/tests/build.sh && ios/tests/all.sh # the iPhone app on this Mac, without a phone
 ios/tests/real.sh                      # and against a homeserver
 ios/scripts/deploy.sh                  # onto the iPhone

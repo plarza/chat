@@ -27,6 +27,7 @@
 	"include": [
 		"web/*.ts",
 		"web/lib",
+		"web/tests",
 		"tests"
 	]
 }

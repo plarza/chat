@@ -602,7 +602,7 @@ steps.verifying = async () => {
 	await part('by a code', async () => {
 		await asksFor(c, a);
 		await a.tap('Continue');
-		const { qr } = await a.until('a code to show', async () => ((t) => t.qr && t)(await trust(a)));
+		const { qr } = await a.until('a code to show', async () => ((t) => (t && t.qr ? t : undefined))(await trust(a)));
 		await c.sees('Scan its code');
 		await c.say(`scans ${Buffer.from('https://example.org/something else').toString('hex')}`);
 		await c.tap('Scan its code');
