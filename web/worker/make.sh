@@ -2,6 +2,7 @@
 # The engine (core/) as the worker's module: web/build/core.wasm. web/worker/make.sh
 #   OUTER_ONLY=1: only what isn't ours of it, SQLCipher and zstd, compiled into web/build/core: it hardly ever changes, and takes the longest
 set -eu
+export LC_ALL=C                                              # files in one order wherever it is built: the same bytes come out
 cd "$(dirname "$0")/../.."; ./deps.sh; P=.deps/protocol/c O=web/build/core; mkdir -p "$O"
 CIPHER=.deps/sqlcipher/sqlcipher ZSTD=.deps/zstd/zstd/lib
 export O FLAGS="-target wasm32-wasi -std=gnu23 -O3 -msimd128 -mbulk-memory -fblocks -DWEB_ENGINE -Wno-everything -Iweb/shim -include web/shim/web.h -I$P/base -I$CIPHER -I$ZSTD"

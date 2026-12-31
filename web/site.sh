@@ -1,7 +1,7 @@
 #!/bin/sh
 # The whole site in DIR, for any server of files: web/site.sh DIR, after web/make.sh. All the page needs is in a folder named by what is in it, which browsers may
 # keep for good. Any address leads to index.html.
-set -eu
+set -eu; export LC_ALL=C
 cd "$(dirname "$0")/.."; out=$1; web/build.sh page >/dev/null
 P=web/build/page; rm -rf "$out"; mkdir -p "$out"
 name=c-$(cat $P/* | sha256sum | cut -c1-12); to=$out/_app/immutable/$name; mkdir -p "$to"; cp $P/* "$to/"; rm "$to/index.html"
