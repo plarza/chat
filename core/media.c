@@ -131,7 +131,7 @@ bool media_file(Engine *e, AzaStr source, const char *path, AzaCancel *cancel, v
   const AzaJson *v = source_json(&arena, source), *file = aza_json_get(v, "file");
   AzaStr url = str_at(file ? file : v, "url"), from = AZA_NONE;
   Into t = {.file = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600), .got = got, .of = of};
-  bool good = t.file >= 0 || problem(p, STORE, "%s", strerror(errno));
+  bool good = t.file >= 0 || (errno == ENOSPC || errno == EDQUOT ? problem(p, FULL, "This device has no room left") : problem(p, STORE, "%s", strerror(errno)));
   Media kept = {0};
   if (good && str_at(v, "local").at) good = from_here(e, str_at(v, "local"), &kept, p);
   else if (good) {

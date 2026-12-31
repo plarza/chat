@@ -1,17 +1,18 @@
 // The app and its notification extension at one store at the same time, two processes on the engine itself (two.c), as on a phone: one syncs, reads and sends, opens and
-// closes as the app comes and goes, the other is started for every push. Either is also killed anywhere. `bun ios/tests/two_real.ts [PUSHES]`, after `cargo xtask apple
-// --only mac` and `cargo build --example driver` in sdk/.
+// closes as the app comes and goes, the other is started for every push. Either is also killed anywhere. `bun ios/tests/two_real.ts [PUSHES]`, after `core/apple.sh mac`
+// and `core/make.sh built`.
 //
 // Then: every message is in the store and readable, both ways; what the app said it would send has gone out once; no push took longer than the extension has; and on the
 // wire no ratchet was used twice: a Megolm session's index, an Olm chain's, and a one-time key's id each stand for one thing only.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { brotliDecompressSync } from 'node:zlib';
 import { join } from 'node:path';
 import { Engine } from '../../tests/engine-driver';
 import { homeserver } from './real';
 
 const root = join(import.meta.dir, '../..');
-process.env.CHAT_DRIVER ??= join(root, 'sdk/target/debug/examples/driver');
+process.env.CHAT_DRIVER ??= join(root, 'core/build/release/driver');
 const pushes = Number(process.argv[2] ?? 128), seconds = 16;
 /** HARD=1: a key for every message, and half of all is killed. */
 const hard = !!process.env.HARD;
@@ -111,7 +112,8 @@ const proxy = (who: 'ana' | 'ben') => Bun.serve({
 			try {
 			if (url.pathname.includes('/sendToDevice/m.room.encrypted/')) for (const m of Object.values<any>(body.messages['@ana:test.local'] ?? {})) trace(`${who} sends key ${mark(m)}: ${res.status}`);
 			if (url.pathname.endsWith('/sync') && res.status === 200) {
-				const plain = res.headers.get('content-encoding') === 'zstd' ? Bun.zstdDecompressSync(new Uint8Array(answer)) : new Uint8Array(answer);
+				const raw = new Uint8Array(answer), how = res.headers.get('content-encoding');
+				const plain = how === 'zstd' ? Bun.zstdDecompressSync(raw) : how === 'br' ? brotliDecompressSync(raw) : how === 'gzip' ? Bun.gunzipSync(raw) : raw;
 				const t = JSON.parse(new TextDecoder().decode(plain)).extensions?.to_device;
 				if (t && who === 'ana') trace(`${body.conn_id} since ${body.extensions.to_device.since} got ${(t.events ?? []).map(mark).join(' ') || 'nothing'}, next ${t.next_batch}${req.signal.aborted ? ', and was gone' : ''}`);
 			}

@@ -12,5 +12,5 @@ look() {                                                      # a file, and what
   done
 }
 look "$1" tests/fake.c
-look build/mac/libchat_engine.dylib "the engine's library (cd sdk && cargo xtask apple --only mac)"
+look build/mac/libchat_engine.dylib "the engine's library (core/apple.sh mac)"
 exit $missing

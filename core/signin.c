@@ -143,7 +143,7 @@ bool signin_discover(AzaArena *arena, AzaStr server, AzaStr *out, Problem *p) {
   pthread_mutex_lock(&flow.lock);
   bool good = still(serial, p);
   if (good) {
-    aza_arena_free(&flow.arena), flow.arena = (AzaArena){0};
+    aza_arena_wipe(&flow.arena), flow.arena = (AzaArena){0};
     flow.homeserver = aza_put_str(&flow.arena, hs), flow.oauth = oauth ? aza_json_read(&flow.arena, aza_put_str(&flow.arena, json_text(arena, oauth)), NULL) : NULL;
     flow.found = true, flow.syncs = syncs;
   }
@@ -258,7 +258,7 @@ bool signin_browser_back(AzaStr address, Problem *p) {
     aza_add_pair(&form, "grant_type", S("authorization_code")), aza_add_pair(&form, "code", code), aza_add_pair(&form, "redirect_uri", redirect);
     aza_add_pair(&form, "client_id", client), aza_add_pair(&form, "code_verifier", verifier);
     good = asked(&arena, tokens.at, "application/x-www-form-urlencoded", NULL, aza_all(&form), &v, p);
-    aza_free(&form);
+    aza_wipe(form.at, form.length), aza_free(&form);
     access = str_at(v, "access_token");
     if (good && !access.at) good = problem(p, INVALID, "No token came back");
   }
@@ -269,7 +269,7 @@ bool signin_browser_back(AzaStr address, Problem *p) {
     if (json_uint(aza_json_get(v, "expires_in"), &s.expires.n)) s.expires.is = true, s.expires.n = (uint64_t)aza_now_ms() + s.expires.n * 1000;
     good = accept(t.serial, session_new(&s), p);
   }
-  aza_arena_free(&arena);
+  aza_arena_wipe(&arena);
   return good;
 }
 
@@ -299,7 +299,7 @@ bool signin_password(AzaStr user, AzaStr password, AzaStr device, AzaStr on, Pro
     if (json_uint(aza_json_get(v, "expires_in_ms"), &s.expires.n)) s.expires.is = true, s.expires.n += (uint64_t)aza_now_ms();
     good = good && accept(t.serial, session_new(&s), p);
   }
-  aza_arena_free(&arena);
+  aza_arena_wipe(&arena);
   return good;
 }
 
@@ -315,8 +315,8 @@ void session_end(const Session *s) {
       AzaBuf form = {0};
       aza_add_pair(&form, "token", tokens[i]), aza_add_pair(&form, "token_type_hint", aza_str(hints[i])), aza_add_pair(&form, "client_id", s->client);
       request(&arena, s->revoke_at.at, "application/x-www-form-urlencoded", NULL, aza_all(&form), &status, NULL, NULL, NULL);
-      aza_free(&form);
+      aza_wipe(form.at, form.length), aza_free(&form);
     }
   } else request(&arena, CAT(&arena, s->homeserver, S("/_matrix/client/v3/logout")).at, "application/json", CAT(&arena, S("Bearer "), s->access).at, S("{}"), &status, NULL, NULL, NULL);
-  aza_arena_free(&arena);
+  aza_arena_wipe(&arena);
 }

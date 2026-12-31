@@ -1,4 +1,4 @@
-// Runs edges.c: secrets that must be gone from memory, and a disk that is full. `bun ios/tests/edges.ts [secrets|full]`, after `cargo xtask apple --only mac` in sdk/. The
+// Runs edges.c: secrets that must be gone from memory, and a disk that is full. `bun ios/tests/edges.ts [secrets|full]`, after `core/apple.sh mac`. The
 // full disk is an image of its own in a temporary folder, shown to nobody, and taken out again.
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

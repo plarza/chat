@@ -1,7 +1,7 @@
 #!/bin/sh
 # The app in a simulator on the made-up account (fake.c), without the Rust: tests/sim_fake.sh [build]. SIM is the simulator's UDID.
 #   build: builds the app first. Else what sim.sh or this built last is taken, with the engine inside it changed for the made-up one.
-# Where the real engine was never built, an empty stand-in of its framework is made to link against; `cargo xtask apple` writes over it.
+# Where the real engine was never built, an empty stand-in of its framework is made to link against; `core/apple.sh` writes over it.
 set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."

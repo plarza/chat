@@ -2,16 +2,13 @@
 # The core in C, and its tests against the Rust engine. core/make.sh [TEST…] [-- ARGUMENTS]; SAN=address,undefined.
 set -eu
 cd "$(dirname "$0")"; ../deps.sh; P=../.deps/protocol/c O=build/${SAN:-release}; mkdir -p "$O" build/lib
-# SQLCipher and zstd, as the Rust engine has them.
-crates=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/ | head -1); CIPHER=$(ls -d "$crates"sqlcipher-src-*/sqlcipher | tail -1) ZSTD=$(ls -d "$crates"zstd-sys-*/zstd/lib | tail -1)
+CIPHER=../.deps/sqlcipher/sqlcipher ZSTD=../.deps/zstd/zstd/lib
 export O CIPHER ZSTD FLAGS="-std=gnu23 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -I$CIPHER -I$ZSTD"
 [ -z "${SAN:-}" ] || FLAGS="$FLAGS -O1 -fsanitize=$SAN -fno-sanitize-recover=all"
-export SQL="-O2 -w -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DHAVE_STDINT_H=1 -DSQLCIPHER_CRYPTO_CC
-  -DSQLITE_CORE -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_STAT4 -DSQLITE_THREADSAFE=2 -DHAVE_USLEEP=1 -DHAVE_ISNAN -DHAVE_LOCALTIME_R"
-[ -e build/lib/libouter.a ] || {
-  { echo "$CIPHER/sqlcipher.c"; ls "$ZSTD"/common/*.c "$ZSTD"/compress/*.c "$ZSTD"/decompress/*.c "$ZSTD"/dictBuilder/*.c; } | xargs -P 8 -n 1 sh -c 'xcrun clang $SQL -DZSTD_DISABLE_ASM -I"$CIPHER" -c "$1" -o "build/lib/$(basename "$1").o"' _
-  ar rcs build/lib/libouter.a build/lib/*.o; }
-all=$(ls *.c "$P"/base/*.c "$P"/base/*.m "$P"/store/*.c "$P"/crypto/sha2.c "$P"/crypto/aes.c "$P"/crypto/curve25519.c)
+. ./outer.sh
+[ build/lib/libouter.a -nt ../.deps/sqlcipher/.rev ] && [ build/lib/libouter.a -nt ../.deps/zstd/.rev ] || {
+  outer_built build/lib; }
+all=$(ours)
 newest=$(ls -t *.h *.inc "$P"/*/*.h "$P"/base/*.inc | head -1); export newest
 echo "$all" | xargs -P 8 -n 1 sh -c 'o=$O/$(echo "$1" | sed "s|.*/protocol/c/||; s|/|-|g").o; [ "$o" -nt "$1" ] && [ "$o" -nt "$newest" ] || xcrun clang $FLAGS -c "$1" -o "$o"' _
 objects=$(for f in $all; do echo "$O/$(echo "$f" | sed 's|.*/protocol/c/||; s|/|-|g').o"; done)

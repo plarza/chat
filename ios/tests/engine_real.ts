@@ -1,5 +1,5 @@
 // Runs engine_test.c against a homeserver of its own: matrix.aza.network's build of vmhs, in a folder on azalab-1, on loopback there and reached through ssh, as
-// tests/homeserver.ts has them. Nothing of it touches a real account. `bun ios/tests/engine_real.ts [TURNS]`, after `cargo xtask apple --only mac` in sdk/.
+// tests/homeserver.ts has them. Nothing of it touches a real account. `bun ios/tests/engine_real.ts [TURNS]`, after `core/apple.sh mac`.
 //   CHAT_VMHS_TEST   the program that starts one there (default: what tests/remote.sh copied last)
 const program = process.env.CHAT_VMHS_TEST ?? 'bash /var/tmp/rebuild/chat/src/tests/vmhs-test.sh';
 const name = `engine-c-${process.pid}`;

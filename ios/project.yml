@@ -37,7 +37,7 @@ targets:
     platform: iOS
     preBuildScripts:
       - name: The real engine
-        script: '[ "$CONFIGURATION" != Release ] || [ ! -e "$SRCROOT/build/ChatEngine.xcframework/STAND-IN" ] || { echo "error: build/ChatEngine.xcframework is the made-up account of tests/sim_fake.sh. Delete it and run cargo xtask apple in sdk/."; exit 1; }'
+        script: '[ "$CONFIGURATION" != Release ] || [ ! -e "$SRCROOT/build/ChatEngine.xcframework/STAND-IN" ] || { echo "error: build/ChatEngine.xcframework is the made-up account of tests/sim_fake.sh. Delete it and run core/apple.sh."; exit 1; }'
         basedOnDependencyAnalysis: false
       - name: Icons
         script: python3 "$SRCROOT/scripts/icons.py"
@@ -64,7 +64,7 @@ targets:
       - path: ../.deps/ui/engine/assets/SF.ttf
         buildPhase: resources
     dependencies:
-      # Chat's engine, the Rust in sdk/: a framework inside the app, which the notification extension uses too (cargo xtask apple).
+      # Chat's engine, the C in core/: a framework inside the app, which the notification extension uses too (core/apple.sh).
       - framework: build/ChatEngine.xcframework
         embed: true
       # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.

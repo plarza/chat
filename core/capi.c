@@ -195,7 +195,7 @@ static void oauth_start(Ask *a) {
 }
 static void whose(Ask *a, bool good, Problem *p) {
   AzaArena arena = {0};
-  answer_as(a, good, p, good ? bytes_text(signin_whose(&arena)) : NULL), aza_arena_free(&arena);
+  answer_as(a, good, p, good ? bytes_text(signin_whose(&arena)) : NULL), aza_arena_wipe(&arena);
 }
 static void oauth_finish(Ask *a) { Problem p = {0}; bool good = signin_browser_back(aza_str(a->text[0]), &p); whose(a, good, &p); }
 static void password(Ask *a) { Problem p = {0}; bool good = signin_password(aza_str(a->text[0]), aza_str(a->text[1]), aza_str(a->text[2]), aza_str(a->text[3]), &p); whose(a, good, &p); }
@@ -353,7 +353,7 @@ static void call(Ask *a) {
   Problem p = {0};
   AzaStr out = AZA_NONE;
   bool good = ops_call(a->e, &arena, aza_str(a->text[0]), aza_str(a->text[1]), &out, &p);
-  answer_as(a, good, &p, good ? bytes_text(out) : NULL), aza_arena_free(&arena);
+  answer_as(a, good, &p, good ? bytes_text(out) : NULL), aza_arena_wipe(&arena);
 }
 static void list(Ask *a) {
   Problem p = {0};
