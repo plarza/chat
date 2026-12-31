@@ -881,13 +881,10 @@ void bubble_news(const Bubble *was, const Bubble *is) {
 }
 static float popped(const Message *m, const Reaction *e) {
   uint64_t key = pop_key(m, e);
-  for (int i = 0; i < 32; i++)
-    if (pops[i].key == key && pops[i].at) {
-      float t = (float)(az_time() - pops[i].at);
-      if (t < 0 || t > .7f) return 1;
-      return az_more(), 1 - .7f * az_left(AZ_FEEL_POPS, t);
-    }
-  return 1;
+  double last = 0;                                            // given, taken back and given again it is in there more than once
+  for (int i = 0; i < 32; i++) if (pops[i].key == key && pops[i].at > last) last = pops[i].at;
+  float t = (float)(az_time() - last);
+  return last && t >= 0 && t <= .7f ? az_more(), 1 - .7f * az_left(AZ_FEEL_POPS, t) : 1;
 }
 static void draw_pill(const Bubble *b, const Bit *p, Rect r, float alpha, int n) {
   const Reaction *e = b->line->item->m.reactions + p->n;
@@ -1071,6 +1068,15 @@ Rect bubble_photo(const Bubble *b, int i, AzCorners *round) {
     }
   if (round) *round = b->round;
   return b->lift;
+}
+bool bubble_reaction(const Bubble *b, const char *key, Rect *r) {
+  const Message *m = b->line->item ? &b->line->item->m : NULL;
+  for (const Bit *p = b->parts; m && p < b->parts + b->count; p++) {
+    if (p->kind != P_PILL || p->n >= m->reaction_count || strcmp(m->reactions[p->n].key, key)) continue;
+    *r = (Rect){p->x + p->round[1], p->y + (p->h - p->round[3]) / 2, p->round[3], p->round[3]};
+    return true;
+  }
+  return false;
 }
 AzRich *bubble_words(const Bubble *b, Vec2 *at) {
   if (b->said < 0) return NULL;

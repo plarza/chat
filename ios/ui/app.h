@@ -130,6 +130,7 @@ int bubble_part(const Bubble *b, int what, float x, float y);  // within it; -1:
 Rect bubble_lift(const Bubble *b, AzCorners *round);          // what comes up when it is held
 void bubble_draw_lifted(const Bubble *b, Rect r, float alpha);
 Rect bubble_photo(const Bubble *b, int i, AzCorners *round);
+bool bubble_reaction(const Bubble *b, const char *key, Rect *r);   // where its emoji is in it, as bubble_photo; false: nobody gave that one
 AzRich *bubble_words(const Bubble *b, Vec2 *at);              // what of it can be chosen among, or NULL
 const char *bubble_link(const Bubble *b, int part);           // where HIT_LINK goes; NULL: it was a spoiler, and is uncovered now
 const char *bubble_spoken(const Bubble *b);

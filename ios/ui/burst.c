@@ -3,13 +3,13 @@
 
 enum { AT_ONCE = 4 };
 static const float LARGE = 48, RISES = 40, SMALL = 17;        // drawn at one size and made smaller: a letter of another size in each frame would be cut anew each time
-static struct { char key[256]; Vec2 at; float t; Spring out; bool on, lands; } all[AT_ONCE];
+static struct { char key[256]; uint64_t talk, row; Vec2 at; float t; Spring out; bool on, lands; } all[AT_ONCE];
 static int next;
 
-void burst(const char *key, float x, float y) {
+void burst(uint64_t talk, uint64_t row, const char *key, float x, float y) {
   if (az_still || !key || strlen(key) >= sizeof all->key) return;
   typeof(*all) *b = all + next++ % AT_ONCE;
-  *b = (typeof(*all)){.at = {x, y}, .on = true};
+  *b = (typeof(*all)){.talk = talk, .row = row, .at = {x, y}, .on = true};
   az_copy_text(b->key, sizeof b->key, key);
   az_wake();
 }
@@ -28,20 +28,10 @@ bool burst_step(float dt) {
   }
   return moving;
 }
-// Its place, wherever that is by now: the nearest reaction that is the same.
+// Its place under its own message, wherever that is by now: the one beside it may have the same reaction.
 static void looks_where(typeof(*all) *b) {
-  int n;
-  const AzHot *hots = az_hots(&n);
-  float least = b->lands ? 128 : 512;
-  const char *name = !strncmp(b->key, "mxc://", 6) ? "Custom emoji" : b->key;
-  Vec2 from = b->at;
-  for (int i = 0; i < n; i++) {
-    const AzHot *h = hots + i;
-    if (h->what != HIT_REACTION || !h->label || strncmp(h->label, name, strlen(name))) continue;
-    Vec2 at = {h->r.x + 8 + sized(SMALL) / 2, h->r.y + h->r.h / 2};
-    float far = hypotf(at.x - from.x, at.y - from.y);
-    if (far < least) least = far, b->at = at, b->lands = true;
-  }
+  Rect r;
+  if (reaction_place(b->talk, b->row, b->key, &r)) b->at = (Vec2){r.x + r.w / 2, r.y + r.h / 2}, b->lands = true;
 }
 void burst_draw(void) {
   for (int i = 0; i < AT_ONCE; i++) {

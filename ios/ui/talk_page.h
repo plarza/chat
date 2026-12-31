@@ -41,7 +41,8 @@ int held_choices(const Held *h, Do out[16]);
 const char *do_title(Do what);
 
 // ---- burst.c: a reaction that leaps out of where it was given
-void burst(const char *key, float x, float y);
+void burst(uint64_t talk, uint64_t row, const char *key, float x, float y);
+bool reaction_place(uint64_t talk, uint64_t row, const char *key, Rect *r);   // where that row's reaction shows its emoji on the screen; false: it isn't there yet, or no more
 bool burst_step(float dt);
 void burst_draw(void);
 

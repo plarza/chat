@@ -858,7 +858,13 @@ static void reacts(TalkPage *p, const Item *i, const char *key, uint64_t row) {
   if (had || n < 0) return;
   AzCorners round;
   Rect b = bubble_lift(rows[n].bubble, &round);
-  burst(key, rows[n].at.x + ((i->m.mine && !p->look.rows) != text_right ? b.x : b.x + b.w), rows[n].at.y + b.y);
+  burst(p->id, row, key, rows[n].at.x + ((i->m.mine && !p->look.rows) != text_right ? b.x : b.x + b.w), rows[n].at.y + b.y);
+}
+bool reaction_place(uint64_t talk, uint64_t row, const char *key, Rect *r) {
+  int n = find_row(talk, row);
+  if (n < 0 || !rows[n].line || rows[n].used + 2 < frame || !bubble_reaction(rows[n].bubble, key, r)) return false;
+  r->x += rows[n].at.x, r->y += rows[n].at.y;
+  return true;
 }
 static void answers(TalkPage *p, const Item *i) {
   draft_reply(draft(p->room, p->root), i);
