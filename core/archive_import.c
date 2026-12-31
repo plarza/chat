@@ -145,14 +145,14 @@ static bool say_imported(AzaTxn *t, void *of) { (void)of; meta_put(t, S("importe
 static void remove_old(const char *folder, const char *name) {
   static const char *const ends[] = {"", "-wal", "-shm"};
   char path[4096];
-  for (int i = 0; i < 3; i++) if (snprintf(path, sizeof path, "%s/%s%s", folder, name, ends[i]), aza_exists(path)) unlink(path);
+  for (int i = 0; i < 3; i++) if (snprintf(path, sizeof path, "%s/%s%s", folder, name, ends[i]) > 0) unlink(path);
 }
 
 bool import_before(Archive *a, const char *folder, const uint8_t key[static 32], AzaError *error) {
   char path[4096];
   bool done = false;
   snprintf(path, sizeof path, "%s/chat.db", folder);
-  if (!aza_exists(path)) return true;
+  if (!aza_disk_exists(path)) return true;
 #ifndef __wasm__
   char lock[4096];                                            // the app and its extension may both be opened for the first time
   snprintf(lock, sizeof lock, "%s/import.lock", folder);
@@ -190,7 +190,7 @@ bool import_before(Archive *a, const char *folder, const uint8_t key[static 32],
 void import_media(Archive *a, const char *folder, const uint8_t key[static 32]) {
   char path[4096];
   snprintf(path, sizeof path, "%s/media.db", folder);
-  if (!aza_exists(path)) return;
+  if (!aza_disk_exists(path)) return;
   OldFile *f = old_open(path, key, NULL);
   Import m = {.a = a};
   if (f && old_each(f, "media", take_media, &m)) old_each(f, "bytes", take_bytes, &m);

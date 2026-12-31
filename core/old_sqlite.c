@@ -74,11 +74,11 @@ static const uint8_t *page_at(OldFile *f, uint32_t n, int deep) {  // each level
 }
 
 OldFile *old_open(const char *path, const uint8_t *key, AzaError *error) {
-  if (!aza_exists(path)) return aza_fail(error, AZA_MISSING, "there is none"), NULL;
+  if (!aza_disk_exists(path)) return aza_fail(error, AZA_MISSING, "there is none"), NULL;
   OldFile *f = AZA_NEW(OldFile);
   char log[4096];
   snprintf(log, sizeof log, "%s-wal", path);
-  f->file = aza_disk_open(path, error), f->log = aza_exists(log) ? aza_disk_open(log, NULL) : -1;
+  f->file = aza_disk_open(path, error), f->log = aza_disk_exists(log) ? aza_disk_open(log, NULL) : -1;
   uint8_t head[100];
   bool good = f->file >= 0 && (aza_disk_read(f->file, head, 100, 0) || aza_fail(error, AZA_MALFORMED, "it's empty"));
   if (good && key) {

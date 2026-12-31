@@ -1,7 +1,6 @@
 #!/bin/sh
 # Unpacks our shared repositories, protocol and ui, at the commits in deps.lock into .deps/ (ignored): azalab-1 gets
-# only this folder. From the checkouts beside this one, or from the forge. And the two libraries in C that aren't ours,
-# SQLCipher and zstd, by what their packages hash to. Usage: ./deps.sh [latest]
+# only this folder. From the checkouts beside this one, or from the forge. Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
 [ ! -L .deps ] || exit 0                                    # laid out already, by Nix
@@ -27,15 +26,3 @@ unpack() { # repo, commit, folder
   rm -rf "$new"; echo "$2" > "$3/.rev"
 }
 while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
-outer() { # folder, package, what it hashes to
-  [ "$(cat ".deps/$1/.rev" 2>/dev/null || true)" = "$3" ] && return
-  new=.deps/.$1.$$; rm -rf "$new"; mkdir -p "$new"
-  curl -fsSL "https://static.crates.io/crates/$2.crate" -o "$new.gz"
-  [ "$( (shasum -a 256 "$new.gz" 2>/dev/null || sha256sum "$new.gz") | cut -d' ' -f1)" = "$3" ] || { echo "$2 isn't what it was" >&2; rm -rf "$new" "$new.gz"; exit 1; }
-  tar -xmz --strip-components 1 -f "$new.gz" -C "$new"; rm "$new.gz"; echo "$3" > "$new/.rev"
-  rm -rf ".deps/$1"; mv "$new" ".deps/$1"
-}
-[ ! -d core ] || {
-  outer sqlcipher sqlcipher-src/sqlcipher-src-420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2 fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe
-  outer zstd zstd-sys/zstd-sys-2.2.1+zstd.1.6.0 f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127
-}

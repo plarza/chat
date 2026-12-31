@@ -6,6 +6,7 @@
 
 #include "../.deps/protocol/c/crypto/curve25519.h"
 #include "base64.h"
+#include "../.deps/protocol/c/keep/disk.h"
 #include "machine.h"
 #include "old_sqlite.h"
 
@@ -471,12 +472,12 @@ static bool take_before(AzaTxn *t, void *of) {
 }
 static bool import_keys(Machine *m, AzaArena *arena, const char *folder, const uint8_t key[static 32], AzaError *error) {
   AzaStr path = CAT(arena, aza_str(folder), S("/keys.db"));
-  if (!aza_exists(path.at)) return true;
+  if (!aza_disk_exists(path.at)) return true;
   Before b = {.f = old_open(path.at, key, error)};
   bool good = b.f && aza_keep_write_durable(m->store, take_before, &b, error);
   old_close(b.f);
   static const char *const ends[] = {"", "-wal", "-shm"};
-  for (int i = 0; good && i < 3; i++) { AzaStr one = CAT(arena, path, aza_str(ends[i])); if (aza_exists(one.at)) unlink(one.at); }
+  for (int i = 0; good && i < 3; i++) unlink(CAT(arena, path, aza_str(ends[i])).at);
   return good;
 }
 void store_none_backed(Machine *m) { if (m->ours) aza_keep_write(m->store, reset_backed, NULL, NULL); }
