@@ -1,62 +1,37 @@
-// A worker can probe multiple compatible files. After a conversion the caller
-// terminates it to release the codec and muxer buffers.
-import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, MP4, Mp4OutputFormat, Output, Quality } from 'mediabunny';
+// A film as one that plays everywhere and at once: MP4 with H.264 and AAC, its tables before its pictures, and nothing in it of where it was taken. One that is that
+// already goes as it is; one that only needs another wrapping gets it without being read; and only the rest is made anew.
+import { pictures, sound, straight } from './film/convert.ts';
+import { mkv } from './film/mkv.ts';
+import { mp4, write } from './film/mp4.ts';
+import { lasts, plain } from './film/track.ts';
+import { ts } from './film/ts.ts';
 
-async function mp4(file: File, max?: number) {
-	const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
-	try {
-		const video = await input.getPrimaryVideoTrack();
-		if (!video) return;
-		const audio = await input.getPrimaryAudioTrack();
-		const avc = (await video.getCodec()) === 'avc';
-		const aac = !audio || (await audio.getCodec()) === 'aac';
-		const shrink = max !== undefined && file.size > max;
-		if (!shrink && avc && aac && (await input.getFormat()) === MP4 && file.type === 'video/mp4') return 'compatible';
-
-		// Copy compatible tracks, including AAC on browsers without an AAC encoder.
-		const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
-		const w = await video.getDisplayWidth();
-		const h = await video.getDisplayHeight();
-		const scale = Math.min(1, 1080 / Math.min(w, h), 1920 / Math.max(w, h));
-		const even = (v: number) => Math.max(2, Math.round(v * scale / 2) * 2);
-		let quality = new Quality('medium');
-		if (shrink) {
-			// Reserve space for audio, mux overhead and variable-rate peaks. Keep the
-			// source frame cadence and avoid spending a 1080p bitrate on small clips.
-			const seconds = await input.computeDuration();
-			const audioRate = audio ? (aac && await audio.getAverageBitrate()) || 192_000 : 0;
-			const budget = Math.floor(0.85 * max * 8 / seconds - audioRate);
-			if (!Number.isFinite(budget) || budget <= 0) return;
-			quality = new Quality({ bitrate: Math.min(budget, even(w) * even(h) * 5) });
-		}
-		const conversion = await Conversion.init({
-			input, output, tracks: 'primary',
-			video: avc && !shrink ? { codec: 'avc' } : { codec: 'avc', width: even(w), height: even(h), fit: 'fill', quality },
-			audio: { codec: 'aac' }
-		});
-		if (!conversion.isValid || !conversion.utilizedTracks.includes(video) || (audio && !conversion.utilizedTracks.includes(audio))) return;
-		let last = -1;
-		let at = 0;
-		conversion.onProgress = (progress) => {
-			const percent = Math.floor(progress * 100);
-			if (percent === last && performance.now() - at < 5000) return;
-			last = percent;
-			at = performance.now();
-			self.postMessage({ progress });
-		};
-		await conversion.execute();
-		return output.target.buffer;
-	} finally {
-		input.dispose();
+async function film(file: File, max: number | undefined, told: (part: number) => void): Promise<Blob | 'compatible' | undefined> {
+	const own = await mp4(file), tracks = own?.tracks ?? (await mkv(file)) ?? (await ts(file)), video = tracks?.find((t) => t.kind === 'video'), audio = tracks?.find((t) => t.kind === 'audio');
+	if (!video) return;
+	const small = max !== undefined && file.size > max, keeps = !small && video.is === 'avc' && plain(video.settings), hears = !audio || (audio.is === 'aac' && !!audio.settings);
+	if (own?.good && keeps && hears && file.type === 'video/mp4') return 'compatible';
+	if ((!keeps && !straight(video)) || (!hears && !straight(audio!))) return;
+	const seconds = lasts(video), at = [keeps ? 1 : 0, hears ? 1 : 0], gone = new AbortController(), says = (i: number, weight: number) => (part: number) => { at[i] = part; told(at[0] * (1 - weight) + at[1] * weight); };
+	let rate: number | undefined;
+	if (small) {
+		// What is left beside the sound and the tables, with room for a moment that needs more.
+		const left = Math.floor((0.85 * max * 8) / seconds - (audio ? (hears ? (audio.samples.bytes * 8) / Math.max(lasts(audio), 1) : 160000) : 0));
+		if (!(left > 0)) return;
+		const k = Math.min(1, 1080 / Math.min(video.wide, video.height), 1920 / Math.max(video.wide, video.height));
+		rate = Math.min(left, video.wide * video.height * k * k * 5);
 	}
+	const stop = <T>(p: Promise<T | undefined>) => p.then((t) => (t ?? gone.abort(), t), (e) => { gone.abort(); throw e; });
+	const made = await Promise.all([keeps ? video : stop(pictures(video, rate, says(0, keeps ? 1 : 0.05), gone.signal)), hears ? audio : stop(sound(audio!, says(1, keeps ? 1 : 0.05), gone.signal))]);
+	if (!made[0] || (audio && !made[1])) return;
+	return write(made.filter((t) => !!t));
 }
 
 self.onmessage = async ({ data: { file, max } }: MessageEvent<{ file: File; max?: number }>) => {
+	let percent = -1, at = 0;
+	const told = (part: number) => { const p = Math.floor(part * 100); if (p <= percent && performance.now() - at < 5000) return; percent = p, at = performance.now(), self.postMessage({ progress: part }); };
 	try {
-		const data = await mp4(file, max);
-		if (data === 'compatible') self.postMessage({ compatible: true });
-		else self.postMessage({ data }, { transfer: data ? [data] : [] });
-	} catch (error) {
-		self.postMessage({ error: String(error) });
-	}
+		const made = await film(file, max, told);
+		self.postMessage(made === 'compatible' ? { compatible: true } : { data: made });
+	} catch (error) { self.postMessage({ error: String(error) }); }
 };

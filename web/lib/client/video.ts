@@ -1,41 +1,22 @@
 import type { Encoded } from './image.ts';
 
-let idle: { worker: Worker; timer: ReturnType<typeof setTimeout> } | undefined;
-
-export function compatibleVideo(file: File, progress?: (fraction: number) => void, max?: number): Promise<ArrayBuffer | undefined> {
+/** The film as one that plays everywhere (video.worker.ts), or undefined where it is that already, or can't be made one: then it goes as it is. */
+export function compatibleVideo(file: File, progress?: (fraction: number) => void, max?: number): Promise<Blob | undefined> {
 	return new Promise((resolve) => {
-		const worker = idle?.worker ?? new Worker(new URL('./video.worker.ts', import.meta.url), { type: 'module' });
-		clearTimeout(idle?.timer);
-		idle = undefined;
-		let timer: ReturnType<typeof setTimeout>;
-		const finish = (data?: ArrayBuffer, compatible = false) => {
-			clearTimeout(timer);
-			worker.onmessage = worker.onmessageerror = worker.onerror = null;
-			// A batch of MP4s needs the parser once. Never keep conversion buffers.
-			if (compatible && !idle) {
-				idle = { worker, timer: setTimeout(() => {
-					worker.terminate();
-					idle = undefined;
-				}, 10_000) };
-			} else worker.terminate();
-			resolve(data);
-		};
-		let last = -1;
-		function observe(fraction: number) {
+		const worker = new Worker(new URL('./video.worker.ts', import.meta.url), { type: 'module' });
+		let timer: ReturnType<typeof setTimeout>, last = -1;
+		const finish = (made?: Blob) => { clearTimeout(timer), worker.terminate(), resolve(made); };
+		const observe = (fraction: number) => {
 			if (fraction <= last) return;
-			last = fraction;
-			clearTimeout(timer);
-			timer = setTimeout(finish, 30_000);
-			progress?.(fraction);
-		}
-		worker.onmessage = ({ data }) => {
-			if (typeof data.progress === 'number') return observe(data.progress);
+			last = fraction, clearTimeout(timer), timer = setTimeout(finish, 32768), progress?.(fraction);
+		};
+		worker.onmessage = ({ data }: MessageEvent<{ progress?: number; error?: string; data?: Blob }>) => {
+			if (data.progress !== undefined) return observe(data.progress);
 			if (data.error) console.warn('[video]', data.error);
-			finish(data.data, data.compatible);
+			finish(data.data);
 		};
 		worker.onmessageerror = worker.onerror = () => finish();
-		observe(0);
-		worker.postMessage({ file, max });
+		observe(0), worker.postMessage({ file, max });
 	});
 }
 

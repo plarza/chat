@@ -25,14 +25,6 @@
     url = "https://registry.npmjs.org/@types/bun/-/bun-1.5.0.tgz";
     hash = "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ==";
   };
-  "@types/dom-mediacapture-transform@0.1.12" = fetchurl {
-    url = "https://registry.npmjs.org/@types/dom-mediacapture-transform/-/dom-mediacapture-transform-0.1.12.tgz";
-    hash = "sha512-d7/QsLRwF864A5mgIM/YrfiglHoYn7zgCcAoJgW404r+2DwnNr7EBbLnCWpmOMgH8y0te73L1AV6H1bmauaWFw==";
-  };
-  "@types/dom-webcodecs@0.1.13" = fetchurl {
-    url = "https://registry.npmjs.org/@types/dom-webcodecs/-/dom-webcodecs-0.1.13.tgz";
-    hash = "sha512-O5hkiFIcjjszPIYyUSyvScyvrBoV3NOEEZx/pMlsu44TKzWNkLVBBxnxJz42in5n3QIolYOcBYFCPZZ0h8SkwQ==";
-  };
   "@types/node@26.6.12" = fetchurl {
     url = "https://registry.npmjs.org/@types/node/-/node-26.6.12.tgz";
     hash = "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==";
@@ -124,22 +116,6 @@
   "bun-types@1.5.0" = fetchurl {
     url = "https://registry.npmjs.org/bun-types/-/bun-types-1.5.0.tgz";
     hash = "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w==";
-  };
-  "emojibase-data@18.0.0" = fetchurl {
-    url = "https://registry.npmjs.org/emojibase-data/-/emojibase-data-18.0.0.tgz";
-    hash = "sha512-TPPRRYv2zPd0jKI+pTpMquwWNZXYAsC3IVsCMeg2X8y8fEzKwOks4/5bz0YavF5r6d71aGPpb6oDnUEwSLLMoA==";
-  };
-  "emojibase@18.0.0" = fetchurl {
-    url = "https://registry.npmjs.org/emojibase/-/emojibase-18.0.0.tgz";
-    hash = "sha512-5PG+EEt5zQ9qvqdHZw61+T9iz96g+r621QS/w8jEzPg+3mjzAdjl8LPLc+e9ABv/yboNfMwEair7aK9qKnwAbQ==";
-  };
-  "exifr@7.1.3" = fetchurl {
-    url = "https://registry.npmjs.org/exifr/-/exifr-7.1.3.tgz";
-    hash = "sha512-g/aje2noHivrRSLbAUtBPWFbxKdKhgj/xr1vATDdUXPOFYJlQ62Ft0oy+72V6XLIpDJfHs6gXLbBLAolqOXYRw==";
-  };
-  "mediabunny@1.66.8" = fetchurl {
-    url = "https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz";
-    hash = "sha512-/1FZuI/nWLOxvDSNTyTh5dYaVenQvAzfBm3c+jkVCiaPeuR1rSoEKS5plM8l8cJxp2TLD3BhNNtYVp4lHkh4Og==";
   };
   "typescript@7.1.2" = fetchurl {
     url = "https://registry.npmjs.org/typescript/-/typescript-7.1.2.tgz";

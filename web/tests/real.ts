@@ -96,7 +96,7 @@ try {
 	await Bun.sleep(512);
 	await b.p.keyboard.press('Enter');
 	so(await a.sees(/recipe\.txt/, 16384), 'a file he dropped on the window reached her');
-	await drop(b, 'walk.mp4', 'video/mp4', new Uint8Array(await Bun.file(join(import.meta.dir, '../../tests/portrait.mp4')).arrayBuffer()));
+	await drop(b, 'walk.mkv', 'video/x-matroska', new Uint8Array(await Bun.file(join(import.meta.dir, '../../tests/portrait.mkv')).arrayBuffer()));   // it goes as an MP4
 	await Bun.sleep(2048);
 	await b.p.keyboard.press('Enter');
 	so(await a.sees(/video/i, 24576, 320), 'his video reached her');
