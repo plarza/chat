@@ -56,6 +56,8 @@ bool archive_missing(Archive *a, AzaArena *arena, Missings *out, AzaError *error
 bool archive_file(Archive *a, AzaArena *arena, AzaStr key, AzaStr *out, AzaError *error);
 bool archive_held(Archive *a, int64_t *events, int64_t *bytes, AzaError *error);
 
+bool archive_tidy(Archive *a, bool *more, AzaError *error);  // packs its files, a step at a time: when much has come in and nobody waits
+
 // Pictures.
 enum { MEDIA_ITEM = 1 << 24, MEDIA_ALL = 1 << 28 };
 bool archive_media(Archive *a, AzaArena *arena, AzaStr key, AzaStr *bytes, AzaStr *type, AzaError *error);

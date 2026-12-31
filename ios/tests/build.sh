@@ -41,7 +41,7 @@ if [ ! -f "$K" ] || [ -n "$(find ../core/include/chat_engine.h "$O/tests-fake.c.
 ready=; for o in $all; do [ -f "$o" ] && ready="$ready $o"; done
 P="build/mac/chat$S"
 if [ ! -x "$P" ] || [ -n "$(find $ready -newer "$P" | head -1)" ]; then
-  clang ${SAN:+-fsanitize=$SAN} -o "$P.$$" $ready -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore \
+  clang ${SAN:+-fsanitize=$SAN} -o "$P.$$" $ready -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lz -licucore \
     $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done) 2>&1 | grep -v 'ld: warning' | head -20
   [ -x "$P.$$" ] && mv "$P.$$" "$P"
 fi

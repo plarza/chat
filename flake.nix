@@ -61,18 +61,6 @@
             '';
             dontInstall = true;
           };
-          # The two libraries in C that aren't ours, by what their packages hash to, as deps.sh has them.
-          outer =
-            package: version: sha256:
-            here.runCommand package { } ''
-              mkdir $out && tar -xzf ${
-                here.fetchurl {
-                  url = "https://static.crates.io/crates/${package}/${package}-${version}.crate";
-                  name = "${package}.tar.gz";
-                  inherit sha256;
-                }
-              } --strip-components 1 -C $out
-            '';
           # Our own libraries at the commits deps.lock pins, as deps.sh lays them out.
           ours = map (
             line:
@@ -88,13 +76,10 @@
               };
             }
           ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./deps.lock)));
-          sqlcipher = outer "sqlcipher-src" "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2" "fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe";
-          zstd = outer "zstd-sys" "2.2.1+zstd.1.6.0" "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127";
           deps = pkgs.runCommand "chat-deps" { } (
             lib.concatMapStrings (
               o: "mkdir -p $out/${o.name}; cp -r --no-preserve=mode ${o.from}/. $out/${o.name}/\n"
             ) ours
-            + "ln -s ${sqlcipher} $out/sqlcipher; ln -s ${zstd} $out/zstd\n"
           );
           # Only the C of them, by what is in it: another shader or script of theirs compiles nothing anew.
           depsC = here.runCommand "chat-deps-c" { } (
@@ -113,7 +98,6 @@
                 }
               } $out/${o.name}/${at}\n"
             ) ours
-            + "ln -s ${sqlcipher} $out/sqlcipher; ln -s ${zstd} $out/zstd\n"
           );
           # The compiler of the app and its engine, as ui's engine/ftlc/get.sh has it: its version and sums are read from there.
           ftlc =

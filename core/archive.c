@@ -391,6 +391,8 @@ bool archive_held(Archive *a, int64_t *events, int64_t *bytes, AzaError *error) 
   return good;
 }
 
+bool archive_tidy(Archive *a, bool *more, AzaError *error) { return aza_keep_tidy(a->db, more, error); }
+
 // ---- pictures
 
 typedef struct { uint64_t seen; uint32_t size; } Picture;     // and its type after it

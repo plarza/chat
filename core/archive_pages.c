@@ -272,7 +272,8 @@ static void keep(AzaTxn *t, int64_t room, int64_t at, const PageMade *m) {
   }
   aza_set(t, T_EDGES, aza_key(&k), aza_all(&ends)), aza_free(&ends);
   aza_press(&b, rows), aza_set(t, T_ROWS, aza_key(&k), aza_all(&b)), aza_clear(&b);
-  aza_set(t, T_SAID, aza_key(&k), aza_all(&m->said)), aza_set(t, T_SAID_BY, aza_key(&k), aza_all(&m->names));
+  aza_set(t, T_SAID, aza_key(&k), aza_all(&m->said));
+  aza_set(t, T_SAID_BY, aza_key(&k), aza_all(&m->names));
   Sign s = {0};
   sign_said(&s, aza_all(&m->said), &b);
   aza_set(t, T_SIGNS, aza_key(&k), sign_done(&s)), aza_free(&b);

@@ -12,6 +12,6 @@ if [ "${1:-qr}" = qr ]; then
   [ $# = 0 ] || exit 0
 fi
 clang $F -DTEST_SETTINGS -c tests/settings_test.c -o "$T.o"
-clang $F -o "$T" "$T.o" $(ls "$O"/*.o | grep -v '/tests-main\.m\.o$') -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore \
+clang $F -o "$T" "$T.o" $(ls "$O"/*.o | grep -v '/tests-main\.m\.o$') -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lz -licucore \
   $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)
 "$T" "$ENGINE/assets/SF.ttf" "$@"

@@ -15,7 +15,7 @@ copy on each device. Search works offline for messages the device has already re
 
 ## The web app
 
-[chat.aza.network](https://chat.aza.network), in an up-to-date Chrome. The app and its engine are 1 MB each, compressed.
+[chat.aza.network](https://chat.aza.network), in an up-to-date Chrome. The app is 1 MB and its engine half that, compressed.
 
 ```sh
 bun install
@@ -63,7 +63,7 @@ Not there yet: what a screen reader needs, and an editor for emoji packs of a ch
 2. **Read.** The server gives Chat ordered runs of events. A backward page token marks a gap.
    Scrolling and background history use the same code to fill it. The message ID identifies a
    repeat, even when several messages say “ok” at the same time.
-3. **Search.** The encrypted store indexes the current text of each message, inside words too.
+3. **Search.** The encrypted store finds the current text of each message, inside words too.
    While older messages are arriving, a new match can land between two results already on screen.
    Chat rechecks those results until history is complete, then continues from the exact last row.
 4. **Display.** A view shows a room, a thread, pins or the messages around a selected result.
@@ -92,11 +92,12 @@ Uploads update one local timeline row per view. The browser tests cover playback
 | `include/chat_engine.h`, `capi.c` | All an app sees of it. Whoever calls never waits |
 | `engine.h` | How it works inside: one turn at a time, given away while something waits |
 | `sync.c`, `live.c`, `timeline.c`, `history.c`, `send.c` | Messages, as they come, as they are shown, back to the first, and out |
-| `archive*.c` | The store: SQLCipher, where opening a chat doesn't wait for history being written |
+| `archive*.c` | The account's store, on [a database of our own](https://git.aza.network/aza/protocol): encrypted, whole whenever the power goes, and opening a chat doesn't wait for history being written. A search looks through pages as they're shown |
+| `old_sqlite.c`, `archive_import.c` | Takes over what the app kept when it was on SQLite. Goes when nobody has that any more |
 | `olm.c`, `machine*.c`, `verify.c`, `secrets.c` | End-to-end encryption: Olm and Megolm, devices and trust, verifying, recovery |
 | `machine_import.c` | Takes over what the engine before this one left. Goes when nobody has that any more |
 
-The iPhone app and its notification extension share one copy of it, 3.2 MB. On the web one tab runs
+The iPhone app and its notification extension share one copy of it, 1.3 MB. On the web one tab runs
 [the worker](web/lib/worker/) that holds the store and the others reach it; when that tab closes another takes over.
 Calls use Element Call.
 
@@ -107,6 +108,7 @@ core/apple.sh phone                    # the iPhone's framework, in ios/build
 core/make.sh                           # the engine on this Mac, for the tests. SAN=address,undefined: under that
 (cd bench && bun install)              # for the Chrome the tests use
 bun run check
+core/tests/tools/store_bench.sh        # what the store costs
 bun run test                           # the engine against a homeserver of its own, on azalab-1
 bun web/tests/real.ts                  # the web app
 ios/tests/build.sh && ios/tests/all.sh # the iPhone app on this Mac, without a phone

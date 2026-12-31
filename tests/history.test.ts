@@ -138,18 +138,14 @@ test("on a new device, an encrypted chat's history is read with keys from the ba
 
 test('the store compresses what it holds, and reopened, answers searches at once and reads its compressed events', async () => {
 	const ben = engines[0];
-	// A dictionary trained once the history is in, and every row before it compressed again.
 	const { statSync } = await import('node:fs');
-	const size = () => statSync(`${ben.dir}/chat.db`).size + (statSync(`${ben.dir}/chat.db-wal`, { throwIfNoEntry: false })?.size ?? 0);
-	// Every event of every chat, its search index too, in a few hundred bytes an event (once
-	// closed, its write-ahead log folded in).
+	const size = () => statSync(`${ben.dir}/chat.keep`).size;
+	// Every event of every chat, and what a search looks in, in a few hundred bytes an event.
 	const events = LONG + 60;
 	await ben.when(() => (snapshot(ben, 'history')?.reading === false ? true : undefined), 'done reading', 120_000);
 	await ben.run('close');
 	const now = size();
 	console.log(`store: ${(now / 1e6).toFixed(2)} MB, ${Math.round(now / events)} bytes an event`);
-	// And once for a new account, the pages its first 2,000 messages lay in before there was a
-	// dictionary: compressed where they are, they stay half empty (asked of aza-store: `pack`).
 	expect(now).toBeLessThan(events * 450 + 1_400_000);
 
 	await ben.open();

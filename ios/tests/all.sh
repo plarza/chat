@@ -10,7 +10,7 @@ S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; L="$PWD/
 if [ "${1:-}" = one ]; then
   B=../.deps/protocol/c/base E="$ENGINE"; T="$L/$2.d"; rm -rf "$T"; mkdir -p "$T"; export TMPDIR="$T"
   F="-std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src -I$E/hosts"
-  K="-Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)"
+  K="-Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lz -licucore $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)"
   app() { ls "$O"/*.o | grep -v tests-main; }
   engine() { ls "$O"/engine-*.o; }
   case "$2" in

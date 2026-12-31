@@ -279,6 +279,7 @@ void history_run(Engine *e, void *of) {
     if (!ids.count) {
       free(ids.items), aza_arena_free(&arena);
       find_keys(e);
+      for (bool more = true; more && !e->closed && !h->wanted;) AWAY(e) more = archive_tidy(e->store, &more, NULL) && more;
       feeds_set(e, "history", AZA_NONE, S("{\"reading\":false}"));
       uint64_t next = aza_ticks_ms() + (1ull << 40), now = aza_ticks_ms();
       MAP_EACH(k, &h->retry) if (*(uint64_t *)k->value < next) next = *(uint64_t *)k->value;
