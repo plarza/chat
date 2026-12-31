@@ -64,6 +64,27 @@ void cells_more(Cells *c, AzaStr r) {
   aza_add(&c->text, (AzaStr){r.at + text, blobs - text}), aza_add(&c->blobs, (AzaStr){r.at + blobs, r.length - blobs});
 }
 
+uint32_t rows_count(AzaStr r) { return r.length < HEADER ? 0 : aza_le32(r.at); }
+
+Cell cell_at(AzaStr r, uint32_t row, uint32_t column) {
+  uint32_t rows = rows_count(r), columns = rows ? aza_le32(r.at + 4) : 0;
+  if (row >= rows || column >= columns) return (Cell){0};
+  size_t count = (size_t)rows * columns, i = (size_t)row * columns + column, at = HEADER + (count + 7) / 8 * 8 + i * 8;
+  if (at + 8 > r.length) return (Cell){0};
+  Cell c = {.kind = (uint8_t)r.at[HEADER + i], .n = (int64_t)aza_le64(r.at + at)};
+  if (c.kind != CELL_TEXT && c.kind != CELL_BLOB) return c;
+  size_t from = (size_t)aza_le32(r.at + (c.kind == CELL_TEXT ? 8 : 12)) + (uint32_t)c.n, length = (uint64_t)c.n >> 32;
+  if (from > r.length || length > r.length - from) return (Cell){0};
+  c.s = (AzaStr){r.at + from, length};
+  return c;
+}
+
+void cells_put(Cells *c, Cell cell) {
+  if (cell.kind == CELL_TEXT) cells_text(c, cell.s);
+  else if (cell.kind == CELL_BLOB) cells_blob(c, cell.s);
+  else add_cell(c, cell.kind, cell.kind == CELL_NONE ? 0 : (uint64_t)cell.n);
+}
+
 const Row *row_new(AzaStr id, Cells *c) {
   AzaBuf b = {0};
   cells_out(&b, c);

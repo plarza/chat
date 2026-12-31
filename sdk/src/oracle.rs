@@ -53,6 +53,9 @@ fn answer(name: &str, arg: &str) -> Option<Vec<u8>> {
                 "name": room::name(&r, ME), "space": r.is_space(),
             })
         })),
+        "store" => crate::store::oracle::run(&a),
+        "store_dump" => crate::store::oracle::dump(&a),
+        "schema" => json(json!(crate::store::steps())),
         "runs" => {
             use crate::timeline::chunks;
             let (mut rec, mut known, mut out) = (RoomRecord::default(), std::collections::HashMap::new(), vec![]);
@@ -144,7 +147,7 @@ pub unsafe extern "C" fn oracle(name: *const u8, name_len: usize, arg: *const u8
     let (name, arg) = unsafe { (std::slice::from_raw_parts(name, name_len), std::slice::from_raw_parts(arg, arg_len)) };
     let (Ok(name), Ok(arg)) = (std::str::from_utf8(name), std::str::from_utf8(arg)) else { return false };
     static QUIET: std::sync::Once = std::sync::Once::new();
-    QUIET.call_once(|| std::panic::set_hook(Box::new(|_| ())));
+    QUIET.call_once(|| if std::env::var_os("ORACLE_SAYS").is_none() { std::panic::set_hook(Box::new(|_| ())) });
     let Ok(Some(bytes)) = catch_unwind(AssertUnwindSafe(|| answer(name, arg))) else { return false };
     let bytes = Box::leak(bytes.into_boxed_slice());
     // SAFETY: C's own.

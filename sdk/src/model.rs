@@ -96,6 +96,10 @@ impl Event {
             if clear.get("m.relates_to").is_none()
                 && let Some(rel) = content.as_object_mut().and_then(|o| o.remove("m.relates_to"))
             {
+                // Whoever sent it can have put anything there.
+                if !clear.is_object() {
+                    clear = serde_json::json!({});
+                }
                 clear["m.relates_to"] = rel;
             }
             content = clear;

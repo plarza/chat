@@ -17,6 +17,12 @@ void cells_out(AzaBuf *out, const Cells *c);  // the finished buffer
 void cells_free(Cells *c);
 void cells_more(Cells *c, AzaStr rows);  // and those of a finished buffer
 
+// A cell of a finished buffer; `s` is none unless it's text or bytes. Nothing for a place that isn't there.
+typedef struct { enum { CELL_NONE, CELL_INT, CELL_REAL, CELL_TEXT, CELL_BLOB } kind; int64_t n; AzaStr s; } Cell;
+uint32_t rows_count(AzaStr rows);
+Cell cell_at(AzaStr rows, uint32_t row, uint32_t column);
+void cells_put(Cells *c, Cell cell);  // as it was
+
 // One row of a live list: which one it is for as long as it's shown, and its cells, finished. Counted (snap.h).
 typedef struct { AzaStr id, cells; } Row;
 const Row *row_new(AzaStr id, Cells *c);  // the cells are let go of

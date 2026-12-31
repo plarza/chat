@@ -73,7 +73,7 @@ static void *match_thread(void *of) {
   return NULL;
 }
 
-static bool match(Match *m) {
+[[maybe_unused]] static bool match(Match *m) {
   int cores = 8;
   size_t size = sizeof cores;
   sysctlbyname("hw.activecpu", &cores, &size, NULL, 0);

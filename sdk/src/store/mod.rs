@@ -161,6 +161,12 @@ fn schema() -> Schema {
     ])
 }
 
+#[cfg(feature = "oracle")]
+pub fn steps() -> Vec<String> {
+    let Schema::Keep(all) = schema() else { return vec![] };
+    all.iter().map(|s| s.to_string()).chain([MEDIA.to_owned()]).collect()
+}
+
 /// Pictures: any change to this starts them over. Which there are is apart from their bytes, so
 /// noting that one was seen writes a line, not the picture.
 const MEDIA: &str = "CREATE TABLE media (n INTEGER PRIMARY KEY, k TEXT NOT NULL UNIQUE, seen INTEGER NOT NULL, size INTEGER NOT NULL, mime TEXT) STRICT;
@@ -581,6 +587,8 @@ impl Store {
     }
 }
 
+#[cfg(feature = "oracle")]
+pub mod oracle;
 mod lookup;
 pub use lookup::{Is, Request};
 pub mod pages;
