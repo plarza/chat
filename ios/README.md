@@ -33,7 +33,7 @@ The app finishes outstanding work and closes its engine before suspension. iOS c
 a suspended app holding a lock on shared files (`0xdead10cc`). What is asked meanwhile waits
 until the engine is open again.
 
-The [push gateway](../push/src/main.rs) receives event IDs. The notification extension opens the
+The [push gateway](../push/gateway.c) receives event IDs. The notification extension opens the
 account, fetches the message, decrypts it and closes the store before returning the notification.
 Only one process at a time may change the encryption keys: the app holds a lock (`engine.lock`)
 while it's open, so the extension fetches new keys itself only when the app isn't there to. For the

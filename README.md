@@ -10,12 +10,16 @@ All of it is C: the [engine](core/) that syncs, encrypts and keeps your chats, e
 what draws them, [aza's own](https://git.aza.network/aza/ui), with its glass and its springs. The web app is the same
 code in Chrome, not another app that looks like it.
 
+Nothing in it is somebody else's library. The [database, compression, cryptography, TLS and HTTP/2](https://git.aza.network/aza/protocol)
+are ours, and so is all that reads and writes photos, films and sound; decoding and encoding is the chip's or Chrome's. Only what
+builds it comes from elsewhere: TypeScript, Bun and Nix, and FTLC, the compiler of the web's C.
+
 Open a chat, read its latest messages or search back to the first one. Chat keeps an encrypted
 copy on each device. Search works offline for messages the device has already read and decrypted.
 
 ## The web app
 
-[chat.aza.network](https://chat.aza.network), in an up-to-date Chrome. The app is 1 MB and its engine half that, compressed.
+[chat.aza.network](https://chat.aza.network), in an up-to-date Chrome. The whole of it is 1.8 MB to fetch, its engine 0.4 of that.
 
 ```sh
 bun install
@@ -59,7 +63,8 @@ Not there yet: what a screen reader needs, and an editor for emoji packs of a ch
 1. **Send.** Chat shows a pending message immediately. Each chat sends in order. The engine
    saves the server's copy and removes the pending send in the same transaction. Attachments
    up to 128 MiB can resume after a restart. A photo goes as AVIF with a small JPEG and a BlurHash,
-   encrypted like it, so a chat full of photos never decodes the originals.
+   encrypted like it, so a chat full of photos never decodes the originals. On the iPhone a video goes as HEVC
+   from the phone's own chip: larger than AV1 would be, and made in a fraction of the time and the battery.
 2. **Read.** The server gives Chat ordered runs of events. A backward page token marks a gap.
    Scrolling and background history use the same code to fill it. The message ID identifies a
    repeat, even when several messages say “ok” at the same time.
@@ -82,6 +87,15 @@ track, it sends the original. Choose **Original file** in attachment details to 
 The player owns its object URL while open, so cache eviction cannot interrupt a seek.
 Uploads update one local timeline row per view. The browser tests cover playback beyond the
 96 MiB cache, decoding failures and a Matrix upload followed immediately by another message.
+
+### Calls
+
+In the web app. Each person's sound and pictures go straight to each of the others, encrypted between the two (WebRTC), as HEVC from
+the chip where both can. The room says who is in a call; what two browsers have to tell each other before they meet goes through their
+own encrypted line, device to device. Where two networks don't let people meet, [`relay/`](relay/) carries their packets, which it can't
+open: one UDP port, 1 MB of memory, and never anything to or from outside a call.
+
+Only Chat itself can join, not other Matrix apps. In a room whose settings keep its state to admins, an admin starts the first call; it is open to everybody from then on.
 
 ### Engine
 
@@ -114,5 +128,17 @@ ios/tests/real.sh                      # and against a homeserver
 ios/scripts/deploy.sh                  # onto the iPhone
 ```
 
-A push to `main` releases the web app by itself. The [push gateway](push/) is C too, one file on TLS and HTTP/2 of our own (`push/make.sh`, `push/test.mjs`). The tests start
-isolated homeservers on `azalab-1` over SSH: see [homeserver.ts](tests/homeserver.ts) for local options.
+A push to `main` releases the web app by itself, in seconds. What its server runs follows with the server's own next update:
+
+| | |
+|---|---|
+| [`push/`](push/) | The push gateway, from the homeserver on to Apple: one C program. It learns the ids of messages, never what they say |
+| [`relay/`](relay/) | The relay for calls |
+
+```sh
+push/make.sh OUT && node push/test.mjs OUT                    # LIVE=1: Apple's real servers too
+cc -std=gnu23 -O3 relay/relay.c -o OUT && node relay/test.mjs OUT   # BENCH=1, on Linux: how much it carries
+RELAY=ADDRESS:PORT bun web/tests/real.ts                      # the web app's test, its call only through that relay
+```
+
+The tests start isolated homeservers on `azalab-1` over SSH: see [homeserver.ts](tests/homeserver.ts) for local options.
