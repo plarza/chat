@@ -422,6 +422,10 @@ int main(void) {
       if (after == requests && after != r->next) break;       // the list is another
       request_over(r);
     }
+    // Under a flood it looks a little less often, and takes more at once: each time costs as much whatever has come.
+    int busy = 0;
+    for (Request *r = requests; r && busy < 16; r = r->next) busy++;
+    if (busy == 16) usleep(128);
     struct pollfd all[CLIENTS + 3];
     int who[CLIENTS + 3], count = 0, open = 0;
     for (int i = 0; i < 2; i++) {
