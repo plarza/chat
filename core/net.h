@@ -39,6 +39,7 @@ typedef struct {
   const char *method;     // NULL: GET
   AzaStr path;            // or a whole address
   AzaStr body;            // none: without one
+  int (*more)(void *context, AzaBuf *out, bool begins);  // or as it is made, as in http.h
   const char *type;       // NULL: JSON
   uint32_t timeout_ms;    // 0: 30 s
   AzaCancel *cancel;      // for this one alone; NULL: the account's life

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/protocol/c/film/flow.h"
 #include "engine.h"
 #include "media.h"
 #include "pack.h"
@@ -20,6 +21,7 @@ static void upload_end(void *of) {
   Upload *u = of;
   if (u->free) u->free(u->of);
   if (u->free_small) u->free_small(u->of_small);
+  film_flow_drop(u->flow);
   aza_cancel_drop(u->cancel);
 }
 Upload *upload_new(const Upload *of) {
@@ -27,7 +29,7 @@ Upload *upload_new(const Upload *of) {
   Upload *u = aza_snap_with_arena(sizeof *u, &arena);
   *u = *of;
   u->local = aza_put_str(arena, of->local), u->type = aza_put_str(arena, of->type), u->name = aza_put_str(arena, of->name), u->small_type = aza_put_str(arena, of->small_type);
-  if (!u->free) u->bytes = aza_put_str(arena, of->bytes);
+  if (!u->free && !u->flow) u->bytes = aza_put_str(arena, of->bytes);
   if (!u->free_small) u->small = aza_put_str(arena, of->small);
   u->cancel = aza_cancel_new(NULL);
   return u;
@@ -38,7 +40,9 @@ void upload_drop(const Upload *u) {
   if (aza_snap_alone(u)) upload_end((void *)u);
   aza_snap_drop(u);
 }
-static uint64_t upload_size(const Upload *u) { return u->bytes.length + u->small.length; }
+static uint64_t upload_size(const Upload *u) { return (u->flow ? film_flow_so_far(u->flow) : u->bytes.length) + u->small.length; }
+// What is still being made is stored once all of it is there, if it didn't get out by then.
+static bool grown(const Upload *u, AzaStr *all) { return u->flow ? film_flow_whole(u->flow, all) : (*all = u->bytes, true); }
 
 void echo_free(Echo *e) {
   upload_drop(e->upload);
@@ -243,10 +247,12 @@ bool send_message(Engine *e, AzaStr room, AzaStr kind, const AzaJson *content, A
   set_content(echo, content);
   Batch *b = batch_new();
   if (upload) {
-    echo->counted = true, echo->all = upload_size(upload), echo->file = true;
+    AzaStr bytes;
+    bool whole = grown(upload, &bytes);
+    echo->counted = true, echo->all = upload_size(upload), echo->file = whole;
     echo->local = upload->local, echo->type = upload->type, echo->name = upload->name, echo->small_type = upload->small_type;
-    if (echo->all <= STORED_FILE) {
-      batch_file(b, file_key(a, upload->local, false), upload->bytes);
+    if (whole && echo->all <= STORED_FILE) {
+      batch_file(b, file_key(a, upload->local, false), bytes);
       if (upload->small.at) batch_file(b, file_key(a, upload->local, true), upload->small);
     }
   }
@@ -273,6 +279,20 @@ bool send_message(Engine *e, AzaStr room, AzaStr kind, const AzaJson *content, A
   return !engine_over(e, p);
 }
 
+// A film that was made meanwhile but didn't get out goes later, after the app was closed too.
+static void keep_grown(Engine *e, Echo *echo) {
+  AzaStr bytes;
+  const Upload *u = echo->upload;
+  if (echo->file || !u || !u->flow || !grown(u, &bytes) || bytes.length + u->small.length > STORED_FILE) return;
+  Batch *b = batch_new();
+  batch_file(b, file_key(&echo->arena, u->local, false), bytes);
+  if (u->small.at) batch_file(b, file_key(&echo->arena, u->local, true), u->small);
+  echo->file = true;
+  Problem why = {0};
+  if (!save_with(e, b, &why)) aza_log("couldn't store a film that waits: %s", why.message);
+  problem_free(&why);
+}
+
 static bool send_one(Engine *e, AzaStr txn, AzaArena *arena, AzaStr *event, Problem *p) {
 #define ECHO() ((echo = by_txn(e, txn)) || problem(p, CANCELLED, "Cancelled"))
   Echo *echo;
@@ -287,7 +307,11 @@ static bool send_one(Engine *e, AzaStr txn, AzaArena *arena, AzaStr *event, Prob
   bool encrypted = room_encrypted(&chat_of(e, room)->rec);
   if (echo->upload && !uploaded(echo)) {  // uploaded before a failed send, or before the app closed, it isn't again
     const AzaJson *content;
-    if (!media_send(e, arena, echo, encrypted, &content, p) || !ECHO()) return false;
+    if (!media_send(e, arena, echo, encrypted, &content, p)) {
+      if ((echo = by_txn(e, txn))) keep_grown(e, echo);
+      return false;
+    }
+    if (!ECHO()) return false;
     set_content(echo, content), echo->counted = false;
     send_save(e);
     if (engine_over(e, p) || !ECHO()) return false;

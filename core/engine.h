@@ -10,6 +10,7 @@
 
 #include <pthread.h>
 
+#include "../.deps/protocol/c/film/flow.h"
 #include "archive.h"
 #include "net.h"
 #include "rules.h"
@@ -86,6 +87,7 @@ typedef enum { ECHO_SENDING, ECHO_FAILED, ECHO_AGAIN, ECHO_SENT } EchoState;  //
 typedef struct Upload {   // counted (snap.h)
   AzaStr local, type, name, small_type;
   AzaStr bytes, small;    // `small` none: no thumbnail
+  struct FilmFlow *flow;  // its bytes while they are still being made: then `bytes` has none. Counted too; let go of with the rest
   void (*free)(void *of);
   void *of;
   void (*free_small)(void *of);

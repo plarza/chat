@@ -5,8 +5,9 @@
 set -eu; export LC_ALL=C                                      # files in one order wherever it is built: the same bytes come out
 cd "$(dirname "$0")/.."; ./deps.sh; export CC="$(.deps/ui/engine/ftlc/get.sh)"; cd ios; E=../.deps/ui/engine B=../.deps/protocol/c/base K=${1:-page}
 F=; ours=../web/engine.c; [ "$K" = fake ] && F=-DWEB_FAKE ours=tests/fake.c
+../web/film/make.sh & film=$!
 [ "$K" = fake ] || ../web/worker/make.sh & 
 "$E/ftlc/all.sh" "../web/build/$K" "-Os -std=gnu23 $F -I../web/shim -include ../web/shim/web.h -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src -I$E/hosts" \
   $(ls ui/*.c core/*.c host/opens.c host/qr_read.c "$B"/*.c "$E"/src/*.c "$E"/hosts/web.c "$E"/hosts/letters.c ../web/*.c | grep -v -e /task.c -e /http.c -e web/engine.c) "$ours"
-wait $!
+wait $!; wait $film
 [ -n "${ONLY_C:-}" ] || ../web/build.sh "$K"                  # ONLY_C=1: only web/build/page.wasm and core.wasm

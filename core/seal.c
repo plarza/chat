@@ -2,10 +2,8 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/crypto/aes.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
 #include "base64.h"
-#include "engine.h"
+#include "seal.h"
 
 bool base64_read(AzaBuf *out, AzaStr text) {
   AzaBuf plain = {0};
@@ -26,18 +24,34 @@ bool base64_exactly(AzaStr text, void *out, size_t length) {
   return good;
 }
 
-void file_seal(AzaStr plain, AzaBuf *sealed, AzaArena *arena, const AzaJson **keys) {
-  uint8_t key[32], counter[16] = {0}, hash[32];
-  aza_random(key, sizeof key), aza_random(counter, 8);  // the rest counts
-  aza_add(sealed, plain);
-  AzaCtr ctr;
-  aza_ctr_begin(&ctr, key, counter), aza_ctr(&ctr, sealed->at, sealed->length), aza_ctr_end(&ctr);
-  aza_sha256(aza_all(sealed), hash);
+// What a sealed file is opened with, as its event says it.
+static const AzaJson *keys_of(AzaArena *arena, const uint8_t key[static 32], const uint8_t counter[static 16], const uint8_t hash[static 32]) {
   AzaBuf k = {0};
   aza_add_base64(&k, aza_bytes(key, 32), AZA_BASE64_URL);
-  *keys = aza_json_read(arena, json_of(arena, "{\"hashes\":{\"sha256\":%s},\"iv\":%s,\"key\":{\"alg\":\"A256CTR\",\"ext\":true,\"k\":%s,\"key_ops\":[\"encrypt\",\"decrypt\"],\"kty\":\"oct\"},\"v\":\"v2\"}",
-                                       base64_of(arena, hash, 32), base64_of(arena, counter, 16), aza_all(&k)), NULL);
-  aza_wipe(k.at, k.length), aza_free(&k), aza_wipe(key, sizeof key);
+  const AzaJson *keys = aza_json_read(arena, json_of(arena, "{\"hashes\":{\"sha256\":%s},\"iv\":%s,\"key\":{\"alg\":\"A256CTR\",\"ext\":true,\"k\":%s,\"key_ops\":[\"encrypt\",\"decrypt\"],\"kty\":\"oct\"},\"v\":\"v2\"}",
+                                                     base64_of(arena, hash, 32), base64_of(arena, counter, 16), aza_all(&k)), NULL);
+  aza_wipe(k.at, k.length), aza_free(&k);
+  return keys;
+}
+void file_seal(AzaStr plain, AzaBuf *sealed, AzaArena *arena, const AzaJson **keys) {
+  Sealer s;
+  uint8_t hash[32];
+  sealer_new(&s), sealer_begin(&s);
+  aza_add(sealed, plain);
+  sealer_seal(&s, sealed->at, sealed->length);
+  *keys = sealer_end(&s, arena, hash);
+}
+void sealer_new(Sealer *s) { *s = (Sealer){0}, aza_random(s->key, sizeof s->key), aza_random(s->counter, 8); }   // the rest counts
+void sealer_begin(Sealer *s) {
+  if (s->on) aza_ctr_end(&s->ctr);
+  aza_ctr_begin(&s->ctr, s->key, s->counter), aza_sha256_begin(&s->hash), s->on = true;
+}
+void sealer_seal(Sealer *s, void *bytes, size_t length) { aza_ctr(&s->ctr, bytes, length), aza_sha256_add(&s->hash, aza_bytes(bytes, length)); }
+const AzaJson *sealer_end(Sealer *s, AzaArena *arena, uint8_t hash[static 32]) {
+  if (s->on) aza_ctr_end(&s->ctr), aza_sha256_end(&s->hash, hash);
+  const AzaJson *keys = arena ? keys_of(arena, s->key, s->counter, hash) : NULL;
+  aza_wipe(s, sizeof *s);
+  return keys;
 }
 
 struct Opener { AzaCtr ctr; AzaSha256 hash; uint8_t want[32]; };

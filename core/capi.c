@@ -458,6 +458,7 @@ static void send_file(Ask *a) {
   ChatGiven *given[] = {&a->given, &a->small}, *kept[2] = {0};
   for (int i = 0; i < 2; i++) if (given[i]->at || !i) kept[i] = AZA_NEW(ChatGiven), *kept[i] = *given[i], *given[i] = (ChatGiven){0};
   u.bytes = aza_bytes(kept[0]->at ? kept[0]->at : "", kept[0]->length), u.free = given_back, u.of = kept[0];
+  if (kept[0]->grows) u.flow = kept[0]->grows, u.bytes = AZA_NONE;   // the engine's from here on
   if (kept[1]) u.small = aza_bytes(kept[1]->at, kept[1]->length), u.free_small = given_back, u.of_small = kept[1];
   bool good = ops_file(a->e, aza_str(a->text[0]), &u, &p);
   answer_as(a, good, &p, NULL);

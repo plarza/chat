@@ -153,7 +153,7 @@ function table(b: Bytes, stbl: Box, t: Track, frame: number) {
 		for (let k = 0; k < per && i < count; k++, i++) {
 			if (!steps) { if (step >= b.u32(stts.at + 4)) return false; steps = b.u32(stts.at + 8 + step * 8), by = b.u32(stts.at + 12 + step++ * 8); if (!steps) { k--, i--; continue; } }
 			if (ctts && !lates && late < b.u32(ctts.at + 4)) lates = b.u32(ctts.at + 8 + late * 8), off = b.i32(ctts.at + 12 + late++ * 8);
-			const n = size(i), key = !stss || b.u32(stss.at + 8 + next * 4) === i + 1;
+			const n = size(i), key = !stss || (next < b.u32(stss.at + 4) && b.u32(stss.at + 8 + next * 4) === i + 1);
 			if (key && stss) next++;
 			if (at + n <= t.store.size) t.samples.add(at, n, time, time + (ctts ? off : 0), by, key);  // a file cut short is as long as it is
 			at += n, time += by, steps--;
@@ -208,7 +208,7 @@ function runs(n: number, of: (i: number) => number) {
 const table32 = (count: number, all: Uint32Array) => { const b = new Uint8Array(4 + all.length * 4), v = new DataView(b.buffer); v.setUint32(0, count); all.forEach((n, i) => v.setUint32(4 + i * 4, n)); return b; };
 const NONE = [0, 0, 0, 0], SQUARE = [...n32(65536), ...NONE, ...NONE, ...NONE, ...n32(65536), ...NONE, ...NONE, ...NONE, ...n32(1 << 30)];
 
-/** The film as an MP4 that begins to play at once: its tables, and then pieces of where its samples lie, side by side in the order they are played. AVC and AAC. */
+/** The film as an MP4 that begins to play at once: its tables, and then pieces of where its samples lie, side by side in the order they are played. AVC or AV1, and AAC. */
 export function write(tracks: Track[]): Blob {
 	interface Chunk { t: number; first: number; count: number; at: number; size: number; when: number }
 	let chunks: Chunk[] = [];
@@ -244,7 +244,7 @@ export function write(tracks: Track[]): Blob {
 				const config = t.settings ?? new Uint8Array(), esds = (tag: number, ...all: Piece[]) => { const b = joined(all); return joined([[tag, 0x80, 0x80, 0x80 | (b.length >> 7), b.length & 127], b]); };
 				const rate = Math.min(Math.round((s.bytes * 8 * t.scale) / Math.max(length, 1)), 2 ** 31);
 				const entry = video
-					? box('avc1', new Uint8Array(6), n16(1), new Uint8Array(16), n16(t.width), n16(t.height), n32(72 << 16), n32(72 << 16), NONE, n16(1), new Uint8Array(32), n16(24), [255, 255], box('avcC', config), ...t.keeps)
+					? box(t.is === 'av1' ? 'av01' : 'avc1', new Uint8Array(6), n16(1), new Uint8Array(16), n16(t.width), n16(t.height), n32(72 << 16), n32(72 << 16), NONE, n16(1), new Uint8Array(32), n16(24), [255, 255], box(t.is === 'av1' ? 'av1C' : 'avcC', config), ...t.keeps)
 					: box('mp4a', new Uint8Array(6), n16(1), new Uint8Array(8), n16(t.channels), n16(16), NONE, n32((t.rate < 65536 ? t.rate : 0) * 65536), box('esds', NONE, esds(3, n16(0), [0], esds(4, [0x40, 0x15, 0, 0, 0], n32(rate), n32(rate), esds(5, config)), esds(6, [2]))));
 				return box('trak',
 					box('tkhd', n32(3), NONE, NONE, n32(i + 1), NONE, n32(brief), new Uint8Array(12), n16(video ? 0 : 256), n16(0), video && t.turn?.length === 36 ? t.turn : SQUARE, n32(video ? t.wide * 65536 : 0), n32(video ? t.height * 65536 : 0)),

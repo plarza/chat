@@ -8,7 +8,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include <unistd.h>
+
 #include "../../../.deps/protocol/c/base/task.h"
+#include "../../../.deps/protocol/c/crypto/sha2.h"
 #include "../../include/chat_engine.h"
 #include "../../engine.h"
 
@@ -90,11 +93,18 @@ static void done(void *of, const ChatProblem *p, ChatBytes *answer) {
   else if (!p) aza_json_put_raw(&o, answer ? s : S("null"));
   end(&b, &o), chat_bytes_drop(answer), free(a);
 }
+static const char *hash_of(ChatBytes *bytes) {
+  static char hex[65];
+  uint8_t hash[32];
+  aza_sha256(aza_bytes(chat_bytes_at(bytes), chat_bytes_length(bytes)), hash);
+  for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", hash[i]);
+  return hex;
+}
 static void fetched(void *of, const ChatProblem *p, ChatBytes *bytes, const char *kind) {
   Asked1 *a = of;
   AzaBuf b = {0};
   AzaJsonOut o = begin(&b, a->id, p);
-  if (!p) aza_json_open(&o), aza_json_key(&o, "bytes"), aza_json_put_uint(&o, chat_bytes_length(bytes)), aza_json_key(&o, "mimetype"), aza_json_put_text(&o, kind), aza_json_close(&o);
+  if (!p) aza_json_open(&o), aza_json_key(&o, "bytes"), aza_json_put_uint(&o, chat_bytes_length(bytes)), aza_json_key(&o, "mimetype"), aza_json_put_text(&o, kind), aza_json_key(&o, "sha256"), aza_json_put_text(&o, hash_of(bytes)), aza_json_close(&o);
   end(&b, &o), chat_bytes_drop(bytes), free(a);
 }
 static void opened(void *of, const ChatProblem *p, ChatEngine *e) {
@@ -150,6 +160,23 @@ static ChatGiven given(const AzaJson *hex) {
   return (ChatGiven){bytes, s.length / 2, free, bytes};
 }
 
+// A file that is made while it goes: a sixteenth of it at a time, and so many milliseconds between.
+typedef struct { FilmFlow *flow; ChatGiven all; int ms; } Grown;
+static void *grow(void *of) {
+  Grown *g = of;
+  for (size_t at = 0, n = g->all.length / 16 + 1; at < g->all.length; at += n) usleep((useconds_t)g->ms * 1000), film_flow_add(g->flow, aza_bytes((const char *)g->all.at + at, at + n < g->all.length ? n : g->all.length - at));
+  film_flow_end(g->flow, true), film_flow_drop(g->flow), g->all.free(g->all.of), free(g);
+  return NULL;
+}
+static ChatGiven growing(ChatGiven all, int ms) {
+  Grown *g = AZA_NEW(Grown);
+  *g = (Grown){film_flow_new(), all, ms};
+  ChatGiven given_ = {.grows = film_flow_hold(g->flow)};
+  pthread_t t;
+  pthread_create(&t, NULL, grow, g), pthread_detach(t);
+  return given_;
+}
+
 static void run(AzaArena *arena, const AzaJson *cmd) {
   const AzaJson *args = aza_json_get(cmd, "args");
   AzaStr fn = str_at(cmd, "fn");
@@ -174,7 +201,8 @@ static void run(AzaArena *arena, const AzaJson *cmd) {
   else if (text_is(fn, "media")) chat_media(engine, TEXT(0), (uint32_t)aza_json_int(aza_json_at(args, 1), 0), false, aza_json_true(aza_json_at(args, 3)), fetched, a);
   else if (text_is(fn, "sendAttachment")) {
     ChatGiven bytes = given(aza_json_at(args, 1));
-    chat_send_file(engine, JSON(0), bytes.at ? bytes : (ChatGiven){.at = ""}, given(aza_json_at(args, 2)), done, a);
+    int ms = (int)aza_json_int(aza_json_at(args, 3), 0);
+    chat_send_file(engine, JSON(0), !bytes.at ? (ChatGiven){.at = ""} : ms ? growing(bytes, ms) : bytes, given(aza_json_at(args, 2)), done, a);
   } else if (text_is(fn, "close") || text_is(fn, "logout")) {
     ChatEngine *e = engine;
     engine = NULL;

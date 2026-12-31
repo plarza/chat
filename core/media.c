@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "../.deps/protocol/c/base/snap.h"
+#include "seal.h"
 
 enum { UPLOAD_MS = 600000, DOWNLOAD_MS = 120000 };
 
@@ -178,35 +179,68 @@ static void say_sent(void *of, int64_t so_far) {
   turn_take(g->e);
   Echo *echo = NULL;
   for (size_t i = 0; i < g->e->sends.count && !echo; i++) if (aza_same(g->e->sends.items[i]->txn, aza_str(g->txn))) echo = g->e->sends.items[i];
+  if (echo && echo->upload && echo->upload->flow) echo->all = film_flow_so_far(echo->upload->flow) + echo->upload->small.length;   // it grows
   if (echo && echo->state == ECHO_SENDING) echo->done = done < echo->all ? done : echo->all, view_progress(g->e, echo);
   g->told = done;
   turn_give(g->e);
 }
 
-static bool upload(Engine *e, AzaArena *arena, AzaStr bytes, AzaStr type, AzaStr name, Going *going, AzaCancel *cancel, AzaStr *address, Problem *p) {
+// What is still being made: read as it grows, sealed on the way.
+typedef struct { FilmFlow *flow; size_t at; bool encrypted; Sealer sealer; Going *going; } Growing;
+static bool nobody_wants(void *of) { return aza_cancelled(of); }
+typedef struct { Growing g; AzaCancel *cancel; } Grows;
+static int grows(void *of, AzaBuf *out, bool begins) {
+  Grows *w = of;
+  Growing *g = &w->g;
+  if (begins) { g->at = 0; if (g->encrypted) sealer_begin(&g->sealer); }
+  size_t from = out->length;
+  int is = film_flow_next(g->flow, g->at, 1 << 16, out, nobody_wants, w->cancel);
+  if (is <= 0) return is;
+  g->at += out->length - from;
+  if (g->encrypted) sealer_seal(&g->sealer, out->at + from, out->length - from);
+  return 1;
+}
+static void flow_sent(void *of, int64_t so_far) { Grows *w = of; if (w->g.going) say_sent(w->g.going, so_far); }
+
+static bool upload(Engine *e, AzaArena *arena, AzaStr bytes, Grows *made, AzaStr type, AzaStr name, Going *going, AzaCancel *cancel, AzaStr *address, Problem *p) {
   AzaStr path = S("/_matrix/media/v3/upload");
   if (name.at) path = CAT(arena, path, S("?filename="), net_path(arena, "%s", name));
   AzaStr kind = aza_put_str(arena, type);
   AzaAnswer answer;
   bool good;
-  AWAY(e) good = net_send(e->net, &(Call){.method = "POST", .path = path, .body = bytes, .type = kind.at, .timeout_ms = UPLOAD_MS, .cancel = cancel, .sent = going ? say_sent : NULL, .context = going}, &answer, p);
+  Call c = {.method = "POST", .path = path, .body = bytes, .type = kind.at, .timeout_ms = UPLOAD_MS, .cancel = cancel, .sent = going ? say_sent : NULL, .context = going};
+  if (made) c.body = AZA_NONE, c.more = grows, c.sent = flow_sent, c.context = made;
+  AWAY(e) good = net_send(e->net, &c, &answer, p);
   if (good) *address = str_at(aza_json_read(arena, aza_all(&answer.body), NULL), "content_uri"), good = address->at || problem(p, INVALID, "The server's answer had no URI");
   aza_answer_free(&answer);
   return good && !engine_over(e, p);
 }
 
-bool media_upload(Engine *e, AzaArena *arena, AzaStr bytes, AzaStr type, AzaStr *address, Problem *p) { return upload(e, arena, bytes, type, AZA_NONE, NULL, NULL, address, p); }
+bool media_upload(Engine *e, AzaArena *arena, AzaStr bytes, AzaStr type, AzaStr *address, Problem *p) { return upload(e, arena, bytes, NULL, type, AZA_NONE, NULL, NULL, address, p); }
 
 static bool put_up(Engine *e, AzaArena *arena, AzaStr bytes, AzaStr type, AzaStr name, bool encrypted, Going *going, AzaCancel *cancel, const AzaJson **out, Problem *p) {
   AzaStr address;
-  if (!encrypted) return upload(e, arena, bytes, type, name, going, cancel, &address, p) && (*out = json_str(arena, address));
+  if (!encrypted) return upload(e, arena, bytes, NULL, type, name, going, cancel, &address, p) && (*out = json_str(arena, address));
   AzaBuf sealed = {0};
   const AzaJson *keys;
   AWAY(e) file_seal(bytes, &sealed, arena, &keys);
-  bool good = upload(e, arena, aza_all(&sealed), S("application/octet-stream"), AZA_NONE, going, cancel, &address, p);
+  bool good = upload(e, arena, aza_all(&sealed), NULL, S("application/octet-stream"), AZA_NONE, going, cancel, &address, p);
   if (good) *out = json_with(arena, keys, "url", json_str(arena, address));
   aza_free(&sealed);
   return good;
+}
+// The same while it's being made. Its size is known once it's through.
+static bool put_up_growing(Engine *e, AzaArena *arena, FilmFlow *flow, AzaStr type, AzaStr name, bool encrypted, Going *going, AzaCancel *cancel, const AzaJson **out, uint64_t *size, Problem *p) {
+  Grows w = {.g = {.flow = flow, .encrypted = encrypted, .going = going}, .cancel = cancel};
+  AzaStr address, all;
+  uint8_t hash[32];
+  if (encrypted) sealer_new(&w.g.sealer);
+  bool good = upload(e, arena, AZA_NONE, &w, encrypted ? S("application/octet-stream") : type, encrypted ? AZA_NONE : name, going, cancel, &address, p);
+  const AzaJson *keys = encrypted ? sealer_end(&w.g.sealer, good ? arena : NULL, hash) : NULL;
+  if (!good) return false;
+  if (!film_flow_whole(flow, &all) || w.g.at != all.length) return problem(p, INVALID, "The film broke off");
+  *size = all.length, *out = encrypted ? json_with(arena, keys, "url", json_str(arena, address)) : json_str(arena, address);
+  return true;
 }
 
 bool media_send(Engine *e, AzaArena *arena, const Echo *echo, bool encrypted, const AzaJson **content, Problem *p) {
@@ -215,9 +249,11 @@ bool media_send(Engine *e, AzaArena *arena, const Echo *echo, bool encrypted, co
   const AzaJson *c = aza_json_read(arena, json_text(arena, echo->content), NULL), *small = NULL, *whole = NULL;
   bool good = !u->small.at || put_up(e, arena, u->small, u->small_type, AZA_NONE, encrypted, &going, u->cancel, &small, p);
   going.before = u->small.length;
-  good = good && put_up(e, arena, u->bytes, u->type, u->name, encrypted, &going, u->cancel, &whole, p);
+  uint64_t size = 0;
+  good = good && (u->flow ? put_up_growing(e, arena, u->flow, u->type, u->name, encrypted, &going, u->cancel, &whole, &size, p) : put_up(e, arena, u->bytes, u->type, u->name, encrypted, &going, u->cancel, &whole, p));
   if (good) {
     c = json_with(arena, c, encrypted ? "file" : "url", whole);
+    if (u->flow) c = json_with(arena, c, "info", json_with(arena, aza_json_get(c, "info"), "size", aza_json_read(arena, aza_put_format(arena, "%llu", (unsigned long long)size), NULL)));
     if (small) c = json_with(arena, c, "info", json_with(arena, aza_json_get(c, "info"), encrypted ? "thumbnail_file" : "thumbnail_url", small));
     *content = c;
   }

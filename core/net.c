@@ -263,7 +263,7 @@ bool net_send(Net *n, const Call *c, AzaAnswer *answer, Problem *p) {
     if (c->from) headers[count++] = (AzaHeader){"Range", range};
     char *url = address(n, c->path);
     AzaAsk ask = {.method = c->method, .url = url, .headers = headers, .header_count = count, .body = c->body, .quiet_ms = timeout, .connect_ms = 15000, .cancel = cancel,
-                  .piece = c->piece, .begin = c->begin, .sent = c->sent, .context = c->context};
+                  .piece = c->piece, .begin = c->begin, .sent = c->sent, .more = c->more, .context = c->context};
     AzaError error = {0};
     bool came = aza_http(net_http(), &ask, answer, &error);
     free(url), aza_wipe(token.at, token.length), aza_free(&token);

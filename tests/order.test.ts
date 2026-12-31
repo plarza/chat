@@ -132,6 +132,29 @@ test('a cancelled queued send cannot reappear after the engine closes', async ()
 	}
 }, 65_536);
 
+test('a film goes out while it is still being made, sealed in an encrypted chat', async () => {
+	const me = await account('grows');
+	const bytes = new Uint8Array(1 << 19).map((_, i) => (i * 31) ^ (i >> 7));
+	let begun = 0;
+	const link = proxyLink(HS, 0, async (url) => { if (url.pathname === '/_matrix/media/v3/upload') begun ||= performance.now(); return undefined; });
+	const e = new Engine();
+	try {
+		await e.signIn(link.url, 'grows', PASSWORD);
+		for (const encrypted of [false, true]) {
+			const roomId = await me.createRoom({ name: `Grows ${encrypted}`, ...(encrypted ? { initial_state: [{ type: 'm.room.encryption', state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } }] } : {}) }), topic = `timeline:${roomId}`;
+			await e.until('rooms', `Grows ${encrypted}`), await e.subscribe(topic), (begun = 0);
+			const since = performance.now();
+			await e.run('sendAttachment', { roomId, localId: `film-${encrypted}`, filename: 'film.mp4', mimetype: 'video/mp4', kind: 'video' }, Buffer.from(bytes).toString('hex'), null, 64);
+			const row = () => e.timeline(topic).items.find((i: any) => i.kind === 'event' && !i.isLocal && i.content.type === 'media' && i.content.filename === 'film.mp4') as any;
+			for (let i = 0; !row() && i < 512; i++) await Bun.sleep(32);
+			expect(begun - since).toBeLessThan(16 * 64);                                   // before the last of it was made
+			const got = await e.run('media', row().content.media.source) as any;
+			expect(got).toMatchObject({ bytes: bytes.length, sha256: new Bun.CryptoHasher('sha256').update(bytes).digest('hex') });
+			expect(row().content.media.size).toBe(bytes.length);
+		}
+	} finally { e.stop(), link.stop(); }
+}, 65_536);
+
 test('discarding an in-progress file removes the upload before reopening the store', async () => {
 	const me = await account('dropfile');
 	const roomId = await me.createRoom({ name: 'Discard' });

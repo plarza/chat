@@ -82,7 +82,8 @@ ChatTicket chat_media(ChatEngine *e, const char *source, uint32_t side, bool ani
 // file can be read by now, and of how much (0: not known). `done` after the last of them; a problem, also a file that isn't what was sent, leaves no file.
 ChatTicket chat_media_to(ChatEngine *e, const char *source, const char *path, void (*got)(void *of, uint64_t so_far, uint64_t length), ChatDone done, void *of);
 // The engine takes the bytes as they are and calls `free` when it is through with them.
-typedef struct { const void *at; size_t length; void (*free)(void *of); void *of; } ChatGiven;
+// `grows`: or what is still being made (protocol's film/flow.h), that goes out meanwhile: the engine lets go of it. For chat_send_file.
+typedef struct { const void *at; size_t length; void (*free)(void *of); void *of; struct FilmFlow *grows; } ChatGiven;
 ChatTicket chat_upload(ChatEngine *e, ChatGiven bytes, const char *kind, ChatDone done, void *of);   // answers the mxc:// address
 ChatTicket chat_send_file(ChatEngine *e, const char *json, ChatGiven bytes, ChatGiven thumbnail, ChatDone done, void *of);   // json: OutgoingAttachment
 
