@@ -124,12 +124,6 @@ int64_t id_hash(AzaStr id) {
 int64_t order_key(uint64_t ts) { return (int64_t)((ts < (1ull << 52) ? ts : 1ull << 52) / 125); }
 int64_t room_number(AzaDb *db, AzaStr room) { return aza_one_int(db, 0, "SELECT n FROM rooms WHERE id = ?1", "s", room); }
 
-void events_free(Events *e) {
-  for (size_t i = 0; i < e->count; i++) aza_snap_drop(e->items[i]);
-  free(e->items);
-  *e = (Events){0};
-}
-
 void keeps_free(Keeps *k) {
   for (size_t i = 0; i < k->count; i++) aza_snap_drop(k->items[i].event);
   free(k->items);

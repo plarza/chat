@@ -125,3 +125,9 @@ AzaStr member_name(const AzaJson *content) {
   AzaStr name = str_at(content, "displayname");
   return text_blank(name) ? AZA_NONE : name;
 }
+
+void events_free(Events *e) {
+  for (size_t i = 0; i < e->count; i++) aza_snap_drop(e->items[i]);
+  free(e->items);
+  *e = (Events){0};
+}

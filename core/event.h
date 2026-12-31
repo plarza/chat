@@ -29,6 +29,7 @@ typedef struct {
 } Event;
 
 typedef struct { const Event **items; size_t count, room; } Events;
+void events_free(Events *e);  // lets go of each
 
 const Event *event_new(const Record *rec);  // NULL: isn't one
 static inline bool event_unread(const Event *e) { return e->encrypted && !e->rec.clear.at; }  // can't be read (yet)

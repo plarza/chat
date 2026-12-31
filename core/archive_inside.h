@@ -25,7 +25,6 @@ bool read_record(Reads *r, AzaQuery *q, int column, Record *out);  // of a row's
 const Event *read_event(Reads *r, AzaQuery *q, int column);        // held for you; NULL: it doesn't read
 
 void add_events(Reads *r, AzaQuery *q, int column, Events *out);   // every row that's left
-void events_free(Events *e);                                       // lets go of each
 void linked(Reads *r, int64_t room, AzaStr id, Events *out);       // the edits and redactions of a message
 
 bool squeeze(AzaBuf *out, AzaStr plain);
