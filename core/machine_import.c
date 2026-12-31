@@ -1,3 +1,290 @@
+// The keys as the Rust engine kept them (matrix-sdk-crypto.sqlite3 beside our store), read once into ours, at the first start after it. That file stays as
+// it is, but nothing goes back into it: what's been sent since is only here.
+//
+// It's a plain SQLite file whose values are sealed one by one (XChaCha20-Poly1305), under a key that is sealed with ours; inside, MessagePack by field
+// name. Goes when nobody has that engine any more.
+
+#include <sqlite3.h>
+#include <stdlib.h>
+
+#include "../.deps/protocol/c/crypto/curve25519.h"
+#include "../.deps/protocol/c/crypto/sha2.h"
+#include "base64.h"
 #include "machine.h"
+#include "pack.h"
+#include "pickle.h"
+
 bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bool *found, Problem *p);
-bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bool *found, Problem *p) { (void)m, (void)folder, (void)key, (void)p; *found = false; return true; }
+Device *device_read(AzaStr user, AzaStr id, const AzaJson *keys);
+Identity *identity_read(AzaStr user, const AzaJson *master, const AzaJson *self, const AzaJson *users);
+
+// ---- opening a value
+
+static uint32_t left(uint32_t x, int n) { return x << n | x >> (32 - n); }
+static void rounds(uint32_t s[static 16]) {
+#define Q(a, b, c, d) (s[a] += s[b], s[d] = left(s[d] ^ s[a], 16), s[c] += s[d], s[b] = left(s[b] ^ s[c], 12), s[a] += s[b], s[d] = left(s[d] ^ s[a], 8), s[c] += s[d], s[b] = left(s[b] ^ s[c], 7))
+  for (int i = 0; i < 10; i++) Q(0, 4, 8, 12), Q(1, 5, 9, 13), Q(2, 6, 10, 14), Q(3, 7, 11, 15), Q(0, 5, 10, 15), Q(1, 6, 11, 12), Q(2, 7, 8, 13), Q(3, 4, 9, 14);
+#undef Q
+}
+static void begin(uint32_t s[static 16], const uint8_t key[static 32]) { memcpy(s, "expand 32-byte k", 16), memcpy(s + 4, key, 32); }
+static void stream(const uint8_t key[static 32], const uint8_t nonce[static 8], uint32_t count, uint8_t out[static 64]) {
+  uint32_t s[16] = {0}, start[16];
+  begin(s, key), s[12] = count, memcpy(s + 14, nonce, 8), memcpy(start, s, 64), rounds(s);
+  for (int i = 0; i < 16; i++) s[i] += start[i];
+  memcpy(out, s, 64);
+}
+
+static void poly1305(const uint8_t key[static 32], AzaStr text, uint8_t tag[static 16]) {  // of a text and its length, as the box has it: no other data
+  const uint64_t M = 0xfffffffffff;  // 44 bits, 44 and 42
+  uint64_t t0 = aza_le64(key), t1 = aza_le64(key + 8), r0 = t0 & 0xffc0fffffff, r1 = (t0 >> 44 | t1 << 20) & 0xfffffc0ffff, r2 = t1 >> 24 & 0x00ffffffc0f, h0 = 0, h1 = 0, h2 = 0;
+  size_t whole = (text.length + 15) / 16 * 16;
+  for (size_t at = 0; at < whole + 16; at += 16) {
+    uint8_t block[16] = {0};
+    if (at == whole) aza_put_le64(block + 8, text.length);
+    else memcpy(block, text.at + at, text.length - at < 16 ? text.length - at : 16);
+    uint64_t a = aza_le64(block), b = aza_le64(block + 8);
+    h0 += a & M, h1 += (a >> 44 | b << 20) & M, h2 += (b >> 24 & 0x3ffffffffff) | 1ull << 40;
+    unsigned __int128 d0 = (unsigned __int128)h0 * r0 + (unsigned __int128)h1 * (r2 * 20) + (unsigned __int128)h2 * (r1 * 20), d1 = (unsigned __int128)h0 * r1 + (unsigned __int128)h1 * r0 + (unsigned __int128)h2 * (r2 * 20),
+                      d2 = (unsigned __int128)h0 * r2 + (unsigned __int128)h1 * r1 + (unsigned __int128)h2 * r0;
+    uint64_t c = (uint64_t)(d0 >> 44);
+    h0 = (uint64_t)d0 & M, d1 += c, c = (uint64_t)(d1 >> 44), h1 = (uint64_t)d1 & M, d2 += c, c = (uint64_t)(d2 >> 42), h2 = (uint64_t)d2 & 0x3ffffffffff, h0 += c * 5, c = h0 >> 44, h0 &= M, h1 += c;
+  }
+  uint64_t c = h1 >> 44;
+  h1 &= M, h2 += c, c = h2 >> 42, h2 &= 0x3ffffffffff, h0 += c * 5, c = h0 >> 44, h0 &= M, h1 += c, c = h1 >> 44, h1 &= M, h2 += c;
+  uint64_t g0 = h0 + 5, g1, g2;
+  c = g0 >> 44, g0 &= M, g1 = h1 + c, c = g1 >> 44, g1 &= M, g2 = h2 + c - (1ull << 42);
+  uint64_t keep = (g2 >> 63) - 1;
+  h0 = (h0 & ~keep) | (g0 & keep), h1 = (h1 & ~keep) | (g1 & keep), h2 = (h2 & ~keep) | (g2 & keep);
+  unsigned __int128 low = (unsigned __int128)(h0 | h1 << 44) + aza_le64(key + 16);
+  aza_put_le64(tag, (uint64_t)low), aza_put_le64(tag + 8, (h1 >> 20 | h2 << 24) + aza_le64(key + 24) + (uint64_t)(low >> 64));
+}
+
+static bool open_box(const uint8_t key[static 32], const uint8_t nonce[static 24], AzaStr sealed, AzaBuf *out) {
+  if (sealed.length < 16) return false;
+  uint32_t s[16];
+  uint8_t sub[32], block[64], tag[16];
+  begin(s, key), memcpy(s + 12, nonce, 16), rounds(s), memcpy(sub, s, 16), memcpy(sub + 16, s + 12, 16);
+  AzaStr text = aza_upto(sealed, sealed.length - 16);
+  stream(sub, nonce + 16, 0, block), poly1305(block, text, tag);
+  if (!aza_same_secret(tag, text.at + text.length, 16)) return false;
+  size_t from = out->length;
+  aza_add(out, text);
+  for (size_t at = 0; at < text.length; at++) {
+    if (at % 64 == 0) stream(sub, nonce + 16, (uint32_t)(at / 64) + 1, block);
+    out->at[from + at] ^= (char)block[at % 64];
+  }
+  aza_wipe(sub, 32), aza_wipe(block, 64);
+  return true;
+}
+
+static bool open_value(const uint8_t key[static 32], const AzaJson *box, AzaBuf *out) {  // {ciphertext, nonce}
+  uint8_t nonce[24];
+  const AzaJson *sealed = aza_json_get(box, "ciphertext");
+  AzaBuf bytes = {0};
+  if (aza_json_is(sealed, AZA_LISTED)) AZA_EACH(n, sealed) aza_add_byte(&bytes, (uint8_t)aza_json_int(n, 0));
+  bool good = pickle_bytes(aza_json_get(box, "nonce"), nonce, 24) && open_box(key, nonce, aza_json_is(sealed, AZA_STRING) ? sealed->text : aza_all(&bytes), out);
+  aza_free(&bytes);
+  return good;
+}
+
+typedef struct { sqlite3 *db; uint8_t key[32]; bool bad; } Old;
+
+static const AzaJson *value(Old *o, AzaArena *arena, sqlite3_stmt *q, int column) {
+  AzaBuf plain = {0};
+  const AzaJson *v = NULL;
+  AzaStr bytes = {sqlite3_column_blob(q, column), (size_t)sqlite3_column_bytes(q, column)};
+  if (bytes.at && open_value(o->key, unpack_json(&(Unpack){.rest = bytes}, arena), &plain)) {
+    AzaStr text = aza_put_str(arena, aza_all(&plain));
+    v = text.length && strchr("{[\"", text.at[0]) ? aza_json_read(arena, text, NULL) : NULL;  // a few are JSON, and no MessagePack we look for begins so
+    if (!v) v = unpack_json(&(Unpack){.rest = text}, arena);
+  }
+  if (plain.at) aza_wipe(plain.at, plain.length);
+  aza_free(&plain);
+  return v;
+}
+
+static void each(Old *o, const char *sql, void (*with)(Machine *m, const AzaJson *v, sqlite3_stmt *q), Machine *m) {
+  sqlite3_stmt *q;
+  if (sqlite3_prepare_v2(o->db, sql, -1, &q, NULL) != SQLITE_OK) return;  // a table it hadn't yet
+  size_t unread = 0;
+  while (sqlite3_step(q) == SQLITE_ROW) {
+    AzaArena arena = {0};
+    const AzaJson *v = value(o, &arena, q, 0);
+    if (v) with(m, v, q);
+    else unread++;
+    aza_arena_free(&arena);
+  }
+  if (unread) aza_log("%zu of the old keys didn't read: %s", unread, sql);
+  sqlite3_finalize(q);
+}
+static const AzaJson *named(Old *o, AzaArena *arena, const char *name) {
+  sqlite3_stmt *q;
+  const AzaJson *v = NULL;
+  if (sqlite3_prepare_v2(o->db, "SELECT value FROM kv WHERE key = ?1", -1, &q, NULL) != SQLITE_OK) return NULL;
+  sqlite3_bind_text(q, 1, name, -1, SQLITE_STATIC);
+  if (sqlite3_step(q) == SQLITE_ROW) v = value(o, arena, q, 0);
+  sqlite3_finalize(q);
+  return v;
+}
+
+// ---- what's in them
+
+static AzaStr kept(AzaStr s) { return (AzaStr){aza_text(s), s.length}; }
+static uint64_t uint_at(const AzaJson *v, const char *name) { uint64_t n = 0; json_uint(aza_json_get(v, name), &n); return n; }
+
+static bool ed_pair(const AzaJson *v, Pair *out) {  // {"Normal": its seed}
+  if (aza_json_get(v, "Normal")) v = aza_json_get(v, "Normal");
+  if (!pickle_bytes(v, out->secret, 32) && !base64_exactly(aza_json_str(v), out->secret, 32)) return false;
+  aza_ed25519_public(out->secret, out->public);
+  return true;
+}
+static bool curve_pair(const AzaJson *v, Pair *out) {
+  if (!pickle_bytes(v, out->secret, 32)) return false;
+  aza_x25519_public(out->secret, out->public);
+  return true;
+}
+
+static bool take_own(Machine *m, const AzaJson *v) {
+  const AzaJson *a = aza_json_get(v, "pickle"), *once = aza_json_get(a, "one_time_keys"), *fresh = aza_json_get(once, "public_keys"), *all = aza_json_get(once, "private_keys"), *fallback = aza_json_get(a, "fallback_keys");
+  OwnKeys *k = &m->own;
+  if (!text_same(str_at(v, "user_id"), m->me) || !text_same(str_at(v, "device_id"), m->device) || !ed_pair(aza_json_get(a, "signing_key"), &k->ed) || !curve_pair(aza_json_get(a, "diffie_hellman_key"), &k->curve)) return false;
+  k->next_once = uint_at(once, "next_key_id"), k->uploaded = uint_at(v, "uploaded_signed_key_count"), k->fallback_made = uint_at(v, "fallback_key_creation_timestamp"), k->shared = aza_json_true(aza_json_get(v, "shared"));
+  if (aza_json_is(all, AZA_OBJECT)) AZA_EACH(one, all) {
+    OnceKey n = {.published = true};
+    if (!aza_uint(one->key, &n.id) || !curve_pair(one, &n.pair)) continue;
+    if (aza_json_is(fresh, AZA_OBJECT)) AZA_EACH(f, fresh) if (aza_same(f->key, one->key)) n.published = false;
+    AZA_PUSH(&k->once, n);
+  }
+  k->next_fallback = uint_at(fallback, "key_id");
+  static const char *const names[] = {"fallback_key", "previous_fallback_key"};
+  for (int i = 0; i < 2; i++) {
+    const AzaJson *f = aza_json_get(fallback, names[i]);
+    OnceKey n = {.id = uint_at(f, "key_id"), .published = aza_json_true(aza_json_get(f, "published"))};
+    if (curve_pair(aza_json_get(f, "key"), &n.pair)) k->fallback[k->fallbacks++] = n;
+  }
+  return m->dirty.own = true;
+}
+
+static void take_session(Machine *m, const AzaJson *v, sqlite3_stmt *q) {
+  (void)q;
+  Session2 *s = AZA_NEW(Session2);
+  AzaArena arena = {0};
+  if (!base64_exactly(str_at(v, "sender_key"), s->peer, 32) || !pickle_olm(aza_json_get(v, "pickle"), &s->s)) { free(s); return; }
+  s->id = kept(olm_id(&arena, s->s.identity, s->s.base, s->s.one_time)), s->created = uint_at(v, "creation_time"), s->used = uint_at(v, "last_use_time");
+  AzaStr peer = aza_bytes(s->peer, 32);
+  Sessions *all = map_get(&m->peers, peer);
+  if (!all) map_put(&m->peers, peer, all = AZA_NEW(Sessions));
+  AZA_PUSH(all, s);
+  map_put(&m->dirty.sessions, s->id, s);
+  aza_arena_free(&arena);
+}
+
+static void take_group(Machine *m, const AzaJson *v, sqlite3_stmt *q) {
+  Group *g = AZA_NEW(Group);
+  AzaArena arena = {0};
+  AzaStr room = str_at(v, "room_id");
+  if (!room.at || !text_is(text_or(str_at(v, "algorithm"), S("m.megolm.v1.aes-sha2")), "m.megolm.v1.aes-sha2") || !base64_exactly(str_at(v, "sender_key"), g->sender, 32) || !pickle_group(aza_json_get(v, "pickle"), &g->in)) { free(g); return; }
+  g->room = kept(room), g->id = kept(base64_of(&arena, g->in.signer, 32)), g->backed = sqlite3_column_int(q, 1), g->imported = aza_json_true(aza_json_get(v, "imported")), g->shared_history = aza_json_true(aza_json_get(v, "shared_history"));
+  g->has_claimed = base64_exactly(str_at(aza_json_get(v, "signing_key"), "ed25519"), g->claimed, 32);
+  const AzaJson *from = aza_json_get(v, "sender_data"), *of;
+  if ((of = aza_json_get(from, "DeviceInfo"))) g->from = FROM_DEVICE, of = aza_json_get(of, "device_keys");
+  else if ((of = aza_json_get(from, "VerificationViolation"))) g->from = FROM_VIOLATED;
+  else if ((of = aza_json_get(from, "SenderUnverified"))) g->from = FROM_UNVERIFIED;
+  else if ((of = aza_json_get(from, "SenderVerified"))) g->from = FROM_VERIFIED;
+  else if ((of = aza_json_get(from, "SenderKnown"))) g->from = aza_json_true(aza_json_get(of, "master_key_verified")) ? FROM_VERIFIED : FROM_UNVERIFIED;
+  else g->not_theirs = aza_json_true(aza_json_get(aza_json_get(from, "UnknownDevice"), "owner_check_failed"));
+  if (g->from) g->user = kept(str_at(of, "user_id")), g->device = kept(str_at(of, "device_id"));
+  if (g->from && !g->user.at) g->from = FROM_UNKNOWN;
+  AzaStr key = CAT(&arena, g->room, S("|"), g->id);
+  map_put(&m->groups, key, g), map_put(&m->dirty.groups, key, NULL);
+  aza_arena_free(&arena);
+}
+
+static Person *person(Machine *m, AzaStr user) {
+  Person *p = map_get(&m->people, user);
+  if (!p) map_put(&m->people, user, p = AZA_NEW(Person));
+  return p;
+}
+static void take_device(Machine *m, const AzaJson *v, sqlite3_stmt *q) {
+  (void)q;
+  const AzaJson *keys = aza_json_get(v, "device_keys");
+  if (!keys) keys = aza_json_get(v, "inner");
+  AzaStr user = str_at(keys, "user_id"), id = str_at(keys, "device_id"), trust = str_at(v, "trust_state");
+  Device *d = user.at && id.at ? device_read(user, id, keys) : NULL;
+  if (!d) return;
+  d->trust = text_is(trust, "Verified") ? TRUST_VERIFIED : text_is(trust, "BlackListed") ? TRUST_BLOCKED : TRUST_UNSET;
+  d->told_none = aza_json_true(aza_json_get(v, "withheld_code_sent")), d->wedging = (uint32_t)uint_at(v, "olm_wedging_index");
+  map_put(&person(m, user)->devices, d->id, d), device_changed(m, d);
+}
+static void take_identity(Machine *m, const AzaJson *v, sqlite3_stmt *q) {
+  (void)q;
+  const AzaJson *own = aza_json_get(v, "Own"), *other = aza_json_get(v, "Other"), *of = own ? own : other, *is = aza_json_get(own, "verified");
+  AzaStr user = str_at(of, "user_id");
+  Identity *i = user.at ? identity_read(user, aza_json_get(of, "master_key"), aza_json_get(of, "self_signing_key"), own ? aza_json_get(of, "user_signing_key") : NULL) : NULL;
+  if (!i) return;
+  if (own) i->own = aza_json_true(is) || text_is(aza_json_str(is), "Verified") ? OWN_VERIFIED : text_is(aza_json_str(is), "VerificationViolation") ? OWN_VIOLATED : OWN_NEW;
+  i->was_verified = aza_json_true(aza_json_get(other, "previously_verified"));
+  const AzaJson *pinned = aza_json_get(aza_json_get(other, "pinned_master_key"), "keys");
+  if (aza_json_is(pinned, AZA_OBJECT) && pinned->first) base64_exactly(aza_json_str(pinned->first), i->pinned, 32);
+  person(m, user)->identity = i, identity_changed(m, i);
+}
+static void take_tracked(Machine *m, const AzaJson *v, sqlite3_stmt *q) {
+  (void)q;
+  AzaStr user = str_at(v, "user_id");
+  if (!user.at) return;
+  Tracked *t = AZA_NEW(Tracked);
+  t->dirty = aza_json_true(aza_json_get(v, "dirty")), t->at = t->dirty ? ++m->looks : 0;
+  map_put(&m->tracked, user, t), map_put(&m->dirty.tracked, user, NULL);
+}
+static void take_withheld(Machine *m, const AzaJson *v, sqlite3_stmt *q) {
+  (void)q;
+  const AzaJson *c = aza_json_get(v, "content");
+  AzaStr room = str_at(c, "room_id"), id = str_at(c, "session_id"), code = str_at(c, "code");
+  AzaArena arena = {0};
+  if (room.at && id.at && code.at) map_put(&m->dirty.withheld, CAT(&arena, room, S("|"), id), aza_text(code));
+  aza_arena_free(&arena);
+}
+
+static bool take_private(Machine *m, const AzaJson *v) {
+  static const char *const names[] = {"master_key", "self_signing_key", "user_signing_key"};
+  for (int i = 0; i < 3; i++) m->private.has[i] = ed_pair(aza_json_get(aza_json_get(aza_json_get(v, "keys"), names[i]), "pickle"), &m->private.pair[i]);
+  return m->dirty.private = true;
+}
+
+bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bool *found, Problem *p) {
+  AzaArena arena = {0};
+  AzaStr path = CAT(&arena, aza_str(folder), S("/matrix-sdk-crypto.sqlite3"));
+  Old o = {0};
+  *found = false;
+  if (!aza_exists(path.at)) { aza_arena_free(&arena); return true; }
+  bool good = sqlite3_open_v2(path.at, &o.db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK;
+  sqlite3_busy_timeout(o.db, 8192);
+  sqlite3_stmt *q = NULL;
+  AzaBuf keys = {0};
+  if (good) good = sqlite3_prepare_v2(o.db, "SELECT value FROM kv WHERE key = 'cipher'", -1, &q, NULL) == SQLITE_OK && sqlite3_step(q) == SQLITE_ROW;
+  if (good) {
+    const AzaJson *box = unpack_json(&(Unpack){.rest = {sqlite3_column_blob(q, 0), (size_t)sqlite3_column_bytes(q, 0)}}, &arena);
+    uint8_t extracted[32], outer[32];
+    AzaStr from = aza_bytes(key, 32), info = S("matrix-sdk-store-encryption");
+    aza_hkdf_extract(AZA_NONE, &from, 1, extracted), aza_hkdf_expand(extracted, &info, 1, outer, 32);
+    good = open_value(text_is(aza_json_str(aza_json_get(box, "kdf_info")), "None") ? key : outer, aza_json_get(aza_json_get(box, "ciphertext_info"), "ChaCha20Poly1305"), &keys) && keys.length == 64;
+    if (good) memcpy(o.key, keys.at, 32);
+    aza_wipe(extracted, 32), aza_wipe(outer, 32);
+  }
+  sqlite3_finalize(q);
+  const AzaJson *own = good ? named(&o, &arena, "account") : NULL;
+  if (own && (good = take_own(m, own))) {
+    *found = true;
+    const AzaJson *private = named(&o, &arena, "identity"), *backup = named(&o, &arena, "recovery_key_v1"), *version = named(&o, &arena, "backup_version_v1");
+    if (private) take_private(m, private);
+    AzaStr v = aza_json_str(version);
+    if (v.at && ((aza_json_get(backup, "inner") && pickle_bytes(aza_json_get(backup, "inner"), m->backup.key, 32)) || pickle_bytes(backup, m->backup.key, 32) || base64_exactly(aza_json_str(backup), m->backup.key, 32))) m->backup.has = m->dirty.backup = true, m->backup.version = kept(v);
+    each(&o, "SELECT data FROM device", take_device, m), each(&o, "SELECT data FROM identity", take_identity, m), each(&o, "SELECT data FROM session", take_session, m);
+    each(&o, "SELECT data, backed_up FROM inbound_group_session", take_group, m), each(&o, "SELECT data FROM tracked_user", take_tracked, m), each(&o, "SELECT data FROM direct_withheld_info", take_withheld, m);
+    aza_log("the old engine's keys: %zu of chats, %zu people", m->groups.count, m->people.count);
+  }
+  if (!good) problem(p, STORE, "The keys of the app before this one don't read");
+  if (keys.at) aza_wipe(keys.at, keys.length);
+  aza_free(&keys), aza_wipe(o.key, sizeof o.key), sqlite3_close(o.db), aza_arena_free(&arena);
+  return good;
+}

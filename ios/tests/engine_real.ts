@@ -34,7 +34,7 @@ probe.stop(true);
 const remote = 20000 + Math.floor(Math.random() * 40000);
 const dir = `.cache/chat-tests/${name}`;
 const serve = `cd && mkdir -p ${dir} && VMHS_CONFIG='${config}' exec ${program} ${dir} ${remote}`;
-const ssh = Bun.spawn(['ssh', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, 'azalab-1', serve], { stdin: 'pipe', stdout: 'ignore', stderr: 'pipe' });
+const ssh = Bun.spawn(['ssh', '-o', 'ControlPath=none', '-o', 'BatchMode=yes', '-o', 'ExitOnForwardFailure=yes', '-L', `${local}:127.0.0.1:${remote}`, 'azalab-1', serve], { stdin: 'pipe', stdout: 'ignore', stderr: 'pipe' });
 let log = '';
 void (async () => {
 	const decoder = new TextDecoder();
@@ -60,6 +60,6 @@ try {
 	await Promise.race([ssh.exited, Bun.sleep(10_000)]);
 	ssh.kill();
 	// Its own folder and nothing else.
-	await Bun.spawn(['ssh', '-o', 'BatchMode=yes', 'azalab-1', `rm -rf ${dir}`]).exited;
+	await Bun.spawn(['ssh', '-o', 'ControlPath=none', '-o', 'BatchMode=yes', 'azalab-1', `rm -rf ${dir}`]).exited;
 }
 process.exit(code);
