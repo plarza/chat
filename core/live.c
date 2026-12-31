@@ -108,7 +108,9 @@ typedef struct {
   AZA_LIST(int64_t) pages;
 } Met;
 
-static void free_met(Met *m) {
+void met_free(void *of) {
+  Met *m = of;
+  if (!m) return;
   for (size_t i = 0; i < m->receipt_count; i++) free((char *)m->receipts[i].user.at);
   free(m->receipts), map_free(&m->at, free), free(m->mine), events_free(&m->pending), map_free(&m->gone, NULL), free(m->pages.items);
   free(m);
@@ -257,7 +259,7 @@ void pages_meet(Engine *e, AzaStr room) {
 
 void pages_forget(Engine *e, AzaStr room) {
   Met *m = map_take(&e->pages, room);
-  if (m) free_met(m);
+  met_free(m);
   archive_meet(e->store, room, NULL);
 }
 

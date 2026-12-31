@@ -11,10 +11,14 @@ export SQL="-O2 -w -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_EXTRA_INIT=
 [ -e build/lib/libouter.a ] || {
   { echo "$CIPHER/sqlcipher.c"; ls "$ZSTD"/common/*.c "$ZSTD"/compress/*.c "$ZSTD"/decompress/*.c "$ZSTD"/dictBuilder/*.c; } | xargs -P 8 -n 1 sh -c 'xcrun clang $SQL -DZSTD_DISABLE_ASM -I"$CIPHER" -c "$1" -o "build/lib/$(basename "$1").o"' _
   ar rcs build/lib/libouter.a build/lib/*.o; }
-all=$(ls *.c "$P"/base/*.c "$P"/base/*.m "$P"/store/*.c "$P"/crypto/sha2.c)
+all=$(ls *.c "$P"/base/*.c "$P"/base/*.m "$P"/store/*.c "$P"/crypto/sha2.c "$P"/crypto/aes.c "$P"/crypto/curve25519.c)
 newest=$(ls -t *.h *.inc "$P"/*/*.h "$P"/base/*.inc | head -1); export newest
 echo "$all" | xargs -P 8 -n 1 sh -c 'o=$O/$(echo "$1" | sed "s|.*/protocol/c/||; s|/|-|g").o; [ "$o" -nt "$1" ] && [ "$o" -nt "$newest" ] || xcrun clang $FLAGS -c "$1" -o "$o"' _
 objects=$(for f in $all; do echo "$O/$(echo "$f" | sed 's|.*/protocol/c/||; s|/|-|g').o"; done)
+link="-licucore -lz -framework Foundation -framework Security -framework CoreFoundation"
+xcrun clang $FLAGS tests/tools/driver.c $objects build/lib/libouter.a $link -o "$O/driver" &
+xcrun clang $FLAGS -dynamiclib -install_name @rpath/libchat_engine.dylib -Wl,-exported_symbol,'_chat_*' $objects build/lib/libouter.a $link -o "$O/libchat_engine.dylib" & wait
+[ "${1:-}" != built ] || exit 0
 (cd ../sdk/core && cargo build -q --profile oracle --features oracle)
 install_name_tool -id "$PWD/../sdk/target/oracle/libchat_core.dylib" ../sdk/target/oracle/libchat_core.dylib 2>/dev/null
 tests=; while [ $# -gt 0 ] && [ "$1" != -- ]; do tests="$tests $1"; shift; done; [ $# -gt 0 ] && shift

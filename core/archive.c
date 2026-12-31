@@ -290,10 +290,10 @@ bool archive_file(Archive *a, AzaArena *arena, AzaStr key, AzaStr *out, AzaError
   return aza_read(a->db, NULL, ask_text, &(Ask){.arena = arena, .key = key, .text = out, .n = 1}, error);
 }
 
-typedef struct { void (*each)(void *of, Room *room); void *of; } EachRoom;
+typedef struct { void (*each)(void *of, Room *room); void *of; AzaStr only; } EachRoom;
 static bool ask_rooms(AzaDb *db, void *of) {
   EachRoom *k = of;
-  AzaQuery *q = aza_query(db, "SELECT v FROM rooms WHERE v IS NOT NULL", "");
+  AzaQuery *q = k->only.at ? aza_query(db, "SELECT v FROM rooms WHERE v IS NOT NULL AND id = ?1", "s", k->only) : aza_query(db, "SELECT v FROM rooms WHERE v IS NOT NULL", "");
   while (aza_next(q)) {
     Room r = {0};
     if (room_unpack(aza_col_str(q, 0), &r)) k->each(k->of, &r);
@@ -302,7 +302,10 @@ static bool ask_rooms(AzaDb *db, void *of) {
   return aza_db_good(db);
 }
 bool archive_rooms(Archive *a, void (*each)(void *of, Room *room), void *of, AzaError *error) {
-  return aza_read(a->db, NULL, ask_rooms, &(EachRoom){each, of}, error);
+  return aza_read(a->db, NULL, ask_rooms, &(EachRoom){each, of, AZA_NONE}, error);
+}
+bool archive_room(Archive *a, AzaStr room, void (*each)(void *of, Room *room), void *of, AzaError *error) {
+  return aza_read(a->db, NULL, ask_rooms, &(EachRoom){each, of, room}, error);
 }
 
 static void turn_around(Events *e) {

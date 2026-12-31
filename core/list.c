@@ -242,7 +242,7 @@ static const Summary *summary_of(Engine *e, Chat *c) {
 #undef TEXTS
     AzaArena *keep;
     Summary *s = aza_snap_with_arena(sizeof *s, &keep);
-    s->row = made, aza_snap_also(s, made), aza_snap_drop(made);
+    s->row = made, aza_snap_also(s, made);
     s->json = (char *)aza_put_text(keep, aza_all(&b));
     s->latest = keep_preview(keep, &latest), s->last = keep_preview(keep, &last);
     s->messages = u.messages, s->notifications = u.notifications, s->mentions = u.mentions;
@@ -262,7 +262,7 @@ void list_read(Chat *c) {
   s->latest = preview_of_json(keep, aza_json_get(v, "latest")), s->last = preview_of_json(keep, aza_json_get(v, "lastMessage"));
   json_uint(aza_json_get(u, "messages"), &s->messages), json_uint(aza_json_get(u, "notifications"), &s->notifications), json_uint(aza_json_get(u, "mentions"), &s->mentions);
   Cells none = {.columns = LIST_COLUMNS};
-  s->row = row_new(c->rec.id, &none), aza_snap_also(s, s->row), aza_snap_drop(s->row);
+  s->row = row_new(c->rec.id, &none), aza_snap_also(s, s->row);
   c->summary = s;
 }
 

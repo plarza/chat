@@ -125,8 +125,11 @@ struct Engine {
   pthread_cond_t news;   // something changed that somebody may wait for
   AzaPool *pool;
   AzaCancel *life;
-  bool stopped, closed;  // it doesn't sync (any more); it's closing, and nothing begins
+  bool stopped;          // it doesn't sync (any more)
+  _Atomic bool closed;   // it's closing, and nothing begins
+  int doing;             // requests that are still done after nobody waits for them: a closing account gives them a moment
   char *folder;
+  uint8_t key[32];       // of its store
   int keys_lock;         // held while this process may change the encryption keys; below 0: another has them
 
   Archive *store;
@@ -164,12 +167,16 @@ struct Engine {
   Map states;            // topic → JSON, a C string
   struct { char **items; size_t count, room; } happened;  // name, JSON, name, JSON, …
   struct { Feed **items; size_t count, room; } feeds;
+  AzaSignal *screens;    // some feed may have something to say
+  AzaThread *teller;     // which says it
+  void (*orders)(Engine *e, void *of);  // what the screens asked of their feeds meanwhile, done by that thread with the turn
+  void *orders_of;
   Map pages;             // room → what its pages were last given (chat_pages.c)
   bool pages_stale;
   bool saving;
   History *history;
   struct { uint64_t used, told_at; bool began, running; const char *told; } presence;
-  int holds;
+
 };
 
 // ---- work
@@ -229,13 +236,30 @@ void feeds_event(Engine *e, const char *name, AzaStr of, AzaStr json);
 Feed *feed_open(Engine *e, const char *topic);
 void feed_next(Feed *f, void (*done)(void *of, const Problem *p, AzaBuf *update), void *of);  // an update with no bytes: it has ended
 void feed_end(Feed *f);
-void feeds_answer(Engine *e);     // those that have something new; with the turn, which is given away meanwhile
-void feeds_end(Engine *e);
+void feeds_begin(Engine *e);
+void feeds_end(Engine *e);        // the account is closed: whoever waits hears that it has ended. Without the turn
+
+// ---- an account (account.c). Each waits; none is called with the turn.
+
+Engine *account_open(const char *folder, const uint8_t key[static 32], bool live, void (*orders)(Engine *e, void *of), void *of, Problem *p);
+void account_close(Engine *e);    // and it's gone
+bool account_logout(Engine *e, const char *folder, Problem *p);  // tells the server, and deletes its folder
+void account_wake(Engine *e);     // the network is back, or the app
+bool account_take_keys(Engine *e, Problem *p);  // with the turn: whether they're this process's now
+bool account_delete(const char *folder, Problem *p);
+
+// ---- requests by name (ops.c), with the turn
+
+bool ops_call(Engine *e, AzaArena *arena, AzaStr method, AzaStr argument, AzaStr *out, Problem *p);  // JSON; none: nothing
+bool ops_list(Engine *e, AzaStr method, AzaStr argument, AzaBuf *out, Problem *p);                    // rows
+bool ops_file(Engine *e, AzaStr argument, Upload *upload, Problem *p);  // the upload is taken over; its details are filled in here
+bool notification_say(Engine *e, AzaArena *arena, AzaStr room, AzaStr id, AzaStr *out, Problem *p);
 
 // Timelines (timeline.c).
 bool view_open(Engine *e, const char *key, uint64_t *opening, Problem *p);
 void view_close(Engine *e, const char *key, uint64_t opening);
 void view_free(View *v);
+void thread_free(void *thread);
 void view_now(Engine *e, View *v);  // makes its rows anew if something changed
 void view_paging(Engine *e, const char *key, Paging p);
 bool view_is(Engine *e, const char *key, uint64_t opening);
@@ -243,6 +267,7 @@ AzaStr newest_event(Engine *e, AzaStr room, AzaStr thread);
 void typing_tell(Engine *e, AzaStr room);
 bool fetch_event(Engine *e, AzaStr room, AzaStr id, const Event **out, Problem *p);  // held for you
 bool fetch_records(Engine *e, AzaStr room, const AzaJson *list, Events *out);        // of an answer, decrypted
+bool thread_back(Engine *e, AzaStr room, AzaStr root, bool *done, Problem *p);  // a page back in a thread; `done`: there is no other
 RowList preview_rows(Engine *e, AzaStr room, Problem *p);
 void view_progress(Engine *e, const Echo *echo);
 
@@ -252,6 +277,7 @@ bool pages_live(Engine *e, AzaStr room, int64_t *from, Problem *p);
 void pages_skipped(Engine *e, AzaStr room);
 void pages_meet(Engine *e, AzaStr room);
 void pages_forget(Engine *e, AzaStr room);
+void met_free(void *met);
 void pages_expect(Engine *e, AzaStr room, uint64_t count);
 void pages_announce(Engine *e, AzaStr room, const int64_t *at, size_t count);
 void pages_run(Engine *e, void *of);
@@ -308,16 +334,20 @@ void backup_fetch(Engine *e, const Missing *sessions, size_t count);  // from th
 void presence_active(Engine *e, bool here);
 void presence_follow(Engine *e);
 
+bool members_known(Engine *e, AzaStr room, Problem *p);  // all of them, fetched once: encrypting needs everyone (ops_rooms.c)
+
 // Encryption (crypto.c).
 bool crypto_open(Engine *e, bool again, Problem *p);
 void crypto_close(Engine *e);
 void crypto_decrypt(Engine *e, AzaStr room, Record *rec, AzaArena *arena);  // what it says, or why it can't be read, goes into the arena
 bool crypto_encrypt(Engine *e, AzaArena *arena, AzaStr room, AzaStr kind, AzaStr content, AzaStr *out, Problem *p);
+bool crypto_to_device(Engine *e, AzaStr kind, const AzaJson *messages, Problem *p);  // {user: {device or "*": content}}
 bool crypto_sync(Engine *e, const AzaJson *to_device, const AzaJson *e2ee, Problem *p);  // before the rooms of the same answer
 void crypto_synced(Engine *e);
 void crypto_track(Engine *e, AzaStr room);  // who's in it changed
 void crypto_retry(Engine *e, AzaStr room, const int64_t *seqs, size_t count);
 void crypto_pump(Engine *e);
+bool crypto_catch_up(Engine *e, Problem *p);  // what was sent to this device since, without the rest of sync
 bool crypto_ask(Engine *e, AzaArena *arena, AzaStr method, const AzaJson *a, AzaStr *out, bool *mine, Problem *p);  // `mine`: it's a request of this kind
 
 // Files (seal.c): `keys` is the JSON to open it with, but for its address.

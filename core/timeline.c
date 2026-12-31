@@ -335,7 +335,7 @@ bool fetch_records(Engine *e, AzaStr room, const AzaJson *list, Events *out) {
 
 // ---- threads
 
-static void thread_free(void *of) {
+void thread_free(void *of) {
   Thread *t = of;
   if (!t) return;
   events_free(&t->events), free(t->next), free(t);
@@ -348,7 +348,7 @@ static Thread *thread_of(Engine *e, AzaStr root) {
 }
 
 // A page back in it; `done`: there is no other.
-static bool thread_back(Engine *e, AzaStr room, AzaStr root, bool *done, Problem *p) {
+bool thread_back(Engine *e, AzaStr room, AzaStr root, bool *done, Problem *p) {
   Thread *t = map_get(&e->threads, root);
   *done = t && t->asked && !t->next;
   if (*done) return true;

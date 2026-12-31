@@ -48,6 +48,7 @@ void keeps_free(Keeps *k);
 
 bool archive_meta(Archive *a, AzaArena *arena, const char *key, AzaStr *out, AzaError *error);  // none: it isn't there
 bool archive_rooms(Archive *a, void (*each)(void *of, Room *room), void *of, AzaError *error);  // which is whoever is told's
+bool archive_room(Archive *a, AzaStr room, void (*each)(void *of, Room *room), void *of, AzaError *error);  // one of them, if it's there
 bool archive_events_before(Archive *a, AzaStr room, int64_t before, uint32_t count, Events *out, AzaError *error);     // oldest first
 bool archive_range(Archive *a, AzaStr room, int64_t lo, int64_t hi, bool forward, uint32_t count, Events *out, AzaError *error);
 bool archive_positions(Archive *a, AzaStr room, const Texts *ids, Map *out, AzaError *error);  // id → its seq, int64_t * from malloc

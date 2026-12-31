@@ -36,7 +36,7 @@ struct Feed {
 
 // ---- told of something new
 
-static void raise(Engine *e, Feed *f) { f->new = true, engine_news(e); }
+static void raise(Engine *e, Feed *f) { f->new = true, aza_raise(e->screens); }
 
 void feeds_wake(Engine *e, const char *topic, AzaStr of) {
   size_t length = strlen(topic);
@@ -89,13 +89,13 @@ static void feed_free(Feed *f) {
   free(f->topic), free(f->state), free(f->pages.items), free(f);
 }
 
-void feed_next(Feed *f, Told told, void *of) { f->told = told, f->of = of, engine_news(f->e); }
+void feed_next(Feed *f, Told told, void *of) { f->told = told, f->of = of, aza_raise(f->e->screens); }
 
 void feed_end(Feed *f) {  // whoever waits on it hears so, and then it's gone
   if (f->ended) return;
   f->ended = true;
   if (f->kind == OF_TIMELINE) view_close(f->e, f->key, f->opening);
-  engine_news(f->e);
+  aza_raise(f->e->screens);
 }
 
 static void show(Feed *f, const RowList *now) {
@@ -205,8 +205,8 @@ void pages_announce(Engine *e, AzaStr room, const int64_t *at, size_t count) {
   }
 }
 
-// Runs on one thread, so that answers come one after the other.
-void feeds_answer(Engine *e) {
+// Those that have something new, one after the other.
+static void answer(Engine *e) {
   for (size_t i = 0; i < e->feeds.count; i++) {
     Feed *f = e->feeds.items[i];
     if (!f->told && !f->ended) continue;
@@ -236,7 +236,24 @@ void feeds_answer(Engine *e) {
   }
 }
 
+static void tell(void *of) {
+  Engine *e = of;
+  for (bool over = false; !over;) {
+    aza_wait(e->screens, NULL, AZA_FOREVER);
+    turn_take(e);
+    over = e->closed;
+    if (e->orders) e->orders(e, e->orders_of);
+    answer(e);
+    turn_give(e);
+  }
+}
+
+void feeds_begin(Engine *e) { e->screens = aza_signal_new(), e->teller = aza_thread_new("screens", AZA_QUICK, tell, e); }
+
 void feeds_end(Engine *e) {
+  if (!e->teller) return;
+  aza_raise(e->screens), aza_thread_join(e->teller), aza_signal_free(e->screens);
+  e->teller = NULL, e->screens = NULL;
   for (size_t i = 0; i < e->feeds.count; i++) feed_free(e->feeds.items[i]);
   free(e->feeds.items), e->feeds.items = NULL, e->feeds.count = 0;
   for (size_t i = 0; i < e->happened.count; i++) free(e->happened.items[i]);
