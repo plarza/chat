@@ -93,7 +93,7 @@ static bool begin(Engine *e, Problem *p) {  // with the turn
   engine_status(e, "running", true, NULL);
   engine_settings(e);
   engine_go(e, sync_run, NULL, NULL), engine_go(e, refresh_profile, NULL, NULL);
-  crypto_pump(e);
+  crypto_pump(e), engine_go(e, crypto_run, NULL, NULL);
   engine_go(e, history_run, NULL, NULL), engine_go(e, pages_run, NULL, NULL);
   return true;
 }

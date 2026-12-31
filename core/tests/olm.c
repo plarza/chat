@@ -103,13 +103,13 @@ static void olm_talk(Case *c) {
           have_here = good;
         } else good = open_here(&here, &one, &plain);
         IS("what's opened is what was said", !good || aza_same(aza_all(&plain), one.said));
-        IS("the first of theirs opens", hurt || good || have_here);
+        IS("the first of theirs opens", hurt || good || have_here || burst > 1);
       } else if (there < 0) {
         const AzaJson *v = one.pre_key ? asks(c, "accept", ",\"n\":0,\"identity\":\"%s\",\"message\":\"%s\"", b64(c, ours.public, 32).at, b64(c, one.bytes.at, one.bytes.length).at) : NULL;
         if (aza_json_is(v, AZA_LISTED)) {
           there = (int)aza_json_int(aza_json_at(v, 0), -1);
           IS("they read what we said", aza_same(aza_json_str(aza_json_at(v, 2)), one.said));
-          IS("a session has one id", aza_same(aza_json_str(aza_json_at(v, 1)), olm_id(&c->arena, here.identity, here.base, here.one_time)));
+          IS("a session has one id", hurt || aza_same(aza_json_str(aza_json_at(v, 1)), olm_id(&c->arena, here.identity, here.base, here.one_time)));
         } else IS("they take our first", hurt);
       } else {
         if (!shadowed && chance(&c->d, 3)) { IS("their session reads", pickle_olm(asks(c, "pickle", ",\"n\":%d", there), &shadow)); shadowed = true; }

@@ -347,6 +347,7 @@ void crypto_synced(Engine *e);
 void crypto_track(Engine *e, AzaStr room);  // who's in it changed
 void crypto_retry(Engine *e, AzaStr room, const int64_t *seqs, size_t count);
 void crypto_pump(Engine *e);
+void crypto_run(Engine *e, void *of);  // the identity, the backup and what's shown of them, for as long as it's open
 bool crypto_catch_up(Engine *e, Problem *p);  // what was sent to this device since, without the rest of sync
 bool crypto_ask(Engine *e, AzaArena *arena, AzaStr method, const AzaJson *a, AzaStr *out, bool *mine, Problem *p);  // `mine`: it's a request of this kind
 
