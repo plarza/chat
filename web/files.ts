@@ -1,6 +1,7 @@
 // Files, pictures, films, voices, sign-in and notifications for files.c: Chrome picks, decodes, plays, records and encodes; C says what of it is seen.
 import { files } from './host.js';
-import { compressible, encode, metadata, PHOTO_SIDE, renamed, strip, strippable, type Encoded } from '#lib/client/image.ts';
+import { compressible, encode, PHOTO_SIDE, renamed, type Encoded } from '#lib/client/image.ts';
+import { says, strip, strippable, type Says } from '#lib/client/photo.ts';
 import { compatibleVideo, measure } from '#lib/client/video.ts';
 import { Ogg } from './ogg.ts';
 import { call } from './engine.ts';
@@ -95,10 +96,8 @@ export function host({ core, text, wake, photoPut }: At) {
 				[a.w, a.h] = [bmp.width, bmp.height], bmp.close();
 				Object.assign(is, { w: a.w, h: a.h, moves: type === 'image/gif', strips: strippable(type) });
 				if (compressible(type)) { const [w, h] = sized(a.w, a.h, PHOTO_SIDE); Object.assign(is, { small: renamed(name, 'avif'), smallW: w, smallH: h }); }
-				const m = await metadata(f).catch(() => ({ all: [] }) as Awaited<ReturnType<typeof metadata>>);
-				is.facts = ([['Camera', m.camera], ['Lens', m.lens], ['Exposure', m.exposure], ['Taken', m.taken?.toLocaleString()], ['Software', m.software]] as const).filter(([, v]) => v);
-				is.all = m.all;
-				if (m.location) is.lat = m.location.latitude, is.lon = m.location.longitude;
+				const m = await says(f).catch((): Says => ({ facts: [], all: [] }));
+				is.facts = m.facts, is.all = m.all, is.lat = m.latitude, is.lon = m.longitude;
 			}
 		} else if (a.kind === 'video') {
 			const m = await measure(f, thumbnail).catch(() => ({}) as Awaited<ReturnType<typeof measure>>);
@@ -120,10 +119,14 @@ export function host({ core, text, wake, photoPut }: At) {
 		if (kind === 'image' && !original && compressible(type)) {
 			const small = await smaller(a!, bridged ? 'jpeg' : 'avif');
 			if (small.data.byteLength < f.size || /hei[cf]/.test(type)) data = new Blob([small.data], { type: small.mimetype }), name = renamed(name, bridged || small.mimetype === 'image/jpeg' ? 'jpg' : 'avif'), type = small.mimetype, w = small.width, h = small.height;
-		} else if (kind === 'image' && how & 2) data = (await strip(f)) ?? f;
+		} else if (kind === 'image' && how & 2 && strippable(type)) {
+			const bare = await strip(f).catch(() => undefined);
+			if (!bare) throw new Error(`Couldn’t take the details out of ${f.name}`);   // it was asked not to say where it was taken
+			data = bare;
+		}
 		else if (kind === 'video' && !original) {
 			const made = await compatibleVideo(f, (part) => void tell('web_attach_at', id, part), limit || undefined).catch(() => undefined);
-			if (made?.byteLength) data = new Blob([made], { type: 'video/mp4' }), name = renamed(name, 'mp4'), type = 'video/mp4';
+			if (made?.size) data = made, name = renamed(name, 'mp4'), type = 'video/mp4';
 		}
 		if (limit && data.size > limit) throw new Error(`${name} exceeds the server’s ${Math.round(limit / 1048576)} MB upload limit.`);
 		if (kind === 'image' && Math.max(w ?? 0, h ?? 0) > THUMB && type !== 'image/gif') { const bmp = await createImageBitmap(data, { imageOrientation: 'from-image' }); still = await thumbnail(bmp, bmp.width, bmp.height), bmp.close(); }
