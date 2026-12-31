@@ -16,16 +16,22 @@ unpack() { # repo, commit, folder
     from=.deps/.forge/$1; [ -d "$from" ] || git clone -q --bare "https://git.aza.network/aza/$1" "$from"
     git -C "$from" fetch -q origin "$2"
   fi
-  rm -rf "$3"; mkdir -p "$3"
-  git -C "$from" archive "$2" | tar -xm -C "$3"  # stamped now: cargo goes by time
-  echo "$2" > "$3/.rev"
+  # Only what is another is written, stamped now: builds go by time, and what stayed as it was needn't be compiled again.
+  new=$3.new; rm -rf "$new"; mkdir -p "$new" "$3"
+  git -C "$from" archive "$2" | tar -xm -C "$new"
+  (cd "$3" && find . ! -type d ! -path ./.rev) | while IFS= read -r f; do [ -e "$new/$f" ] || [ -L "$new/$f" ] || rm -f "$3/$f"; done
+  (cd "$new" && find . ! -type d) | while IFS= read -r f; do
+    [ ! -L "$new/$f" ] && [ ! -L "$3/$f" ] && cmp -s "$new/$f" "$3/$f" && continue
+    mkdir -p "$3/${f%/*}"; rm -rf "${3:?}/$f"; mv "$new/$f" "$3/$f"
+  done
+  rm -rf "$new"; echo "$2" > "$3/.rev"
 }
 while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
 outer() { # folder, package, what it hashes to
   [ "$(cat ".deps/$1/.rev" 2>/dev/null || true)" = "$3" ] && return
   new=.deps/.$1.$$; rm -rf "$new"; mkdir -p "$new"
   curl -fsSL "https://static.crates.io/crates/$2.crate" -o "$new.gz"
-  [ "$(shasum -a 256 "$new.gz" | cut -d' ' -f1)" = "$3" ] || { echo "$2 isn't what it was" >&2; rm -rf "$new" "$new.gz"; exit 1; }
+  [ "$( (shasum -a 256 "$new.gz" 2>/dev/null || sha256sum "$new.gz") | cut -d' ' -f1)" = "$3" ] || { echo "$2 isn't what it was" >&2; rm -rf "$new" "$new.gz"; exit 1; }
   tar -xmz --strip-components 1 -f "$new.gz" -C "$new"; rm "$new.gz"; echo "$3" > "$new/.rev"
   rm -rf ".deps/$1"; mv "$new" ".deps/$1"
 }

@@ -228,6 +228,23 @@
           };
         }
       );
+      # What web/release.sh needs, for a release that compiles only what changed.
+      devShells = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          release = pkgs.mkShellNoCC {
+            packages = [
+              pkgs.zig
+              pkgs.git
+              pkgs.curl
+              (pkgs.callPackage ./nix/bun.nix { })
+            ];
+          };
+        }
+      );
       # What nixbot builds on every push (ci.aza.network): the site and the push gateway as
       # production runs them, and the type check.
       checks.x86_64-linux =
