@@ -18,7 +18,7 @@ enum {
   FACE = 32, ROW_FACE = 38, PAD = 14, EDGE = 0, ROWS_LEFT = MARGIN + ROW_FACE + 12,
   BIG = 20, SMALL = 6, INNER = 4,                     // corners: a bubble's, where two of one person meet, and a picture's within a bubble
   WIDEST = 280, TALLEST = 340, READS = 520,                   // a picture's most; and how wide a row of words may be to be read with ease
-  READERS = 5, FINGER = 36, LAID = 6,                         // LAID: another number when heights are: those that were kept are measured again
+  READERS = 5, FINGER = 36, LAID = 7,                         // LAID: another number when heights are: those that were kept are measured again
 };
 
 // ---- parts
@@ -475,7 +475,7 @@ typedef struct { AzRich *count, *said; float face, w; } Pill;
 static Pill pill(Make *b, const Reaction *e) {
   const char *key = e->key ? e->key : "";
   Pill p = {.face = 17 * maxf(b->k.text, 1)};
-  p.count = text(b, 0, 0, say("%d", e->count < 1 ? 1 : e->count), (Style){13, 600, C_INK, .lines = 1}, 80)->words, b->n--;
+  if (e->count > 1) p.count = text(b, 0, 0, say("%d", e->count), (Style){13, 600, C_INK, .lines = 1}, 80)->words, b->n--;   // one says itself
   // Somebody may react with a word. "1\ufe0f\u20e3" is none, though it begins like one.
   if (strncmp(key, "mxc://", 6) && (uint8_t)key[0] < 0x80 && !(key[0] && (uint8_t)key[1] >= 0x80)) p.said = text(b, 0, 0, key, (Style){15, 400, C_FG, .lines = 1}, 120)->words, p.face = az_rich_size(p.said).x, b->n--;
   p.w = p.count ? 18 + p.face + 5 + az_rich_size(p.count).x : maxf(36, p.face + 17);
@@ -491,17 +491,24 @@ static void put_pill(Make *b, const Pill *p, int i, float x, float y, float h) {
   put(b, P_WORDS, C_FG, x + in, y + (h - size.y) / 2, size.x, size.y)->words = p->said;
 }
 
-// One beside the other, and on to the next line.
-enum { OVER = 8 };                                            // so far they reach into what they are given to
-static Vec2 pills_put(Make *b, float most) {
+// One beside the other, and on to the next line; `ends`: each line ends where the widest does.
+enum { OVER = 3 };                                            // so far they reach into what they are given to
+static Vec2 pills_put(Make *b, float most, bool ends) {
   const Message *m = b->m;
   float h = maxf(30, grown(b, 17) + 13), used = 0, y = 0, widest = 0;
+  int line = b->n, count = 0;
+  struct { int from, to; float w; } lines[16];
   for (int i = 0; i < m->reaction_count && i < 256; i++) {
     Pill p = pill(b, m->reactions + i);
-    if (used > 0 && used + p.w > most) used = 0, y += h + 4;
+    if (used > 0 && used + p.w > most) {
+      if (count < 16) lines[count].from = line, lines[count].to = b->n, lines[count++].w = used - 4;
+      used = 0, y += h + 4, line = b->n;
+    }
     put_pill(b, &p, i, used, y, h);
     used += p.w + 4, widest = maxf(widest, used - 4);
   }
+  for (int i = 0; ends && i < count; i++) shift(b, lines[i].from, lines[i].to, widest - lines[i].w, 0);
+  if (ends) shift(b, line, b->n, widest - used + 4, 0);
   return (Vec2){widest, y + h};
 }
 
@@ -511,10 +518,10 @@ static float under(Make *b, Rect r, float left, float most) {
   bool mine = b->mine, rows = b->k.rows;
   float right = b->k.width - MARGIN, y = r.y + r.h, beside = 0;
   if (m->reaction_count > 0) {
-    // At its left foot, over its edge, and further in where the tail is.
+    // At its foot, a little over its edge, on the side towards the middle: away from the tail, or clear of it where it is too short for them.
     int from = b->n;
-    float x = rows ? left + PAD : r.x + (mine ? 10 : 24);
-    Vec2 has = pills_put(b, rows ? most - 8 : most - 24);
+    Vec2 has = pills_put(b, rows ? most - 8 : most - 24, !rows && !mine);
+    float x = rows ? left + PAD : mine ? minf(r.x + 10, r.x + r.w - 24 - has.x) : maxf(r.x + r.w - 10 - has.x, r.x + 24);
     y += rows ? 4 : -OVER;
     shift(b, from, b->n, x, y);
     y += has.y + (rows ? 2 : 0);
@@ -888,7 +895,7 @@ static void draw_pill(const Bubble *b, const Bit *p, Rect r, float alpha, int n)
   float in = pressed(HIT_REACTION, n, r), pop = popped(&b->line->item->m, e), by = 1 - .06f * in;
   int card = pop != 1 ? az_card_begin() : -1;                 // all of it as one: letters set anew at each size would shiver
   Rect at = {r.x + r.w * (1 - by) / 2, r.y + r.h * (1 - by) / 2, r.w * by, r.h * by};
-  if (!b->k.rows) az_fill((Rect){at.x - 2, at.y - 2, at.w + 4, at.h + 4}, at.h / 2 + 2, fade(theme.main, alpha));   // parts them from what they lie over
+  if (!b->rows) az_fill((Rect){at.x - 2, at.y - 2, at.w + 4, at.h + 4}, at.h / 2 + 2, fade(theme.main, alpha));   // parts them from what they lie over
   az_fill(at, at.h / 2, fade(e->mine ? mix(theme.theirs, theme.dark ? .30f : .18f, theme.accent) : theme.theirs, alpha));
   if (e->mine) az_stroke(at, at.h / 2, 1.5f, fade(theme.accent, alpha));
   Vec2 size = p->words ? az_rich_size(p->words) : (Vec2){};
