@@ -24,7 +24,7 @@ function follow() { link.live('session', (b) => {
 	for (const f of heard.splice(0)) f();
 }, () => {}, { hidden: true }); }
 const until = async (is: () => boolean) => { while (!is()) await new Promise<void>((r) => heard.push(r)); };
-/** What a call's widget is told, until `stop`. */
+/** What a call hears of the others, until `stop`. */
 export const callTopic = (id: string, hear: (all: any[]) => void) => link.live(`call:${id}`, (b) => hear(JSON.parse(decoder.decode(b))), () => {}, { hidden: true });
 /** What the worker says is new, for whichever tab is to show it. */
 export const notices = (show: (n: any, tab: string) => void) => void link.live('notify', (b) => { for (const n of JSON.parse(decoder.decode(b))) show(n, link.tab); }, () => {}, { hidden: true });

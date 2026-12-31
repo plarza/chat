@@ -191,6 +191,8 @@ static bool create(Op *o) {
   if (in.at) aza_json_put_raw(&j, json_of(o->arena, "{\"content\":{\"canonical\":true,\"via\":[%s]},\"state_key\":%s,\"type\":\"m.space.parent\"}", server_of(in), in));
   aza_json_close_list(&j);
   if (space) aza_json_key(&j, "creation_content"), aza_json_put_raw(&j, S("{\"type\":\"m.space\"}")), aza_json_key(&j, "power_level_content_override"), aza_json_put_raw(&j, S("{\"events_default\":100,\"invite\":0}"));
+  // Whoever is in the room may be in its calls. The others are what a server gives a new room itself: it takes these in their place.
+  else aza_json_key(&j, "power_level_content_override"), aza_json_put_raw(&j, S("{\"events\":{\"m.room.avatar\":50,\"m.room.canonical_alias\":50,\"m.room.encryption\":100,\"m.room.history_visibility\":100,\"m.room.name\":50,\"m.room.power_levels\":100,\"m.room.server_acl\":100,\"m.room.tombstone\":100,\"org.matrix.msc3401.call.member\":0}}"));
   aza_json_close(&j);
   AzaStr body = aza_put_str(o->arena, aza_all(&b));
   aza_free(&b);

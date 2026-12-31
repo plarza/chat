@@ -1,0 +1,43 @@
+// node relay/test.mjs RELAY: two who can only meet in there, and somebody who does as they please. BENCH=1: how much it carries.
+import { spawn } from 'node:child_process';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createSocket } from 'node:dgram';
+const port = 20000 + (process.pid % 20000), p = spawn(process.argv[2], { env: { RELAY_LISTEN: `127.0.0.1:${port}` }, stdio: ['ignore', 'inherit', 'pipe'] });
+let said = '', bad = 0;
+p.stderr.on('data', (d) => (said += d));
+while (!said.includes('listens')) await new Promise((r) => setTimeout(r, 8));
+const so = (is, what) => (console.log(`${is ? '✓' : '✗'} ${what}`), is || bad++), COOKIE = Buffer.from('2112a442', 'hex');
+const attribute = (n, v) => Buffer.concat([Buffer.from([n >> 8, n & 255, v.length >> 8, v.length & 255]), v, Buffer.alloc((4 - (v.length % 4)) % 4)]);
+const message = (type, ...a) => { const b = Buffer.concat(a), h = Buffer.alloc(8); h.writeUInt16BE(type), h.writeUInt16BE(b.length, 2), COOKIE.copy(h, 4); return Buffer.concat([h, randomBytes(12), b]); };
+const read = (m) => { const a = {}; for (let i = 20; i + 4 <= m.length;) { const l = m.readUInt16BE(i + 2); a[m.readUInt16BE(i)] = m.subarray(i + 4, i + 4 + l), (i += 4 + ((l + 3) & ~3)); } return { type: m.readUInt16BE(0), a }; };
+const peer = async () => { const s = createSocket('udp4'), got = [], wait = []; s.on('message', (m) => { const w = wait.shift(); w ? w(m) : got.push(m); }); await new Promise((r) => s.bind(0, '127.0.0.1', r)); return { s, port: s.address().port, send: (m) => s.send(m, port, '127.0.0.1'), next: (ms = 300) => got.length ? Promise.resolve(got.shift()) : new Promise((r) => { const w = (m) => (clearTimeout(t), r(m)), t = setTimeout(() => (wait.splice(wait.indexOf(w), 1), r(undefined)), ms); wait.push(w); }) }; };
+const [a, b, c] = [await peer(), await peer(), await peer()], ask = async (x, m) => (x.send(m), read((await x.next()) ?? Buffer.alloc(20)));
+const PROOF = attribute(8, Buffer.alloc(20)), UDP = Buffer.concat([attribute(0x19, Buffer.from([17, 0, 0, 0])), PROOF]);
+let r = await ask(a, message(1));
+so(r.type === 0x101 && (r.a[0x20].readUInt16BE(2) ^ 0x2112) === a.port && (r.a[0x20].readUInt32BE(4) ^ 0x2112a442) >>> 0 === 0x7f000001, 'who am I');
+r = await ask(a, message(3, attribute(0x19, Buffer.from([17, 0, 0, 0]))));
+so(r.type === 0x113 && r.a[9].readUInt16BE(2) === 0x401 && r.a[0x14].toString() === 'chat', 'a browser is asked for its password');
+a.send(message(3, UDP)), r = await a.next();
+so(createHmac('sha1', createHash('md5').update('chat:chat:chat').digest()).update(r.subarray(0, -24)).digest().equals(r.subarray(-20)), 'and gets the proof it wants');
+const ra = (await ask(a, message(3, UDP))).a[0x16], rb = (await ask(b, message(3, UDP))).a[0x16];
+so(ra?.length === 8 && rb?.length === 8 && !ra.equals(rb), 'each has a place');
+const send = (x, to, d) => x.send(message(0x16, attribute(0x12, to), attribute(0x13, d)));
+send(a, rb, Buffer.from('hello')), so(!(await b.next(100)), "who isn't wanted isn't heard");
+so((await ask(b, message(8, attribute(0x12, ra)))).type === 0x108 && (await ask(a, message(8, attribute(0x12, rb)))).type === 0x108, 'they let each other in');
+send(a, rb, Buffer.from('hello')), r = read(await b.next());
+so(r.type === 0x17 && r.a[0x13].toString() === 'hello' && r.a[0x12].equals(ra), 'and hear each other');
+so((await ask(a, message(9, attribute(0x0c, Buffer.from([0x40, 0, 0, 0])), attribute(0x12, rb)))).type === 0x109 && (await ask(b, message(9, attribute(0x0c, Buffer.from([0x40, 7, 0, 0])), attribute(0x12, ra)))).type === 0x109, 'channels');
+const on = (n, d) => Buffer.concat([Buffer.from([n >> 8, n & 255, d.length >> 8, d.length & 255]), d]), big = randomBytes(1199);
+a.send(on(0x4000, big)); const got = await b.next();
+so(got.readUInt16BE(0) === 0x4007 && got.subarray(4).equals(big), 'on them too');
+so((await ask(c, message(8, attribute(0x12, ra)))).type === 0x118, 'nobody without a place');
+await ask(c, message(3, UDP)), send(c, ra, Buffer.from('spam')), c.send(on(0x4000, Buffer.from('spam')));
+so(!(await a.next(100)), 'nor one who was not let in');
+const out = Buffer.from([0, 1, 0x21 ^ 0, 0x12 ^ 53, 0x21 ^ 8, 0x12 ^ 8, 0xa4 ^ 8, 0x42 ^ 8]);
+so((await ask(a, message(8, attribute(0x12, out)))).type === 0x118, 'nothing goes outside');
+for (let i = 0; i < 20000; i++) { const m = i % 2 ? message([1, 3, 4, 8, 9, 0x16][i % 6], ...[0x12, 0x13, 0x0c, 0x0d, 0x19].filter(() => Math.random() < .5).map((n) => attribute(n, randomBytes(Math.floor(Math.random() * 20))))) : randomBytes(Math.floor(Math.random() * 60)); if (Math.random() < .3 && m.length) m[Math.floor(Math.random() * m.length)] ^= 255; c.send(m); if (i % 64 === 0) await new Promise((x) => setImmediate(x)); }
+await new Promise((x) => setTimeout(x, 100)), a.send(on(0x4000, big));
+so((await b.next())?.subarray(4).equals(big), 'twenty thousand broken ones do no harm');
+if (process.env.BENCH) { let n = 0; b.s.removeAllListeners('message'), b.s.on('message', () => n++); const f = await import('node:fs'), cpu = () => { const x = f.readFileSync(`/proc/${p.pid}/stat`, 'utf8').split(' '); return (+x[13] + +x[14]) * 10; }, c0 = cpu(), t = performance.now(); for (let i = 0; i < 2000; i++) { for (let k = 0; k < 3; k++) a.send(on(0x4000, big)); await new Promise((x) => setTimeout(x, 1)); } const ms = performance.now() - t; console.log(`${n} of 6000 packets, ${Math.round((n * 1199 * 8) / ms / 1e3)} Mbit/s, CPU ${(((cpu() - c0) / ms) * 100).toFixed(1)} %, memory ${f.readFileSync(`/proc/${p.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1]} KB`); }
+so((await ask(a, message(4, attribute(0x0d, Buffer.alloc(4))))).type === 0x104, 'and out again'), send(b, ra, Buffer.from('x')), so(!(await a.next(100)), 'it is gone');
+p.kill('SIGTERM'), so((await new Promise((x) => p.on('exit', x))) === 0 && !/runtime error|Sanitizer/.test(said), 'it ends as it should'), console.log(bad ? `${bad} wrong ${said}` : 'all good'), process.exit(bad ? 1 : 0);

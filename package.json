@@ -22,7 +22,6 @@
     "test": "bun test tests/"
   },
   "devDependencies": {
-    "@element-hq/element-call-embedded": "0.30.2",
     "@types/node": "26.6.12",
     "typescript": "7.1.2",
     "@types/bun": "1.5.0"

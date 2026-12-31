@@ -430,19 +430,6 @@ export interface OutgoingAttachment {
 // Calls
 // ---------------------------------------------------------------------------------------------
 
-export interface CallStart {
-	roomId: string;
-	/** Where the Element Call build is served (absolute URL). */
-	elementCallUrl: string;
-	parentUrl: string;
-	intent: 'start' | 'join';
-	voiceOnly?: boolean;
-	theme: 'light' | 'dark';
-	language: string;
-}
-
-type CallEvent = { kind: 'toWidget'; message: string } | { kind: 'ended' };
-
 // ---------------------------------------------------------------------------------------------
 // RPC
 // ---------------------------------------------------------------------------------------------
@@ -587,9 +574,9 @@ export interface Api {
 	mxcThumbnail(args: { mxc: string; size: number }): { data: Blob };
 
 	// calls
-	startCall(args: CallStart): { callId: string; url: string };
-	callMessage(args: { callId: string; message: string }): void;
-	endCall(callId: string): void;
+	joinCall(args: { roomId: string; session: string }): { user: string; device: string; others: object[] };
+	signalCall(args: { to: object; content: object }): void;
+	leaveCall(): void;
 }
 
 export type ApiMethod = keyof Api;
@@ -618,7 +605,7 @@ export interface Topics {
 	/** `typing:<roomId>`: user ids */
 	typing: string[];
 	/** `call:<callId>` */
-	call: CallEvent;
+	call: object;
 	/** Something to show as a desktop notification. */
 	notify: Notice;
 }

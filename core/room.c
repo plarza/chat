@@ -203,6 +203,9 @@ void room_callers(const Room *r, AzaArena *arena, Texts *out) {
       const AzaJson *e = room_state_event(r, arena, kinds[k], keys.items[i]), *c = aza_json_get(e, "content"), *in = aza_json_get(c, "memberships");
       AzaStr who = str_at(e, "sender");
       bool live = aza_json_is(c, AZA_OBJECT) && c->count && (!in || (aza_json_is(in, AZA_LISTED) && in->count));
+      // One whose app was cut off never said that it left: what it said last runs out.
+      uint64_t from = 0, lasts = 0;
+      if (live && json_uint(aza_json_get(c, "expires"), &lasts) && (json_uint(aza_json_get(c, "created_ts"), &from) || json_uint(aza_json_get(e, "origin_server_ts"), &from))) live = from + lasts > (uint64_t)aza_now_ms();
       if (live && who.at && !texts_have(out, who)) AZA_PUSH(out, who);
     }
     free(keys.items);

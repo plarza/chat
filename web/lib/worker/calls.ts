@@ -1,262 +1,80 @@
-// Voice and video calls: Element Call runs in an iframe as a widget, and this answers it over
-// the Matrix widget API (the client side of it): call membership, LiveKit tokens, to-device
-// keys. The tab relays postMessage traffic between the iframe and here, as JSON text.
+// What a call needs of the account: who is in it, which its room says, and a sealed line to each of their devices. The call itself is the page's
+// (web/call.ts): sound and pictures go straight from one to the other.
 
-import type { CallStart } from '#lib/protocol.ts';
-import { knownRooms } from './notify';
-import { call, ctx, requireClient, whenHappens } from './session';
+import { call, requireClient, whenHappens, whenStarted } from './session';
 import { callTopic, forgetCall, handle } from './topics';
-import { cs } from './api';
 
-interface Call {
-	id: string;
-	roomId: string;
-	/** What the widget may do, as it asked and was allowed. */
-	capabilities: string[];
-	/** Requests sent to the widget, waiting for its answer. */
-	waiting: Map<string, (response: unknown) => void>;
-	next: number;
-	started: boolean;
-}
+const MEMBER = 'org.matrix.msc3401.call.member', SIGNAL = 'network.aza.call';
+/** How long the room goes on saying that somebody is in a call whose browser was ended. Said again in half of that. */
+const LASTS = 1 << 21;
 
-const calls = new Map<string, Call>();
+interface Joined { room: string; session: string; again: ReturnType<typeof setInterval> }
+let joined: Joined | undefined;
+const key = () => `_${requireClient().userId()}_${requireClient().deviceId()}_m.call`;
+const say = (room: string, content: object) => call('sendRaw', { roomId: room, type: MEMBER, stateKey: key(), content });
+const member = (session: string) => ({
+	application: 'm.call', call_id: '', scope: 'm.room', device_id: requireClient().deviceId(), membershipID: session, created_ts: Date.now(), expires: LASTS,
+	focus_active: { type: 'network.aza.direct', focus_selection: 'oldest_membership' }, foci_preferred: [{ type: 'network.aza.direct' }], 'm.call.intent': 'video'
+});
 
-function post(c: Call, message: object) {
-	callTopic(c.id).say({ kind: 'toWidget', message: JSON.stringify(message) });
-}
+export interface Member { user: string; device: string; session: string }
+const read = (e: { sender?: string; content?: any; origin_server_ts?: number }): Member | undefined => {
+	const c = e.content;
+	return c?.device_id && c.membershipID && c.focus_active?.type === 'network.aza.direct' && (c.created_ts ?? e.origin_server_ts ?? 0) + (c.expires ?? 0) > Date.now() ? { user: e.sender!, device: c.device_id, session: c.membershipID } : undefined;
+};
 
-/** A request to the widget; resolves with its answer. */
-function ask(c: Call, action: string, data: object = {}): Promise<any> {
-	const requestId = `chat-${c.next++}`;
-	return new Promise((resolve) => {
-		c.waiting.set(requestId, resolve);
-		post(c, { api: 'toWidget', widgetId: c.id, requestId, action, data });
+handle('joinCall', async ({ roomId, session }: { roomId: string; session: string }) => {
+	if (joined) await leave();
+	const c = requireClient();
+	joined = { room: roomId, session, again: setInterval(() => void say(roomId, member(session)).catch(() => {}), LASTS / 2) };
+	await call('watchRoom', roomId);
+	const before = await call<object[]>('roomState', { roomId, type: MEMBER });
+	await opens(roomId);
+	const others = before.map(read).filter((m) => m && !(m.user === c.userId() && m.device === c.deviceId()));
+	// A room may keep its state to its admins. Whoever is in the call already hears of this one from itself then; the first can't say it anywhere.
+	await say(roomId, member(session)).catch((e) => {
+		if (others.length) return;
+		clearInterval(joined?.again), (joined = undefined), void call('unwatchRoom', roomId).catch(() => {});
+		throw e;
 	});
+	// Who comes first tells the others: later ones only see it in the room.
+	if (!others.length) void call('sendRaw', { roomId, type: 'org.matrix.msc4075.rtc.notification', content: { sender_ts: Date.now(), lifetime: 30000, notification_type: 'ring', 'm.mentions': { room: true, user_ids: [] }, application: 'm.call', call_id: '' } }).catch(() => {});
+	return { user: c.userId(), device: c.deviceId(), others };
+});
+
+/** An admin in a call opens the room's calls to everybody who is in it. */
+async function opens(room: string) {
+	const now = (await call<any[]>('roomState', { roomId: room, type: 'm.room.power_levels', stateKey: '' }).catch(() => []))[0]?.content;
+	if (!now || now.events?.[MEMBER] !== undefined || (now.state_default ?? 50) <= (now.users_default ?? 0)) return;
+	await call('sendRaw', { roomId: room, type: 'm.room.power_levels', stateKey: '', content: { ...now, events: { ...now.events, [MEMBER]: now.users_default ?? 0 } } }).catch(() => {});
 }
 
-/** Tells the widget something; it answers, and that's all. */
-function tell(c: Call, action: string, data: object) {
-	const requestId = `chat-${c.next++}`;
-	post(c, { api: 'toWidget', widgetId: c.id, requestId, action, data });
+async function leave() {
+	const was = joined;
+	if (!was) return;
+	joined = undefined;
+	clearInterval(was.again);
+	void call('unwatchRoom', was.room).catch(() => {});
+	forgetCall(was.session);
+	await say(was.room, {}).catch(() => {});
 }
+handle('leaveCall', leave);
+handle('signalCall', ({ to, content }: { to: Member; content: object }) => call('sendToDevice', { type: SIGNAL, encrypted: true, messages: { [to.user]: { [to.device]: { ...content, room: joined?.room, from: { device: requireClient().deviceId(), session: joined?.session }, to: to.session } } } }));
 
-// ---------------------------------------------------------------------------------------------
-// What the widget may see and do
-// ---------------------------------------------------------------------------------------------
-
-/** Whether `cap` (as `prefix:type[#key]`) allows `type` (with `key`). */
-function allows(c: Call, prefix: string, type: string, key?: string) {
-	return c.capabilities.some((cap) => {
-		if (!cap.startsWith(`${prefix}:`)) return false;
-		const rest = cap.slice(prefix.length + 1);
-		const [t, k] = rest.split('#');
-		if (t !== type && !(t.endsWith('*') && type.startsWith(t.slice(0, -1)))) return false;
-		return k === undefined || key === undefined || k === key;
-	});
-}
-
-const RECV_STATE = 'org.matrix.msc2762.receive.state_event';
-const RECV_EVENT = 'org.matrix.msc2762.receive.event';
-const RECV_TODEVICE = 'org.matrix.msc3819.receive.to_device';
-
-/** What a call always needs, whatever Element Call asks for. */
-function required(userId: string, deviceId: string) {
-	return [
-		`${RECV_STATE}:m.room.member`,
-		`${RECV_STATE}:m.room.encryption`,
-		`${RECV_STATE}:m.room.create`,
-		`${RECV_STATE}:org.matrix.msc3401.call.member`,
-		`org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#_${userId}_${deviceId}`,
-		`org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#_${userId}_${deviceId}_m.call`,
-		`org.matrix.msc2762.send.state_event:org.matrix.msc3401.call.member#${userId}_${deviceId}`,
-		`${RECV_EVENT}:io.element.call.encryption_keys`,
-		`org.matrix.msc2762.send.event:io.element.call.encryption_keys`,
-		`${RECV_EVENT}:m.rtc.notification`,
-		`org.matrix.msc2762.send.event:m.rtc.notification`,
-		`${RECV_TODEVICE}:io.element.call.encryption_keys`,
-		`org.matrix.msc3819.send.to_device:io.element.call.encryption_keys`,
-		'org.matrix.msc4157.send.delayed_event',
-		'org.matrix.msc4157.update_delayed_event'
-	];
-}
-
-async function start(c: Call) {
-	if (c.started) return;
-	c.started = true;
-	const asked = await ask(c, 'capabilities');
-	const requested: string[] = asked?.capabilities ?? [];
-	const client = requireClient();
-	// Element Call is this app's own call screen: what it asks for, and what calls need.
-	c.capabilities = [...new Set([...requested, ...required(client.userId(), client.deviceId())])];
-	await ask(c, 'notify_capabilities', { requested, approved: c.capabilities });
-	await call('watchRoom', c.roomId);
-	// The state it may read, as it is now.
-	const types = [...new Set(c.capabilities.filter((x) => x.startsWith(`${RECV_STATE}:`)).map((x) => x.slice(RECV_STATE.length + 1).split('#')[0]))];
-	const state: object[] = [];
-	for (const type of types) state.push(...(await call<object[]>('roomState', { roomId: c.roomId, type })));
-	if (state.length) tell(c, 'update_state', { state });
-}
-
-// What arrives while a call is on: events in its room, and to-device messages.
-whenHappens((name, ev: { type: string; state_key?: string }) => {
+whenHappens((name, e: { type: string; sender: string; state_key?: string; content: any; origin_server_ts?: number }) => {
+	if (!joined) return;
 	if (name === 'toDevice') {
-		for (const c of calls.values()) if (c.started && allows(c, RECV_TODEVICE, ev.type)) tell(c, 'send_to_device', ev);
-		return;
-	}
-	const roomId = name.startsWith('roomEvent:') ? name.slice('roomEvent:'.length) : undefined;
-	for (const c of calls.values()) {
-		if (c.roomId !== roomId || !c.started) continue;
-		if (ev.state_key !== undefined) {
-			if (allows(c, RECV_STATE, ev.type, ev.state_key)) tell(c, 'update_state', { state: [ev] });
-		} else if (allows(c, RECV_EVENT, ev.type)) tell(c, 'send_event', ev);
+		if (e.type === SIGNAL && e.content.room === joined.room && e.content.to === joined.session) callTopic(joined.session).say({ signal: e.content, user: e.sender });
+	} else if (name === `roomEvent:${joined.room}` && e.type === MEMBER && e.state_key !== key()) {
+		const m = read(e), [, user, device] = /^_?(@.+)_([^_]+)(?:_m\.call)?$/.exec(e.state_key ?? '') ?? [];
+		if (m || user === e.sender) callTopic(joined.session).say({ member: m ?? { user, device, session: '' } });
 	}
 });
-
-// ---------------------------------------------------------------------------------------------
-// What the widget asks
-// ---------------------------------------------------------------------------------------------
-
-const SUPPORTED = ['0.0.1', '0.0.2', 'org.matrix.msc2762', 'org.matrix.msc2762_update_state', 'org.matrix.msc2871', 'org.matrix.msc3819', 'org.matrix.msc4039', 'org.matrix.msc4515', 'org.matrix.msc4533'];
-
-let wellKnown: Promise<any> | undefined;
-async function rtcTransports(): Promise<unknown[]> {
-	try {
-		const r = await cs<{ rtc_transports?: unknown[] }>('GET', '/_matrix/client/unstable/org.matrix.msc4143/rtc/transports');
-		if (r.rtc_transports?.length) return r.rtc_transports;
-	} catch {}
-	// The homeserver doesn't say: its well-known might.
-	const server = ctx.userId?.split(':').slice(1).join(':');
-	wellKnown ??= fetch(`https://${server}/.well-known/matrix/client`).then((r) => r.json()).catch(() => ({}));
-	const wk = await wellKnown;
-	return wk['org.matrix.msc4143.rtc_foci'] ?? wk['m.rtc_foci'] ?? [];
-}
-
-async function answer(c: Call, action: string, data: any): Promise<object> {
-	const me = requireClient().userId();
-	switch (action) {
-		case 'supported_api_versions':
-			return { supported_versions: SUPPORTED };
-		case 'content_loaded':
-			void start(c);
-			return {};
-		case 'get_openid': {
-			const t = await cs<object>('POST', `/_matrix/client/v3/user/${encodeURIComponent(me)}/openid/request_token`, {});
-			return { state: 'allowed', ...t };
-		}
-		case 'org.matrix.msc2876.read_events': {
-			const limit = data.limit ?? 50;
-			if (data.state_key !== undefined) {
-				if (!allows(c, RECV_STATE, data.type)) throw new Error('Not allowed to read that state');
-				const key = typeof data.state_key === 'string' ? data.state_key : undefined;
-				return { events: await call('roomState', { roomId: c.roomId, type: data.type, stateKey: key }) };
-			}
-			if (!allows(c, RECV_EVENT, data.type)) throw new Error('Not allowed to read those events');
-			return { events: await call('roomEvents', { roomId: c.roomId, type: data.type, limit }) };
-		}
-		case 'send_event': {
-			const state = data.state_key !== undefined;
-			const cap = state ? 'org.matrix.msc2762.send.state_event' : 'org.matrix.msc2762.send.event';
-			if (!allows(c, cap, data.type, state ? data.state_key : undefined)) throw new Error('Not allowed to send that');
-			const r = await call<{ event_id?: string; delay_id?: string }>('sendRaw', {
-				roomId: c.roomId,
-				type: data.type,
-				stateKey: data.state_key,
-				content: data.content,
-				delayMs: data.delay,
-				stickyMs: data.sticky_duration_ms
-			});
-			return r.delay_id ? { delay_id: r.delay_id } : { room_id: c.roomId, event_id: r.event_id };
-		}
-		case 'send_to_device':
-			if (!c.capabilities.includes(`org.matrix.msc3819.send.to_device:${data.type}`)) throw new Error('Not allowed to send that');
-			await call('sendToDevice', { type: data.type, encrypted: !!data.encrypted, messages: data.messages });
-			return {};
-		case 'org.matrix.msc4157.update_delayed_event':
-			await cs('POST', `/_matrix/client/unstable/org.matrix.msc4140/delayed_events/${encodeURIComponent(data.delay_id)}/${encodeURIComponent(data.action)}`, {});
-			return {};
-		case 'org.matrix.msc4515.get_rtc_transports':
-			return { rtc_transports: await rtcTransports() };
-		case 'org.matrix.msc4533.rtc_livekit_get_token': {
-			const r = await cs<{ jwt: string }>('POST', '/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token', data);
-			return { jwt: r.jwt };
-		}
-		case 'org.matrix.msc4533.rtc_livekit_delegate_delayed_leave':
-			await cs('POST', '/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave', data);
-			return {};
-		case 'org.matrix.msc4039.download_file': {
-			const [bytes] = await requireClient().media(JSON.stringify({ url: data.content_uri }), undefined, undefined, undefined);
-			let s = '';
-			for (const b of bytes as Uint8Array) s += String.fromCharCode(b);
-			return { file: btoa(s) };
-		}
-		case 'im.vector.hangup':
-		case 'io.element.close':
-			queueMicrotask(() => end(c.id));
-			return {};
-		default:
-			// set_always_on_screen, io.element.join, device mute and the like: noted.
-			return {};
+// One that was cut off, by a crash or a closed laptop: the rooms still say that this device is in a call, and it isn't.
+whenStarted(() => setTimeout(async () => {
+	const { knownRooms } = await import('./notify');
+	for (const r of knownRooms()) if ((r as { call?: { participants?: string[] } }).call?.participants?.includes(requireClient().userId()) && joined?.room !== r.id) {
+		const mine = (await call<any[]>('roomState', { roomId: r.id, type: MEMBER, stateKey: key() }).catch(() => []))[0];
+		if (mine?.content?.device_id) void say(r.id, {}).catch(() => {});
 	}
-}
-
-handle('startCall', async (a: CallStart) => {
-	const client = requireClient();
-	const room = knownRooms().find((r) => r.id === a.roomId);
-	const callId = crypto.randomUUID();
-	const dm = !!room?.isDm;
-	const intent =
-		a.intent === 'join' ? (dm ? (a.voiceOnly ? 'join_existing_dm_voice' : 'join_existing_dm') : 'join_existing') : dm ? (a.voiceOnly ? 'start_call_dm_voice' : 'start_call_dm') : 'start_call';
-	const params = new URLSearchParams({
-		userId: client.userId(),
-		roomId: a.roomId,
-		widgetId: callId,
-		displayName: (await call<string | undefined>('profile', client.userId()).then((p: any) => p?.displayName).catch(() => undefined)) ?? client.userId(),
-		lang: a.language,
-		theme: a.theme,
-		clientId: 'network.aza.chat',
-		deviceId: client.deviceId(),
-		baseUrl: client.homeserver(),
-		parentUrl: a.parentUrl,
-		confineToRoom: 'true',
-		appPrompt: 'false',
-		preload: 'false',
-		hideScreensharing: 'false',
-		controlledAudioDevices: 'false',
-		perParticipantE2EE: String(!!room?.isEncrypted),
-		intent
-	});
-	const url = `${a.elementCallUrl}#?${params.toString()}`;
-	calls.set(callId, { id: callId, roomId: a.roomId, capabilities: [], waiting: new Map(), next: 0, started: false });
-	return { callId, url };
-});
-
-handle('callMessage', async (a: { callId: string; message: string }) => {
-	const c = calls.get(a.callId);
-	if (!c) return;
-	const m = JSON.parse(a.message);
-	if (m.api === 'toWidget') {
-		// The widget's answer to something asked of it.
-		c.waiting.get(m.requestId)?.(m.response);
-		c.waiting.delete(m.requestId);
-		return;
-	}
-	if (m.api !== 'fromWidget') return;
-	let response: object;
-	try {
-		response = await answer(c, m.action, m.data ?? {});
-	} catch (e) {
-		response = { error: { message: (e as Error).message ?? String(e) } };
-	}
-	post(c, { ...m, response });
-});
-
-function end(callId: string) {
-	const c = calls.get(callId);
-	if (!c) return;
-	calls.delete(callId);
-	if (![...calls.values()].some((o) => o.roomId === c.roomId)) void call('unwatchRoom', c.roomId).catch(() => {});
-	callTopic(callId).say({ kind: 'ended' });
-	forgetCall(callId);
-}
-
-handle('endCall', (callId: string) => end(callId));
+}, 8192));

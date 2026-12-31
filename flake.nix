@@ -1,5 +1,5 @@
 {
-  description = "Chat: a Matrix client for the web, built to static files, and its push gateway";
+  description = "Chat: a Matrix client for the web, built to static files, and what its server runs";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
@@ -25,31 +25,6 @@
           here = if builtins ? currentSystem then nixpkgs.legacyPackages.${builtins.currentSystem} else pkgs;
           bun = pkgs.callPackage ./nix/bun.nix { };
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
-          # Element Call's compressed copies, made ahead of the site: they change only when it is
-          # upgraded, so every other build reuses them (scripts/precompress.mjs).
-          precompressed = pkgs.stdenv.mkDerivation {
-            pname = "chat-precompressed";
-            version = "2";
-            src = lib.fileset.toSource {
-              root = ./.;
-              fileset = lib.fileset.unions [
-                ./package.json
-                ./bun.lock
-                ./scripts/precompress.mjs
-              ];
-            };
-            nativeBuildInputs = [
-              bun
-              bun2nix.packages.${system}.default.hook
-            ];
-            inherit bunDeps;
-            buildPhase = ''
-              runHook preBuild
-              bun scripts/precompress.mjs --seed $out node_modules/@element-hq/element-call-embedded/dist
-              runHook postBuild
-            '';
-            dontInstall = true;
-          };
           # Our own libraries at the commits deps.lock pins, as deps.sh lays them out.
           ours = map (
             line:
@@ -148,8 +123,9 @@
                   lib.fileset.unions [
                     (lib.fileset.maybeMissing ./node_modules)
                     (lib.fileset.maybeMissing ./build)
-                    # The push gateway is its own package, below.
+                    # What the server runs is packaged by itself, below.
                     ./push
+                    ./relay
                   ]
                 );
               };
@@ -158,9 +134,6 @@
                 bun2nix.packages.${system}.default.hook
               ];
               inherit bunDeps;
-              PRECOMPRESS_CACHE = "${precompressed}";
-              # The large files that didn't change become links into it.
-              PRECOMPRESS_LINK = "1";
               postPatch = "ln -s ${deps} .deps";
               buildPhase = ''
                 runHook preBuild
@@ -175,7 +148,7 @@
                 cp -R build $out
                 runHook postInstall
               '';
-              # Static files: nothing to patch or strip, and scanning 100 MB for it is slow.
+              # Static files: nothing to patch or strip.
               dontFixup = true;
             };
         in
@@ -201,6 +174,15 @@
             dontInstall = true;
             meta.mainProgram = "chat-push";
           };
+          # Carries a call between two who can't reach each other (relay/).
+          relay = pkgs.stdenv.mkDerivation {
+            pname = "chat-relay";
+            version = "1";
+            src = ./relay;
+            buildPhase = "mkdir -p $out/bin; $CC -std=gnu23 -O3 -Wall -Wextra relay.c -o $out/bin/chat-relay";
+            dontInstall = true;
+            meta.mainProgram = "chat-relay";
+          };
         }
       );
       # What web/release.sh needs, for a release that compiles only what changed.
@@ -219,14 +201,14 @@
           };
         }
       );
-      # What nixbot builds on every push (ci.aza.network): the site and the push gateway as
-      # production runs them, and the type check.
+      # What nixbot builds on every push (ci.aza.network): the site, the push gateway and the
+      # relay as production runs them, and the type check.
       checks.x86_64-linux =
         let
           built = self.packages.x86_64-linux;
         in
         {
-          inherit (built) default push;
+          inherit (built) default push relay;
           check = built.default.overrideAttrs {
             pname = "chat-check";
             buildPhase = ''

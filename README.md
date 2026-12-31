@@ -49,7 +49,7 @@ What iOS does for the phone the page does here:
 | `engine.c`, `engine.ts` | `core/include/chat_engine.h`, asked of the worker in `lib/worker`, which one tab runs for all |
 | `core.ts`, `worker/` | The engine in that worker: its files in Chrome's private storage, the network by `fetch`, and our own AES and SHA-2 where the phone has Apple's |
 | `files.c`, `files.ts`, `ogg.ts` | Photos, films, files, voice messages, notifications and signing in |
-| `call.ts` | Element Call, over the conversation it is in |
+| `call.ts` | A call, over the conversation it is in: straight from one to the other, or through [`relay/`](relay/) where their networks don't let them meet. Sealed between the two either way |
 | `host.c`, `host.js` | What else `ios/host` is on a phone: opening, copying, what is kept |
 
 Not there yet: what a screen reader needs, and an editor for emoji packs of a chat.
@@ -99,7 +99,6 @@ Uploads update one local timeline row per view. The browser tests cover playback
 
 The iPhone app and its notification extension share one copy of it, 1.3 MB. On the web one tab runs
 [the worker](web/lib/worker/) that holds the store and the others reach it; when that tab closes another takes over.
-Calls use Element Call.
 
 ## Build and test
 

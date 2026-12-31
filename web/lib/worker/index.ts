@@ -31,7 +31,7 @@ self.addEventListener('unhandledrejection', (e) => {
 /** Asked for before there's an account, or whoever's it is. */
 const PUBLIC = new Set(['discover', 'startOAuth', 'finishOAuth', 'abortOAuth', 'loginPassword', 'logout', 'tabFocus', 'ping', 'asked']);
 /** Done again they'd do something else: a reaction would come off, a second chat be made. */
-const ONCE = new Set(['react', 'createRoom', 'forward', 'enableRecovery', 'resetRecoveryKey', 'resetIdentity', 'confirmIdentityReset', 'startSas', 'startCall', 'finishOAuth', 'loginPassword']);
+const ONCE = new Set(['react', 'createRoom', 'forward', 'enableRecovery', 'resetRecoveryKey', 'resetIdentity', 'confirmIdentityReset', 'startSas', 'joinCall', 'signalCall', 'finishOAuth', 'loginPassword']);
 
 serve(workerName, async () => {
 	void boot();

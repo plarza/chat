@@ -13,10 +13,6 @@
   ...
 }:
 {
-  "@element-hq/element-call-embedded@0.30.2" = fetchurl {
-    url = "https://registry.npmjs.org/@element-hq/element-call-embedded/-/element-call-embedded-0.30.2.tgz";
-    hash = "sha512-jAkOtvWTe+PQzOdQ7kPS/k9XzmnmifhX8h9pw5CMljy7TUhEgHru+YSR5iH0vOjFPXlACTz6YuU3A3SjhnSTOA==";
-  };
   "@types/bun@1.5.0" = fetchurl {
     url = "https://registry.npmjs.org/@types/bun/-/bun-1.5.0.tgz";
     hash = "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ==";

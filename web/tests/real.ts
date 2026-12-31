@@ -43,6 +43,7 @@ class Screen {
 }
 const screen = async (who: string) => {
 	const c = await browser.newContext({ viewport: { width: 1280, height: 820 } }), p = await c.newPage(), s = new Screen(p, who);
+	if (process.env.RELAY) await p.addInitScript((at) => { Object.assign(globalThis, { chatRelay: at, chatRelayOnly: true }); }, process.env.RELAY);   // as if the two could only meet there
 	await p.goto(new URL(first, page_.url).href);
 	return s;
 };
@@ -79,6 +80,7 @@ try {
 	so(await a.sees(/Half a pot/, 16384), 'his answer reached her');
 	await a.shot('talk'), await b.shot('talk');
 
+	if (!process.env.ONLY_CALL) {
 	// A photo out of the picker, with words under it; a file that is dropped; a video; a voice.
 	const photo = join(import.meta.dir, '../build/photo.jpg');
 	if (!(await Bun.file(photo).exists())) await Bun.$`magick -size 3000x2000 plasma:teal-orange -quality 90 ${photo}`.quiet();
@@ -118,13 +120,25 @@ try {
 	for (let was: Hot | undefined; said && was?.y !== said.y; await Bun.sleep(256)) was = said, said = await b.sees(/Voice message/i, 8192, 320);   // once it has come to rest
 	if (said) await b.p.mouse.click(said.x + 90, said.y + said.h / 2, { button: 'right' });
 	await Bun.sleep(384), await b.shot('menu');
-	await b.click(/^React ❤/);
+	await b.sees(/^React ❤/), await b.click(/^React ❤/);
 	so(await a.sees(/❤/, 16384, 320), 'he reacted, and she sees it');
-	if (site) {
+	}
+	// A call: straight from one to the other, both ways.
+	const talk = async (s: Screen) => (await s.p.evaluate(() => (globalThis as any).chatCall()))?.[0], until = async (s: Screen, is: (c: any) => unknown, ms = 16384) => { for (const end = Date.now() + ms; ; await Bun.sleep(64)) { const c = await talk(s); if (is(c)) return c ?? true; if (Date.now() > end) return console.log('  ', s.who, JSON.stringify(c)), undefined; } };
+	if (!process.env.NO_CALL) {
 		await a.click(/^Call$/);
-		const frame = await a.p.waitForSelector('iframe[title=Call]', { timeout: 8192 }).catch(() => undefined), inside = await frame?.contentFrame();
-		so(await inside?.waitForSelector('button', { timeout: 16384 }).catch(() => undefined), 'a call opens over the conversation');
-		await Bun.sleep(1024), await a.shot('call');
+		so(await b.sees(/Join the call/, 16384), 'she calls, and he sees it');
+		await b.click(/Join the call/);
+		const seen = (c: any) => c?.is === 'connected' && c.voice > 0 && Math.max(...c.frames) > 8 && c.w > 0 && c.shows.camera;
+		const [x, y] = await Promise.all([until(a, seen), until(b, seen)]);
+		so(x && y, `they see and hear each other (${x?.way}, ${x?.codec})`);
+		await Bun.sleep(512), await a.shot('call'), await b.shot('call');
+		await a.p.click('.call [data-what=camera]'), await a.p.click('.call [data-what=voice]');
+		so(await until(b, (c) => c?.shows.camera === false && c.shows.voice === false), 'she turns both off, and he is told');
+		await b.p.click('.call .leave');
+		so(await until(a, (c) => !c), 'he leaves, and she is alone');
+		await a.p.click('.call .leave');
+		so(await b.sees(/^Call$/, 16384), 'she leaves too, and nobody is in it');
 	}
 	const at = Date.now();
 	await a.p.reload();

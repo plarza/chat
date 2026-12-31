@@ -67,7 +67,7 @@ export const session = new Topic(true);
 export const notices = new Topic(false);
 const calls = new Map<string, Topic>();
 
-/** What a call's widget is told: heard by one tab. */
+/** What a call hears of the others: one tab does. */
 export function callTopic(id: string) {
 	let t = calls.get(id);
 	if (!t) calls.set(id, (t = new Topic(false)));
