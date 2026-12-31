@@ -290,6 +290,21 @@ void sync_wake(Engine *e);
 void session_over(Engine *e, bool soft);
 bool bumps(const Event *e);  // it moves its room up the list: something said, not who reacted
 
+// Every chat's whole history, read in while nobody waits (history.c).
+void history_run(Engine *e, void *of);
+void history_notify(Engine *e, const Texts *changed);
+void history_prefer(Engine *e, AzaStr room);  // the one on screen comes first
+bool history_pending(Engine *e, const Texts *of);  // some of theirs is still to come; NULL: of any
+bool history_more(Engine *e, AzaStr room, Problem *p);  // waits for more of one
+void history_free(Engine *e);
+typedef uint8_t *(*Shrink)(const uint8_t *picture, size_t length, size_t *out_length);  // from malloc, or NULL: it isn't a picture
+enum { PICTURES_NONE, PICTURES_SMALL, PICTURES_ALL };  // fetched ahead: none, those the server makes small, all
+void pictures_shrink(Shrink with);
+void pictures_allow(int what);
+void pictures_load(Engine *e);
+int pictures_some(Engine *e, AzaStr open);  // 1: there are more to be had now; below 0: not now
+void backup_fetch(Engine *e, const Missing *sessions, size_t count);  // from the key backup: these, or with none given all there are
+
 void presence_active(Engine *e, bool here);
 void presence_follow(Engine *e);
 
