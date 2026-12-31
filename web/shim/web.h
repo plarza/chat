@@ -70,7 +70,6 @@ static inline uint64_t clock_gettime_nsec_np(clockid_t c) { struct timespec t; c
 #ifdef WEB_ENGINE
 int web_unlink(const char *path);
 #define unlink web_unlink
-#define STORE_KEY(key) ((void)(key), NULL)
 #include <sys/file.h>
 #define flock(file, how) 0                              // only one worker has the store: the browser's own locks see to it (session.ts)
 #endif

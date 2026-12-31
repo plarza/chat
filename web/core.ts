@@ -1,6 +1,6 @@
 // The engine for its worker (src/lib/worker): core.wasm, all of it C (../core, worker/), with what it asks of Chrome: its threads' turns, its files, its
 // network. It is asked as the engine before it was, so that the worker knows no difference.
-import { host as words, wasi } from './host.js';
+import { files as given, folders, host as words, wasi } from './host.js';
 
 type Core = Record<string, any> & { memory: WebAssembly.Memory };
 const { Suspending, promising } = WebAssembly as any;
@@ -55,12 +55,12 @@ function start_by(ms: number) {
 	timer = setTimeout(() => { due = Infinity; ask(); }, ms);
 }
 
-// ---- files. A store has a folder of its own, `.chat/NAME`.
+// ---- files. A store has a folder of its own, `.engine/NAME`.
 type Handle = FileSystemSyncAccessHandle;
 const files: (Handle | undefined)[] = [];
 async function folder(path: string[], create: boolean) {
 	let at = await navigator.storage.getDirectory();
-	for (const name of ['.chat', ...path]) at = await at.getDirectoryHandle(name, { create });
+	for (const name of ['.engine', ...path]) at = await at.getDirectoryHandle(name, { create });
 	return at;
 }
 const parts = (path: string) => { const all = path.split('/').filter(Boolean), name = all.pop()!; return [all, name] as const; };
@@ -88,6 +88,54 @@ const filing = {
 	file_size: (f: number) => tried(() => files[f]!.getSize()),
 	file_sync: (f: number) => tried(() => (files[f]!.flush(), 1)),
 };
+
+// ---- what the engine before this one left, taken over the first time: its store as it is, and its keys out of IndexedDB (../core/machine_import.c). Goes when nobody has any.
+const b64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s).replace(/=+$/, ''); };
+const asked_of = <T>(r: IDBRequest<T>) => new Promise<T>((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });
+async function left(name: string): Promise<boolean> {
+	const root = await navigator.storage.getDirectory(), old = await root.getDirectoryHandle('.store').then((d) => d.getDirectoryHandle(name)).catch(() => undefined);
+	if (!old) return false;
+	await root.getDirectoryHandle('.engine').then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});   // cut off, it begins anew
+	const to = await folder([name], true);
+	for (const [from, as] of [[name, 'chat'], [`${name}-media`, 'media']]) {
+		const pool = await root.getDirectoryHandle('.store').then((d) => d.getDirectoryHandle(from)).then((d) => d.getDirectoryHandle('.opaque')).catch(() => undefined);
+		if (!pool) continue;
+		for await (const f of (pool as any).values() as AsyncIterable<FileSystemFileHandle>) {   // which of them it is stands in the first 512 bytes
+			const file = await f.getFile(), head = new Uint8Array(await file.slice(0, 512).arrayBuffer()), was = decoder.decode(head.subarray(0, Math.max(head.indexOf(0), 0)));
+			if (file.size <= 4096 || !/^\/store\.sqlite(-wal)?$/.test(was)) continue;
+			const w = await (await to.getFileHandle(as + '.db' + was.slice(13), { create: true })).createWritable();
+			await w.write(file.slice(4096)), await w.close();
+		}
+	}
+	const all = new Set((await indexedDB.databases()).map((d) => d.name)), lines: string[] = [], db = `${name}::matrix-sdk-crypto`;
+	if (!all.has(db)) return true;
+	const read = async (of: string, f: (store: (name: string) => IDBObjectStore | undefined) => Promise<void>) => {
+		const d = await asked_of(indexedDB.open(of));
+		try { await f((n) => (d.objectStoreNames.contains(n) ? d.transaction(n).objectStore(n) : undefined)); } finally { d.close(); }
+	};
+	const line = (kind: string, v: any, flag = false) => {
+		if (Array.isArray(v)) { const o = JSON.parse(decoder.decode(new Uint8Array(v))); v = { ciphertext: b64(new Uint8Array(o.ciphertext)), nonce: b64(new Uint8Array(o.nonce)) }; }   // as it once was
+		if (v?.ciphertext) lines.push(`${kind}\t${+flag}\t${v.ciphertext}\t${v.nonce}`);
+	};
+	await read(`${db}-meta`, async (s) => { const c = await asked_of(s('matrix-sdk-crypto')!.get('store_cipher')); lines.push(`cipher\t0\t${b64(new Uint8Array(c))}\t`); });
+	await read(db, async (s) => {
+		const one = async (store: string, key: string, as: string) => { const o = s(store); if (o) line(as, await asked_of(o.get(key))); };
+		await one('core', 'account', 'account'), await one('core', 'private_identity', 'identity'), await one('backup_keys', 'recovery_key_v1', 'recovery_key_v1'), await one('backup_keys', 'backup_version_v1', 'backup_version_v1');
+		for (const [store, as] of [['devices', 'device'], ['identities', 'identities'], ['session', 'session'], ['withheld_sessions', 'direct_withheld_info']]) { const o = s(store); if (o) for (const v of await asked_of(o.getAll())) line(as, v); }
+		const groups = s('inbound_group_sessions3');
+		if (groups) for (const v of await asked_of(groups.getAll())) line('inbound_group_session', v.pickled_session, !v.needs_backup);
+		const tracked = s('tracked_users');
+		if (tracked) { const users = asked_of(tracked.getAllKeys()), dirty = asked_of(tracked.getAll()); const [who, is] = await Promise.all([users, dirty]); who.forEach((u, i) => lines.push(`tracked_user\t0\t${b64(encoder.encode(JSON.stringify({ user_id: u, dirty: !!is[i] })))}\t`)); }
+	});
+	folders.add('old'), given.set(`old/${name}`, encoder.encode(lines.join('\n') + '\n'));
+	return true;
+}
+async function taken_over(name: string) {
+	given.delete(`old/${name}`);
+	const root = await navigator.storage.getDirectory(), all = await indexedDB.databases();
+	for (const d of all) if (d.name?.startsWith(`${name}::`)) indexedDB.deleteDatabase(d.name);
+	for (const n of [name, `${name}-media`]) await root.getDirectoryHandle('.store').then((d) => d.removeEntry(n, { recursive: true })).catch(() => {});
+}
 
 // ---- the network
 interface Going { stop: AbortController; quiet: number; timer?: ReturnType<typeof setTimeout>; body?: ReadableStreamDefaultReader<Uint8Array>; whole?: Uint8Array }
@@ -157,7 +205,7 @@ function told(ticket: number, bytes: number, length: number, kind: number, messa
 	const w = waiting.get(ticket), or = (p: number) => (p ? text(p) : undefined);
 	waiting.delete(ticket);
 	if (!w) return;
-	if (message) w.no(new EngineError(text(message), or(code), status > 0 ? status : undefined, json(or(body)), !!net, !!cancelled));
+	if (message) console.warn('[engine]', text(message)), w.no(new EngineError(text(message), or(code), status > 0 ? status : undefined, json(or(body)), !!net, !!cancelled));
 	else w.yes({ bytes: length >= 0 ? heap().slice(bytes, bytes + length) : undefined, kind: or(kind) });
 }
 function asks(what: Ask, of = 0, words: (string | undefined)[] = [], n = 0, bytes?: Uint8Array, more?: Uint8Array): Promise<Said> {
@@ -188,7 +236,7 @@ export const abortOAuth = () => tells(Ask.OAuthStop);
 export const loginPassword = async (user: string, password: string, device: string) => void (await asks(Ask.Password, 0, [user, password, device]));
 export async function deleteStores(name: string) {
 	const root = await navigator.storage.getDirectory();
-	for (const at of ['.chat', '.store']) await root.getDirectoryHandle(at).then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});
+	for (const at of ['.engine', '.store']) await root.getDirectoryHandle(at).then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});
 }
 
 export class Feed {
@@ -201,8 +249,10 @@ export class Feed {
 }
 export class Client {
 	private constructor(private at: number, private who: string[]) {}
-	static async open(name: string, _key: Uint8Array, _origin: string) {
-		const [at, ...who] = as_text(await asks(Ask.Open, 0, [name]))!.split('\n');
+	static async open(name: string, key: Uint8Array, _origin: string) {
+		const old = await left(name).catch((e) => { console.warn('[engine] what was left', String(e), (e as Error)?.stack); throw e; });
+		const [at, ...who] = as_text(await asks(Ask.Open, 0, [name, [...key].map((b) => b.toString(16).padStart(2, '0')).join('')]))!.split('\n');
+		if (old) await taken_over(name);
 		return new Client(Number(at), who);
 	}
 	userId() { return this.who[0]; }

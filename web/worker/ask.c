@@ -33,7 +33,12 @@ static void asks(void *of) {
   case OAUTH_DONE: chat_oauth_finish(s[0], told, t); break;
   case OAUTH_STOP: chat_oauth_abort(); break;
   case PASSWORD: chat_password(s[0], s[1], s[2], told, t); break;
-  case OPEN: { static const uint8_t none[32]; chat_open(s[0], none, true, told_open, t); break; }   // the key would lie beside what it opens
+  case OPEN: {
+    uint8_t key[32] = {0};
+    for (int i = 0; s[1] && i < 32 && strlen(s[1]) == 64; i++) { char two[3] = {s[1][2 * i], s[1][2 * i + 1]}; key[i] = (uint8_t)strtoul(two, NULL, 16); }
+    chat_open(s[0], key, true, told_open, t), aza_wipe(key, sizeof key);
+    break;
+  }
   case CLOSE: chat_close(e, told, t); break;
   case LOGOUT: chat_logout(e, s[0], told, t); break;
   case CALL: chat_call(e, s[0], s[1], told, t); break;
