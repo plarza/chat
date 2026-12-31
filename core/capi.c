@@ -175,7 +175,7 @@ void chat_cancel(ChatTicket t) {
 }
 
 void chat_start(void) { ready(); }
-const char *chat_version(void) { return "4.0.0"; }
+const char *chat_version(void) { return "4.0.1"; }
 
 // ---- signing in
 
