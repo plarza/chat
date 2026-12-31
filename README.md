@@ -116,5 +116,5 @@ ios/tests/real.sh                      # and against a homeserver
 ios/scripts/deploy.sh                  # onto the iPhone
 ```
 
-A push to `main` releases the web app by itself. The [push gateway](push/) is a crate of its own. The tests start
+A push to `main` releases the web app by itself. The [push gateway](push/) is C too, one file on TLS and HTTP/2 of our own (`push/make.sh`, `push/test.mjs`). The tests start
 isolated homeservers on `azalab-1` over SSH: see [homeserver.ts](tests/homeserver.ts) for local options.

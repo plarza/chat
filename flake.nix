@@ -7,10 +7,6 @@
       url = "github:nix-community/bun2nix/2.1.2";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    rust-overlay = {
-      url = "github:oxalica/rust-overlay";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
@@ -18,7 +14,6 @@
       self,
       nixpkgs,
       bun2nix,
-      rust-overlay,
     }:
     {
       packages = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
@@ -28,12 +23,6 @@
           inherit (pkgs) lib;
           # What makes WebAssembly: that is the same whichever machine did, so it is this one's own where that is known (`--impure`), and nothing is emulated.
           here = if builtins ? currentSystem then nixpkgs.legacyPackages.${builtins.currentSystem} else pkgs;
-          # The gateway's toolchain (push/rust-toolchain.toml): newer than nixpkgs' own.
-          toolchain = (rust-overlay.lib.mkRustBin { } pkgs).stable."1.100.1".minimal;
-          platform = pkgs.makeRustPlatform {
-            cargo = toolchain;
-            rustc = toolchain;
-          };
           bun = pkgs.callPackage ./nix/bun.nix { };
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
           # Element Call's compressed copies, made ahead of the site: they change only when it is
@@ -197,14 +186,19 @@
           default = lib.makeOverridable site { };
           inherit c ftlc;
           # The push gateway (push/): the homeserver's notifications, on to Apple.
-          push = platform.buildRustPackage {
+          push = pkgs.stdenv.mkDerivation {
             pname = "chat-push";
-            version = self.shortRev or self.dirtyShortRev or "dev";
-            src = ./push;
-            cargoLock.lockFile = ./push/Cargo.lock;
-            postUnpack = "ln -s ${deps} .deps";
-            # nixpkgs asks for the system's AWS-LC, which isn't there: the one in the lock file is built.
-            preBuild = "unset AWS_LC_SYS_USE_SYSTEM";
+            version = "4";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./push/gateway.c
+                ./push/make.sh
+              ];
+            };
+            postPatch = "ln -s ${depsC} .deps; patchShebangs push";
+            buildPhase = "mkdir -p $out/bin; push/make.sh $out/bin/chat-push";
+            dontInstall = true;
             meta.mainProgram = "chat-push";
           };
         }
