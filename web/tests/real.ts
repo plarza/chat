@@ -114,7 +114,8 @@ try {
 	so(await b.sees(/[Vv]oice message/, 16384, 320), 'her voice reached him');
 	await b.shot('voice');
 
-	const said = await b.sees(/Voice message/i, 8192, 320);
+	let said = await b.sees(/Voice message/i, 8192, 320);
+	for (let was: Hot | undefined; said && was?.y !== said.y; await Bun.sleep(256)) was = said, said = await b.sees(/Voice message/i, 8192, 320);   // once it has come to rest
 	if (said) await b.p.mouse.click(said.x + 90, said.y + said.h / 2, { button: 'right' });
 	await Bun.sleep(384), await b.shot('menu');
 	await b.click(/^React ❤/);
