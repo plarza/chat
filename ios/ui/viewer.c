@@ -4,6 +4,7 @@
 // It is looked at in the dark whatever the theme is, as everywhere: black and white here are the room's, not the app's.
 #include "app.h"
 #include "media.h"
+#include "voice.h"
 #include <TargetConditionals.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -118,11 +119,13 @@ static void film_starts(bool again) {
   v.film = az_film(key, false, !heard());
   az_film_speed(v.film, v.speed);
   v.plays = true;
+  if (heard()) voice_pause();
   az_film_play(v.film, true);
 }
 static void film_plays(bool on) {
   if (!v.film) return;
   v.plays = on, v.since = az_time();
+  if (on && heard()) voice_pause();
   az_film_play(v.film, on);
 }
 
@@ -153,7 +156,10 @@ static const float SPEEDS[] = {.5f, 1, 1.25f, 1.5f, 2};
 enum { SPEEDS_N = sizeof SPEEDS / sizeof *SPEEDS, TRACKS = 16 };
 static AzTracks tracks_of;
 static bool sound_in_list;                                    // on a narrow screen a television's button stands in its place
-static void sound_turns(void) { v.quiet = !v.quiet, az_film_quiet(v.film, !heard()); }
+static void sound_turns(void) {
+  v.quiet = !v.quiet, az_film_quiet(v.film, !heard());
+  if (heard() && v.plays) voice_pause();
+}
 static AzChoice track_at(int i) {
   char names[TRACKS][48];
   int on, n = az_film_tracks(v.film, tracks_of, names, TRACKS, &on), k = tracks_of == AZ_WORDS ? i - 1 : i;

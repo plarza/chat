@@ -260,6 +260,7 @@ static void hushed(void) {                                    // whoever played 
   player = nil;
 #if TARGET_OS_IPHONE
   [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
+  [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryAmbient error:NULL];   // else a silent GIF would stop somebody's music
   dispatch_async(dispatch_get_main_queue(), ^{ UIDevice.currentDevice.proximityMonitoringEnabled = NO; });
 #endif
 }
@@ -517,8 +518,8 @@ static void listens_no_more(void) {
   [mic.inputNode removeTapOnBus:0];
   [mic stop];
   mic = nil;
-  [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:NULL];
   [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
+  [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryAmbient error:NULL];
 }
 #else
 // On a Mac there are only tests: a made-up voice, never a microphone.
