@@ -72,7 +72,7 @@ void detail_open(AzPage first, bool head, const char *room, void (*picture)(void
   az_copy_text(d.room, sizeof d.room, room);
   d.thing = ui_touched;
   d.from = head ? FROM_HEAD : d.thing.what == HIT_FACE ? FROM_FACE : d.thing.what == HIT_LINK ? FROM_WORD : FROM_FOOT;
-  if (!finds()) d.from = FROM_FOOT;
+  if (!picture || !finds()) d.from = FROM_FOOT;               // with nobody's picture to travel, it comes from below
   d.names[0] = first.name;
   az_card_open(&d.card);
   az_wake();

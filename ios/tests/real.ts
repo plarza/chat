@@ -1292,7 +1292,7 @@ steps.days = async () => {
 	await part('in one chat, from the calendar', async () => {
 		await leaves(d);
 		await d.say(`go ${first}`);
-		await d.tap('Search');
+		await d.tap('Search messages');
 		await d.say('type pumpkins');
 		await found('in it', ...all);
 		so(!(await d.reads('We sing')), 'nothing of the other chat');

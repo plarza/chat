@@ -346,7 +346,9 @@ void open_room_search(const char *id) {
   at.search = search_new();
   at.sifter.room = at.room;
   at.sifter.changed = sifted;
-  detail_push((AzPage){"Search", draw, NULL, gone, (void *)(uintptr_t)at.is});
+  AzPage page = {"Search", draw, NULL, gone, (void *)(uintptr_t)at.is};
+  if (detail_is_open()) detail_push(page);
+  else detail_open(page, false, id, NULL);                    // from the chat's own head
   az_type_as(FIELD, "", false, AZ_FIELD_SEARCH);
 }
 void roomsearch_act(AzHot h) {

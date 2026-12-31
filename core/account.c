@@ -180,6 +180,8 @@ static void halt(Engine *e) {
   turn_take(e);
   UNTIL(e, MOMENT_MS, !e->doing);
   e->stopped = true, e->closed = true;
+  // An upload has a token of its own, for whoever takes it back; its echo stays, to go when the account is open again.
+  for (size_t i = 0; i < e->sends.count; i++) if (e->sends.items[i]->upload) aza_cancel(e->sends.items[i]->upload->cancel);
   engine_news(e);
   turn_give(e);
   feeds_end(e);
