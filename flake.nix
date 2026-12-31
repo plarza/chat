@@ -109,37 +109,35 @@
                   path = "${o.from}/${at}";
                   filter =
                     path: type:
-                    type == "directory" || lib.any (e: lib.hasSuffix e path) [ ".c" ".h" ".inc" ];
+                    type == "directory" || lib.any (e: lib.hasSuffix e path) [ ".c" ".h" ".inc" ] || lib.hasInfix "/ftlc/" path;
                 }
               } $out/${o.name}/${at}\n"
             ) ours
             + "ln -s ${sqlcipher} $out/sqlcipher; ln -s ${zstd} $out/zstd\n"
           );
-          zig = ''
-            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
-          '';
-          # What isn't ours of the engine, compiled: by far the longest of it, and hardly ever another.
-          compiled = here.stdenv.mkDerivation {
-            pname = "chat-outer";
-            version = "1";
-            src = lib.fileset.toSource {
-              root = ./.;
-              fileset = lib.fileset.unions [
-                ./web/worker/make.sh
-                ./web/worker/cipher.c
-                ./web/shim
-              ];
-            };
-            nativeBuildInputs = [ here.zig ];
-            dontConfigure = true;
-            buildPhase = zig + ''
-              mkdir .deps && ln -s ${sqlcipher} .deps/sqlcipher && ln -s ${zstd} .deps/zstd
-              printf 'exit 0\n' > deps.sh; chmod +x deps.sh; patchShebangs web deps.sh
-              OUTER_ONLY=1 web/worker/make.sh
+          # The compiler of the app and its engine, as ui's engine/ftlc/get.sh has it: its version and sums are read from there.
+          ftlc =
+            let
+              at = builtins.path {
+                name = "ftlc-ours";
+                path = "${(lib.findFirst (o: o.name == "ui") null ours).from}/engine/ftlc";
+              };
+              get = builtins.readFile "${at}/get.sh";
+              find = pattern: builtins.head (builtins.match ".*${pattern}.*" (lib.replaceStrings [ "\n" ] [ " " ] get));
+              version = find "V=([0-9.]+)";
+              host = if here.stdenv.hostPlatform.isAarch64 then "a64-linux" else "x64-linux";
+              have =
+                name: sha256:
+                here.fetchurl {
+                  url = "https://github.com/rysana-os/ftlc/releases/download/${version}/${name}";
+                  inherit sha256;
+                };
+            in
+            here.runCommand "ftlc-${version}" { } ''
+              cp ${have "ftlc-${host}" (find "host=${host} is=([0-9a-f]+)")} release && chmod +x release
+              mkdir src && tar -xzf ${have "ftlc-${version}-src.tar.gz" (find "-src.tar.gz\" ([0-9a-f]+)")} -C src --strip-components 1
+              sh ${at}/build.sh $PWD/release $PWD/src $out
             '';
-            installPhase = "cp -r web/build/core $out";
-            dontFixup = true;
-          };
           # The app and its engine for Chrome (web/make.sh): built anew only when the C is another.
           c = here.stdenv.mkDerivation {
             pname = "chat-c";
@@ -155,13 +153,12 @@
                 ./deps.sh
               ];
             };
-            nativeBuildInputs = [ here.zig ];
+            FTLC = "${ftlc}";
             dontConfigure = true;
             postPatch = "ln -s ${depsC} .deps";
             buildPhase = ''
-              export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
               patchShebangs web deps.sh
-              mkdir -p web/build && cp -r --no-preserve=mode ${compiled} web/build/core && sleep 1 && touch web/build/core/*
+              mkdir -p web/build
               ONLY_C=1 web/make.sh
             '';
             installPhase = "mkdir $out && cp web/build/page.wasm web/build/core.wasm $out/";
@@ -214,7 +211,7 @@
           # every address falling back to index.html. Dependencies come from bun.nix, which must
           # say what bun.lock says: `bun run nix:lock` after changing them.
           default = lib.makeOverridable site { };
-          inherit c;
+          inherit c ftlc;
           # The push gateway (push/): the homeserver's notifications, on to Apple.
           push = platform.buildRustPackage {
             pname = "chat-push";
@@ -237,7 +234,6 @@
         {
           release = pkgs.mkShellNoCC {
             packages = [
-              pkgs.zig
               pkgs.git
               pkgs.curl
               (pkgs.callPackage ./nix/bun.nix { })

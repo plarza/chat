@@ -1,11 +1,10 @@
-// What macOS's C library has and WASI's doesn't; blocks; and work that is done once whoever asked for it has returned (base/task.h, dispatch) without a thread.
+// What macOS's C library has and WASI's doesn't; and work that is done once whoever asked for it has returned (base/task.h), without a thread.
 #include "task.h"
 #ifndef WEB_ENGINE                                            // the engine's worker has these threads too, and nothing to draw
 #include "ui.h"
 #endif
 #include <copyfile.h>
 #include <errno.h>
-#include <dispatch/dispatch.h>
 #include <removefile.h>
 #include <sys/stat.h>
 
@@ -58,30 +57,6 @@ int mkpath_np(const char *path, int mode) {
   struct stat is;
   return mkdir(at, 0700) && stat(at, &is) ? ENOENT : 0;         // as macOS' own: 0, or what went wrong
 }
-
-// ---- blocks: made on the stack, copied to the heap by whoever keeps one
-typedef struct { unsigned long reserved, size; void (*copy)(void *, const void *); void (*drop)(const void *); } Described;
-typedef struct { void *isa; int flags, reserved; void (*run)(void *, ...); Described *is; } Blocked;
-enum { HAS_COPY = 1 << 25, ON_HEAP = 1 << 24, IS_GLOBAL = 1 << 28 };
-void *_NSConcreteStackBlock[32], *_NSConcreteGlobalBlock[32], *_NSConcreteMallocBlock[32];
-void *_Block_copy(const void *of) {
-  const Blocked *b = of;
-  if (!b || b->flags & IS_GLOBAL) return (void *)b;
-  if (b->flags & ON_HEAP) return ((Blocked *)b)->reserved++, (void *)b;
-  Blocked *c = malloc(b->is->size);
-  memcpy(c, b, b->is->size);
-  c->flags |= ON_HEAP, c->reserved = 1, c->isa = _NSConcreteMallocBlock;
-  if (c->flags & HAS_COPY) c->is->copy(c, b);
-  return c;
-}
-void _Block_release(const void *of) {
-  Blocked *b = (void *)of;
-  if (!b || !(b->flags & ON_HEAP) || --b->reserved > 0) return;
-  if (b->flags & HAS_COPY) b->is->drop(b);
-  free(b);
-}
-void _Block_object_assign(void *to, const void *from, const int how) { *(void **)to = how & 7 ? _Block_copy(from) : (void *)from; }
-void _Block_object_dispose(const void *of, const int how) { if (how & 7) _Block_release(of); }
 
 // ---- threads. Each has a stack of its own in here, and Chrome lets C stop in the middle of a call to the page and go on once that has answered (WebAssembly.Suspending).
 // So a "thread" goes on until it waits for something, and only one is at it at any time.
@@ -184,12 +159,6 @@ __attribute__((export_name("web_run"))) void web_run(Work *w) {   // on a stack 
 }
 enum { STACK = 1 << 19 };
 __attribute__((export_name("web_stack"))) char *web_stack(void) { return (char *)aligned_alloc(16, STACK) + STACK; }
-
-static void runs_block(void *of) { dispatch_block_t f = of; f(); _Block_release(f); }
-static AzaPool queues[16] = {[0 ... 15] = {.most = 1}};
-dispatch_queue_t dispatch_queue_create(const char *name, void *how) { static int n; return (dispatch_queue_t)(queues + (n++ & 15)); }
-void dispatch_async(dispatch_queue_t q, dispatch_block_t f) { put((AzaPool *)q, 0, runs_block, _Block_copy(f)); }
-void dispatch_after(dispatch_time_t when, dispatch_queue_t q, dispatch_block_t f) { put((AzaPool *)q, (double)when / 1e6, runs_block, _Block_copy(f)); }
 
 struct AzaThread { AzaWork run; void *of; bool over; };
 struct AzaSignal { bool raised; int waits; };

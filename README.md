@@ -15,11 +15,11 @@ copy on each device. Search works offline for messages the device has already re
 
 ## The web app
 
-[chat.aza.network](https://chat.aza.network), in an up-to-date Chrome. The app is 0.9 MB and its engine 0.8 MB, compressed.
+[chat.aza.network](https://chat.aza.network), in an up-to-date Chrome. The app and its engine are 1 MB each, compressed.
 
 ```sh
 bun install
-bun run build              # needs Zig; the site in build/, for any server of files
+bun run build              # the site in build/, for any server of files; its first run makes the C compiler
 bun run compress           # .br and .gz beside each file
 web/make.sh fake           # with the tests' made-up account and no engine; prints the folder to serve
 bun web/tests/real.ts      # two people on a throwaway homeserver, by mouse and keyboard, in half a minute

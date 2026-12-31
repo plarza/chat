@@ -237,8 +237,10 @@ export default async function init({ module_or_path }: { module_or_path: string 
 	let made: Core;
 	const its = () => made, h = words({ core: its, text: (p: number) => text(p) } as any) as Record<string, unknown>;
 	const imports = { wasi_snapshot_preview1: wasi(its), host: { ...h, soon: start_by, now: () => performance.now(), park: waits(park), unpark, rest: waits(next), ...filing, ...network, told } };
-	const { instance } = await WebAssembly.instantiateStreaming(fetch(module_or_path), imports as any);
-	core = made = instance.exports as Core;
+	const module = await WebAssembly.compileStreaming(fetch(module_or_path));
+	const system = imports.wasi_snapshot_preview1 as Record<string, unknown>;
+	for (const i of WebAssembly.Module.imports(module)) if (i.module === 'wasi_snapshot_preview1') system[i.name] ??= () => 52;   // it isn't here (ENOSYS), and nothing of ours asks
+	core = made = (await WebAssembly.instantiate(module, imports as any)).exports as Core;
 	rest = core.__stack_pointer.value;
 	core._initialize();
 	run = promising(core.web_run);

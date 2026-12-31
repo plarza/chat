@@ -28,8 +28,9 @@ int web_self(void);
 // Round a call to JavaScript that waits (it is `Suspending` there), in a function of its own that isn't inlined: others have their turn meanwhile, on their own stacks.
 int web_leaves(void);
 void web_is_back(int who);
-static inline uint32_t web_stack_now(void) { uint32_t at; __asm__ volatile("global.get __stack_pointer\n\tlocal.set %0" : "=r"(at)); return at; }
-static inline void web_stack_is(uint32_t at) { __asm__ volatile("local.get %0\n\tglobal.set __stack_pointer" : : "r"(at)); }
+void __ftl_wasm_stack_set(void *at);                          // the compiler's own (ui's engine/ftlc/wasm.patch)
+#define web_stack_now() ((uint32_t)(uintptr_t)__builtin_frame_address(0))
+#define web_stack_is(at) __ftl_wasm_stack_set((void *)(uintptr_t)(at))
 #define WEB_WAITS(call) do { int me_ = web_leaves(); uint32_t at_ = web_stack_now(); call; web_stack_is(at_), web_is_back(me_); } while (0)
 int web_mutex_lock(WebMutex *m), web_mutex_unlock(WebMutex *m), web_cond_wait(WebCond *c, WebMutex *m), web_cond_broadcast(WebCond *c), web_cond_wait_for(WebCond *c, WebMutex *m, const struct timespec *most);
 #undef PTHREAD_MUTEX_INITIALIZER
