@@ -1307,7 +1307,7 @@ Machine *machine_open(const char *folder, const uint8_t key[static 32], AzaStr m
   Machine *m = AZA_NEW(Machine);
   bool found = false;
   m->ours = ours, m->me = kept(me), m->device = kept(device);
-  if (!store_open(m, folder, key, &found, p) || (!found && !import_old(m, folder, key, &found, p))) { machine_close(m); return NULL; }
+  if (!store_open(m, folder, key, &found, p) || (!found && ours && !import_old(m, folder, key, &found, p))) { machine_close(m); return NULL; }
   if (!found) pair_curve(&m->own.curve), pair_ed(&m->own.ed), m->dirty.own = true;
   if (!device_of(m, me, device)) {
     AzaArena arena = {0};
@@ -1320,15 +1320,21 @@ Machine *machine_open(const char *folder, const uint8_t key[static 32], AzaStr m
   return m;
 }
 
-void machine_close(Machine *m) {
-  if (!m) return;
-  if (m->store) aza_store_close(m->store);
+// What is read again when it's asked for: people, and the keys with them and of their chats. All of it has to be stored.
+void machine_forget(Machine *m) {
   MAP_EACH(k, &m->peers) {
     Sessions *all = k->value;
     for (size_t i = 0; i < all->count; i++) session_free(all->items[i]);
     free(all->items), free(all);
   }
-  map_free(&m->people, person_free), map_free(&m->groups, group_free), map_free(&m->peers, NULL), map_free(&m->rooms, outbound_free), map_free(&m->tracked, free), map_free(&m->failed, free);
+  map_free(&m->people, person_free), map_free(&m->groups, group_free), map_free(&m->peers, NULL);
+}
+
+void machine_close(Machine *m) {
+  if (!m) return;
+  if (m->store) aza_store_close(m->store);
+  machine_forget(m);
+  map_free(&m->rooms, outbound_free), map_free(&m->tracked, free), map_free(&m->failed, free);
   map_free(&m->claims, NULL), map_free(&m->wedged, NULL), map_free(&m->asked_claim, NULL), map_free(&m->asked_us, free);
   for (size_t i = 0; i < m->posts.count; i++) { Post *q = &m->posts.items[i]; free((char *)q->id.at), free((char *)q->type.at), free((char *)q->room.at), free((char *)q->body.at); }
   for (size_t i = 0; i < m->wanted.count; i++) free((char *)m->wanted.items[i].id.at), free((char *)m->wanted.items[i].name.at);

@@ -118,6 +118,7 @@ typedef struct Machine {
 Machine *machine_open(const char *folder, const uint8_t key[static 32], AzaStr me, AzaStr device, bool ours, Problem *p);
 void machine_close(Machine *m);
 void machine_save(Machine *m);  // everything that changed, as one
+void machine_forget(Machine *m);
 void machine_upload_again(Machine *m);
 
 // ---- its days

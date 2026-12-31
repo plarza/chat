@@ -103,17 +103,26 @@ static const AzaJson *value(Old *o, AzaArena *arena, sqlite3_stmt *q, int column
   return v;
 }
 
+// A notification extension has 24 MB for everything, and an old account many thousands of keys: so many are held at a time.
+enum { BATCH = 1024 };
+static void put_away(Machine *m) {
+  machine_save(m);
+  if (!m->dirty.groups.count && !m->dirty.sessions.count && !m->dirty.devices.count && !m->dirty.identities.count) machine_forget(m);
+}
+
 static void each(Old *o, const char *sql, void (*with)(Machine *m, const AzaJson *v, sqlite3_stmt *q), Machine *m) {
   sqlite3_stmt *q;
   if (sqlite3_prepare_v2(o->db, sql, -1, &q, NULL) != SQLITE_OK) return;  // a table it hadn't yet
-  size_t unread = 0;
+  size_t unread = 0, read = 0;
   while (sqlite3_step(q) == SQLITE_ROW) {
     AzaArena arena = {0};
     const AzaJson *v = value(o, &arena, q, 0);
     if (v) with(m, v, q);
     else unread++;
-    aza_arena_free(&arena);
+    aza_arena_wipe(&arena);
+    if (++read % BATCH == 0) put_away(m);
   }
+  put_away(m);
   if (unread) aza_log("%zu of the old keys didn't read: %s", unread, sql);
   sqlite3_finalize(q);
 }
@@ -276,13 +285,15 @@ bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bo
   const AzaJson *own = good ? named(&o, &arena, "account") : NULL;
   if (own && (good = take_own(m, own))) {
     *found = true;
+    // The device's own keys are stored last: a takeover that was cut off is one that never was, and begins anew.
+    m->dirty.own = false;
     const AzaJson *private = named(&o, &arena, "identity"), *backup = named(&o, &arena, "recovery_key_v1"), *version = named(&o, &arena, "backup_version_v1");
     if (private) take_private(m, private);
     AzaStr v = aza_json_str(version);
     if (v.at && ((aza_json_get(backup, "inner") && pickle_bytes(aza_json_get(backup, "inner"), m->backup.key, 32)) || pickle_bytes(backup, m->backup.key, 32) || base64_exactly(aza_json_str(backup), m->backup.key, 32))) m->backup.has = m->dirty.backup = true, m->backup.version = kept(v);
     each(&o, "SELECT data FROM device", take_device, m), each(&o, "SELECT data FROM identity", take_identity, m), each(&o, "SELECT data FROM session", take_session, m);
     each(&o, "SELECT data, backed_up FROM inbound_group_session", take_group, m), each(&o, "SELECT data FROM tracked_user", take_tracked, m), each(&o, "SELECT data FROM direct_withheld_info", take_withheld, m);
-    aza_log("the old engine's keys: %zu of chats, %zu people", m->groups.count, m->people.count);
+    m->dirty.own = true, aza_log("the old engine's keys were taken over");
   }
   if (!good) problem(p, STORE, "The keys of the app before this one don't read");
   if (keys.at) aza_wipe(keys.at, keys.length);
