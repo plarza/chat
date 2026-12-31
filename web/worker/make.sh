@@ -1,0 +1,17 @@
+#!/bin/sh
+# The engine (core/) as the worker's module: web/build/core.wasm. web/worker/make.sh
+set -eu
+cd "$(dirname "$0")/../.."; ./deps.sh; P=.deps/protocol/c O=web/build/core; mkdir -p "$O"
+CIPHER=.deps/sqlcipher/sqlcipher ZSTD=.deps/zstd/zstd/lib
+export O FLAGS="-target wasm32-wasi -std=gnu23 -O3 -msimd128 -mbulk-memory -fblocks -DWEB_ENGINE -Wno-everything -Iweb/shim -include web/shim/web.h -I$P/base -I$CIPHER -I$ZSTD"
+# SQLite without its cipher: the key would lie beside the file. Its own files are files.c's.
+export OUTER="-target wasm32-wasi -O3 -msimd128 -mbulk-memory -w -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_STAT4 -DSQLITE_OMIT_LOAD_EXTENSION
+  -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_USE_ALLOCA -DZSTD_DISABLE_ASM"
+all=$(ls core/*.c $P/base/base.c $P/base/json.c $P/base/snap.c $P/base/unicode.c $P/store/*.c $P/crypto/sha2.c $P/crypto/aes.c $P/crypto/curve25519.c web/system.c web/cf.c web/worker/*.c)
+newest=$(ls -t core/*.h core/*.inc web/shim/*.h web/shim/*/*.h $P/*/*.h web/worker/make.sh | head -1); export newest
+one='o="$O/$(echo "$1" | tr / -).o"; [ "$o" -nt "$1" ] && [ "$o" -nt "$newest" ] || zig cc $HOW -c "$1" -o "$o" 2>"$o.log" || { rm -f "$o"; grep -m6 error: "$o.log" >&2; exit 255; }'
+{ echo "$CIPHER/sqlcipher.c"; ls "$ZSTD"/common/*.c "$ZSTD"/compress/*.c "$ZSTD"/decompress/*.c "$ZSTD"/dictBuilder/*.c | grep -v mt_compress; } > "$O/outer.txt"
+newest=deps.sh HOW="$OUTER" xargs -P 8 -n 1 sh -c "$one" _ < "$O/outer.txt"
+echo "$all" | HOW="$FLAGS" xargs -P 8 -n 1 sh -c "$one" _
+zig cc -target wasm32-wasi -mexec-model=reactor -O3 -s -Wl,--export=__stack_pointer $( { echo "$all"; cat "$O/outer.txt"; } | tr / - | sed "s|^|$O/|; s|$|.o|") -o web/build/core.wasm
+ls -l web/build/core.wasm | awk '{print $5, $9}'

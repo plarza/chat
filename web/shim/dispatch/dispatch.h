@@ -20,3 +20,4 @@ void dispatch_after(dispatch_time_t when, dispatch_queue_t q, dispatch_block_t f
 #define dispatch_group_enter(g) ((void)(g))
 #define dispatch_group_leave(g) ((void)(g))
 #define dispatch_group_wait(g, t) 0
+#define dispatch_once_f(once, of, f) do { if (!*(once)) *(once) = 1, (f)(of); } while (0)

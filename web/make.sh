@@ -1,6 +1,6 @@
 #!/bin/sh
 # Chat for Chrome: every file of the iPhone app's C, as it is, with what the phone does by itself done by the page (host.c, host.js, page.ts, cf.c, system.c, shim/). Prints the folder to serve.
-#   web/make.sh          with the engine (engine.c, engine.ts, src/lib/worker)
+#   web/make.sh          with the engine (engine.c, engine.ts, src/lib/worker, and in there core/ as core.ts and worker/ have it)
 #   web/make.sh fake     with the tests' made-up account
 set -eu
 cd "$(dirname "$0")/../ios"; E=../.deps/ui/engine B=../.deps/protocol/c/base K=${1:-page} O=../web/build/objects-${1:-page}; mkdir -p "$O"
@@ -11,4 +11,5 @@ all=$(ls ui/*.c core/*.c host/opens.c host/qr_read.c "$B"/*.c "$E"/src/*.c "$E"/
 echo "$all" | xargs -P 8 -I{} sh -c '
   o="$O/$(basename "$(dirname "{}")")-$(basename "{}").o"; zig cc $FLAGS -c "{}" -o "$o" 2>"$o.log" || { grep -m3 error: "$o.log" >&2; exit 255; }'
 zig cc -target wasm32-wasi -mexec-model=reactor -O2 -s -Wl,--export=__stack_pointer $(echo "$all" | while read -r f; do echo "$O/$(basename "$(dirname "$f")")-$(basename "$f").o"; done) -o "../web/build/$K.wasm"
+[ "$K" = fake ] || ../web/worker/make.sh >&2
 [ -n "${ONLY_C:-}" ] || ../web/build.sh "$K"                 # ONLY_C=1: only web/build/page.wasm

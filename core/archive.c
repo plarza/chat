@@ -11,6 +11,9 @@
 #include "../.deps/protocol/c/crypto/sha2.h"
 #include "archive_schema.inc"
 #include "pack.h"
+#ifndef STORE_KEY                                              // in a browser it would lie beside the store: there it has none (web/shim)
+#define STORE_KEY(key) (key)
+#endif
 
 // ---- compression
 
@@ -199,7 +202,7 @@ void archive_steps(AzaBuf out[static 4]) {
 }
 
 static AzaStore *open_media(const char *path, const char *step, const uint8_t *key) {
-  AzaStoreOptions o = {.path = path, .migrations = &step, .migration_count = 1, .key = key, .writer_cache = 1024, .reader_cache = 1024};
+  AzaStoreOptions o = {.path = path, .migrations = &step, .migration_count = 1, .key = STORE_KEY(key), .writer_cache = 1024, .reader_cache = 1024};
   AzaStore *s = aza_store_open(&o);
   AzaError error = {0};
   if (aza_store_ready(s, &error)) return s;
@@ -233,7 +236,7 @@ Archive *archive_open(const char *folder, const uint8_t key[static 32], AzaError
   archive_steps(steps);
   const char *all[] = {steps[0].at, steps[1].at, steps[2].at};
   snprintf(path, sizeof path, "%s/chat.db", folder);
-  a->db = aza_store_open(&(AzaStoreOptions){.path = path, .migrations = all, .migration_count = 3, .key = key, .writer_cache = 1 << 14, .reader_cache = 1 << 12});
+  a->db = aza_store_open(&(AzaStoreOptions){.path = path, .migrations = all, .migration_count = 3, .key = STORE_KEY(key), .writer_cache = 1 << 14, .reader_cache = 1 << 12});
   bool good = aza_store_ready(a->db, error) && aza_read(a->db, NULL, read_dictionary, a, error) && pages_form(a, error);
   snprintf(path, sizeof path, "%s/media.db", folder);
   if (good) a->media = open_media(path, steps[3].at, key), good = a->media || aza_fail(error, AZA_FAILED, "the pictures don't open");

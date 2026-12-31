@@ -6,6 +6,9 @@
 #include "../.deps/protocol/c/crypto/curve25519.h"
 #include "base64.h"
 #include "machine.h"
+#ifndef STORE_KEY                                              // in a browser it would lie beside the store: there it has none (web/shim)
+#define STORE_KEY(key) (key)
+#endif
 
 static const char *const STEPS[] = {
   "CREATE TABLE own (k TEXT PRIMARY KEY, v BLOB NOT NULL) STRICT, WITHOUT ROWID;"
@@ -384,7 +387,7 @@ void store_none_backed(Machine *m) { if (m->ours) aza_write(m->store, reset_back
 bool store_open(Machine *m, const char *folder, const uint8_t key[static 32], bool *found, Problem *p) {
   AzaArena arena = {0};
   AzaStr path = folder ? CAT(&arena, aza_str(folder), S("/keys.db")) : AZA_NONE;  // none: in memory, for the tests
-  m->store = aza_store_open(&(AzaStoreOptions){.path = path.at, .migrations = STEPS, .migration_count = sizeof STEPS / sizeof *STEPS, .key = folder ? key : NULL, .writer_cache = 1024, .reader_cache = 1024});
+  m->store = aza_store_open(&(AzaStoreOptions){.path = path.at, .migrations = STEPS, .migration_count = sizeof STEPS / sizeof *STEPS, .key = folder ? STORE_KEY(key) : NULL, .writer_cache = 1024, .reader_cache = 1024});
   AzaError error = {0};
   Look l = {.m = m};
   bool good = (aza_store_ready(m->store, &error) && aza_read(m->store, NULL, read_all, &l, &error)) || problem_of(p, &error);

@@ -1,7 +1,10 @@
 // What macOS's C library has and WASI's doesn't; blocks; and work that is done once whoever asked for it has returned (base/task.h, dispatch) without a thread.
 #include "task.h"
+#ifndef WEB_ENGINE                                            // the engine's worker has these threads too, and nothing to draw
 #include "ui.h"
+#endif
 #include <copyfile.h>
+#include <errno.h>
 #include <dispatch/dispatch.h>
 #include <removefile.h>
 #include <sys/stat.h>
@@ -32,12 +35,28 @@ int copyfile(const char *from, const char *to, void *state, uint32_t how) {
 }
 int removefile(const char *path, void *state, uint32_t how) { return remove(path); }
 
+int mergesort(void *of, size_t n, size_t size, int (*order)(const void *, const void *)) {   // what is alike stays in the order it was in
+  if (n < 2) return 0;
+  char *at = of, *all = malloc(n * size), *out = all;
+  size_t half = n / 2;
+  mergesort(at, half, size, order), mergesort(at + half * size, n - half, size, order);
+  char *a = at, *a_end = at + half * size, *b = a_end, *b_end = at + n * size;
+  while (a < a_end || b < b_end) {
+    bool first = b == b_end || (a < a_end && order(a, b) <= 0);
+    memcpy(out, first ? a : b, size), out += size;
+    if (first) a += size; else b += size;
+  }
+  memcpy(at, all, n * size), free(all);
+  return 0;
+}
+
 void tzset(void) {}
 int mkpath_np(const char *path, int mode) {
   char at[1024];
   snprintf(at, sizeof at, "%s", path);
   for (char *s = at + 1; *s; s++) if (*s == '/') *s = 0, mkdir(at, 0700), *s = '/';
-  return mkdir(at, 0700);
+  struct stat is;
+  return mkdir(at, 0700) && stat(at, &is) ? ENOENT : 0;         // as macOS' own: 0, or what went wrong
 }
 
 // ---- blocks: made on the stack, copied to the heap by whoever keeps one
@@ -71,14 +90,16 @@ static int self_;                                             // whose turn it i
 static double turn_from;
 int web_self(void) { return self_ ? self_ : 1; }
 __attribute__((export_name("web_be"))) void web_be(int who) { self_ = who; }
-static inline uint32_t stack_now(void) { uint32_t at; __asm__ volatile("global.get __stack_pointer\n\tlocal.set %0" : "=r"(at)); return at; }
-static inline void stack_is(uint32_t at) { __asm__ volatile("local.get %0\n\tglobal.set __stack_pointer" : : "r"(at)); }
-// Round every call that waits: others had their turn meanwhile, on their own stacks.
-#define WAITS(call) do { int me_ = self_; uint32_t at_ = stack_now(); call; stack_is(at_); self_ = me_, turn_from = js_now(); } while (0)
+int web_leaves(void) { return self_; }
+void web_is_back(int who) { self_ = who, turn_from = js_now(); }
+#define WAITS WEB_WAITS
 __attribute__((noinline)) static void parks(const void *at, double ms) { WAITS(js_park(at, ms)); }
 __attribute__((noinline)) static void rests(void) { WAITS(js_rest()); }
 
 int web_mutex_lock(WebMutex *m) {
+#ifdef WEB_ENGINE
+  if (self_ > 1 && js_now() - turn_from > 8) rests();         // messages from the tabs, and the network, come in between
+#endif
   while (m->by) {
     if (!self_) return fprintf(stderr, "an event had to wait for a lock\n"), 1;
     m->waits++, parks(m, -1), m->waits--;
@@ -96,11 +117,18 @@ int web_cond_wait(WebCond *c, WebMutex *m) {
   c->waits++, parks(c, -1), c->waits--;
   return web_mutex_lock(m);
 }
+int web_cond_wait_for(WebCond *c, WebMutex *m, const struct timespec *most) {
+  if (!self_) return 1;
+  web_mutex_unlock(m);
+  c->waits++, parks(c, (double)most->tv_sec * 1e3 + (double)most->tv_nsec / 1e6), c->waits--;
+  return web_mutex_lock(m);
+}
 int web_cond_broadcast(WebCond *c) {
   if (c->waits) js_unpark(c);
   return 0;
 }
 
+#ifndef WEB_ENGINE
 // The engine's lock. Events come between threads that have it: the page asks web_busy first.
 static struct { int by, deep, waits; } big;
 void az_lock(void) {
@@ -120,13 +148,15 @@ void az_unlock(void) {
 }
 bool az_locked(void) { return big.deep && big.by == web_self(); }
 __attribute__((export_name("web_busy"))) int web_busy(void) { return big.deep; }
+#endif
 
-struct AzaPool { bool closed; uint32_t most, runs; };
+struct AzaPool { bool closed; uint32_t most, runs, left; int waits; };   // `left`: to be done, or at it
 typedef struct Work { struct Work *next; double at; uint64_t turn; AzaWork run; void *context; AzaPool *pool; } Work;
 static Work *first;
 static void put(AzaPool *pool, double ms, AzaWork run, void *context) {   // by when it is due, and else as it came
   Work *w = malloc(sizeof *w), **to = &first;
   *w = (Work){.at = js_now() + ms, .run = run, .context = context, .pool = pool};
+  if (pool) pool->left++;
   while (*to && (*to)->at <= w->at) to = &(*to)->next;
   w->next = *to, *to = w;
   js_soon(ms);
@@ -147,7 +177,7 @@ __attribute__((export_name("web_run"))) void web_run(Work *w) {   // on a stack 
   self_ = last = last >= INT32_MAX - 1 ? 2 : last + 1;        // 1 is whoever draws
   turn_from = js_now();
   w->run(w->context);
-  if (w->pool) w->pool->runs--;
+  if (w->pool && (w->pool->runs--, !--w->pool->left) && w->pool->waits) js_unpark(w->pool);
   free(w);
   self_ = 0;
   if (first) js_soon(0);                                      // it may have waited for this one
@@ -166,8 +196,19 @@ struct AzaSignal { bool raised; int waits; };
 AzaPool *aza_pool_new(const char *name, uint32_t most) { AzaPool *p = calloc(1, sizeof *p); return p->most = most, p; }
 bool aza_run(AzaPool *p, AzaWork work, void *context) { return aza_run_later(p, 0, work, context); }
 bool aza_run_later(AzaPool *p, uint32_t ms, AzaWork work, void *context) { return p->closed ? false : (put(p, ms, work, context), true); }
-void aza_pool_stop(AzaPool *p) { p->closed = true; }
-void aza_pool_close(AzaPool *p) { p->closed = true; }
+void aza_pool_stop(AzaPool *p) {                              // what was for later is done now
+  p->closed = true;
+  Work *now = NULL, **last = &now;
+  for (Work **at = &first; *at;) {
+    Work *w = *at;
+    if (w->pool != p || w->at <= js_now()) { at = &w->next; continue; }
+    *at = w->next, w->next = NULL, w->at = 0, *last = w, last = &w->next;
+  }
+  if (now) *last = first, first = now;
+  if (p->left) js_soon(0);
+  while (p->left && self_) p->waits++, parks(p, -1), p->waits--;
+}
+void aza_pool_close(AzaPool *p) { if (p) aza_pool_stop(p), self_ ? free(p) : (void)0; }
 void aza_together(AzaPool *p, const AzaWork *work, void *const *contexts, size_t count) { for (size_t i = 0; i < count; i++) work[i](contexts[i]); }
 AzaSignal *aza_signal_new(void) { return calloc(1, sizeof(AzaSignal)); }
 void aza_signal_free(AzaSignal *s) { free(s); }
@@ -219,6 +260,7 @@ int web_thread(pthread_t *t, const pthread_attr_t *how, void *(*run)(void *), vo
   return put(NULL, 0, starts, s), 0;
 }
 
+#ifndef WEB_ENGINE
 // Everything the page asks that takes a while to answer: the engine's store (engine.c).
 JS_CALL(read) uint8_t *js_read(int what, const char *json, uint32_t *length);
 __attribute__((noinline)) uint8_t *web_read(int what, const char *json, uint32_t *length) {   // from malloc. NULL: there is none, or an event asked, which can't wait
@@ -234,3 +276,4 @@ __attribute__((noinline)) uint8_t *web_http(const char *url, uint32_t *length, i
   if (self_) WAITS(out = js_http(url, length, status));
   return out;
 }
+#endif
