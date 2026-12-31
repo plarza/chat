@@ -431,24 +431,33 @@ static float foot(Make *b, Rect r, float y, float left) {
   char s[96] = "";
   if (m->mine && m->sending) snprintf(s, sizeof s, m->gone >= 0 ? "Sending %d%%" : "Sending", (int)lround(m->gone * 100));
   else if (m->mine && l->latest_mine && !m->failed) {
-    const char *a = m->reader_count > 0 ? m->readers[0].name : NULL, *z = m->reader_count > 1 ? m->readers[1].name : NULL;
     if (!l->seen) az_copy_text(s, sizeof s, "Sent");
-    else if (l->dm) az_copy_text(s, sizeof s, "Seen");
-    else if (l->seen == 1 && a && *a && strlen(a) < 24) snprintf(s, sizeof s, "Seen by %s", a);
-    else if (l->seen == 2 && a && *a && z && *z && strlen(a) + strlen(z) < 32) snprintf(s, sizeof s, "Seen by %s and %s", a, z);
-    else snprintf(s, sizeof s, "Seen by %d", l->seen);
   }
+  // "Sent" and the faces of who has seen it take the same room: nothing moves when somebody has.
+  float tall = maxf(ceilf(grown(b, 11) * 1.194f), 18);
   if (*s) {
     Bit *p = text(b, 0, y + 4, s, (Style){11, 600, C_SUBTLE, .lines = 1}, 200);
-    float w = p->w, h = p->h;
+    float w = p->w, h = m->mine && l->latest_mine ? tall : p->h;
+    p->y += (h - p->h) / 2;
     p->x = b->k.rows ? left + PAD : maxf(r.x + r.w - w - UNDER_IT, MARGIN);                          // clear of the tail
-    if (l->seen) hot(b, HIT_READERS, p->x, y + 4, w, h);
     y += 4 + h;
   }
+  // Who has seen your last one stands under it: when each did, a touch says.
+  float saw = 0;
+  if (m->mine && l->latest_mine && !m->sending && !m->failed && l->seen && l->typing_count) {
+    int from = b->n;
+    for (int i = l->typing_count; i--;) put(b, P_FACE, 0, (float)i * 13, 0, 18, 18)->n = (uint8_t)i;   // the last who did lies on top, in front
+    saw = (float)(l->typing_count - 1) * 13 + 18;
+    if (l->seen > l->typing_count) saw += 4 + text(b, saw + 4, 2, say("+%d", l->seen - l->typing_count), (Style){11, 600, C_SUBTLE, .lines = 1}, 60)->w;
+    hot(b, HIT_READERS, -10, -6, saw + 20, 34);
+    shift(b, from, b->n, b->k.rows ? left + PAD : maxf(r.x + r.w - saw - UNDER_IT, MARGIN), y + 4 + (tall - 18) / 2);
+    if (!m->edited) y += 4 + tall;
+  }
   if (m->edited) {
-    Bit *p = text(b, 0, y + 4, "Edited", (Style){11, 600, C_SUBTLE, .lines = 1}, 120);
-    p->x = b->mine ? r.x + r.w - p->w - UNDER_IT : left + PAD;
-    if (*s) p->y = y - p->h, p->x -= b->at[b->n - 2].kind == P_HOT ? b->at[b->n - 3].w + 8 : b->at[b->n - 2].w + 8; else y += 4 + p->h;
+    Bit *p = text(b, 0, y + (saw > 0 ? 7 : 4), "Edited", (Style){11, 600, C_SUBTLE, .lines = 1}, 120);
+    p->x = b->mine ? r.x + r.w - p->w - UNDER_IT - (saw > 0 ? saw + 8 : 0) : left + PAD;
+    if (saw > 0) p->y = y + 4 + (tall - p->h) / 2, y += 4 + tall; else
+    if (*s) p->y = y - (m->mine && l->latest_mine ? (tall + p->h) / 2 : p->h), p->x -= b->at[b->n - 2].kind == P_HOT ? b->at[b->n - 3].w + 8 : b->at[b->n - 2].w + 8; else y += 4 + p->h;
   }
   int readers = l->latest_mine ? 0 : m->reader_count < READERS ? m->reader_count : READERS, from = b->n;
   if (!readers) return y;
@@ -482,36 +491,35 @@ static void put_pill(Make *b, const Pill *p, int i, float x, float y, float h) {
   put(b, P_WORDS, C_FG, x + in, y + (h - size.y) / 2, size.x, size.y)->words = p->said;
 }
 
-// One beside the other, and on to the next line; under yours they end where it ends.
-static Vec2 pills_put(Make *b, float most, bool ends) {
+// One beside the other, and on to the next line.
+enum { OVER = 8 };                                            // so far they reach into what they are given to
+static Vec2 pills_put(Make *b, float most) {
   const Message *m = b->m;
   float h = maxf(30, grown(b, 17) + 13), used = 0, y = 0, widest = 0;
-  int line = b->n;
   for (int i = 0; i < m->reaction_count && i < 256; i++) {
     Pill p = pill(b, m->reactions + i);
-    if (used > 0 && used + p.w > most) {
-      if (ends) shift(b, line, b->n, most - used + 4, 0);
-      used = 0, y += h + 4, line = b->n;
-    }
+    if (used > 0 && used + p.w > most) used = 0, y += h + 4;
     put_pill(b, &p, i, used, y, h);
     used += p.w + 4, widest = maxf(widest, used - 4);
   }
-  if (ends) shift(b, line, b->n, most - used + 4, 0);
-  return (Vec2){ends ? most : widest, y + h};
+  return (Vec2){widest, y + h};
 }
 
 // What hangs under it: the reactions of what has no bubble, the thread that began with it, and that it didn't go.
 static float under(Make *b, Rect r, float left, float most) {
   const Message *m = b->m;
   bool mine = b->mine, rows = b->k.rows;
-  float right = b->k.width - MARGIN, y = r.y + r.h;
+  float right = b->k.width - MARGIN, y = r.y + r.h, beside = 0;
   if (m->reaction_count > 0) {
+    // At its left foot, over its edge, and further in where the tail is.
     int from = b->n;
-    float room = rows ? most - 8 : most;
-    Vec2 has = pills_put(b, room, mine);
-    y += rows || !b->l->tail ? 4 : 9;                         // clear of the tail
-    shift(b, from, b->n, rows ? left + PAD : mine ? r.x + r.w - room : left, y);
+    float x = rows ? left + PAD : r.x + (mine ? 10 : 24);
+    Vec2 has = pills_put(b, rows ? most - 8 : most - 24);
+    y += rows ? 4 : -OVER;
+    shift(b, from, b->n, x, y);
     y += has.y + (rows ? 2 : 0);
+    // What stands under yours at the right goes beside them where there is room for whatever it may come to say.
+    if (mine && !rows && !m->failed && !m->thread_count && x + has.x + (m->edited ? 176 : 128) <= r.x + r.w) beside = y, y = r.y + r.h;
   }
   if (m->thread_count > 0 && !b->l->in_thread) {
     y += 2;
@@ -535,7 +543,7 @@ static float under(Make *b, Rect r, float left, float most) {
     shift(b, from, b->n, mine ? right - 6 - w : left + PAD, y);
     return y + h;
   }
-  return foot(b, r, y, left);
+  return maxf(foot(b, r, y, left), beside);
 }
 
 // ---- lines
@@ -557,14 +565,16 @@ static Laid bubbled(Make *b) {
     Piece q = quote(b, most - SIDE - 6);
     float x = b->mine ? width - MARGIN - q.w : left + SIDE + 6;
     shift(b, from, b->n, x, y + 1);
-    put(b, P_FACE, 0, x - SIDE - 6, y + 1 + q.h - SIDE, SIDE, SIDE)->n = FACE_QUOTED;
+    bool still = b->m->reply->still != NULL;
+    put(b, P_FACE, 0, x - SIDE - 6, y + 1 + q.h - SIDE - (still ? 0 : (30 - SIDE) / 2.f), SIDE, SIDE)->n = FACE_QUOTED;   // 30: a quote of one line
     y += q.h + 1 + 4;
   }
   Laid out = {.from = b->n};
   out.lift = frame(b, most, left, y, &out.round);
   out.to = b->n;
   if (faces && l->tail) {
-    float at = out.lift.y + out.lift.h - FACE;
+    // Level with the last line of what is said, so that beside a single one both have the same middle; beside a picture alone, with its foot.
+    float one = grown(b, 17) * 1.194f + 20, at = out.lift.y + out.lift.h - FACE - (is_bare(b->m) || (is_picture(b->m) && !(b->m->text && *b->m->text)) ? 0 : maxf((minf(one, out.lift.h) - FACE) / 2, 0));
     put(b, P_FACE, 0, MARGIN, at, FACE, FACE)->n = FACE_SENDER;
     hot(b, HIT_FACE, MARGIN, at, FACE, FACE);
   }
@@ -649,7 +659,7 @@ static float between(Make *b) {
       (void)who;
       float left = rows ? ROWS_LEFT : MARGIN + FACE + 8, y = 8, h = 37;
       float start = MARGIN;
-      for (int i = 0; i < faces; i++) put(b, P_FACE, 0, start + i * 9, y + h - FACE + i * 0, FACE, FACE)->n = (uint8_t)i;
+      for (int i = 0; i < faces; i++) put(b, P_FACE, 0, start + i * 9, y + (h - FACE) / 2.f, FACE, FACE)->n = (uint8_t)i;
       left += (faces > 1 ? faces - 1 : 0) * 9;
       Bit *box = put(b, P_BOX, C_BUBBLE, left, y, 60, h);
       memset(box->round, 19, 4), box->n = 1;
@@ -841,10 +851,10 @@ static void draw_face(const Bubble *b, const Bit *p, Rect r, float alpha, int n)
   if (p->n == FACE_QUOTED) { const Quote *q = l->item->m.reply; face = q->face, name = q->name, who = q->who ? q->who : "?"; }
   else if (p->n == FACE_SENDER) face = l->item->m.face, name = l->item->m.name, who = l->item->m.who, alpha *= 1 - .3f * pressed(HIT_FACE, n, r);
   else {
-    const Reader *one = p->n == FACE_THREAD ? &l->item->m.thread_who : l->kind == LINE_TYPING ? l->typing + p->n : l->item->m.readers + p->n;
+    const Reader *one = p->n == FACE_THREAD ? &l->item->m.thread_who : l->kind == LINE_TYPING || l->latest_mine ? l->typing + p->n : l->item->m.readers + p->n;
     face = one->face, name = one->name, who = one->who;
   }
-  if (l->kind == LINE_TYPING && p->n) az_fill((Rect){r.x - 1.5f, r.y - 1.5f, r.w + 3, r.h + 3}, r.w, fade(theme.main, alpha));   // they lie over each other, and are seen through
+  if (p->n < READERS && (l->kind == LINE_TYPING ? p->n > 0 : l->typing_count > p->n + 1)) az_fill((Rect){r.x - 1.5f, r.y - 1.5f, r.w + 3, r.h + 3}, r.w, fade(theme.main, alpha));   // they lie over each other, and are seen through
   avatar(r, face, name && *name ? name : who, who, alpha);
 }
 
@@ -878,6 +888,7 @@ static void draw_pill(const Bubble *b, const Bit *p, Rect r, float alpha, int n)
   float in = pressed(HIT_REACTION, n, r), pop = popped(&b->line->item->m, e), by = 1 - .06f * in;
   int card = pop != 1 ? az_card_begin() : -1;                 // all of it as one: letters set anew at each size would shiver
   Rect at = {r.x + r.w * (1 - by) / 2, r.y + r.h * (1 - by) / 2, r.w * by, r.h * by};
+  if (!b->k.rows) az_fill((Rect){at.x - 2, at.y - 2, at.w + 4, at.h + 4}, at.h / 2 + 2, fade(theme.main, alpha));   // parts them from what they lie over
   az_fill(at, at.h / 2, fade(e->mine ? mix(theme.theirs, theme.dark ? .30f : .18f, theme.accent) : theme.theirs, alpha));
   if (e->mine) az_stroke(at, at.h / 2, 1.5f, fade(theme.accent, alpha));
   Vec2 size = p->words ? az_rich_size(p->words) : (Vec2){};

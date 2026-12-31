@@ -101,7 +101,8 @@
                 ./ios/ui
                 ./ios/host
                 ./web
-                ./core/include
+                ./core
+                ./deps.sh
               ];
             };
             nativeBuildInputs = [ pkgs.zig ];

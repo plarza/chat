@@ -7,6 +7,7 @@ enum {
   TOGETHER = 300 * 1000,                                      // said within so long of the one before by the same person: it goes on from it
   PHOTOS_TOGETHER = 64 * 1000,                                // photos within so long of each other were sent together
   FOLDS_AT = 3,                                               // so many notices are one row
+  SAW = 5,                                                    // the faces under yours
   LINKS_ASKED = 64,                                           // the links of the last so many messages are fetched
 };
 
@@ -55,7 +56,7 @@ static void line_ends(void *snap) {
 static const Line *line_new(const Line *p) {
   size_t photos = (size_t)p->photo_count * sizeof *p->photos, typing = (size_t)p->typing_count * sizeof *p->typing, each = (size_t)p->each_count * sizeof *p->each, words = p->text ? strlen(p->text) + 1 : 0;
   for (int i = 0; i < p->each_count; i++) words += strlen(p->each[i]) + 1;
-  for (int i = 0; i < p->typing_count; i++) words += strlen(p->typing[i].who) + strlen(p->typing[i].name) + (p->typing[i].face ? strlen(p->typing[i].face) : 0) + 3;
+  for (int i = 0; i < p->typing_count; i++) words += strlen(p->typing[i].who) + (p->typing[i].name ? strlen(p->typing[i].name) : 0) + (p->typing[i].face ? strlen(p->typing[i].face) : 0) + 3;
   Line *l = aza_snap_new(sizeof *l + photos + typing + each + words, line_ends);
   char *at = (char *)(l + 1), *text = at + photos + typing + each;
 #define TEXT(s) ({ const char *s_ = (s), *put_ = NULL; if (s_) { size_t n_ = strlen(s_) + 1; put_ = memcpy(text, s_, n_); text += n_; } put_; })
@@ -100,7 +101,8 @@ typedef struct {
   int64_t hid;                                                // the day of what isn't shown at the end of a page; INT64_MIN: the last one is shown
   const char *me;
   uint64_t mine;                                              // the last of yours
-  int seen;
+  int seen, faces;
+  Reader who_saw[SAW];                                        // the last few of them
   bool thin, live;
   int from_end;                                               // so many messages come after this one
 } Make;
@@ -242,7 +244,7 @@ static Line message_line(Make *k, const Item *i, bool root) {
   }
   for (int n = 0; !m->mine && n < m->mention_count && !l.for_you; n++) l.for_you = same_text(m->mentions[n], k->me);
   l.latest_mine = !root && k->mine == o->key;
-  if (l.latest_mine) l.seen = k->seen;
+  if (l.latest_mine) l.seen = k->seen, l.typing = k->who_saw, l.typing_count = k->faces;
   if (t->previews && o->link_length) {
     bool known;
     l.link = link_about(aza_bytes(m->text + o->link, (size_t)o->link_length), k->live && k->from_end < LINKS_ASKED, &known);
@@ -308,7 +310,7 @@ static void item_put(Make *k, const Item *i, bool beside) {
     AZA_PUSH(&k->photos, i);
     Line n = message_line(k, i, false);
     k->line.highlighted |= n.highlighted, k->line.pinned |= n.pinned, k->line.for_you |= n.for_you, k->line.latest_mine |= n.latest_mine;
-    if (n.seen > k->line.seen) k->line.seen = n.seen;
+    if (n.seen > k->line.seen) k->line.seen = n.seen, k->line.typing = n.typing, k->line.typing_count = n.typing_count;
     k->line.tail = true;                                      // until something goes on from this one
     return;
   }
@@ -347,7 +349,7 @@ const Lines *lines_page(Talk *t, const Content *c, const Lines *was, bool *thin)
 // ---- what is live
 
 static int by_number(const void *a, const void *b) { uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
-// Yours that was sent last, and by how many it was seen: whoever read or said something later read it too.
+// Yours that was sent last, and who has seen it: whoever read or said something later read it too.
 static void yours_put(Make *k, const Items *all) {
   int at = all->count;
   while (at-- > 0) {
@@ -356,16 +358,7 @@ static void yours_put(Make *k, const Items *all) {
   }
   if (at < 0) return;
   k->mine = made(all->of[at])->key;
-  AZA_LIST(uint64_t) who = {};
-  for (int i = at; i < all->count; i++) {
-    const Message *m = &all->of[i]->m;
-    if (all->of[i]->kind != ITEM_MESSAGE) continue;
-    for (int r = 0; r < m->reader_count; r++) AZA_PUSH(&who, hash_of(m->readers[r].who));
-    if (!m->mine) AZA_PUSH(&who, hash_of(m->who));
-  }
-  if (who.count) qsort(who.items, who.count, sizeof *who.items, by_number);
-  for (size_t i = 0; i < who.count; i++) k->seen += !i || who.items[i] != who.items[i - 1];
-  free(who.items);
+  k->faces = items_seen_by(all, all->of[at], k->who_saw, SAW, &k->seen);
 }
 
 static const Item *root_of(Talk *t) {

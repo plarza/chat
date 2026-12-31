@@ -631,13 +631,13 @@ const Item *const *talk_items(const Talk *t, int *count) {
 }
 
 static int latest_first(const void *a, const void *b) { int64_t x = ((const Reader *)a)->at, y = ((const Reader *)b)->at; return x > y ? -1 : x < y; }
-int talk_seen_by(Talk *t, const Item *i, Reader *out, int most) {
-  int at = t->items ? t->items->count : 0, n = 0;
-  while (at-- > 0 && t->items->of[at] != i && made(t->items->of[at])->key != made(i)->key) {}
+int items_seen_by(const Items *in, const Item *i, Reader *out, int most, int *all_of_them) {
+  int at = in ? in->count : 0, n = 0;
+  while (at-- > 0 && in->of[at] != i && made(in->of[at])->key != made(i)->key) {}
   AZA_LIST(Reader) all = {};
-  for (; at >= 0 && at < t->items->count; at++) {
-    const Message *m = &t->items->of[at]->m;
-    if (t->items->of[at]->kind != ITEM_MESSAGE) continue;
+  for (; at >= 0 && at < in->count; at++) {
+    const Message *m = &in->of[at]->m;
+    if (in->of[at]->kind != ITEM_MESSAGE) continue;
     for (int r = 0; r <= m->reader_count; r++) {              // whoever said something later read it too
       bool said = r == m->reader_count;
       if (said && m->mine) break;
@@ -650,9 +650,11 @@ int talk_seen_by(Talk *t, const Item *i, Reader *out, int most) {
   }
   if (all.count) qsort(all.items, all.count, sizeof *all.items, latest_first);
   for (; n < most && n < (int)all.count; n++) out[n] = all.items[n];
+  if (all_of_them) *all_of_them = (int)all.count;
   free(all.items);
   return n;
 }
+int talk_seen_by(Talk *t, const Item *i, Reader *out, int most) { return items_seen_by(t->items, i, out, most, NULL); }
 
 // ==== read, and typing =============================================================================
 

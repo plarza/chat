@@ -451,8 +451,8 @@ static void draws(float w, float h, Rect safe) {
   }
   how.of = of;
   picture(m, p, &how);
-  // What stands over it comes once the picture is as good as there, and is gone before it leaves: it crosses nothing.
-  float a = clampf(v.shown.at, 0, 1) * ease(v.card.in.at, .9f, 1) * (1 - clampf(away * 8, 0, 1)) * (1 - small);
+  // What stands over it comes once all under it is dark, on its own time, and is gone before it leaves: it crosses nothing.
+  float a = clampf(v.shown.at, 0, 1) * (v.going ? ease(v.card.in.at, .9f, 1) : 1) * (1 - clampf(away * 8, 0, 1)) * (1 - small);
   if (v.going) {                                              // what lies under it can be touched already
     if (a > .004f) chrome_draws(safe, a);
     return az_unmark(mark);
@@ -511,7 +511,7 @@ static bool step(float dt, double t) {
     }
     if (f.ended && !v.chrome && v.plays) v.chrome = true, v.plays = false;
   }
-  v.shown.to = v.chrome;
+  v.shown.to = v.chrome && (v.card.in.at > .985f || v.shown.at > 0 || az_still);
   static bool clock = true;                                   // the phone's, over it: comes and goes with the rest
   if (clock != (v.chrome || v.going)) clock = v.chrome || v.going, host_clock(clock);
   moving |= az_moves(&v.shown, dt, AZ_FEEL_QUICK);
@@ -723,7 +723,7 @@ static bool key(int k) {                                      // to the next pic
 void open_viewer(Talk *t, const Item *i, Rect from, AzCorners round, bool (*where)(void *of, const Item *i, Rect *r), void *of) {
   if (!i || (i->m.said != SAID_IMAGE && i->m.said != SAID_VIDEO)) return;
   shut();
-  az_type_end();
+  az_type_end(), write_focus(false);                          // the keyboard goes as it opens
   v.on = true;
   const char *root = talk_root(t);
   v.talk = talk_open(talk_room(t), root ? TALK_THREAD : TALK_ROOM, root);

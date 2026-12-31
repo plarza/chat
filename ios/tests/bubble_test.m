@@ -300,7 +300,7 @@ static void check(void) {
   message("moves", SAID_TEXT, "Ok", true, &l);
   float before[2];
   for (int i = 0; i < 2; i++) {
-    l->latest_mine = true, l->seen = i;
+    l->latest_mine = true, l->seen = l->typing_count = i, l->typing = &(Reader){.who = "@tobi:x", .name = "tobi"};
     Bubble *b = bubble_new(l, (BubbleLook){false, 402, 1, false});
     before[i] = bubble_high(b), bubble_drop(b);
   }

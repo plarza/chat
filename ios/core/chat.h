@@ -208,7 +208,7 @@ typedef struct {
   const char *text;                                           // of the others: "Yesterday", "3 changes"
   const char *const *each;                                    // LINE_RUN that is open
   int each_count, more;                                       // more: LINE_REPLIES' number
-  const Reader *typing;
+  const Reader *typing;                                       // LINE_TYPING; and for latest_mine the last few who have seen it
   int typing_count;
 } Line;
 bool line_same(const Line *a, const Line *b);

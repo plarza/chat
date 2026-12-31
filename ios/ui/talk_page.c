@@ -68,6 +68,7 @@ struct TalkPage {
   Spring times;                                               // how far all of it is pulled aside to see when each was said, in points
   Spring down, bar, chooses;
   double tapped;
+  Vec2 tapped_at;
   uint64_t tapped_key;
   int64_t day;
   struct { uint64_t key; double since; Rect from; } flight;
@@ -1034,17 +1035,20 @@ static bool where(void *of, const Item *i, Rect *r) {         // of a photo, for
 static void puts_keyboard_away(TalkPage *p) {
   write_focus(false);                                         // the photos in the keyboard's place too
 }
-static void taps(TalkPage *p, Row *q) {
-  const Message *m = q && q->line->item ? &q->line->item->m : NULL;
+static void taps(TalkPage *p, Row *q, float x, float y) {
   double t = az_time();
+  // The first of two puts the keyboard away at once, and the list may move under the second: that one is still for what the first was on.
+  if (p->tapped_key && t - p->tapped < TWICE && hypotf(x - p->tapped_at.x, y - p->tapped_at.y) < 44 && (!q || q->key != p->tapped_key))
+    for (int i = 0; i < ROWS; i++) if (rows[i].line && rows[i].on == p && rows[i].key == p->tapped_key) q = rows + i;
+  const Message *m = q && q->line->item ? &q->line->item->m : NULL;
   if (m && prefs.double_tap && m->event && p->tapped_key == q->key && t - p->tapped < TWICE) {
     p->tapped_key = 0;
     if (m->said == SAID_IMAGE || m->said == SAID_VIDEO || m->said == SAID_STICKER || m->said == SAID_DELETED) return;   // that would open it too: words only
     return reacts(p, q->line->item, reactions[0], q->key);
   }
   p->tapped = t;
-  p->tapped_key = m ? q->key : 0;
-  if (!m || !prefs.double_tap) puts_keyboard_away(p);         // else once it is plain that it was one: the list would move from under the second
+  p->tapped_key = m ? q->key : 0, p->tapped_at = (Vec2){x, y};
+  puts_keyboard_away(p);
 }
 static void reads_who(TalkPage *p, const Line *l) {
   const Message *m = &l->item->m;
@@ -1085,7 +1089,7 @@ static void act(AzHot h, float x, float y) {
   if (h.what == HIT_CHOOSE) return chooses(p, l, chosen_at(p, q->key) < 0);
   if (h.what == HIT_RUN) return talk_unfold(p->talk, l->key), az_felt(AZ_TICK);
   if (h.what == HIT_ROW && l->kind == LINE_DAY) return open_days(p->talk, time_at(p, q->page, 0), went_to_day, p);
-  if (h.what == HIT_ROW || !m) return taps(p, q);
+  if (h.what == HIT_ROW || !m) return taps(p, q, x + p->x, y);
   switch (h.what) {
   case HIT_QUOTE: if (m->reply && m->reply->event) talk_page_go(p, m->reply->event); break;
   case HIT_MEDIA: {
@@ -1445,10 +1449,7 @@ static void draw(void *of, float w, float h, Rect safe) {
     float left = (float)(p->lit_since + FLASHES - t);
     if (left > 0) az_wake_in(left); else put_text(&p->lit, NULL), az_more();
   }
-  if (p->tapped_key && prefs.double_tap) {
-    float left = (float)(p->tapped + TWICE - t);
-    if (left > 0) az_wake_in(left); else p->tapped_key = 0, puts_keyboard_away(p);
-  }
+  if (p->tapped_key && t - p->tapped > TWICE) p->tapped_key = 0;
   bool rests = p->current && p->opened && !az_long_moves(p->list);
   if (rests && t - p->opened_at < 1) rests = false, az_wake_in((float)(p->opened_at + 1 - t));
   if (rests && !p->rests) aza_raise(work);

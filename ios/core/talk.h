@@ -24,6 +24,7 @@ static inline bool same_text(const char *a, const char *b) { return a == b || (a
 typedef struct { uint64_t user; const char *name, *face; } Known;
 typedef struct { int count; Known *of; } Folk;                // counted; who is in the chat, for those who only read
 typedef struct { int count; const Item *of[]; } Items;        // counted, and holds them
+int items_seen_by(const Items *in, const Item *i, Reader *out, int most, int *all_of_them);   // who has seen that one, the latest first
 typedef struct { int64_t at; const Item *before, *after; int count; const Item *of[]; } Content;   // a page, and what is beside it. Counted
 typedef struct { int count; const Line *of[]; } Lines;        // counted
 
