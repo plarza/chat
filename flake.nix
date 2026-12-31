@@ -72,24 +72,72 @@
               } --strip-components 1 -C $out
             '';
           # Our own libraries at the commits deps.lock pins, as deps.sh lays them out.
+          ours = map (
+            line:
+            let
+              p = lib.splitString " " line;
+            in
+            {
+              name = builtins.head p;
+              from = builtins.fetchGit {
+                url = "https://git.aza.network/aza/${builtins.head p}";
+                rev = builtins.elemAt p 1;
+                allRefs = true;
+              };
+            }
+          ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./deps.lock)));
+          sqlcipher = outer "sqlcipher-src" "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2" "fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe";
+          zstd = outer "zstd-sys" "2.2.1+zstd.1.6.0" "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127";
           deps = pkgs.runCommand "chat-deps" { } (
             lib.concatMapStrings (
-              line:
-              let
-                p = lib.splitString " " line;
-                from = builtins.fetchGit {
-                  url = "https://git.aza.network/aza/${builtins.head p}";
-                  rev = builtins.elemAt p 1;
-                  allRefs = true;
-                };
-              in
-              "mkdir -p $out/${builtins.head p}; cp -r --no-preserve=mode ${from}/. $out/${builtins.head p}/\n"
-            ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./deps.lock)))
-            + ''
-              ln -s ${outer "sqlcipher-src" "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2" "fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe"} $out/sqlcipher
-              ln -s ${outer "zstd-sys" "2.2.1+zstd.1.6.0" "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"} $out/zstd
-            ''
+              o: "mkdir -p $out/${o.name}; cp -r --no-preserve=mode ${o.from}/. $out/${o.name}/\n"
+            ) ours
+            + "ln -s ${sqlcipher} $out/sqlcipher; ln -s ${zstd} $out/zstd\n"
           );
+          # Only the C of them, by what is in it: another shader or script of theirs compiles nothing anew.
+          depsC = pkgs.runCommand "chat-deps-c" { } (
+            lib.concatMapStrings (
+              o:
+              let
+                at = if o.name == "ui" then "engine" else "c";
+              in
+              "mkdir -p $out/${o.name}; ln -s ${
+                builtins.path {
+                  name = "${o.name}-c";
+                  path = "${o.from}/${at}";
+                  filter =
+                    path: type:
+                    type == "directory" || lib.any (e: lib.hasSuffix e path) [ ".c" ".h" ".inc" ];
+                }
+              } $out/${o.name}/${at}\n"
+            ) ours
+            + "ln -s ${sqlcipher} $out/sqlcipher; ln -s ${zstd} $out/zstd\n"
+          );
+          zig = ''
+            export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
+          '';
+          # What isn't ours of the engine, compiled: by far the longest of it, and hardly ever another.
+          compiled = pkgs.stdenv.mkDerivation {
+            pname = "chat-outer";
+            version = "1";
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [
+                ./web/worker/make.sh
+                ./web/worker/cipher.c
+                ./web/shim
+              ];
+            };
+            nativeBuildInputs = [ pkgs.zig ];
+            dontConfigure = true;
+            buildPhase = zig + ''
+              mkdir .deps && ln -s ${sqlcipher} .deps/sqlcipher && ln -s ${zstd} .deps/zstd
+              printf 'exit 0\n' > deps.sh; chmod +x deps.sh; patchShebangs web deps.sh
+              OUTER_ONLY=1 web/worker/make.sh
+            '';
+            installPhase = "cp -r web/build/core $out";
+            dontFixup = true;
+          };
           # The app and its engine for Chrome (web/make.sh): built anew only when the C is another.
           c = pkgs.stdenv.mkDerivation {
             pname = "chat-c";
@@ -107,10 +155,11 @@
             };
             nativeBuildInputs = [ pkgs.zig ];
             dontConfigure = true;
-            postPatch = "ln -s ${deps} .deps";
+            postPatch = "ln -s ${depsC} .deps";
             buildPhase = ''
               export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
               patchShebangs web deps.sh
+              mkdir -p web/build && cp -r --no-preserve=mode ${compiled} web/build/core && sleep 1 && touch web/build/core/*
               ONLY_C=1 web/make.sh
             '';
             installPhase = "mkdir $out && cp web/build/page.wasm web/build/core.wasm $out/";
