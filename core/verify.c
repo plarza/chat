@@ -254,6 +254,7 @@ static void took_start(Machine *m, Flow *f, const AzaJson *c) {
     if (f->step == FLOW_READY && f->code.length && told.length == sizeof f->secret && aza_same_secret(told.at, f->secret, sizeof f->secret)) f->step = FLOW_SCANNED;
     else flow_cancel(m, f, f->code.length ? "m.key_mismatch" : "m.unknown_method");
   } else if (!text_is(method, "m.sas.v1")) flow_cancel(m, f, "m.unknown_method");
+  else if (!f->started && f->start && aza_same(aza_str(f->start), json_text(&arena, c))) {}
   else {
     // Both started: the one whose name comes first counts.
     if (f->step == FLOW_COMPARING && f->started) {
@@ -285,15 +286,17 @@ static void send_key(Machine *m, Flow *f) {
 
 static void took_key(Machine *m, Flow *f, const AzaJson *c) {
   AzaArena arena = {0};
-  uint8_t check[32];
-  if (f->step != FLOW_COMPARING) flow_cancel(m, f, "m.unexpected_message");
+  uint8_t check[32], came[32];
+  // Servers may say something twice.
+  if (f->has_key && base64_exactly(str_at(c, "key"), came, 32) && same32(came, f->their_key)) {}
+  else if (f->step != FLOW_COMPARING) flow_cancel(m, f, "m.unexpected_message");
   else if (!base64_exactly(str_at(c, "key"), f->their_key, 32) || !aza_x25519(f->sas.secret, f->their_key, f->shared)) flow_cancel(m, f, "m.invalid_message");
   else if (f->started && (commit(f->their_key, aza_str(f->start), check), !aza_same_secret(check, f->commitment, 32))) flow_cancel(m, f, "m.mismatched_commitment");
   else {
     if (!f->started) send_key(m, f);
     AzaStr us = CAT(&arena, m->me, S("|"), m->device, S("|"), key64(&arena, f->sas.public)), them = CAT(&arena, f->user, S("|"), f->device, S("|"), key64(&arena, f->their_key));
     derive(f, CAT(&arena, S("MATRIX_KEY_VERIFICATION_SAS|"), f->started ? us : them, S("|"), f->started ? them : us, S("|"), f->id), f->bytes, 6);
-    f->step = FLOW_EMOJI;
+    f->step = FLOW_EMOJI, f->has_key = true;
   }
   aza_arena_free(&arena);
 }
@@ -322,6 +325,7 @@ static void took_mac(Machine *m, Flow *f, const AzaJson *c) {
   const Identity *i = identity_of(m, f->user);
   Texts ids = {0};
   AzaStr info = mac_info(&arena, m, f, false), all = S("");
+  if (f->theirs_good) goto over;
   if (f->step != FLOW_EMOJI || !aza_json_is(macs, AZA_OBJECT) || !d || !d->has_ed) { flow_cancel(m, f, f->step == FLOW_EMOJI ? "m.invalid_message" : "m.unexpected_message"); goto over; }
   AZA_EACH(one, macs) AZA_PUSH(&ids, one->key);
   texts_sort(&ids);
@@ -392,9 +396,9 @@ void flows_hear(Machine *m, AzaStr type, AzaStr sender, const AzaJson *c) {
     take_device(m, f, from), take_methods(f, c), become_ready(m, f);
   } else if (text_is(kind, "start")) took_start(m, f, c);
   else if (text_is(kind, "accept")) {
-    if (f->step != FLOW_COMPARING || !f->started) return;
+    if (f->step != FLOW_COMPARING || !f->started || f->accepted) return;
     if (!text_is(str_at(c, "key_agreement_protocol"), "curve25519-hkdf-sha256") || !text_is(str_at(c, "hash"), "sha256") || !text_is(str_at(c, "message_authentication_code"), "hkdf-hmac-sha256.v2") || !base64_exactly(str_at(c, "commitment"), f->commitment, 32)) flow_cancel(m, f, "m.unknown_method");
-    else send_key(m, f);
+    else f->accepted = true, send_key(m, f);
   } else if (text_is(kind, "key")) took_key(m, f, c);
   else if (text_is(kind, "mac")) took_mac(m, f, c);
   else if (text_is(kind, "done")) {

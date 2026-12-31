@@ -253,9 +253,10 @@ static bool take_private(Machine *m, const AzaJson *v) {
 
 bool import_old(Machine *m, const char *folder, const uint8_t key[static 32], bool *found, Problem *p) {
   AzaArena arena = {0};
+  *found = false;
+  if (!folder) return true;
   AzaStr path = CAT(&arena, aza_str(folder), S("/matrix-sdk-crypto.sqlite3"));
   Old o = {0};
-  *found = false;
   if (!aza_exists(path.at)) { aza_arena_free(&arena); return true; }
   bool good = sqlite3_open_v2(path.at, &o.db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK;
   sqlite3_busy_timeout(o.db, 8192);

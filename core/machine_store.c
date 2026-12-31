@@ -383,8 +383,8 @@ void store_none_backed(Machine *m) { if (m->ours) aza_write(m->store, reset_back
 
 bool store_open(Machine *m, const char *folder, const uint8_t key[static 32], bool *found, Problem *p) {
   AzaArena arena = {0};
-  AzaStr path = CAT(&arena, aza_str(folder), S("/keys.db"));
-  m->store = aza_store_open(&(AzaStoreOptions){.path = path.at, .migrations = STEPS, .migration_count = sizeof STEPS / sizeof *STEPS, .key = key, .writer_cache = 1024, .reader_cache = 1024});
+  AzaStr path = folder ? CAT(&arena, aza_str(folder), S("/keys.db")) : AZA_NONE;  // none: in memory, for the tests
+  m->store = aza_store_open(&(AzaStoreOptions){.path = path.at, .migrations = STEPS, .migration_count = sizeof STEPS / sizeof *STEPS, .key = folder ? key : NULL, .writer_cache = 1024, .reader_cache = 1024});
   AzaError error = {0};
   Look l = {.m = m};
   bool good = (aza_store_ready(m->store, &error) && aza_read(m->store, NULL, read_all, &l, &error)) || problem_of(p, &error);

@@ -74,7 +74,7 @@ pub async fn receive_sync(
 }
 
 /// Why an event can't be read, in a word or two for the UI.
-fn utd_cause(reason: &UnableToDecryptReason) -> String {
+pub(crate) fn utd_cause(reason: &UnableToDecryptReason) -> String {
     use UnableToDecryptReason::*;
     match reason {
         MissingMegolmSession { withheld_code: Some(code) } => match code.as_str() {

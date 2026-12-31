@@ -83,6 +83,7 @@ fn answer(name: &str, arg: &str) -> Option<Vec<u8>> {
             }
             json(Value::Array(out))
         }
+        "machine" => json(crate::oracle_machine::answer(&a)?),
         "keys" => json(crate::oracle_keys::answer(&a)?),
         "power" => {
             let p = room::members::Power::of(&serde_json::from_value(a).ok()?);

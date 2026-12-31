@@ -25,7 +25,7 @@ struct Flow {
   Texts asked;                          // our devices that were asked
   const char *why;                      // it was cancelled
   // Comparing.
-  bool started, confirmed, theirs_good; // `started`: we did
+  bool started, accepted, has_key, confirmed, theirs_good;  // `started`: we did; `accepted`: they went along
   Pair sas;
   uint8_t shared[32], their_key[32], commitment[32];
   char *start;                          // the content that began it, as it was signed for
