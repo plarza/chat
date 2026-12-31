@@ -57,6 +57,13 @@ targets:
         includes: ["*.c", "*.m"]
       - path: ../.deps/protocol/c/base
         includes: ["*.c", "*.m"]
+      # Films as AV1: every step of it is worth its speed.
+      - path: ../.deps/protocol/c/film
+        includes: ["*.c"]
+        compilerFlags: ["-O3"]
+      - path: ../.deps/protocol/c/av1
+        includes: ["*.c"]
+        compilerFlags: ["-O3"]
       - path: ../.deps/ui/engine/src
         includes: ["*.c"]
       - path: ../.deps/ui/engine/hosts

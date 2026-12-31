@@ -7,6 +7,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #define Rect AzRect
 #include "engine.h"
+#include "../../.deps/protocol/c/film/flow.h"
 #include "make.h"
 #include "media.h"
 #undef Rect
@@ -346,13 +347,91 @@ static void send_ends(Send *s, const char *problem) {         // with the lock
 }
 static void sent(void *of, const char *problem, const AzaJson *answer) { (void)answer, send_ends(of, problem); }
 
+// What is said of the file, and the small picture beside it.
+static void tells(Send *s, const Ready *r, AzaBuf *json, ChatGiven *small) {
+  Own *o = s->o;
+  const Attachment *a = &o->a;
+  char still[1024], blur[128] = "";
+  aza_add_text(json, s->json);
+  json->length--;                                             // it goes in before the end
+  AzaJsonOut out = {json, true};
+  aza_json_key(&out, "filename"), aza_json_put_text(&out, r->name);
+  aza_json_key(&out, "mimetype"), aza_json_put_text(&out, r->mime);
+  if (r->w > 0 && r->h > 0) aza_json_key(&out, "width"), aza_json_put_int(&out, r->w), aza_json_key(&out, "height"), aza_json_put_int(&out, r->h);
+  int w = 0, h = 0;
+  if (a->kind == ATTACH_IMAGE) {
+    // None for a photo that is hardly larger. The blur is made of it, where there is one.
+    beside(o, ".thumb.jpg", still);
+    if (MAX(a->w, a->h) > SMALL_SIDE && picture_make(o->path, SMALL_SIDE, MADE_JPEG, SMALL_QUALITY, still, &w, &h)) *small = give(still, o);
+    picture_blur(small->at ? still : o->path, blur);
+  } else if (o->still_w) w = o->still_w, h = o->still_h, *small = give(o->still, o), picture_blur(o->still, blur);
+  if (*blur) aza_json_key(&out, "blurhash"), aza_json_put_text(&out, blur);
+  if (small->at) {
+    aza_json_key(&out, "thumbnail"), aza_json_open(&out);
+    aza_json_key(&out, "mimetype"), aza_json_put_text(&out, "image/jpeg");
+    aza_json_key(&out, "width"), aza_json_put_int(&out, w), aza_json_key(&out, "height"), aza_json_put_int(&out, h);
+    aza_json_close(&out);
+  }
+  aza_json_close(&out);
+}
+
+// ---- a film that goes out while it's made
+
+bool films_grow = false;
+
+typedef struct { Own *o; struct FilmFlow *flow; dispatch_semaphore_t begun; bool begins; int64_t most; } Growing;
+static void grow_begins(void *of, int w, int h) { (void)w, (void)h; Growing *g = of; g->begins = true, dispatch_semaphore_signal(g->begun); }
+static bool grow_goes_on(void *of, double part) {             // until nobody waits for it: the message was taken back, or the server wouldn't have it
+  Growing *g = of;
+  (void)part;
+  return !g->begins || (!film_flow_alone(g->flow) && (g->most <= 0 || (int64_t)film_flow_so_far(g->flow) <= g->most));
+}
+// Whether it went that way. False: nothing has gone, and it's made whole first, as ever.
+static bool sends_growing(Send *s) {
+  Own *o = s->o;
+  const Attachment *a = &o->a;
+  Growing *g = AZA_NEW(Growing);
+  *g = (Growing){.o = hold(o), .flow = film_flow_new(), .begun = dispatch_semaphore_create(0), .most = s->limit};
+  struct FilmFlow *flow = film_flow_hold(g->flow);            // the engine's
+  dispatch_semaphore_t begun = g->begun;
+  __block bool begins = false;
+  dispatch_group_t made_ = dispatch_group_create();
+  dispatch_group_async(made_, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    char why[256];
+    if (!film_grow(g->o->path, g->flow, grow_begins, grow_goes_on, g, why)) aza_log("a film couldn't be made on its way: %s", why);
+    begins = g->begins;
+    dispatch_semaphore_signal(g->begun);
+    film_flow_drop(g->flow), drop(g->o), free(g);
+  });
+  dispatch_semaphore_wait(begun, DISPATCH_TIME_FOREVER);
+  if (dispatch_group_wait(made_, DISPATCH_TIME_NOW) == 0) { if (!begins) return film_flow_drop(flow), false; }   // over already: `g` is gone
+  int w = a->w, h = a->h;
+  double k = MIN(1, 1080. / MAX(1, MIN(w, h)));
+  AzaArena arena = {};
+  Ready r = {.path = o->path, .name = named(&arena, a->name, "mp4"), .mime = "video/mp4", .w = (int)round(w * k / 2) * 2, .h = (int)round(h * k / 2) * 2};
+  AzaBuf json = {};
+  ChatGiven small = {};
+  tells(s, &r, &json, &small);
+  az_lock();
+  bool goes = !a->unwanted;
+  if (goes) ask_send_file(json.at, (ChatGiven){.grows = flow}, small, sent, s);
+  else send_ends(s, "");
+  az_unlock();
+  if (!goes) { film_flow_drop(flow); if (small.at) small.free(small.of); }
+  aza_free(&json), aza_arena_free(&arena);
+  return true;
+}
+
 static void sends(Send *s) {
   Own *o = s->o;
   const Attachment *a = &o->a;
   AzaArena arena = {};
   Ready r;
-  char to[1024], still[1024], blur[128] = "";
+  char to[1024];
   made(a->id, 0);
+  // What is small enough already goes as it is: an hour of nothing much, or a film somebody sent before.
+  bool lean = o->compatible && a->lasts > 0 && a->bytes * 8000. / a->lasts < 1.5e6 * a->w * a->h / (1920 * 1080);
+  if (films_grow && a->kind == ATTACH_VIDEO && !s->original && !s->bridged && !lean && sends_growing(s)) return;
   ready(s, &r, to, &arena);
   int64_t n = aza_file_size(r.path);
   if (!*r.problem && s->limit > 0 && n > s->limit)
@@ -360,29 +439,7 @@ static void sends(Send *s) {
   ChatGiven file = *r.problem ? (ChatGiven){} : give(r.path, o), small = {};
   if (!*r.problem && !file.at) strlcpy(r.problem, n ? "Couldn’t read the file" : "The file is empty", sizeof r.problem);
   AzaBuf json = {};
-  if (file.at) {
-    aza_add_text(&json, s->json);
-    json.length--;                                            // what is said of the file goes in before the end
-    AzaJsonOut out = {&json, true};
-    aza_json_key(&out, "filename"), aza_json_put_text(&out, r.name);
-    aza_json_key(&out, "mimetype"), aza_json_put_text(&out, r.mime);
-    if (r.w > 0 && r.h > 0) aza_json_key(&out, "width"), aza_json_put_int(&out, r.w), aza_json_key(&out, "height"), aza_json_put_int(&out, r.h);
-    int w = 0, h = 0;
-    if (a->kind == ATTACH_IMAGE) {
-      // None for a photo that is hardly larger. The blur is made of it, where there is one.
-      beside(o, ".thumb.jpg", still);
-      if (MAX(a->w, a->h) > SMALL_SIDE && picture_make(o->path, SMALL_SIDE, MADE_JPEG, SMALL_QUALITY, still, &w, &h)) small = give(still, o);
-      picture_blur(small.at ? still : o->path, blur);
-    } else if (o->still_w) w = o->still_w, h = o->still_h, small = give(o->still, o), picture_blur(o->still, blur);
-    if (*blur) aza_json_key(&out, "blurhash"), aza_json_put_text(&out, blur);
-    if (small.at) {
-      aza_json_key(&out, "thumbnail"), aza_json_open(&out);
-      aza_json_key(&out, "mimetype"), aza_json_put_text(&out, "image/jpeg");
-      aza_json_key(&out, "width"), aza_json_put_int(&out, w), aza_json_key(&out, "height"), aza_json_put_int(&out, h);
-      aza_json_close(&out);
-    }
-    aza_json_close(&out);
-  }
+  if (file.at) tells(s, &r, &json, &small);
   az_lock();
   bool goes = file.at && !a->unwanted;                        // the last moment to look: from here on it is the engine's
   ChatGiven back = goes ? (ChatGiven){} : file, back_small = goes ? (ChatGiven){} : small;

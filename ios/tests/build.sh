@@ -27,7 +27,7 @@ F="-std=gnu23 -g $([ "$S" ] && echo "-O1 -fsanitize=$SAN -fno-omit-frame-pointer
 if [ "${1:-}" = try ]; then shift; bad=0; for f; do case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac; clang $F $A -fsyntax-only "$f" || bad=1; done; exit $bad; fi
 [ -f "$ENGINE/build/ui.metallib" ] && [ -z "$(find "$ENGINE/shaders" -newer "$ENGINE/build/ui.metallib" -name '*.wgsl' | head -1)" ] || "$ENGINE/build.sh" >/dev/null 2>&1
 M="$O/Makefile"; : > "$M.new"; all=
-for f in core/*.c core/*.m ui/*.c tests/main.m tests/fake.c tests/host.m "$ENGINE"/src/*.c "$ENGINE"/hosts/*.m "$ENGINE"/tests/robot.c "$BASE"/*.c "$BASE"/*.m; do
+for f in core/*.c core/*.m ui/*.c tests/main.m tests/fake.c tests/host.m "$ENGINE"/src/*.c "$ENGINE"/hosts/*.m "$ENGINE"/tests/robot.c "$BASE"/*.c "$BASE"/*.m "$BASE"/../film/*.c "$BASE"/../av1/*.c; do
   [ -f "$f" ] || continue
   case "$f" in "$ENGINE"/*) n=engine;; "$BASE"/*) n=base;; *) n=$(dirname "$f");; esac
   case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac

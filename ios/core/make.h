@@ -32,6 +32,13 @@ int64_t sound_lasts(const char *path);                        // in milliseconds
 // Upright, SDR, at most 1080 on its short side, 10 bits, its sound as it was. Tells how far it is; false from `goes_on` gives it up.
 bool film_make(const char *path, const char *to, int *w, int *h, bool (*goes_on)(void *of, double part), void *of, char problem[static 256]);
 
+// The same as AV1, by our own encoder and with as much time for each picture as the link leaves it: `to` gets the film while it's made, and is ended by it. `begins`:
+// its size, before anything of it is there. False: `problem`; where `begins` wasn't called yet, nothing has gone.
+struct FilmFlow;
+bool film_grow(const char *path, struct FilmFlow *to, void (*begins)(void *of, int w, int h), bool (*goes_on)(void *of, double part), void *of, char problem[static 256]);
+// Whether films go like that. Both apps switch at once: here, and AV1 in web/lib/client/video.worker.ts.
+extern bool films_grow;
+
 // ---- attach.m, for voice.m and media.m
 Attachment *attach_voice(const char *path, int64_t lasts, const uint8_t *wave, int count);   // takes the file. With the lock
 bool attach_give(const char *id, const char *to);            // a copy of its file there. Without the lock

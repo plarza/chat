@@ -8,6 +8,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #define Rect AzRect
+#include "../../.deps/protocol/c/film/flow.h"
 #include "engine.h"
 #include "make.h"
 #include "media.h"
@@ -139,9 +140,17 @@ static NSMutableArray<NSDictionary *> *outbox;
 static const char *refuse;
 void ask_send_file(const char *json, ChatGiven bytes, ChatGiven small, Answered done, void *of) {
   NSMutableDictionary *m = [[NSJSONSerialization JSONObjectWithData:[@(json) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] mutableCopy] ?: [@{@"broken": @(json)} mutableCopy];
+  AzaBuf grown = {};
+  if (bytes.grows) {                                          // read as it's made, as the engine does
+    while (film_flow_next(bytes.grows, grown.length, 1 << 16, &grown, NULL, NULL) > 0) {}
+    AzaStr all;
+    if (film_flow_whole(bytes.grows, &all) && all.length == grown.length) bytes.at = grown.at, bytes.length = grown.length;
+    film_flow_drop(bytes.grows);
+  }
   m[@"bytes"] = [NSData dataWithBytes:bytes.at length:bytes.length];
+  aza_free(&grown);
   if (small.at) m[@"small"] = [NSData dataWithBytes:small.at length:small.length];
-  bytes.free(bytes.of);
+  if (bytes.free) bytes.free(bytes.of);
   if (small.free) small.free(small.of);
   [outbox addObject:m];
   dispatch_async(dispatch_get_global_queue(0, 0), ^{ az_lock(), done(of, refuse, NULL), az_unlock(); });
@@ -408,6 +417,11 @@ static void of_attachments(void) {
   Filmed f;
   int sw, sh;
   IS(film_read(in(@"went.mp4"), "went.mp4", &f, in(@"went.jpg"), &sw, &sh) && f.w == 540 && f.h == 960 && llabs(f.lasts - 1000) < 64, "%dx%d %lld", f.w, f.h, f.lasts);
+  // As AV1, out while it's made: handed over at once, and whole by the time it's read to its end.
+  films_grow = true, m = sends_(a, false, 0), films_grow = false;
+  IS([m[@"filename"] isEqual:@"turned.mp4"] && [m[@"bytes"] length] > 4096 && [m[@"width"] isEqual:@540] && [m[@"height"] isEqual:@960], "%lu", [m[@"bytes"] length]);
+  [m[@"bytes"] writeToFile:@(in(@"grew.mp4")) atomically:NO];
+  IS(film_read(in(@"grew.mp4"), "grew.mp4", &f, in(@"grew.jpg"), &sw, &sh) && f.w == 540 && f.h == 960 && llabs(f.lasts - 1000) < 64 && sw, "%dx%d %lld", f.w, f.h, f.lasts);
   // Deleted while it is made ready: nothing of it is handed over.
   int n = went;
   NSUInteger given = outbox.count;
