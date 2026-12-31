@@ -10,5 +10,5 @@ static inline AzaStr base64_of(AzaArena *arena, const void *bytes, size_t length
   aza_free(&b);
   return s;
 }
-bool base64_read(AzaBuf *out, AzaStr text);  // adds nothing when false
+bool base64_read(AzaBuf *out, AzaStr text);  // adds nothing when false (seal.c)
 bool base64_exactly(AzaStr text, void *out, size_t length);

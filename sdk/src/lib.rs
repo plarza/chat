@@ -36,6 +36,8 @@ mod timeline;
 
 #[cfg(feature = "oracle")]
 pub mod oracle;
+#[cfg(feature = "oracle")]
+mod oracle_keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod capi;
 #[cfg(target_arch = "wasm32")]
