@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 O=build/fake; B=../.deps/protocol/c/base; APP=build/dd/Build/Products/Debug-iphonesimulator/Chat.app
 F=$O/ChatEngine.framework; mkdir -p "$F"
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios27.0-simulator -std=gnu23 -O1 -g -w -fobjc-arc -dynamiclib -install_name @rpath/ChatEngine.framework/ChatEngine \
-  -DFAKE_HERE="\"$PWD\"" -Icore -Itests -I../core/include -I$B tests/fake.c tests/sim_fake.m core/rows.c $B/base.c $B/json.c -framework Foundation -framework Security -o "$F/ChatEngine"
+  -DFAKE_HERE="\"$PWD\"" -Icore -Itests -I../core/include -I$B tests/fake.c tests/sim_fake.m core/rows.c $B/task.c $B/base.c $B/json.c -framework Foundation -framework Security -o "$F/ChatEngine"
 if [ ! -d build/ChatEngine.xcframework ]; then
   cat > "$F/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
