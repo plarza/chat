@@ -53,6 +53,33 @@ fn answer(name: &str, arg: &str) -> Option<Vec<u8>> {
                 "name": room::name(&r, ME), "space": r.is_space(),
             })
         })),
+        "runs" => {
+            use crate::timeline::chunks;
+            let (mut rec, mut known, mut out) = (RoomRecord::default(), std::collections::HashMap::new(), vec![]);
+            for step in a.as_array()? {
+                let sync = step[0] == "sync";
+                let at = if sync { 2 } else { 1 };
+                let ids: Vec<Option<String>> = step.as_array()?[at + 1..].iter().map(|v| v.as_str().map(str::to_owned)).collect();
+                let events: Vec<_> = ids.iter().map(|id| EvRecord { seq: 0, raw: id.clone().unwrap_or_default(), clear: None, shield: None, utd: None, txn: None, redacted_by: None }).collect();
+                let gap = chunks::next_to_fill(&rec);
+                let (older, newer) = if sync {
+                    chunks::apply_sync(&mut rec, events, &ids, step[1] == true, step[at].as_str(), &known)
+                } else if gap.is_some() || rec.chunks.is_empty() {
+                    (chunks::apply_back(&mut rec, gap.unwrap_or(0), events, &ids, step[at].as_str(), &known), vec![])
+                } else {
+                    continue;
+                };
+                let mut now = vec![];
+                for (e, new) in older.into_iter().map(|e| (e, false)).chain(newer.into_iter().map(|e| (e, true))) {
+                    known.insert(e.raw.clone(), e.seq);
+                    now.push(json!([e.raw, e.seq, new]));
+                }
+                now.extend(rec.chunks.iter().map(|c| json!([c.id, c.lo, c.hi, c.back])));
+                now.extend([json!(chunks::next_to_fill(&rec).map_or(-1, |i| i as i64)), json!(chunks::shown_from(&rec)), json!(chunks::complete(&rec))]);
+                out.push(Value::Array(now));
+            }
+            json(Value::Array(out))
+        }
         "power" => {
             let p = room::members::Power::of(&serde_json::from_value(a).ok()?);
             json(json!(["@a:x", "@b:x", "@me:x", "@c:y.org"].map(|u| {
