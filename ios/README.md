@@ -1,10 +1,10 @@
 # Chat for iPhone
 
-[Chat](../README.md) on iPhone is C, drawn by [aza's engine](https://git.aza.network/aza/ui), over the same Rust as the web app.
+[Chat](../README.md) on iPhone is C, drawn by [aza's engine](https://git.aza.network/aza/ui), over the same engine as the web app.
 
 | | |
 |---|---|
-| `core/` | What Chat knows and does: plain C, no screen in it. `chat.h` is all of it; `engine.c` talks to the Rust through `core/include/chat_engine.h` |
+| `core/` | What Chat knows and does: plain C, no screen in it. `chat.h` is all of it; `engine.c` asks the engine (`../core`) through `core/include/chat_engine.h` |
 | `ui/` | What is seen. `ui.c` puts the screens together, `app.h` is what they share |
 | `host/` | What only iOS can do, in Objective-C, behind `host.h`: the window, pickers, the camera, the Keychain, notifications, sharing |
 | `Notifications/`, `Share/` | The two extensions |
@@ -56,9 +56,8 @@ Build the gateway from the project root with `nix build .#push`. Set `APNS_KEY_F
 | Against a real homeserver, with real encryption | `tests/real.sh` |
 | The host's own tests | `tests/host.sh` |
 | Build and install on a simulator | `scripts/sim.sh` (`SIM=<udid>`) |
-| The same on a made-up account, without the Rust | `SIM=<udid> tests/sim_fake.sh build` |
-| The engine, after a change in `sdk/` | `cargo xtask apple` in `sdk/` (the scripts run it) |
-| Themes after changing the web app's | `bun scripts/themes.ts` |
+| The same on a made-up account | `SIM=<udid> tests/sim_fake.sh build` |
+| The engine, after a change in `../core` | `../core/apple.sh` (the scripts run it) |
 | Build for release and install on the iPhone | `scripts/deploy.sh` |
 
 The engine's simulator library is Apple silicon only: build simulators with `ARCHS=arm64`.

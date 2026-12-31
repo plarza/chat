@@ -188,7 +188,7 @@
             pname = "chat-check";
             buildPhase = ''
               runHook preBuild
-              ${pkgs.nodejs_26}/bin/node node_modules/.bin/tsc --noEmit
+              ${nixpkgs.legacyPackages.x86_64-linux.nodejs_26}/bin/node node_modules/.bin/tsc --noEmit
               runHook postBuild
             '';
             installPhase = "touch $out";
