@@ -67,9 +67,6 @@ targets:
       # Chat's engine, the C in core/: a framework inside the app, which the notification extension uses too (core/apple.sh).
       - framework: build/ChatEngine.xcframework
         embed: true
-      # SVT-AV1, for sending videos as AV1 (scripts/svtav1.sh builds it): static, so not embedded.
-      - framework: build/SvtAv1Enc.xcframework
-        embed: false
       - sdk: libicucore.tbd
       - sdk: Accelerate.framework
       - sdk: AudioToolbox.framework

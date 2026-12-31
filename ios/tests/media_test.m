@@ -1,5 +1,5 @@
 // Pictures, films and voices as they are made ready, without the app: what is asked of the engine is answered here.
-//   tests/media_test.sh           builds it and goes through it; SAN=address,undefined: under that. SVT=folder: with an AV1 encoder for this Mac from there
+//   tests/media_test.sh           builds it and goes through it; SAN=address,undefined: under that.
 //   media_test make DIR           photos and films to make things of
 //   media_test map LAT,LON        whether Maps gives one
 //   media_test sizes FILE…        what each becomes, for holding against another build's
@@ -402,14 +402,12 @@ static void of_attachments(void) {
   a = attach(@"turned.mov");
   IS(a->w == 540 && a->h == 960 && a->small_name);
   m = sends_(a, true, 0), IS((int64_t)[m[@"bytes"] length] == a->bytes && [m[@"filename"] isEqual:@"turned.mov"]);
-#if __has_include(<EbSvtAv1Enc.h>)
   m = sends_(a, false, 0);
   IS([m[@"filename"] isEqual:@"turned.mp4"] && (int64_t)[m[@"bytes"] length] < a->bytes && [m[@"width"] isEqual:@540] && [m[@"height"] isEqual:@960], "%lu of %lld", [m[@"bytes"] length], a->bytes);
   [m[@"bytes"] writeToFile:@(in(@"went.mp4")) atomically:NO];
   Filmed f;
   int sw, sh;
   IS(film_read(in(@"went.mp4"), "went.mp4", &f, in(@"went.jpg"), &sw, &sh) && f.w == 540 && f.h == 960 && llabs(f.lasts - 1000) < 64, "%dx%d %lld", f.w, f.h, f.lasts);
-#endif
   // Deleted while it is made ready: nothing of it is handed over.
   int n = went;
   NSUInteger given = outbox.count;
@@ -663,8 +661,8 @@ static void sizes(const char *path) {                         // as the Swift be
   }
   char problem[256];
   double t = CFAbsoluteTimeGetCurrent();
-  if (film_make(path, in(@"s.mp4"), &w, &h, NULL, NULL, problem)) printf("%s av1 %dx%d %lld\n", name.UTF8String, w, h, aza_file_size(in(@"s.mp4")));
-  else printf("%s av1 no: %s\n", name.UTF8String, problem);
+  if (film_make(path, in(@"s.mp4"), &w, &h, NULL, NULL, problem)) printf("%s film %dx%d %lld\n", name.UTF8String, w, h, aza_file_size(in(@"s.mp4")));
+  else printf("%s film no: %s\n", name.UTF8String, problem);
   fprintf(stderr, "  %.2f s\n", CFAbsoluteTimeGetCurrent() - t);
 }
 

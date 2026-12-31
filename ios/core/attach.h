@@ -1,5 +1,5 @@
 // A photo, a video or a file in a message that is being written, and how it goes (attach.m, avif.m, film.m): AVIF at most 2560 a side without what it says about
-// itself, or the original; a video as AV1 where that is smaller; JPEG and what they have in chats that are bridged to somewhere else.
+// itself, or the original; a video as HEVC where that is smaller; JPEG and what they have in chats that are bridged to somewhere else.
 #pragma once
 #include "chat.h"
 

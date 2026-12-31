@@ -318,7 +318,7 @@ static void ready(Send *s, Ready *r, char to[static 1024], AzaArena *arena) {
   beside(o, ".film.mp4", to);
   char why[256];
   int w, h;
-  if (!film_make(o->path, to, &w, &h, goes_on, s, why)) return aza_log("AV1 failed: %s", why);
+  if (!film_make(o->path, to, &w, &h, goes_on, s, why)) return aza_log("a film couldn't be made smaller: %s", why);
   int64_t n = aza_file_size(to);
   if (n <= 0 || n >= a->bytes) return (void)unlink(to);
   r->path = to, r->name = named(arena, a->name, "mp4"), r->mime = "video/mp4", r->w = w, r->h = h;
