@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 S="${SAN:+-$(echo "$SAN" | tr , -)}"; OBJECTS="build/mac/objects$S"; O="build/mac/media_test$S"; mkdir -p "$O"; rm -f "$O/failed"
-F="-std=gnu23 -g -O1 -DTEST_MEDIA -Wall -Wextra -Wno-unused-parameter -fobjc-arc -Icore -I../sdk/include -I../.deps/protocol/c/base -I../.deps/ui/engine/src ${SVT:+-I$SVT/include/svt-av1} ${SAN:+-fsanitize=$SAN}"
+F="-std=gnu23 -g -O1 -DTEST_MEDIA -Wall -Wextra -Wno-unused-parameter -fobjc-arc -Icore -I../core/include -I../.deps/protocol/c/base -I../.deps/ui/engine/src ${SVT:+-I$SVT/include/svt-av1} ${SAN:+-fsanitize=$SAN}"
 clang $F -c tests/media_test.m -o "$O/test.o"
 FILM="$OBJECTS/core-film.m.o"
 [ -z "${SVT:-}" ] || { FILM="$O/film.o"; clang $F -c core/film.m -o "$FILM"; }

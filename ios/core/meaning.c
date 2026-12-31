@@ -1,7 +1,7 @@
 // Every emoji, and finding one by its name, its shortcodes, its keywords, with typos in them, or by what a word means.
 //
 // emoji.bin is laid into the app and read where it lies: nothing is parsed, copied or allocated at any time (scripts/emoji.ts writes it, and says what is in it).
-// How a match is ranked is aza/spotlight's and the web app's (src/lib/client/emoji-search.ts): the whole name, its start, a word's start, initials, anywhere, and last
+// How a match is ranked is aza/spotlight's and the web app's (web/lib/client/emoji-search.ts): the whole name, its start, a word's start, initials, anywhere, and last
 // the letters in order with gaps; words near in meaning count as much as a middling match; of those about as good the one more commonly used is first, and yours are.
 #include "emoji.h"
 #include "unicode.h"

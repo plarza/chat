@@ -1,5 +1,6 @@
 #!/bin/sh
-# The core in C, and its tests against the Rust engine. core/make.sh [TEST…] [-- ARGUMENTS]; SAN=address,undefined.
+# The engine for this Mac, for the tests: core/build/release/driver, which has it with JSON on stdin and stdout (tests/engine-driver.ts), and libchat_engine.dylib.
+# SAN=address,undefined: under that, in core/build/address,undefined.
 set -eu
 cd "$(dirname "$0")"; ../deps.sh; P=../.deps/protocol/c O=build/${SAN:-release}; mkdir -p "$O" build/lib
 CIPHER=../.deps/sqlcipher/sqlcipher ZSTD=../.deps/zstd/zstd/lib
@@ -15,13 +16,3 @@ objects=$(for f in $all; do echo "$O/$(echo "$f" | sed 's|.*/protocol/c/||; s|/|
 link="-licucore -lz -framework Foundation -framework Security -framework CoreFoundation"
 xcrun clang $FLAGS tests/tools/driver.c $objects build/lib/libouter.a $link -o "$O/driver" &
 xcrun clang $FLAGS -dynamiclib -install_name @rpath/libchat_engine.dylib -Wl,-exported_symbol,'_chat_*' $objects build/lib/libouter.a $link -o "$O/libchat_engine.dylib" & wait
-[ "${1:-}" != built ] || exit 0
-(cd ../sdk/core && cargo build -q --profile oracle --features oracle)
-install_name_tool -id "$PWD/../sdk/target/oracle/libchat_core.dylib" ../sdk/target/oracle/libchat_core.dylib 2>/dev/null
-tests=; while [ $# -gt 0 ] && [ "$1" != -- ]; do tests="$tests $1"; shift; done; [ $# -gt 0 ] && shift
-tests=${tests:-$(ls tests/*.c | sed 's|.*/||; s|\.c$||')}
-for t in $tests; do  # all at once, each heard out by itself
-  { xcrun clang $FLAGS "tests/$t.c" $objects build/lib/libouter.a ../sdk/target/oracle/libchat_core.dylib -licucore -lz -framework Foundation -framework Security -framework CoreFoundation -o "$O/$t" &&
-    "$O/$t" "$@"; } > "$O/$t.log" 2>&1 && touch "$O/$t.ok" || rm -f "$O/$t.ok" &
-done
-wait; bad=0; for t in $tests; do cat "$O/$t.log"; [ -e "$O/$t.ok" ] || bad=1; done; exit $bad

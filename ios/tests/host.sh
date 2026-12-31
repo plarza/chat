@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 B=../.deps/protocol/c/base; O=build/mac/host; mkdir -p "$O"
-C="clang -std=gnu23 -Wall -Wextra -Wno-unused-parameter -g -fsanitize=address,undefined -Icore -Ihost -I../sdk/include -I$B -I../.deps/ui/engine/src"
+C="clang -std=gnu23 -Wall -Wextra -Wno-unused-parameter -g -fsanitize=address,undefined -Icore -Ihost -I../core/include -I$B -I../.deps/ui/engine/src"
 $C -DTEST_OPENS host/opens.c -o "$O/opens" & e=$!
 $C -DTEST_QR_READ host/qr_read.c -o "$O/qr" & a=$!
 $C -DTEST_WORDS notifications/words.c $B/base.c $B/json.c -o "$O/words" & b=$!

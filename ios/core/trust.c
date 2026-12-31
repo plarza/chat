@@ -1,4 +1,4 @@
-// Whether this device is trusted: verifying with another one, the recovery key, and another identity. The engine does it (sdk/src/crypto); this knows where it is at.
+// Whether this device is trusted: verifying with another one, the recovery key, and another identity. The engine does it (core/crypto.c); this knows where it is at.
 //
 // Nothing here writes a key, a code or who asked anywhere: not to a log, not to the disk.
 #include "yours.h"

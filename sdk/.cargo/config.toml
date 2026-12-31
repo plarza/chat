@@ -1,9 +1,0 @@
-[alias]
-# `cargo xtask web`, `cargo xtask ios`: sdk/xtask.
-xtask = "run --quiet --package xtask --"
-
-[target.wasm32-unknown-unknown]
-# Every browser Chat supports has had SIMD since 2023: let LLVM vectorize (JSON scanning, the
-# ciphers, memcpy). (getrandom reads the browser's crypto.getRandomValues through its `wasm_js`
-# feature, in Cargo.toml.)
-rustflags = ["-C", "target-feature=+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+reference-types,+multivalue"]

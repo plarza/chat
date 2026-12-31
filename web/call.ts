@@ -1,4 +1,4 @@
-// A call: Element Call in a frame over the canvas, on our own origin, where C says it stands. The worker answers what it asks (src/lib/worker/calls.ts).
+// A call: Element Call in a frame over the canvas, on our own origin, where C says it stands. The worker answers what it asks (web/lib/worker/calls.ts).
 import { call, callTopic } from './engine.ts';
 
 export function calling(says: (room: string | null) => void) {

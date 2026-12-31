@@ -236,7 +236,7 @@ int64_t talk_page(Talk *t, int i);
 const Line *const *talk_lines(Talk *t, int64_t page, int *count);
 void talk_near(Talk *t, int64_t from, int64_t to);
 int64_t talk_page_time(Talk *t, int64_t page);
-typedef struct { bool known; float tall; int rows; double shape[18]; bool shaped; } PageTall;   // shape: sdk/src/store/pages.rs says what each is
+typedef struct { bool known; float tall; int rows; double shape[18]; bool shaped; } PageTall;   // shape: core/archive_pages.c says what each is
 PageTall talk_page_tall(Talk *t, int64_t page, const char *look);
 void talk_measured(Talk *t, int64_t page, float tall, const char *look);
 int talk_unmeasured(Talk *t, const char *look, int64_t below, int64_t *out, int most);   // for whoever lays them all out while nothing else is done

@@ -1,4 +1,4 @@
-// What a notification says, from what the engine knows of the message (sdk/src/notification.rs).
+// What a notification says, from what the engine knows of the message (core/notification.c).
 #pragma once
 #include "json.h"
 typedef struct {

@@ -1,9 +1,9 @@
-// The engine for the apps: ../sdk/include/chat_engine.h says what each function does.
+// The engine for the apps: include/chat_engine.h says what each function does.
 //
 // Whoever calls never waits: what waits runs on a pool. Every answer is given on one thread, one after another in the order they came about, with no
 // lock held, so whoever is told may call back in. Each is given once, whatever becomes of what was asked.
 
-#include "../sdk/include/chat_engine.h"
+#include "include/chat_engine.h"
 
 #include <stdatomic.h>
 #include <stdio.h>

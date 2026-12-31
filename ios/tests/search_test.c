@@ -1,5 +1,5 @@
 // Finding, without an engine: what is asked while a question is out, pages, history that still comes in, a search that is closed too soon; words, addresses.
-//   clang -std=gnu23 -g -fsanitize=address,undefined -DTEST_SEARCH -Icore -I../sdk/include -I../.deps/protocol/c/base -I../.deps/ui/engine/src tests/search_test.c ../.deps/protocol/c/base/{base,json,snap,unicode}.c -licucore -framework CoreFoundation -framework Security -o /tmp/search && /tmp/search
+//   clang -std=gnu23 -g -fsanitize=address,undefined -DTEST_SEARCH -Icore -I../core/include -I../.deps/protocol/c/base -I../.deps/ui/engine/src tests/search_test.c ../.deps/protocol/c/base/{base,json,snap,unicode}.c -licucore -framework CoreFoundation -framework Security -o /tmp/search && /tmp/search
 #ifdef TEST_SEARCH
 #include "../core/search.c"
 #define account_ended directory_ended

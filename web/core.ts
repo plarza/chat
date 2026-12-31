@@ -1,4 +1,4 @@
-// The engine for its worker (src/lib/worker): core.wasm, all of it C (../core, worker/), with what it asks of Chrome: its threads' turns, its files, its
+// The engine for its worker (web/lib/worker): core.wasm, all of it C (../core, worker/), with what it asks of Chrome: its threads' turns, its files, its
 // network. It is asked as the engine before it was, so that the worker knows no difference.
 import { files as given, folders, host as words, wasi } from './host.js';
 
@@ -153,13 +153,27 @@ const sends = (call: number, g: Going, method: string, url: string, headers: [st
 	g.stop.signal.addEventListener('abort', () => x.abort());
 	x.send(body);
 });
+// The page's own address may lead to the account's server too: then Chrome asks nobody's leave (a CORS preflight) before each request. Tried with the first that
+// has a token, and only gone by if whoever answers there knows it as the same person.
+let through: { server: string; me: string; is?: boolean } | undefined;
+async function tries(token: string) {   // a token is only ever shown to our own address
+	const t = through!;
+	t.is = false;
+	const who = await fetch('/_matrix/client/v3/account/whoami', { headers: { authorization: token }, credentials: 'omit', redirect: 'error' }).then((r) => r.json()).catch(() => undefined);
+	t.is = who?.user_id === t.me;
+}
+const by = (url: string, token?: string) => {
+	if (!through || !url.startsWith(through.server + '/_matrix/')) return url;
+	if (through.is === undefined && token) void tries(token);
+	return through.is ? url.slice(through.server.length) : url;
+};
 const network = {
 	http_ask: waits(async (call: number, method: number, url: number, headers: number, body: number, length: number, quiet: number, answer: number, keeps: number, sent: number, out: number) => {
 		const g: Going = { stop: new AbortController(), quiet };
 		going.set(call, g);
 		const lines = text(headers).split('\n'), all: [string, string][] = [];
 		for (let i = 0; i + 1 < lines.length; i += 2) if (!/^(user-agent|accept-encoding)$/i.test(lines[i])) all.push([lines[i], lines[i + 1]]);   // Chrome's own
-		const bytes = body ? heap().slice(body, body + length) : undefined, how = text(method), to = text(url);
+		const bytes = body ? heap().slice(body, body + length) : undefined, how = text(method), to = by(text(url), all.find(([k]) => k.toLowerCase() === 'authorization')?.[1]);
 		moved(g, answer && !sent ? Math.max(answer, 1) : quiet);
 		try {
 			const r = sent && bytes ? await sends(call, g, how, to, all, bytes) : await fetch(to, { method: how, headers: all, body: bytes, signal: g.stop.signal, redirect: keeps ? 'manual' : 'follow', cache: 'no-store', credentials: 'omit' });
@@ -249,10 +263,11 @@ export class Feed {
 }
 export class Client {
 	private constructor(private at: number, private who: string[]) {}
-	static async open(name: string, key: Uint8Array, _origin: string) {
+	static async open(name: string, key: Uint8Array, origin: string) {
 		const old = await left(name).catch((e) => { console.warn('[engine] what was left', String(e), (e as Error)?.stack); throw e; });
 		const [at, ...who] = as_text(await asks(Ask.Open, 0, [name, [...key].map((b) => b.toString(16).padStart(2, '0')).join('')]))!.split('\n');
 		if (old) await taken_over(name);
+		through = who[2].replace(/\/$/, '') === origin ? undefined : { server: who[2].replace(/\/$/, ''), me: who[0] };
 		return new Client(Number(at), who);
 	}
 	userId() { return this.who[0]; }

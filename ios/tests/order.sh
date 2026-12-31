@@ -11,11 +11,11 @@ case $which in
   session) D=TEST_SESSION; files="tests/session_test.c core/session.c core/rooms.c core/people.c core/engine.c core/rows.c";;
 esac
 for f in base json snap task unicode; do files="$files $B/$f.c"; done
-F="-std=gnu23 -g -O1 -Wall -Wextra -Wno-unused-parameter -D$D -Icore -Iui -Ihost -I../sdk/include -I$B -I$E/src -I$E/hosts ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
+F="-std=gnu23 -g -O1 -Wall -Wextra -Wno-unused-parameter -D$D -Icore -Iui -Ihost -I../core/include -I$B -I$E/src -I$E/hosts ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
 all= new=
 for f in $files tests/order.c; do
   o="$O/$(basename "$f").o"; all="$all $o"
-  if [ ! -f "$o" ] || [ -n "$(find "$f" tests/order.h core/*.h $B/*.h ../sdk/include/*.h -newer "$o" -print -quit)" ]; then
+  if [ ! -f "$o" ] || [ -n "$(find "$f" tests/order.h core/*.h $B/*.h ../core/include/*.h -newer "$o" -print -quit)" ]; then
     new=1; case $f in tests/order.c) clang $F -c "$f" -o "$o";; *) clang $F -include tests/order.h -c "$f" -o "$o";; esac
   fi
 done

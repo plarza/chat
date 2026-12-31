@@ -214,7 +214,7 @@ static void read_to(Answer_ *a, Answered done) {
   aza_free(&path);
 }
 
-// The chat's row says how it goes with what was sent last: columns as sdk/src/room/summary.rs has them. Without the lock.
+// The chat's row says how it goes with what was sent last: columns as core/list.c has them. Without the lock.
 static void row_changed(void *of, RowsUpdate u, bool first) {
   Answer_ *a = (__bridge Answer_ *)of;
   NSString *last = nil;

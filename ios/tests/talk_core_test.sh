@@ -9,7 +9,7 @@ of=; for f in items talk pages lines send draft links engine rows format; do of=
 for f in base json snap task unicode; do of="$of $O/base-$f.c.o"; done
 [ -f "$O/Makefile" ] && nice make -k -s -j6 -f "$O/Makefile" $of
 if [ ! -x "$P" ] || [ -n "$(find $of tests/talk_core_test.c -newer "$P" | head -1)" ]; then
-  clang -std=gnu23 -g -O1 -Wall -Wextra -Wno-unused-parameter ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer} -DTEST_TALK -Icore -Iui -Ihost -I../sdk/include -I$BASE -I$ENGINE -I$ENGINE/../hosts \
+  clang -std=gnu23 -g -O1 -Wall -Wextra -Wno-unused-parameter ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer} -DTEST_TALK -Icore -Iui -Ihost -I../core/include -I$BASE -I$ENGINE -I$ENGINE/../hosts \
     tests/talk_core_test.c $of -framework CoreFoundation -licucore -o "$P"
 fi
 TALK_TMP=$(mktemp -d); export TALK_TMP

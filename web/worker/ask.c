@@ -1,6 +1,6 @@
 // The engine as its worker asks it (../core.ts): every question is a number, and what it answers comes back under that. Whatever is asked is done on a
 // thread of its own, as none of it may wait where Chrome calls from.
-#include "../../sdk/include/chat_engine.h"
+#include "../../core/include/chat_engine.h"
 #include "../../.deps/protocol/c/base/task.h"
 
 enum { DISCOVER, OAUTH, OAUTH_DONE, OAUTH_STOP, PASSWORD, OPEN, CLOSE, LOGOUT, CALL, LIST, PREVIEW, WATCH, NEXT, WATCH_END, MEDIA, UPLOAD, FILE_, WAKE };

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // All the app knows of emoji, as one file it reads where it lies (core/emoji.bin, laid into the app by core/meaning.c, which says how it is read): every emoji in the web
-// app's groups and order, from the same data (emojibase), its names, its skin tones, and which words mean what its words mean (static/emoji-meaning.json, from
+// app's groups and order, from the same data (emojibase), its names, its skin tones, and which words mean what its words mean (scripts/emoji-meaning.json, from
 // scripts/emoji-meaning.swift). What would be the same work at every start is done here: folding, where words begin, which word is which.
 //
 //   bun ios/scripts/emoji.ts [emojibase-data/en]        needs `bun install` at the repo's root, or where that data is
@@ -11,7 +11,7 @@ const ROOT = join(import.meta.dir, "../..");
 const DATA = process.argv[2] ?? join(ROOT, "node_modules/emojibase-data/en");
 const compact: Emoji[] = await Bun.file(join(DATA, "compact.json")).json();
 const codes: Record<string, string | string[]> = await Bun.file(join(DATA, "shortcodes/github.json")).json();
-const meaning: { words: string[]; near: Record<string, number[]>; rows: Record<string, number> } = await Bun.file(join(ROOT, "static/emoji-meaning.json")).json();
+const meaning: { words: string[]; near: Record<string, number[]>; rows: Record<string, number> } = await Bun.file(join(ROOT, "scripts/emoji-meaning.json")).json();
 
 // As meaning.c folds what is typed: without accents, small, and with plain quotes and dashes.
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-");

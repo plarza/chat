@@ -3,6 +3,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O=build/mac/objects$S; T=build/mac/emoji_test$S; B="$PWD/../.deps/protocol/c/base"
-F="-std=gnu23 -g -O1 -Wall -Wextra -Wno-unused-parameter -DTEST_EMOJI -Icore -Iui -Ihost -I../sdk/include -I$B -I$PWD/../.deps/ui/engine/src ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
+F="-std=gnu23 -g -O1 -Wall -Wextra -Wno-unused-parameter -DTEST_EMOJI -Icore -Iui -Ihost -I../core/include -I$B -I$PWD/../.deps/ui/engine/src ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
 tests/build.sh with clang $F -o "$T" "$PWD/tests/emoji_test.c" $(for o in core-meaning.c core-emotes.c base-base.c base-json.c base-snap.c base-task.c base-unicode.c base-http.m; do echo "$O/$o.o"; done) -framework Foundation -licucore -lz
 "$T" "$@"

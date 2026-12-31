@@ -1,33 +1,22 @@
-// The engine as the iPhone runs it (native, through sdk/src/capi.rs, the functions C calls),
-// in a process of its own: sdk/examples/driver.rs, with JSON on stdin and stdout. For tests that
+// The engine as the iPhone runs it (native, through core/capi.c, the functions the app calls),
+// in a process of its own: core/tests/tools/driver.c, with JSON on stdin and stdout. For tests that
 // need an account on Chat's engine outside a browser. What it watches is read by the web app's
-// own reader (src/lib/client/rows.ts), so the rows are tested on the way.
+// own reader (web/lib/client/rows.ts), so the rows are tested on the way.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Api, ApiArg, PaginationState, RoomsEvent, Space, TItem, TimelineState } from '#lib/protocol.ts';
+import type { Api, ApiArg, PageContent, PageInfo, PaginationState, RoomsEvent, Space, TItem, TimelineState } from '#lib/protocol.ts';
 import { isList, item, readList, room, space, timelineState } from '#lib/client/rows.ts';
 import { apply, decode } from '#store/rows';
 
-const sdk = new URL('../sdk/', import.meta.url).pathname;
-export const target = `${(await Bun.$`rustc -vV`.text()).match(/host: (\S+)/)![1]}`;
-const dirs: string[] = [];
-const built = () => `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/${target}/debug/examples/driver`;
+const core = new URL('../core/', import.meta.url).pathname, dirs: string[] = [];
+const built = () => `${core}build/${process.env.SAN ?? 'release'}/driver`;
 
 /** Builds the driver (quick when nothing changed). */
 export async function buildDriver() {
 	// Another build, to compare with (`CHAT_DRIVER`): nothing to build.
 	if (process.env.CHAT_DRIVER) return;
-	const build = Bun.spawn(['cargo', 'build', '--target', target, '--example', 'driver'], { cwd: sdk, stdout: 'inherit', stderr: 'inherit' });
-	if ((await build.exited) !== 0) throw new Error('the driver did not build');
-}
-
-const OLD = `${sdk}.old/sdk/`;
-/** Builds the driver of the app before this one, from sdk/.old (`tests/remote.sh` unpacks it). */
-export async function buildOldDriver() {
-	if (process.env.CHAT_OLD_DRIVER) return;
-	const build = Bun.spawn(['cargo', 'build', '--target', target, '--example', 'driver'], { cwd: OLD, stdout: 'inherit', stderr: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/old` } });
-	if ((await build.exited) !== 0) throw new Error('the old driver did not build');
+	if ((await Bun.spawn([`${core}make.sh`], { stdout: 'inherit', stderr: 'inherit' }).exited) !== 0) throw new Error('the driver did not build');
 }
 
 /** Deletes the stores the engines made. */
@@ -281,29 +270,3 @@ export class Engine {
 		return this.p.exited;
 	}
 }
-
-/** The app before this one is version 2, unless a commit since is asked for (`CHAT_OLD`). */
-export const VERSION_2 = !process.env.CHAT_OLD;
-const oldDriver = () => process.env.CHAT_OLD_DRIVER ?? `${process.env.CARGO_TARGET_DIR ?? `${sdk}target`}/old/${target}/debug/examples/driver`;
-
-/** Version 2's engine: it speaks in JSON, and says everything on its own. */
-class Version2 extends Engine {
-	constructor() {
-		super({ bin: oldDriver() });
-	}
-	override async subscribe(topic: string) {
-		await this.run('subscribe', topic);
-	}
-	protected override heard(m: { ev: string; data: unknown }) {
-		this.events.push(m);
-	}
-	override call(method: string, arg?: unknown) {
-		return this.run('call', method, arg ?? null);
-	}
-	override open() {
-		return this.run('open', this.dir, this.key, true);
-	}
-}
-
-/** The engine of the app before this one. */
-export const oldEngine = (): Engine => (VERSION_2 ? new Version2() : new Engine({ bin: oldDriver() }));

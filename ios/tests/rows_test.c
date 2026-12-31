@@ -1,5 +1,5 @@
 // The engine's lists, true ones and hostile ones: `TEST_ROWS`, under the sanitizers. Seconds to go on for as its argument.
-//   clang -std=gnu23 -g -O1 -fsanitize=address,undefined -DTEST_ROWS -Icore -I../sdk/include -I$BASE tests/rows_test.c core/rows.c $BASE/base.c -o rows_test
+//   clang -std=gnu23 -g -O1 -fsanitize=address,undefined -DTEST_ROWS -Icore -I../core/include -I$BASE tests/rows_test.c core/rows.c $BASE/base.c -o rows_test
 #ifdef TEST_ROWS
 #include <math.h>
 #include <stdio.h>
@@ -21,7 +21,7 @@ static uint32_t next(uint32_t n) {
   return n ? (uint32_t)(seed >> 33) % n : 0;
 }
 
-// ---- as the Rust writes them
+// ---- as the engine writes them
 typedef struct { int kind; int64_t i; double d; const char *s; size_t n; } Cell;   // kinds as in rows.rs
 static void put32(AzaBuf *b, uint32_t n) { aza_add(b, aza_bytes(&n, 4)); }
 static void put64(AzaBuf *b, uint64_t n) { aza_add(b, aza_bytes(&n, 8)); }

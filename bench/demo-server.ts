@@ -1,4 +1,4 @@
-// The demo's world (src/lib/demo/data.ts) behind the Matrix client-server API, in memory: enough of a
+// The demo's world (web/lib/demo/data.ts) behind the Matrix client-server API, in memory: enough of a
 // homeserver for the iPhone and web apps to sign in, sync, read back, send, react, reply in threads
 // and search, on this machine with nothing else running. Everyone is made up. Not for tests of the
 // engine: those run against vmhs (tests/homeserver.ts).
@@ -11,9 +11,9 @@
 //   DEMO_EMPTY=1                        an account with no chats
 import { readFileSync } from 'node:fs';
 import { FROM, numbered, past } from './demo-long.ts';
-import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SERVER, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
+import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SERVER, SPACES, type Line, type Who } from '../web/lib/demo/data.ts';
 
-const img = new URL('../src/lib/demo/img/', import.meta.url).pathname;
+const img = new URL('../web/lib/demo/img/', import.meta.url).pathname;
 const id = (w: string) => `@${w}:${SERVER}`;
 const me = id(ME);
 type Ev = { event_id: string; type: string; sender: string; origin_server_ts: number; content: any; state_key?: string; unsigned?: any; at: number };

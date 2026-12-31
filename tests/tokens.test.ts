@@ -2,7 +2,7 @@
 // minute, so every request may find its token stale. The native engine (as the iPhone runs it),
 // against vmhs, which ends a session when a refresh token it has replaced comes back.
 //
-//   bun test tests/tokens.test.ts      (needs ssh to azalab-1, and Rust)
+//   bun test tests/tokens.test.ts      (needs ssh to azalab-1)
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, removeStores } from './engine-driver';
 import { removeHomeservers, startHomeserver } from './homeserver';

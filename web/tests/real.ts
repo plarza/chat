@@ -5,7 +5,7 @@ import { chromium, type Page } from '../../bench/node_modules/playwright-core';
 import { homeserver, PASSWORD } from '../../ios/tests/real';
 
 // SITE=DIR: the built site, as it is served, instead of web/build/page.
-const site = process.env.SITE, root = site ?? join(import.meta.dir, '../build/page'), first = site ? '/new.html' : '/', keep = process.argv[2];
+const site = process.env.SITE, root = site ?? join(import.meta.dir, '../build/page'), first = '/', keep = process.argv[2];
 let bad = 0, shots = 0;
 const began = Date.now(), so = (is: unknown, what: string) => (console.log(`${is ? '✓' : '✗'} ${what}  ${((Date.now() - began) / 1000).toFixed(1)} s`), is || bad++, !!is);
 const newest = async () => { const all = [...new Bun.Glob('chromium-*/chrome-mac-arm64/*.app/Contents/MacOS/*').scanSync(`${process.env.HOME}/Library/Caches/ms-playwright`)].sort(); return `${process.env.HOME}/Library/Caches/ms-playwright/${all.at(-1)}`; };

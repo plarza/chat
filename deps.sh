@@ -4,6 +4,7 @@
 # SQLCipher and zstd, by what their packages hash to. Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
+[ ! -L .deps ] || exit 0                                    # laid out already, by Nix
 repos=..
 if [ "${1:-}" = latest ]; then
   while read -r name _; do echo "$name $(git -C "$repos/$name" rev-parse main)"; done < deps.lock > .deps.new; mv .deps.new deps.lock

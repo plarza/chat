@@ -1,4 +1,4 @@
-// Pictures before they are sent, as the web app has them (src/lib/client/image.ts): made small, read for what they say about themselves, and rid of it without
+// Pictures before they are sent, as the web app has them (web/lib/client/image.ts): made small, read for what they say about themselves, and rid of it without
 // touching a pixel.
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>

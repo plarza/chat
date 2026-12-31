@@ -1,13 +1,13 @@
 // Every chat's whole history on the device, and search across it, end to end: the engine as the
-// iPhone runs it (native, through sdk/src/capi.rs) against matrix.aza.network's homeserver (vmhs on
+// iPhone runs it (native, through core/capi.c) against matrix.aza.network's homeserver (vmhs on
 // azalab-1, by tests/homeserver.ts).
 //
-//   bun test tests/history.test.ts      (needs ssh to azalab-1, and Rust)
+//   bun test tests/history.test.ts      (needs ssh to azalab-1)
 //
 // A long chat is read back to its first message, a page at a time; an encrypted chat's history is
 // read on a new device, its keys from the key backup; edits and redactions count; the store
 // compresses what it holds and still reads it; and it answers searches with the network gone.
-import type { ApiArg, MessageHit as Hit, TItem } from '../src/lib/protocol.ts';
+import type { ApiArg, MessageHit as Hit, TItem } from '../web/lib/protocol.ts';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, proxyLink, removeStores } from './engine-driver';
 import { removeHomeservers, startHomeserver } from './homeserver';

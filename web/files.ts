@@ -78,9 +78,9 @@ export function host({ core, text, wake, photoPut }: At) {
 		field.click();
 	};
 	const drops = async (all: Iterable<File>) => { for (const f of all) await tell('web_dropped', place(f)); };
-	addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; void tell('web_drag', 1); } });
-	addEventListener('dragleave', (e) => { if (!e.relatedTarget) void tell('web_drag', 0); });
-	addEventListener('drop', (e) => { e.preventDefault(); void tell('web_drag', 0); void drops([...(e.dataTransfer?.files ?? [])]); });
+	addEventListener('dragover', (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; void tell('web_drag', 1); } });
+	addEventListener('dragleave', (e: DragEvent) => { if (!e.relatedTarget) void tell('web_drag', 0); });
+	addEventListener('drop', (e: DragEvent) => { e.preventDefault(); void tell('web_drag', 0); void drops([...(e.dataTransfer?.files ?? [])]); });
 
 	const attach = async (path: string, name: string, turn: number) => {
 		const file = fileOf(path);

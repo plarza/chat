@@ -1,5 +1,5 @@
 // A server ends a session and not the account: nothing on the device is lost, and signing in again goes on in the same store, as the same device. Through
-// sdk/examples/driver.rs, as tests/engine.test.ts.
+// core/tests/tools/driver.c, as tests/engine.test.ts.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, proxyLink, removeStores } from './engine-driver';
 import { removeHomeservers, startHomeserver } from './homeserver';

@@ -1,8 +1,5 @@
 node_modules
 /build
-/.svelte-kit
-/sdk/target
-/static/element-call
 /test-results
 /playwright-report
 .DS_Store
@@ -12,7 +9,6 @@ node_modules
 /.wasm
 
 /.deps
-/sdk/.old
 /push/target
 /.build
 /web/build

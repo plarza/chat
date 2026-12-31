@@ -1,13 +1,13 @@
-// The engine as the iPhone runs it, end to end: native (sdk/, not wasm), through the same interface
-// C calls (sdk/src/capi.rs), against matrix.aza.network's homeserver (vmhs on azalab-1, by
+// The engine as the iPhone runs it, end to end: native (core/, not wasm), through the same interface
+// C calls (core/capi.c), against matrix.aza.network's homeserver (vmhs on azalab-1, by
 // tests/homeserver.ts). Two accounts, each on an engine of its own, talk in an encrypted chat.
 //
-//   bun test tests/engine.test.ts      (needs ssh to azalab-1, and Rust)
+//   bun test tests/engine.test.ts      (needs ssh to azalab-1)
 //
-// sdk/examples/driver.rs is the engine with JSON on stdin and stdout.
+// core/tests/tools/driver.c is the engine with JSON on stdin and stdout.
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, proxyLink, removeStores, type Ev, type RoomList } from './engine-driver';
-import type { TEvent, TimelineState } from '../src/lib/protocol.ts';
+import type { TEvent, TimelineState } from '../web/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-engine-${process.pid}`;

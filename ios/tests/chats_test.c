@@ -1,6 +1,6 @@
 // The list of chats and what is reached from it, as somebody goes through it: the real core and interface on the made-up account, without a window or a GPU.
 //   ios/tests/build.sh; cd ios; O=build/mac/objects; B=../.deps/protocol/c/base; E=../.deps/ui/engine
-//   tests/build.sh with sh -c "clang -std=gnu23 -g -DTEST_CHATS -Icore -Iui -Ihost -Itests -I../sdk/include -I$B -I$E/src tests/chats_test.c $(ls $O/*.o | grep -v main.m) -Wl,-undefined,dynamic_lookup -lsqlite3 -lz -licucore -framework … -o build/mac/chats_test"
+//   tests/build.sh with sh -c "clang -std=gnu23 -g -DTEST_CHATS -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src tests/chats_test.c $(ls $O/*.o | grep -v main.m) -Wl,-undefined,dynamic_lookup -lsqlite3 -lz -licucore -framework … -o build/mac/chats_test"
 //   build/mac/chats_test [N more chats]
 #ifdef TEST_CHATS
 #include "app.h"

@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 enum { SAVED_AFTER = 256 };                                   // ms after the last letter
-#define ENGINE_KEEPS (1 << 27)                                // bytes of a file: larger ones the engine doesn't store (STORED_FILE in sdk/src/timeline/send.rs)
+#define ENGINE_KEEPS (1 << 27)                                // bytes of a file: larger ones the engine doesn't store (STORED_FILE in core/send.c)
 
 typedef struct {
   char *id, *txn;                                             // the name it went out under; the engine's for it, once its row was seen

@@ -752,7 +752,7 @@ static void opened(void *of, const char *problem) {
   S.stands = NO_ACCOUNT;
   S.account++;
   if (S.fresh && S.old && aza_starts(aza_str(problem), AZA_STR("This store belongs to another"))) {
-    // It is somebody else who signed in, or another device (sdk/src/account.rs). Nothing of that store was touched; the sign-in waits for one of its own.
+    // It is somebody else who signed in, or another device (core/account.c). Nothing of that store was touched; the sign-in waits for one of its own.
     S.old = false;
     place_new();
     open_it(true);

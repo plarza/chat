@@ -1,4 +1,4 @@
-// Lists from the engine, read where they lie (sdk/src/rows.rs; protocol's store/crates/store/src/rows.rs and live.rs say how they are laid out).
+// Lists from the engine, read where they lie (core/lists.c; protocol's store/crates/store/src/rows.rs and live.rs say how they are laid out).
 // Whatever is asked for that isn't there answers as nothing: a wrong column can't be read past the end.
 #pragma once
 #include "base.h"

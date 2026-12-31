@@ -1,4 +1,4 @@
-// Seeds a fresh homeserver with the demo's world (src/lib/demo/data.ts): its people, three spaces,
+// Seeds a fresh homeserver with the demo's world (web/lib/demo/data.ts): its people, three spaces,
 // their rooms and conversations, DMs and an invite, for screenshots of the apps against a real server.
 // Messages are sent as an application service, the only way to give them their own timestamps: the
 // homeserver must have `appservice(server())` (matrix.ts) registered, as tests/homeserver.ts starts it.
@@ -7,10 +7,10 @@
 //
 // Then sign in as `jules` with the password in matrix.ts.
 import { readFileSync } from 'node:fs';
-import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SPACES, type Line, type Who } from '../src/lib/demo/data.ts';
+import { DMS, INVITE, ME, ONLINE, PEOPLE, ROOMS, SPACES, type Line, type Who } from '../web/lib/demo/data.ts';
 import { account, AS_TOKEN, Client, hs, server } from './matrix.ts';
 
-const img = new URL('../src/lib/demo/img/', import.meta.url).pathname;
+const img = new URL('../web/lib/demo/img/', import.meta.url).pathname;
 const id = (w: Who) => `@${w}:${server()}`;
 
 function at(hm: string, daysAgo = 0) {

@@ -2,7 +2,7 @@
 // network: it says what it wants asked (`Out`) and is told the answer. Everything of it belongs to whoever has the account's turn, and none of it waits
 // for more than its own small store (keys.db in the account's folder).
 //
-// What it decides, it decides as the Rust library did (matrix-sdk-crypto 0.21); core/tests/machine.c has both in the same chats.
+// What it decides, it decides as the Rust library did (matrix-sdk-crypto 0.21).
 #pragma once
 
 #include "../.deps/protocol/c/store/store.h"

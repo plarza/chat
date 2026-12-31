@@ -1,4 +1,4 @@
-// What notifies you: the account's rules (sdk/src/ops/notifications.rs), as six switches and some words. What was chosen shows at once; of several changes to one
+// What notifies you: the account's rules (core/rules.c), as six switches and some words. What was chosen shows at once; of several changes to one
 // switch the last is what is sent, one after the other, so that an old one can't land on a new one.
 #include "yours.h"
 #include <stdlib.h>

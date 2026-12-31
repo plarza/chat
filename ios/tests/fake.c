@@ -350,7 +350,7 @@ static void build(void) {
   state_set("history", "{\"reading\":false}");
 }
 
-// ---- a message as a row (sdk/src/timeline/item.rs)
+// ---- a message as a row (core/lists.c)
 
 static void o_names(Out *o, char *const *names, int n) {
   if (!n) return o_null(o);
@@ -1030,7 +1030,7 @@ static ChatBytes *picture(const char *source) {
   char name[128], path[512];
   snprintf(name, sizeof name, "%s", s + 11);
   name[strcspn(name, "\"}/ ")] = 0;
-  const char *roots[] = {getenv("FAKE_IMAGES"), "src/lib/demo/img", "../src/lib/demo/img"};
+  const char *roots[] = {getenv("FAKE_IMAGES"), "web/lib/demo/img", "../web/lib/demo/img"};
   for (int i = 0; i < 3; i++) {
     AzaBuf b = {};
     if (!roots[i]) continue;

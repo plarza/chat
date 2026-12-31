@@ -1,5 +1,5 @@
 // GIF search: Discord's own picker endpoints, which serve Klipy's library. They need no account, so the phone asks discord.com itself, as the web app does
-// (src/lib/client/gifs.ts): `trending` has the tiles, `trending-gifs` what is trending, `search` up to 100 results for some words; there are no further pages.
+// (web/lib/client/gifs.ts): `trending` has the tiles, `trending-gifs` what is trending, `search` up to 100 results for some words; there are no further pages.
 //
 // The tiles of last time are there at once, and new ones are fetched once while the app runs. The last answers are kept, so going back to one waits for nothing.
 #define Rect MacRect                                          // Apple has one of its own

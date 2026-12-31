@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")/../.."
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O=ios/build/mac/objects$S; T=ios/build/mac/talk_test$S
 E=.deps/ui/engine; B=.deps/protocol/c/base
-clang -std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -fobjc-arc -DTEST_TALK -Wall -Wextra -Wno-unused-parameter -Iios/core -Iios/ui -Iios/host -Iios/tests -Isdk/include -I$B -I$E/src -I$E/hosts \
+clang -std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -fobjc-arc -DTEST_TALK -Wall -Wextra -Wno-unused-parameter -Iios/core -Iios/ui -Iios/host -Iios/tests -Icore/include -I$B -I$E/src -I$E/hosts \
   ios/tests/talk_test.m $(ls $O/*.o | grep -v 'tests-main.m.o') -o "$T" -Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore \
   $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)
 "$T" &

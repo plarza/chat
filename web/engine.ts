@@ -1,4 +1,4 @@
-// The engine for the C app in Chrome: the web app's own worker (src/lib/worker), which has the account, its keys and its store, asked by number (engine.c). Every tab shares one.
+// The engine for the C app in Chrome: the web app's own worker (web/lib/worker), which has the account, its keys and its store, asked by number (engine.c). Every tab shares one.
 import { Link } from '#store';
 import type { SessionState } from '#lib/protocol.ts';
 

@@ -49,7 +49,7 @@ const everyone = [me, ...others];
 log(`${everyone.length} accounts`);
 
 // Photos: avatars and a few images in messages.
-const imgDir = new URL('../src/lib/demo/img/', import.meta.url).pathname;
+const imgDir = new URL('../web/lib/demo/img/', import.meta.url).pathname;
 const photos = await Promise.all(
 	readdirSync(imgDir)
 		.filter((f) => f.endsWith('.png'))

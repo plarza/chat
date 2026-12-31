@@ -1,5 +1,5 @@
 // What html.c makes of a message, with nothing of the engine: runs are written down as text and compared.
-//   clang -std=gnu23 -g -fsanitize=address,undefined -DTEST_HTML -Icore -Iui -Ihost -I../sdk/include -I$BASE -I$ENGINE/src tests/html_test.c $BASE/base.c $BASE/unicode.c -licucore
+//   clang -std=gnu23 -g -fsanitize=address,undefined -DTEST_HTML -Icore -Iui -Ihost -I../core/include -I$BASE -I$ENGINE/src tests/html_test.c $BASE/base.c $BASE/unicode.c -licucore
 //   ./html_test [seconds to fuzz [seed]]
 #ifdef TEST_HTML
 #include "../ui/html.c"

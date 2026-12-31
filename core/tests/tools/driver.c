@@ -9,7 +9,7 @@
 #include <stdlib.h>
 
 #include "../../../.deps/protocol/c/base/task.h"
-#include "../../../sdk/include/chat_engine.h"
+#include "../../include/chat_engine.h"
 #include "../../engine.h"
 
 static void line_out(AzaBuf *b) {

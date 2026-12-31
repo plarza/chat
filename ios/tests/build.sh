@@ -22,7 +22,7 @@ if [ "${1:-}" != inside ]; then turn=turn; if [ "${1:-}" = with ]; then
   fi; FROM=$from exec /usr/bin/lockf -k build/mac/$turn "$0" inside "$@"; fi
 shift
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O=build/mac/objects$S; mkdir -p "$O"
-F="-std=gnu23 -g $([ "$S" ] && echo "-O1 -fsanitize=$SAN -fno-omit-frame-pointer" || echo -O1) -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../sdk/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts -I$ENGINE/tests"
+F="-std=gnu23 -g $([ "$S" ] && echo "-O1 -fsanitize=$SAN -fno-omit-frame-pointer" || echo -O1) -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../core/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts -I$ENGINE/tests"
 [ "${1:-}" = with ] && { shift; [ -z "${BEGAN:-}" ] || echo 1 > "$BEGAN"; unset BEGAN; cd "$FROM"; exec nice "$@"; }   # where it was asked for
 if [ "${1:-}" = try ]; then shift; bad=0; for f; do case "$f" in *.m) A=-fobjc-arc;; *) A=;; esac; clang $F $A -fsyntax-only "$f" || bad=1; done; exit $bad; fi
 [ -f "$ENGINE/build/ui.metallib" ] && [ -z "$(find "$ENGINE/shaders" -newer "$ENGINE/build/ui.metallib" -name '*.wgsl' | head -1)" ] || "$ENGINE/build.sh" >/dev/null 2>&1
@@ -37,7 +37,7 @@ done   # an object is as old as when its compile began: what was saved meanwhile
 printf 'all: %s\n-include %s/*.d\n' "$all" "$O" >> "$M.new"; mv "$M.new" "$M"
 nice make -k -s -j6 -f "$M" all
 L=build/mac/libchat_engine.dylib; K="$O/declared"           # the engine's functions are all there, made up and real: looked at when one of them is another
-if [ ! -f "$K" ] || [ -n "$(find ../sdk/include/chat_engine.h "$O/tests-fake.c.o" $L -newer "$K" 2>/dev/null | head -1)" ]; then tests/declared.sh "$O/tests-fake.c.o" && touch "$K"; fi
+if [ ! -f "$K" ] || [ -n "$(find ../core/include/chat_engine.h "$O/tests-fake.c.o" $L -newer "$K" 2>/dev/null | head -1)" ]; then tests/declared.sh "$O/tests-fake.c.o" && touch "$K"; fi
 ready=; for o in $all; do [ -f "$o" ] && ready="$ready $o"; done
 P="build/mac/chat$S"
 if [ ! -x "$P" ] || [ -n "$(find $ready -newer "$P" | head -1)" ]; then

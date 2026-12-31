@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| `core/` | What Chat knows and does: plain C, no screen in it. `chat.h` is all of it; `engine.c` talks to the Rust through `sdk/include/chat_engine.h` |
+| `core/` | What Chat knows and does: plain C, no screen in it. `chat.h` is all of it; `engine.c` talks to the Rust through `core/include/chat_engine.h` |
 | `ui/` | What is seen. `ui.c` puts the screens together, `app.h` is what they share |
 | `host/` | What only iOS can do, in Objective-C, behind `host.h`: the window, pickers, the camera, the Keychain, notifications, sharing |
 | `Notifications/`, `Share/` | The two extensions |

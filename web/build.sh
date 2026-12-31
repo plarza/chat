@@ -7,7 +7,7 @@ cat $E/shaders/common.wgsl $E/shaders/photos_few.wgsl $E/shaders/ui.wgsl > "$P/u
 cp ios/Chat/Resources/Pictures/*.png "$P/"
 bun web/bundle.ts "$P" "$K"
 if [ "$K" = fake ]; then
-  mkdir -p "$P/files/ios/tests" "$P/files/src/lib/demo/img"; cp ios/tests/world.json "$P/files/ios/tests/"; cp src/lib/demo/img/*.png "$P/files/src/lib/demo/img/"
+  mkdir -p "$P/files/ios/tests" "$P/files/web/lib/demo/img"; cp ios/tests/world.json "$P/files/ios/tests/"; cp web/lib/demo/img/*.png "$P/files/web/lib/demo/img/"
   (cd "$P/files" && find . -type f | sed 's|^\./||' | jq -R . | jq -s . > ../files.json)
 fi
 echo "$P"

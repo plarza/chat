@@ -7,7 +7,7 @@ import { homeserver } from './real';
 
 const root = join(import.meta.dir, '../..'), base = join(root, '.deps/protocol/c/base'), program = join(root, 'ios/build/mac/engine/edges');
 mkdirSync(join(program, '..'), { recursive: true });
-const made = Bun.spawnSync([join(root, 'ios/tests/build.sh'), 'with', 'clang', '-std=gnu23', '-g', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter', '-DTEST_EDGES', '-Icore', '-I../sdk/include', `-I${base}`, `-I${root}/.deps/ui/engine/src`, 'tests/edges.c',
+const made = Bun.spawnSync([join(root, 'ios/tests/build.sh'), 'with', 'clang', '-std=gnu23', '-g', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter', '-DTEST_EDGES', '-Icore', '-I../core/include', `-I${base}`, `-I${root}/.deps/ui/engine/src`, 'tests/edges.c',
 	'core/engine.c', 'core/rows.c', ...['base', 'json', 'snap', 'task'].map((f) => `${base}/${f}.c`), 'build/mac/libchat_engine.dylib', `-Wl,-rpath,${root}/ios/build/mac`, '-o', program], { cwd: join(root, 'ios'), stdout: 'inherit', stderr: 'inherit' });
 if (made.exitCode) process.exit(1);
 

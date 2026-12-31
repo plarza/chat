@@ -1,6 +1,6 @@
 // Messages, read from the engine's rows into memory of their own: one piece each, counted, never changed once it is made.
 //
-// sdk/src/timeline/item.rs says the columns.
+// core/lists.c says the columns.
 #include "talk.h"
 #include <os/lock.h>
 #include <stdlib.h>

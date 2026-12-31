@@ -1,5 +1,5 @@
 {
-  description = "Chat: a Matrix web client, built to static files";
+  description = "Chat: a Matrix client for the web, built to static files, and its push gateway";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
@@ -34,19 +34,17 @@
           };
           bun = pkgs.callPackage ./nix/bun.nix { };
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
-          # The large files' compressed copies, made ahead of the site: the SDK's wasm and
-          # Element Call's change only when they're upgraded, so this is built once per upgrade
-          # and every other build reuses it (scripts/precompress.mjs).
+          # Element Call's compressed copies, made ahead of the site: they change only when it is
+          # upgraded, so every other build reuses them (scripts/precompress.mjs).
           precompressed = pkgs.stdenv.mkDerivation {
             pname = "chat-precompressed";
-            version = "1";
+            version = "2";
             src = lib.fileset.toSource {
               root = ./.;
               fileset = lib.fileset.unions [
                 ./package.json
                 ./bun.lock
                 ./scripts/precompress.mjs
-                ./src/lib/core
               ];
             };
             nativeBuildInputs = [
@@ -56,11 +54,23 @@
             inherit bunDeps;
             buildPhase = ''
               runHook preBuild
-              bun scripts/precompress.mjs --seed $out src/lib/core node_modules/@element-hq/element-call-embedded/dist
+              bun scripts/precompress.mjs --seed $out node_modules/@element-hq/element-call-embedded/dist
               runHook postBuild
             '';
             dontInstall = true;
           };
+          # The two libraries in C that aren't ours, by what their packages hash to, as deps.sh has them.
+          outer =
+            package: version: sha256:
+            pkgs.runCommand package { } ''
+              mkdir $out && tar -xzf ${
+                pkgs.fetchurl {
+                  url = "https://static.crates.io/crates/${package}/${package}-${version}.crate";
+                  name = "${package}.tar.gz";
+                  inherit sha256;
+                }
+              } --strip-components 1 -C $out
+            '';
           # Our own libraries at the commits deps.lock pins, as deps.sh lays them out.
           deps = pkgs.runCommand "chat-deps" { } (
             lib.concatMapStrings (
@@ -75,8 +85,12 @@
               in
               "mkdir -p $out/${builtins.head p}; cp -r --no-preserve=mode ${from}/. $out/${builtins.head p}/\n"
             ) (lib.filter (l: l != "") (lib.splitString "\n" (builtins.readFile ./deps.lock)))
+            + ''
+              ln -s ${outer "sqlcipher-src" "420.0.0+sqlcipher-4.20.0-sqlite-3.54.1-libtomcrypt-1.18.2" "fd6b5280ed2593d07b2816ec531821c15c306903bcca224716f1fbcc2bbfedfe"} $out/sqlcipher
+              ln -s ${outer "zstd-sys" "2.2.1+zstd.1.6.0" "f2942abde77c8e89708627091e1001f664c8f50e4979ca99d0d30a4ee5f40127"} $out/zstd
+            ''
           );
-          # The C app for Chrome (web/make.sh): built anew only when the C is another.
+          # The app and its engine for Chrome (web/make.sh): built anew only when the C is another.
           c = pkgs.stdenv.mkDerivation {
             pname = "chat-c";
             version = "1";
@@ -87,7 +101,7 @@
                 ./ios/ui
                 ./ios/host
                 ./web
-                ./sdk/include
+                ./core/include
               ];
             };
             nativeBuildInputs = [ pkgs.zig ];
@@ -95,28 +109,23 @@
             postPatch = "ln -s ${deps} .deps";
             buildPhase = ''
               export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig ZIG_LOCAL_CACHE_DIR=$TMPDIR/zig
-              patchShebangs web
+              patchShebangs web deps.sh
               ONLY_C=1 web/make.sh
             '';
-            installPhase = "cp web/build/page.wasm $out";
+            installPhase = "mkdir $out && cp web/build/page.wasm web/build/core.wasm $out/";
             dontFixup = true;
           };
           site =
-            { homeserver ? "matrix.org" }:
+            { homeserver ? null }: # what the sign-in suggests is in the app (ios/ui/sign.c)
             pkgs.stdenv.mkDerivation {
               pname = "chat";
               version = self.shortRev or self.dirtyShortRev or "dev";
-              # The engine's wasm and bindings are committed (src/lib/core): building them takes
-              # a Rust toolchain (`cargo xtask web` in sdk/), so it isn't done here.
               src = lib.fileset.toSource {
                 root = ./.;
                 fileset = lib.fileset.difference ./. (
                   lib.fileset.unions [
                     (lib.fileset.maybeMissing ./node_modules)
                     (lib.fileset.maybeMissing ./build)
-                    (lib.fileset.maybeMissing ./.svelte-kit)
-                    ./sdk
-                    (lib.fileset.maybeMissing ./static/element-call)
                     # The push gateway is its own package, below.
                     ./push
                   ]
@@ -124,28 +133,18 @@
               };
               nativeBuildInputs = [
                 bun
-                # SvelteKit uses TypeScript 7's synchronous API, which needs Node's pipe handles.
-                pkgs.nodejs_26
                 bun2nix.packages.${system}.default.hook
               ];
               inherit bunDeps;
               PRECOMPRESS_CACHE = "${precompressed}";
               # The large files that didn't change become links into it.
               PRECOMPRESS_LINK = "1";
-              # Vite's bundler (rolldown) and Tailwind are prebuilt native modules that need
-              # libstdc++ and libgcc_s.
-              LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
-              # The server the sign-in screen suggests.
-              VITE_HOMESERVER = homeserver;
               postPatch = "ln -s ${deps} .deps";
               buildPhase = ''
                 runHook preBuild
-                node node_modules/.bin/vite build
-                patchShebangs web
-                mkdir -p web/build && cp --no-preserve=mode ${c} web/build/page.wasm
+                patchShebangs web deps.sh
+                mkdir -p web/build && cp --no-preserve=mode ${c}/*.wasm web/build/
                 web/site.sh build
-                # Its own step: under Bun, a command chained after vite can start before the
-                # adapter has written build/.
                 bun run compress
                 runHook postBuild
               '';
@@ -160,7 +159,7 @@
         in
         {
           # What `bun run build` writes to build/: a directory any file server can serve, with
-          # every route falling back to index.html. Dependencies come from bun.nix, which must
+          # every address falling back to index.html. Dependencies come from bun.nix, which must
           # say what bun.lock says: `bun run nix:lock` after changing them.
           default = lib.makeOverridable site { };
           inherit c;
@@ -189,8 +188,7 @@
             pname = "chat-check";
             buildPhase = ''
               runHook preBuild
-              node node_modules/.bin/svelte-kit sync
-              node node_modules/.bin/svelte-check --tsgo --tsconfig ./tsconfig.json
+              ${pkgs.nodejs_26}/bin/node node_modules/.bin/tsc --noEmit
               runHook postBuild
             '';
             installPhase = "touch $out";

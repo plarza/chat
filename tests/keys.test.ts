@@ -4,7 +4,7 @@
 //   tests/remote.sh keys
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { buildDriver, Engine, proxyLink, removeStores } from './engine-driver';
-import type { TEvent, TimelineState, VerificationFlow } from '../src/lib/protocol.ts';
+import type { TEvent, TimelineState, VerificationFlow } from '../web/lib/protocol.ts';
 import { removeHomeservers, startHomeserver } from './homeserver';
 
 const name = `chat-test-keys-${process.pid}`;

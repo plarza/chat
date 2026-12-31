@@ -1,8 +1,8 @@
 #!/bin/sh
 # The engine as the iPhone has it: ios/build/ChatEngine.xcframework, one dynamic framework for the app and its notification extension, on a phone and in the
-# simulator; and ios/build/mac/libchat_engine.dylib for the tests. sdk/include/chat_engine.h is all there is to import. core/apple.sh [phone|sim|mac]…
+# simulator; and ios/build/mac/libchat_engine.dylib for the tests. core/include/chat_engine.h is all there is to import. core/apple.sh [phone|sim|mac]…
 set -eu
-cd "$(dirname "$0")"; ../deps.sh; P=../.deps/protocol/c CIPHER=../.deps/sqlcipher/sqlcipher ZSTD=../.deps/zstd/zstd/lib IOS="$PWD/../ios/build" HEADER=../sdk/include/chat_engine.h
+cd "$(dirname "$0")"; ../deps.sh; P=../.deps/protocol/c CIPHER=../.deps/sqlcipher/sqlcipher ZSTD=../.deps/zstd/zstd/lib IOS="$PWD/../ios/build" HEADER=include/chat_engine.h
 export CIPHER ZSTD; . ./outer.sh
 ID=network.aza.chat.engine OS=27.0
 slice() { # name, SDK, target

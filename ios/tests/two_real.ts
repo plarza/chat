@@ -18,7 +18,7 @@ const pushes = Number(process.argv[2] ?? 128), seconds = 16;
 const hard = !!process.env.HARD;
 const two = process.env.TWO ?? join(root, 'ios/build/mac/engine/two');
 const base = join(root, '.deps/protocol/c/base');
-const made = process.env.BUILT ? { exitCode: 0 } : Bun.spawnSync([join(root, 'ios/tests/build.sh'), 'with', 'clang', '-std=gnu23', '-g', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter', '-DTEST_TWO', '-I../sdk/include', `-I${base}`, 'tests/two.c', `${base}/base.c`, `${base}/json.c`,
+const made = process.env.BUILT ? { exitCode: 0 } : Bun.spawnSync([join(root, 'ios/tests/build.sh'), 'with', 'clang', '-std=gnu23', '-g', '-O1', '-Wall', '-Wextra', '-Wno-unused-parameter', '-DTEST_TWO', '-I../core/include', `-I${base}`, 'tests/two.c', `${base}/base.c`, `${base}/json.c`,
 	'build/mac/libchat_engine.dylib', `-Wl,-rpath,${root}/ios/build/mac`, '-o', two], { cwd: join(root, 'ios'), stdout: 'inherit', stderr: 'inherit' });
 if (made.exitCode) process.exit(1);
 

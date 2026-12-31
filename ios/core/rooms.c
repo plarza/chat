@@ -1,4 +1,4 @@
-// The chats and the spaces they are in, from the `rooms` and `spaces` topics (sdk/src/room/summary.rs and spaces.rs say the columns).
+// The chats and the spaces they are in, from the `rooms` and `spaces` topics (core/list.c say the columns).
 //
 // The order is the engine's. What was tapped here lies over the row it is about, one edit on the other, and over any newer row that comes meanwhile; each is taken
 // off alone once the server has answered, whatever it said. A row that changes is one new Chat and one pointer in the sections it stands in: only another order or

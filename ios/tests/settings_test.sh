@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; T="$PWD/build/mac/settings_test$S"
-F="-std=gnu23 -g ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../sdk/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts"
+F="-std=gnu23 -g ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../core/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts"
 if [ "${1:-qr}" = qr ]; then
   clang $F -fobjc-arc -DTEST_QR -o "$T.qr" tests/qr_test.m core/qr.c -framework Foundation -framework CoreImage -framework CoreGraphics
   "$T.qr"

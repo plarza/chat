@@ -1,5 +1,5 @@
 #!/bin/sh
-# The app in a simulator on the made-up account (fake.c), without the Rust: tests/sim_fake.sh [build]. SIM is the simulator's UDID.
+# The app in a simulator on the made-up account (fake.c): tests/sim_fake.sh [build]. SIM is the simulator's UDID.
 #   build: builds the app first. Else what sim.sh or this built last is taken, with the engine inside it changed for the made-up one.
 # Where the real engine was never built, an empty stand-in of its framework is made to link against; `core/apple.sh` writes over it.
 set -eu
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 O=build/fake; B=../.deps/protocol/c/base; APP=build/dd/Build/Products/Debug-iphonesimulator/Chat.app
 F=$O/ChatEngine.framework; mkdir -p "$F"
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios27.0-simulator -std=gnu23 -O1 -g -w -fobjc-arc -dynamiclib -install_name @rpath/ChatEngine.framework/ChatEngine \
-  -DFAKE_HERE="\"$PWD\"" -Icore -Itests -I../sdk/include -I$B tests/fake.c tests/sim_fake.m core/rows.c $B/base.c $B/json.c -framework Foundation -framework Security -o "$F/ChatEngine"
+  -DFAKE_HERE="\"$PWD\"" -Icore -Itests -I../core/include -I$B tests/fake.c tests/sim_fake.m core/rows.c $B/base.c $B/json.c -framework Foundation -framework Security -o "$F/ChatEngine"
 if [ ! -d build/ChatEngine.xcframework ]; then
   cat > "$F/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

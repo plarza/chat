@@ -121,7 +121,7 @@ void host_web_sign_in(const char *url, const char *scheme, void (*got)(void *, c
   aza_run(phone, web_back, w);
 }
 
-// ---- bytes and rows, as sdk/src/rows.rs makes them
+// ---- bytes and rows, as core/lists.c makes them
 struct ChatBytes { _Atomic int holds; size_t length; _Alignas(16) char at[]; };
 static ChatBytes *bytes_new(AzaStr s) {
   ChatBytes *b = aza_alloc(sizeof *b + s.length + 1);
@@ -478,7 +478,7 @@ typedef struct { Reply r; FakeRoom was; bool changed; int answered_ms; } Call;
 static void call_ends(void *of) {                             // the server has answered
   Call *c = of;
   Reply *r = &c->r;
-  if (refuse && c->changed) {                                 // as sdk/src/optimistic.rs: what was shown here is taken back first
+  if (refuse && c->changed) {                                 // as core/send.c: what was shown here is taken back first
     FakeRoom *now = fake(c->was.id);
     if (now) *now = c->was, touched(now);
     if (live) look(live);

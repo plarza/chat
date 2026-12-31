@@ -1,4 +1,4 @@
-// All of a chat before its live end: the engine's pages of it (sdk/src/store/pages.rs), read from the store in the frame that needs them. Nothing here is loaded,
+// All of a chat before its live end: the engine's pages of it (core/archive_pages.c), read from the store in the frame that needs them. Nothing here is loaded,
 // asked for or waited on: what is shown is what is on the phone, which is everything. Those that will be wanted soon are read ahead, off the lock.
 #include "talk.h"
 #include <stdlib.h>

@@ -1,16 +1,32 @@
 {
-	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
-	"extends": "$app/tsconfig",
 	"compilerOptions": {
 		"strict": true,
+		"noEmit": true,
 		"noFallthroughCasesInSwitch": true,
-		"noImplicitReturns": true,
 		"noUnusedLocals": true,
-		"noUnusedParameters": true,
+		"noUnusedParameters": false,
 		"skipLibCheck": true,
 		"verbatimModuleSyntax": true,
-		"lib": ["es2024", "dom", "dom.iterable", "webworker"]
+		"allowImportingTsExtensions": true,
+		"allowJs": true,
+		"checkJs": false,
+		"target": "es2024",
+		"module": "preserve",
+		"lib": [
+			"es2024",
+			"esnext",
+			"dom",
+			"dom.iterable",
+			"dom.asynciterable",
+			"webworker"
+		],
+		"types": [
+			"bun"
+		]
 	},
-	"include": ["src", "*"],
-	"exclude": ["src/service-worker", "src/lib/core"]
+	"include": [
+		"web/*.ts",
+		"web/lib",
+		"tests"
+	]
 }

@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"; S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; export CHAT_REAL="$PWD/build/mac/chat-real$S"; P="$CHAT_REAL"
 if [ "${1:-}" = link ]; then
-  clang -std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -DCHAT_REAL -Icore -Iui -Ihost -Itests -I../sdk/include -I"$BASE" -I"$ENGINE/src" -I"$ENGINE/hosts" -I"$ENGINE/tests" -c tests/main.m -o "$P.o"
+  clang -std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -DCHAT_REAL -Icore -Iui -Ihost -Itests -I../core/include -I"$BASE" -I"$ENGINE/src" -I"$ENGINE/hosts" -I"$ENGINE/tests" -c tests/main.m -o "$P.o"
   exec clang ${SAN:+-fsanitize=$SAN} -o "$P" "$P.o" $(ls "$O"/*.o | grep -v -e '/tests-main\.m\.o$' -e '/tests-fake\.c\.o$') build/mac/libchat_engine.dylib -Wl,-rpath,"$PWD/build/mac" -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore \
     $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)
 fi

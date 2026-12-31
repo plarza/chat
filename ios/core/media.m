@@ -1,4 +1,4 @@
-// Pictures by their names, for the engine's photo.h, and a message's file on the disk. The Rust engine fetches, decrypts and keeps them; the drawing one decodes them to
+// Pictures by their names, for the engine's photo.h, and a message's file on the disk. The engine fetches, decrypts and keeps them; the drawing one decodes them to
 // the size they are shown at. Here is only which is which, and what to do when a server can't.
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>

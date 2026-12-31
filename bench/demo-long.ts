@@ -1,6 +1,6 @@
 // Chats of any length for the demo's homeserver, each message made when it's asked for: words, long
 // ones now and then, replies, reactions, photos and edits, spread over five years.
-import { ME, ROOMS } from '../src/lib/demo/data.ts';
+import { ME, ROOMS } from '../web/lib/demo/data.ts';
 
 const WORDS = 'the quick coffee we had yesterday near your place was really good so shall go again on friday if it does not rain okay maybe later tonight then see you there haha what do they think about this one no idea honestly but sounds fun'.split(' ');
 const SHAPES = [[1200, 1600], [1600, 1200], [1080, 1920], [1024, 1024], [2048, 1152]];

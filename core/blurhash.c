@@ -1,6 +1,6 @@
 // A picture's BlurHash (blurha.sh): a blur of it in some 30 letters, sent with the picture.
 
-#include "../sdk/include/chat_engine.h"
+#include "include/chat_engine.h"
 
 #include <math.h>
 #include <stdlib.h>

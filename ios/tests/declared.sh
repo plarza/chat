@@ -1,8 +1,8 @@
 #!/bin/sh
-# Whatever sdk/include/chat_engine.h declares is there: in the made-up account (tests/fake.c, compiled as OBJECT) and in the engine's library, if it was built here.
+# Whatever core/include/chat_engine.h declares is there: in the made-up account (tests/fake.c, compiled as OBJECT) and in the engine's library, if it was built here.
 # tests/declared.sh OBJECT; tests/build.sh runs it. Says what is missing, and where.
 cd "$(dirname "$0")/.."
-wants=$(sed 's://.*$::' ../sdk/include/chat_engine.h | tr '\n' ' ' | grep -oE '\bchat_[a-z_]+\(' | tr -d '(' | sort -u)
+wants=$(sed 's://.*$::' ../core/include/chat_engine.h | tr '\n' ' ' | grep -oE '\bchat_[a-z_]+\(' | tr -d '(' | sort -u)
 missing=0
 look() {                                                      # a file, and what to say of it
   [ -f "$1" ] || return 0

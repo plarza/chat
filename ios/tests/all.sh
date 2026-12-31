@@ -9,7 +9,7 @@ export ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}" HERE="$PWD"
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; L="$PWD/build/mac/all$S"; export O L S
 if [ "${1:-}" = one ]; then
   B=../.deps/protocol/c/base E="$ENGINE"; T="$L/$2.d"; rm -rf "$T"; mkdir -p "$T"; export TMPDIR="$T"
-  F="-std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../sdk/include -I$B -I$E/src -I$E/hosts"
+  F="-std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src -I$E/hosts"
   K="-Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lsqlite3 -lz -licucore $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)"
   app() { ls "$O"/*.o | grep -v tests-main; }
   engine() { ls "$O"/engine-*.o; }
@@ -34,7 +34,7 @@ if [ "${1:-}" = one ]; then
     sound) tests/media_test.sh nothing >/dev/null 2>&1; for p in films voices silence; do build/mac/media_test"$S"/media_test $p || exit 1; done;;   # needs the Mac's audio service
     robot-0 | robot-1 | robot-2) cd .. && exec "ios/build/mac/chat$S" robot 64 "${2#robot-}";;
     play-*) cd .. && exec "ios/build/mac/chat$S" play 256 "${2#play-}";;
-    viewer) cd .. && cp src/lib/demo/img/* "$E"/tests/words.mp4 "$T" && FAKE_IMAGES="$T" exec "ios/build/mac/chat$S" check viewer;;
+    viewer) cd .. && cp web/lib/demo/img/* "$E"/tests/words.mp4 "$T" && FAKE_IMAGES="$T" exec "ios/build/mac/chat$S" check viewer;;
     shots) cd .. && "ios/build/mac/chat$S" shots "$T" && n=$(ls "$T"/*.png | wc -l) && echo "$n pictures" && [ "$n" -ge "$(grep -o "shot [a-z]" ios/tests/shots.txt | wc -l)" ];;
     letters) clang $F -fobjc-arc -Wno-missing-field-initializers "$E"/tests/rich.m $(engine | grep -v robot) $K -o "$T/t" && cd "$E" && "$T/t" check;;
     once) clang $F -fobjc-arc -Wno-missing-field-initializers "$E"/tests/rich.m $(engine | grep -v robot) $K -o "$T/t" && cd "$E" && "$T/t" once;;

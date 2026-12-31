@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 SAN="${SAN:-thread}"; B=../.deps/protocol/c/base; U=../.deps/ui/engine/src; O=build/mac/engine; mkdir -p "$O"
-F="-std=gnu23 -g -O1 -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -fsanitize=$SAN -DTEST_ENGINE -Icore -Iui -Itests -I../sdk/include -I$B -I$U"
+F="-std=gnu23 -g -O1 -fno-omit-frame-pointer -Wall -Wextra -Wno-unused-parameter -fsanitize=$SAN -DTEST_ENGINE -Icore -Iui -Itests -I../core/include -I$B -I$U"
 run="$O/engine_test-$(echo "$SAN" | tr , -)"
 turn() { tests/build.sh with "$@"; }                         # compiling waits its turn on this Mac; the test itself is light
 if [ "${1:-fake}" = fake ]; then

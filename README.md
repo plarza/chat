@@ -61,7 +61,7 @@ What iOS does for the phone the page does here:
 |---|---|
 | `shim/` | The few headers of Apple's that the C includes, answered by Chrome: dates, languages, letters |
 | `system.c`, `page.ts` | Threads that take turns. Each has a stack of its own, and C stops in the middle of a call until the page has answered (WebAssembly JSPI, so Chrome only) |
-| `engine.c`, `engine.ts` | `sdk/include/chat_engine.h`, asked of the worker in `src/lib/worker`, which one tab runs for all |
+| `engine.c`, `engine.ts` | `core/include/chat_engine.h`, asked of the worker in `web/lib/worker`, which one tab runs for all |
 | `files.c`, `files.ts`, `ogg.ts` | Photos, films, files, voice messages, notifications and signing in |
 | `call.ts` | Element Call, over the conversation it is in |
 | `host.c`, `host.js` | What else `ios/host` is on a phone: opening, copying, what is kept |
@@ -102,7 +102,7 @@ Uploads update one local timeline row per view. The browser tests cover playback
 Both apps use [the Rust engine](sdk/src/): sync, sending, search and what the screens show are its
 own; encryption is matrix-sdk-crypto's, with its own store of keys. Messages are in
 [aza-store](sdk/src/store/) (SQLCipher), where opening a chat doesn't wait for history being
-written. On the web one tab runs [the worker](src/lib/worker/) that holds the store, and the others
+written. On the web one tab runs [the worker](web/lib/worker/) that holds the store, and the others
 reach it; when that tab closes another takes over. The [iPhone app](ios/README.md) and its
 notification extension share one copy of the engine. Calls use Element Call.
 
@@ -112,7 +112,7 @@ The [engine and client rebuild study](bench/overnight.md) covers interaction lat
 
 ## Build and test
 
-The web module in `src/lib/core/` is checked in. Rebuild after changing Rust.
+The web module in `web/lib/core/` is checked in. Rebuild after changing Rust.
 
 ```sh
 (cd sdk && cargo xtask web)            # or bun run core
