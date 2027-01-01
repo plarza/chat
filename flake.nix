@@ -21,9 +21,9 @@
         let
           pkgs = nixpkgs.legacyPackages.${system};
           inherit (pkgs) lib;
-          # What makes WebAssembly: that is the same whichever machine did, so it is this one's own where that is known (`--impure`), and else that of the
-          # one that builds for our hosts (homelab's mac/release), whose Intel is an imitation that FTLC doesn't run on.
-          here = nixpkgs.legacyPackages.${builtins.currentSystem or "aarch64-linux"};
+          # What makes WebAssembly: that is the same whichever machine did, so it is this one's own where that is known (`--impure`), and else azalab-0's,
+          # which builds for our hosts (homelab's release/).
+          here = nixpkgs.legacyPackages.${builtins.currentSystem or "x86_64-linux"};
           bun = pkgs.callPackage ./nix/bun.nix { };
           bunDeps = bun2nix.packages.${system}.default.fetchBunDeps { bunNix = ./bun.nix; };
           # Our own libraries at the commits deps.lock pins, as deps.sh lays them out.
