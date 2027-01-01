@@ -9,6 +9,7 @@ F="-std=gnu23 -g -O1 -DTEST_SESSION -Wall -Wextra -Wno-unused-parameter -Icore -
 fresh() { [ -f "$1" ] && [ -z "$(find "$2" core/*.h host/*.h ../core/include/*.h -newer "$1" -print -quit)" ]; }
 all=
 for f in tests/session_test.c core/session.c core/rooms.c core/people.c core/engine.c core/rows.c "$BASE"/*.c; do
+  [ "$f" != "$BASE/http.c" ] || continue                       # it asks the system's, which isn't here
   case "$f" in "$BASE"/*) n=base;; *) n=$(dirname "$f");; esac
   o="build/mac/objects$S/$n-$(basename "$f").o"
   fresh "$o" "$f" || { o="$O/$(basename "$f").o"; fresh "$o" "$f" || clang $F -c "$f" -o "$o"; }

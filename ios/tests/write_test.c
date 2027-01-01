@@ -2,6 +2,7 @@
 // is sent, and that a change of somebody's power leaves everybody else's alone. All that lies under it is made up here.
 //   clang -std=gnu23 -DTEST_WRITE … (tests/write_test.sh)
 #ifdef TEST_WRITE
+#include "names.h"                                            // the engine's own, some of which are stood in for here
 #include "../ui/write.c"
 #undef N
 #include "../ui/member.c"

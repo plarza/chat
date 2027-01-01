@@ -6,4 +6,4 @@ cd "$(dirname "$0")/.."
 # The engine, then the project around it.
 ../core/apple.sh phone
 xcodegen generate --quiet
-exec "${UI:-$HOME/aza/ui}/scripts/phone.sh" Chat.xcodeproj Chat
+exec "${STD:-$HOME/aza/std}/scripts/phone.sh" Chat.xcodeproj Chat
