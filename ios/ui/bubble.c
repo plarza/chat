@@ -15,10 +15,10 @@
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
 enum {
   PARTS = 32,                                                 // most lines have fewer: then nothing is asked of malloc but the bubble itself
-  FACE = 32, ROW_FACE = 38, PAD = 14, EDGE = 0, ROWS_LEFT = MARGIN + ROW_FACE + 12,
+  FACE = 32, ROW_FACE = 38, PAD = 14, BETWEEN = 4, ROWS_LEFT = MARGIN + ROW_FACE + 12,
   BIG = 20, SMALL = 6, INNER = 4,                     // corners: a bubble's, where two of one person meet, and a picture's within a bubble
   WIDEST = 280, TALLEST = 340, READS = 520,                   // a picture's most; and how wide a row of words may be to be read with ease
-  READERS = 5, FINGER = 36, LAID = 7,                         // LAID: another number when heights are: those that were kept are measured again
+  READERS = 5, FINGER = 36, LAID = 8,                         // LAID: another number when heights are: those that were kept are measured again
 };
 
 // ---- parts
@@ -102,7 +102,7 @@ typedef struct {
   int n, room, said;
   Bit *at, *own, first[PARTS];
 } Make;
-typedef struct { float w, h; bool bleeds; int from, to; } Piece;   // laid out at 0, 0; bleeds: it runs to the bubble's sides, without its padding
+typedef struct { float w, h; int from, to; } Piece;   // laid out at 0, 0
 
 static Bit *put(Make *b, Kind kind, Role role, float x, float y, float w, float h) {
   if (b->n == b->room) {
@@ -161,7 +161,7 @@ static bool is_bare(const Message *m) { return m->said == SAID_STICKER || (m->sa
 
 // ---- what a message holds
 
-static Piece piece(Make *b, int from, float w, float h) { return (Piece){w, h, false, from, b->n}; }
+static Piece piece(Make *b, int from, float w, float h) { return (Piece){w, h, from, b->n}; }
 
 // One that is longer than anybody reads in a list is cut, and says so: laying all of it out would take more than a frame, and scrolling past it a minute.
 static Piece words(Make *b, const char *s, const char *html, const char *prefix, float size, float width) {
@@ -278,46 +278,21 @@ static Vec2 media_size(const Message *m, float width) {
   float by = minf(minf(minf(width, WIDEST) / w, TALLEST / h), 1.6f);
   return (Vec2){maxf(120, roundf(w * by)), maxf(90, roundf(h * by))};
 }
-static Piece picture(Make *b, Vec2 size, float round, float under) {   // under: its lower corners
+static Piece picture(Make *b, Vec2 size) {
   int from = b->n;
-  rounds(put(b, P_PHOTO, 0, 0, 0, size.x, size.y), (AzCorners){round, round, under, under});
-  Piece p = piece(b, from, size.x, size.y);
-  p.bleeds = true;
-  return p;
+  rounds(put(b, P_PHOTO, 0, 0, 0, size.x, size.y), AZ_ROUND(BIG));
+  return piece(b, from, size.x, size.y);
 }
-// Where photos that were sent together go: rows of two, or of three when there are many; what is over is the first row, and wider.
-static Piece grid(Make *b, float width, float round, float under) {
-  int from = b->n, n = b->l->photo_count < 255 ? b->l->photo_count : 255, columns = n > 6 ? 3 : 2, over = n % columns;
-  const float gap = 3, side = (width - gap * (columns - 1)) / columns;
-  float y = 0, foot = 0;
-  for (int i = 0; i < n; i++) {
-    bool first = i < over;
-    int at = first ? i : (i - over) % columns;
-    float w = first ? (width - gap * (over - 1)) / over : side, h = first && over == 1 ? roundf(width * 9 / 16) : side;
-    if (!first && !at) y = foot ? foot + gap : 0;
-    Bit *p = put(b, P_PHOTO, 0, at * (w + gap), y, w, h);
-    // Round where the whole of them is, and nearly straight where they meet.
-    bool left = !at, right = at == (first ? over : columns) - 1, up = !y, down = i >= n - (n > over ? columns : over);
-    rounds(p, (AzCorners){up && left ? round : INNER, up && right ? round : INNER, down && right ? under : INNER, down && left ? under : INNER});
-    p->n = (uint8_t)i;
-    foot = y + h;
-  }
-  Piece p = piece(b, from, width, foot);
-  p.bleeds = true;
-  return p;
-}
-
 enum { PIECES = 24 };
 static int pieces(Make *b, Piece out[PIECES], float width) {
   const Message *m = b->m;
   int n = 0;
-  float beside = width;                                       // a quote and what is written under a picture wrap to it: the three make one bubble, the picture set into it
-  bool several = is_picture(m) && b->l->photo_count > 1;
+  float beside = width;                                       // in a row a quote and what is written under a picture wrap to it
   Vec2 size = {};
   if (is_picture(m)) {
     float room = b->k.rows ? width : width + 24;              // in a bubble it goes out to its sides
-    size = several ? (Vec2){minf(room, WIDEST), 0} : media_size(m, room);
-    beside = size.x - 20;
+    size = media_size(m, room);
+    if (b->k.rows) beside = size.x - 20;
   }
   if (m->reply && b->k.rows) out[n++] = quote(b, beside);
   bool written = m->text && *m->text;
@@ -325,11 +300,7 @@ static int pieces(Make *b, Piece out[PIECES], float width) {
     case SAID_TEXT: out[n++] = words(b, m->text, m->html, NULL, 17, width); break;
     case SAID_QUIET: out[n++] = words(b, m->text, m->html, NULL, 15, width); break;
     case SAID_EMOTE: out[n++] = words(b, m->text, m->html, say("* %s ", name_of(m)), 17, width); break;
-    case SAID_IMAGE: case SAID_VIDEO: {
-      float under = written && !b->k.rows ? 0 : BIG;          // what is written stands right under it, in the same bubble
-      out[n++] = several ? grid(b, size.x, BIG, under) : picture(b, size, BIG, under);
-      break;
-    }
+    case SAID_IMAGE: case SAID_VIDEO: out[n++] = picture(b, size); break;
     case SAID_FILE: out[n++] = attachment(b, file_icon(m->file ? m->file : ""), m->file && *m->file ? m->file : "File", m->bytes > 0 ? size_of(m->bytes) : NULL, width); break;
     case SAID_AUDIO: out[n++] = attachment(b, AZ_WAVE, m->file && *m->file ? m->file : "Audio", m->lasts > 0 ? lasts_of(m->lasts) : m->bytes > 0 ? size_of(m->bytes) : NULL, width); break;
     case SAID_VOICE: out[n++] = voice(b, width); break;
@@ -390,35 +361,34 @@ static Rect frame(Make *b, float most, float left, float top, AzCorners *round) 
   }
   int box = b->n;
   put(b, P_BOX, C_BUBBLE, 0, top, 0, 0);
-  Piece all[PIECES + 1];
-  int n = 0;
-  bool alone = is_picture(m) && !(m->text && *m->text) && !b->l->link;
-  n += pieces(b, all + n, most - PAD * 2);
-  float edge = alone ? 0 : EDGE, w = 0, x, y = top;
-  for (int i = 0; i < n; i++) w = maxf(w, all[i].w + (all[i].bleeds ? edge : PAD) * 2);
+  Piece all[PIECES];
+  int n = pieces(b, all, most - PAD * 2), from = is_picture(m);
+  float w = 0, x, y = top;
+  // A picture is a bubble of its own, and what is written with it another under it, as if it had been sent by itself.
+  Rect photo = {};
+  if (from) {
+    photo = (Rect){b->mine ? right - all[0].w : left, top, all[0].w, all[0].h};
+    shift(b, all[0].from, all[0].to, photo.x, photo.y);
+    if (n == 1) return b->at[box].part = 0, *round = AZ_ROUND(BIG), photo;
+    top = y = photo.y + photo.h + BETWEEN;
+  }
+  for (int i = from; i < n; i++) w = maxf(w, all[i].w + PAD * 2);
   w = maxf(w, 48);
   x = b->mine ? right - w : left;
-  for (int i = 0; i < n; i++) {
-    const Piece *p = all + i;
-    if (p->bleeds) {
-      if (!i) y += edge;
-      shift(b, p->from, p->to, x + (w - p->w) / 2, y);
-      y += p->h;
-      if (i == n - 1) y += edge;
-    } else {
-      y += !i ? 9.5f : 5;
-      shift(b, p->from, p->to, x + PAD, y);
-      y += p->h;
-      if (i == n - 1 || all[i + 1].bleeds) y += 9.5f;
-    }
+  for (int i = from; i < n; i++) {
+    y += i == from ? 9.5f : 5;
+    shift(b, all[i].from, all[i].to, x + PAD, y);
+    y += all[i].h;
   }
+  y += 9.5f;
   *round = AZ_ROUND(BIG);
   Bit *p = b->at + box;
-  p->x = x, p->w = w, p->h = y - top;
+  p->x = x, p->y = top, p->w = w, p->h = y - top;
   rounds(p, *round);
-  p->n = b->l->tail && !alone;                                // the last of what somebody says at a time has a tail
-  if (alone) p->part = 0;                                     // pictures alone are their own ground, and between them is the page's
-  return (Rect){x, top, w, y - top};
+  p->n = b->l->tail;                                          // the last of what somebody says at a time has a tail
+  if (!from) return (Rect){x, top, w, y - top};
+  float l = minf(x, photo.x), r = maxf(x + w, photo.x + photo.w);
+  return (Rect){l, photo.y, r - l, y - photo.y};
 }
 
 // ---- under it
@@ -782,14 +752,10 @@ static bool inside(Rect r, float x, float y) { return x >= r.x && y >= r.y && x 
 static Vec2 finger;
 static float pressed(int what, int n, Rect r) { return n >= 0 && inside((Rect){r.x - 12, r.y - 12, r.w + 24, r.h + 24}, finger.x, finger.y) ? az_press(what, n) : 0; }
 
-static const Message *photo_of(const Bubble *b, int i) {
-  const Line *l = b->line;
-  return l->photo_count > 1 && i < l->photo_count ? &l->photos[i]->m : &l->item->m;
-}
 // What is shown of it. A video without a still has none to fetch: the film is, once it is played. What moves is itself.
 static const Media *shown_of(const Message *m) { return is_video(m) ? &m->thumb : m->media.moves || !m->thumb.source ? &m->media : &m->thumb; }
 static void draw_photo(const Bubble *b, const Bit *p, Rect r, float alpha, int n) {
-  const Message *m = photo_of(b, p->n);
+  const Message *m = &b->line->item->m;
   bool video = is_video(m), sticker = m->said == SAID_STICKER;
   const Media *still = shown_of(m);
   const char *small = m->thumb.source ? m->thumb.source : video ? NULL : m->media.source, *blur = m->thumb.blur ? m->thumb.blur : m->media.blur;
@@ -802,10 +768,9 @@ static void draw_photo(const Bubble *b, const Bit *p, Rect r, float alpha, int n
   float in = pressed(HIT_MEDIA, n, r), x = r.x + r.w / 2, y = r.y + r.h / 2;
   if (in > 0) az_fill_corners(r, how.round, fade(theme.dark ? theme.fg : theme.main, .16f * in * alpha));
   if (uploads(m)) kit_ring(x, y, 44, (float)m->gone, alpha);
-  else if (video) kit_play(x, y, b->line->photo_count > 1 ? 40 : 52, alpha);
+  else if (video) kit_play(x, y, 52, alpha);
   if (n < 0) return;
-  int all = b->line->photo_count;
-  az_hot(r, HIT_MEDIA, n, all > 1 ? say("Open %s %d of %d", video ? "video" : "photo", p->n + 1, all) : video ? "Open the video" : "Open the photo");
+  az_hot(r, HIT_MEDIA, n, video ? "Open the video" : "Open the photo");
 }
 
 static void draw_voice(const Bubble *b, const Bit *p, Rect r, float alpha, int n) {
@@ -1025,7 +990,7 @@ void bubble_draw(const Bubble *b, float x, float y, float alpha, int n) {
 void bubble_soon(const Bubble *b) {
   for (const Bit *p = b->parts; p < b->parts + b->count; p++) {
     if (p->words) az_rich_soon(p->words);
-    if (p->kind == P_PHOTO && shown_of(photo_of(b, p->n))->source) az_photo_soon(say("media:%s", shown_of(photo_of(b, p->n))->source), p->w, p->h);
+    if (p->kind == P_PHOTO && shown_of(&b->line->item->m)->source) az_photo_soon(say("media:%s", shown_of(&b->line->item->m)->source), p->w, p->h);
     else if (p->kind == P_CARD && p->n) az_photo_soon(say("face:%s", b->line->link->image), p->w, p->n);
   }
 }
@@ -1060,9 +1025,9 @@ void bubble_draw_lifted(const Bubble *b, Rect r, float alpha) {
   draw_parts(b, b->lift_from, b->lift_to, -l.x, -l.y, alpha, -1);
   az_card_end(card, r, r.h < l.h * by - .5f ? 12 : 0, by, (Vec2){r.x, r.y});
 }
-Rect bubble_photo(const Bubble *b, int i, AzCorners *round) {
+Rect bubble_photo(const Bubble *b, AzCorners *round) {
   for (const Bit *p = b->parts; p < b->parts + b->count; p++)
-    if (p->kind == P_PHOTO && p->n == i) {
+    if (p->kind == P_PHOTO) {
       if (round) *round = round_of(p);
       return rect_of(p, 0, 0);
     }
@@ -1105,8 +1070,7 @@ const char *bubble_spoken(const Bubble *b) {
   const Message *m = &l->item->m;
   char line[2048], more[256];
   const char *what, *colon = m->text && *m->text ? ": " : "", *words = m->text ? m->text : "";
-  if (is_picture(m) && l->photo_count > 1) what = say("%d photos%s%s", l->photo_count, colon, words);
-  else if (is_picture(m)) what = say("%s%s%s", is_video(m) ? "Video" : "Photo", colon, words);
+  if (is_picture(m)) what = say("%s%s%s", is_video(m) ? "Video" : "Photo", colon, words);
   else if (m->said == SAID_STICKER) what = say("Sticker%s%s", colon, words);
   else if (m->said == SAID_TEXT) what = words;
   else if (m->said == SAID_VOICE) what = say("Voice message, %s%s%s", lasts_of(m->lasts), colon, words);

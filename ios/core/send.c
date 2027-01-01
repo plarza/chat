@@ -176,7 +176,7 @@ static void local_new(Outbox *b, Job *j, Message *m, const char *id, uint64_t ke
                 .still = r->said == SAID_VIDEO ? r->thumb.source : r->said == SAID_IMAGE || r->said == SAID_STICKER ? (r->thumb.source ? r->thumb.source : r->media.source) : NULL};
     if (q.event) m->reply = &q;
   }
-  const Item *i = item_new(id, ITEM_MESSAGE, m, NULL, 0);
+  const Item *i = item_new(id, ITEM_MESSAGE, m);
   ((Made *)made(i))->key = key;
   AZA_PUSH(&b->locals, ((Local){.item = i, .key = key, .job = j, .file = file}));
 }
@@ -190,7 +190,7 @@ void locals_made(Talk *t) {
     if (part < 0 || part - l->item->m.gone < 1.0 / 64) continue;
     Message m = l->item->m;
     m.gone = part > 1 ? 1 : part;
-    const Item *now = item_new(l->item->id, ITEM_MESSAGE, &m, NULL, 0);
+    const Item *now = item_new(l->item->id, ITEM_MESSAGE, &m);
     ((Made *)made(now))->key = l->key;
     let_go(l->item);
     l->item = now, any = true;
@@ -452,14 +452,6 @@ void jobs_waiting(const char *room, const char *root, void (*each)(void *of, con
 // ==== what is done with a message ==================================================================
 
 void talk_react(Talk *t, const Item *i, const char *key) {
-  // Of photos sent together, the one that has it: yours first.
-  const Made *o = made(i);
-  for (int mine = 1; mine >= 0 && o->part_count; mine--)
-    for (int p = 0; p < o->part_count; p++)
-      for (int r = 0; r < o->parts[p]->m.reaction_count; r++) {
-        const Reaction *one = o->parts[p]->m.reactions + r;
-        if (same_text(one->key, key) && (one->mine || !mine)) return talk_react(t, o->parts[p], key);
-      }
   AzaBuf b = {};
   const char *id = item_id(i, &b);
   if (id && !t->over) {
@@ -488,7 +480,7 @@ void edit_send(const char *room, const char *root, const Item *i, const char *sa
     for (int k = 0; k < emote_count; k++) AZA_PUSH(&j->words.emotes, ((Pair){aza_text(aza_str(emotes[k].a)), aza_text(aza_str(emotes[k].b))}));
     Message m = l->item->m;
     m.text = j->words.text, m.jumbo = only_emoji(m.text);
-    const Item *now = item_new(l->item->id, ITEM_MESSAGE, &m, NULL, 0);   // the id is the same, and so is the key
+    const Item *now = item_new(l->item->id, ITEM_MESSAGE, &m);   // the id is the same, and so is the key
     let_go(l->item);
     l->item = now;
     return shows(box);
@@ -606,13 +598,7 @@ void talk_forward_again(const char *from, const char *const *events, int n, cons
 }
 void talk_forward_told(const char *from, const Item *const *items, int n, const char *to, Forwarded done, void *of) {
   AZA_LIST(const char *) events = {};
-  for (int i = 0; i < n; i++) {
-    const Made *o = made(items[i]);
-    for (int p = 0; p < (o->part_count ? o->part_count : 1); p++) {
-      const Item *one = o->part_count ? o->parts[p] : items[i];
-      if (one->m.event) AZA_PUSH(&events, one->m.event);
-    }
-  }
+  for (int i = 0; i < n; i++) if (items[i]->m.event) AZA_PUSH(&events, items[i]->m.event);
   talk_forward_again(from, events.items, (int)events.count, to, done, of);
   free(events.items);
 }

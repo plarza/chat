@@ -13,8 +13,6 @@ typedef struct {
   uint64_t event, local;                                      // hashes; `local`: of the file it goes out with. 0: none
   bool refused;                                               // it failed, and the engine won't try again by itself
   int link, link_length;                                      // in m.text: the first link
-  const Item *const *parts;                                   // of photos sent together, shown as one
-  int part_count;
 } Made;
 static inline const Made *made(const Item *i) { return (const Made *)i; }
 static inline uint64_t hash_of(const char *s) { return s ? aza_hash(aza_str(s)) | 1 : 0; }
@@ -35,7 +33,7 @@ typedef struct {                                              // how rows are re
   bool wants;                                                 // somebody in it isn't known by name: the members are needed
 } Reading;
 const void *item_read(const Rows *r, uint32_t row, void *reading);   // as rows_apply calls it
-const Item *item_new(const char *id, ItemKind kind, const Message *m, const Item *const *parts, int part_count);   // a copy of all of it; `parts` are held
+const Item *item_new(const char *id, ItemKind kind, const Message *m);   // a copy of all of it
 const Item *item_named(const Item *i, const Folk *folk);      // itself, held, if there is nothing to add
 const Folk *folk_read(const Rows *r);
 const Items *items_new(int count);                            // to be filled by its maker, whose holds it takes over

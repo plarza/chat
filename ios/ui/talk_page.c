@@ -886,9 +886,7 @@ static void performs(void *of, uint64_t key, const Item *item, Do what, const ch
   int n = find_row(p->id, key);
   const Line *l = n >= 0 ? rows[n].line : NULL;
   if (l && l->item) {                                         // as it now is: it may have been edited, or gone out, while it was held
-    if (!l->photo_count) item = l->item;
-    for (int i = 0; i < l->photo_count; i++)
-      if (!strcmp(l->photos[i]->id, item->id)) item = l->photos[i];
+    item = l->item;
   }
   const Message *m = &item->m;
   switch (what) {
@@ -926,12 +924,10 @@ static int by_time(const void *a, const void *b) {
   const Item *x = *(const Item *const *)a, *y = *(const Item *const *)b;
   return (x->at > y->at) - (x->at < y->at);
 }
-static int all_chosen(const TalkPage *p, const Item *out[MANY]) {   // the photos of one line are messages of their own; in the order they were sent
+static int all_chosen(const TalkPage *p, const Item *out[MANY]) {   // in the order they were sent
   int n = 0;
   for (int i = 0; i < p->chosen_count; i++) {
-    const Line *l = p->chosen[i];
-    if (!l->photo_count && n < MANY) out[n++] = l->item;
-    for (int k = 0; k < l->photo_count && n < MANY; k++) out[n++] = l->photos[k];
+    if (n < MANY) out[n++] = p->chosen[i]->item;
   }
   qsort(out, (size_t)n, sizeof *out, by_time);
   return n;
@@ -1020,7 +1016,6 @@ static void follows(TalkPage *p, const char *url) {
   aza_free(&b);
 }
 static void follows_there(void *of, const char *url) { if (alive(of)) follows(of, url); }   // from a sheet: the page may be gone
-static const Item *part_item(const Line *l, int i) { return l->photo_count ? i >= 0 && i < l->photo_count ? l->photos[i] : l->photos[0] : l->item; }
 static bool where(void *of, const Item *i, Rect *r) {         // of a photo, for the viewer to go back into
   TalkPage *p = of;
   if (!alive(p)) return false;
@@ -1028,13 +1023,10 @@ static bool where(void *of, const Item *i, Rect *r) {         // of a photo, for
   for (int n = 0; n < ROWS; n++) {
     const Line *l = rows[n].line;
     if (!l || rows[n].on != p || !l->item || rows[n].used + 2 < frame || !az_long_where(p->list, l->key, &at)) continue;
-    for (int k = 0; k < (l->photo_count ? l->photo_count : 1); k++) {
-      if (strcmp(part_item(l, k)->id, i->id)) continue;
-      AzCorners round;
-      *r = bubble_photo(rows[n].bubble, k, &round);
-      r->x += at.x + aside(p, l) + p->x, r->y += at.y;
-      return r->w > 0;
-    }
+    if (strcmp(l->item->id, i->id)) continue;
+    *r = bubble_photo(rows[n].bubble, NULL);
+    r->x += at.x + aside(p, l) + p->x, r->y += at.y;
+    return r->w > 0;
   }
   return false;
 }
@@ -1099,9 +1091,9 @@ static void act(AzHot h, float x, float y) {
   switch (h.what) {
   case HIT_QUOTE: if (m->reply && m->reply->event) talk_page_go(p, m->reply->event); break;
   case HIT_MEDIA: {
-    const Item *i = part_item(l, part);
+    const Item *i = l->item;
     AzCorners round;
-    Rect r = bubble_photo(q->bubble, maxf(part, 0), &round);
+    Rect r = bubble_photo(q->bubble, &round);
     open_viewer(p->talk, i, (Rect){r.x + q->at.x + p->x, r.y + q->at.y, r.w, r.h}, round, where, p);
     break;
   }
@@ -1116,11 +1108,7 @@ static void act(AzHot h, float x, float y) {
   case HIT_REACTION: {
     if (part < 0 || part >= m->reaction_count) break;
     const char *key = m->reactions[part].key;
-    const Item *to = l->item;
-    for (int k = l->photo_count; k--;)                        // of photos sent together, the one that has it, and first of all the one that has yours
-      for (int j = 0; j < l->photos[k]->m.reaction_count; j++)
-        if (!strcmp(l->photos[k]->m.reactions[j].key, key) && (l->photos[k]->m.reactions[j].mine || !has_reacted(&to->m, key))) to = l->photos[k];
-    talk_react(p->talk, to, key), az_felt(AZ_TICK);
+    talk_react(p->talk, l->item, key), az_felt(AZ_TICK);
     break;
   }
   case HIT_VOICE: {
@@ -1138,12 +1126,12 @@ static void act(AzHot h, float x, float y) {
 }
 
 // ---- held
-static bool lies_at(void *of, uint64_t key, int photo, Rect *r) {
+static bool lies_at(void *of, uint64_t key, Rect *r) {
   TalkPage *p = of;
   int n = alive(p) ? find_row(p->id, key) : -1;
   Rect at;
   if (n < 0 || !az_long_where(p->list, key, &at)) return false;
-  *r = photo < 0 ? bubble_lift(rows[n].bubble, NULL) : bubble_photo(rows[n].bubble, photo, NULL);
+  *r = bubble_lift(rows[n].bubble, NULL);
   r->x += at.x + aside(p, rows[n].line) + p->x, r->y += at.y;
   return true;
 }
@@ -1156,13 +1144,9 @@ static bool holds(TalkPage *p, Row *q, int what, float x, float y, const AzHand 
     int part = bubble_part(q->bubble, what, x - q->at.x, y - q->at.y);
     if (part >= 0 && part < m->reaction_count) return az_felt(AZ_GRAB), open_reactors(p->room, m->reactions + part), true;
   }
-  Held h = {.line = l, .bubble = q->bubble, .item = l->item, .photo = -1, .look = p->look, .in_thread = p->root, .can_pin = p->can_pin, .did = performs, .where = lies_at, .of = p};
+  Held h = {.line = l, .bubble = q->bubble, .item = l->item, .look = p->look, .in_thread = p->root, .can_pin = p->can_pin, .did = performs, .where = lies_at, .of = p};
   h.at = bubble_lift(q->bubble, &h.round);
   if (h.at.w <= 0) return false;
-  if (l->photo_count) {                                       // one photo of several: the one under the finger
-    int part = bubble_part(q->bubble, HIT_MEDIA, x - q->at.x, y - q->at.y);
-    if (part >= 0 && part < l->photo_count) h.item = l->photos[part], h.photo = part, h.at = bubble_photo(q->bubble, part, &h.round);
-  }
   h.at.x += q->at.x + p->x, h.at.y += q->at.y;
   held_open(&h, hand);
   return true;
@@ -1290,7 +1274,7 @@ static void flies(TalkPage *p) {
   Rect b = bubble_lift(q->bubble, &round), from = p->flight.from;
   Vec2 in = {};
   AzRich *words = bubble_words(q->bubble, &in);
-  if (words && !q->line->photo_count && !q->line->item->m.media.source) {
+  if (words && !q->line->item->m.media.source) {
     float x = mixf(from.x - in.x, q->at.x, across), y = mixf(from.y - in.y, q->at.y, up);
     bubble_draw_lifted(q->bubble, (Rect){x + b.x, y + b.y, b.w, b.h}, there);
     if (there >= 1) return;

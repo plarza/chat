@@ -101,11 +101,6 @@ static void put_text(Put *p, Message *m, AzaStr s) {
 static const char *filled(Put *p, AzaStr s) { return s.length ? words(p, s) : NULL; }
 static const char *text(Put *p, const char *s) { return words(p, aza_str(s)); }
 
-static void made_ends(void *snap) {
-  Made *m = snap;
-  for (int i = 0; i < m->part_count; i++) aza_snap_drop(m->parts[i]);
-}
-
 // ==== from a row ===================================================================================
 
 static const char *const *names_in(Put *p, AzaStr all, int *count) {
@@ -344,8 +339,8 @@ static Reader reader_copy(Put *p, Reader r) {
   const char *who = text(p, r.who);
   return (Reader){.who = who, .name = r.name == r.who ? who : text(p, r.name), .face = text(p, r.face), .at = r.at};
 }
-static void copy_in(Put *p, const char *id, ItemKind kind, const Message *f, const Item *const *parts, int part_count, Made *o) {
-  *o = (Made){.i = {.id = text(p, id), .kind = kind, .at = f->at, .m = *f}, .part_count = part_count};
+static void copy_in(Put *p, const char *id, ItemKind kind, const Message *f, Made *o) {
+  *o = (Made){.i = {.id = text(p, id), .kind = kind, .at = f->at, .m = *f}};
   Message *m = &o->i.m;
   m->event = text(p, f->event), m->txn = text(p, f->txn), m->who = text(p, f->who), m->name = f->name == f->who ? m->who : text(p, f->name), m->face = text(p, f->face);
   m->html = text(p, f->html), m->file = text(p, f->file), m->thread_latest = text(p, f->thread_latest);
@@ -374,17 +369,14 @@ static void copy_in(Put *p, const char *id, ItemKind kind, const Message *f, con
   if (wave) memcpy(wave, f->wave, (size_t)f->wave_count);
   m->wave = wave;
   if (f->thread_who.who) m->thread_who = reader_copy(p, f->thread_who);
-  const Item **held = part_count ? space(p, (size_t)part_count * sizeof *held) : NULL;
-  for (int i = 0; held && i < part_count; i++) held[i] = aza_snap_hold(parts[i]);
-  o->parts = held;
 }
-const Item *item_new(const char *id, ItemKind kind, const Message *m, const Item *const *parts, int part_count) {
+const Item *item_new(const char *id, ItemKind kind, const Message *m) {
   Made o;
   Put p = {};
-  copy_in(&p, id, kind, m, parts, part_count, &o);
-  Made *out = aza_snap_new(sizeof o + p.used, part_count ? made_ends : NULL);
+  copy_in(&p, id, kind, m, &o);
+  Made *out = aza_snap_new(sizeof o + p.used, NULL);
   p = (Put){.at = (char *)(out + 1)};
-  copy_in(&p, id, kind, m, parts, part_count, out);
+  copy_in(&p, id, kind, m, out);
   out->key = hash_of(id);
   out->event = hash_of(m->event);
   int length = 0;
@@ -427,7 +419,7 @@ const Item *item_named(const Item *i, const Folk *folk) {
   if (last && last->face) m.thread_who.face = last->face, other = true;
   Made *out = NULL;
   if (other) {
-    out = (Made *)made(item_new(i->id, i->kind, &m, NULL, 0));
+    out = (Made *)made(item_new(i->id, i->kind, &m));
     out->key = made(i)->key, out->local = made(i)->local, out->refused = made(i)->refused;
   }
   free(all);

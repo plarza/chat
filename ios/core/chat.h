@@ -199,8 +199,6 @@ typedef struct {
   uint64_t key;                                               // which row it is, for as long as it is there: a message's on its way is the same as once it has gone
   LineKind kind;
   const Item *item;                                           // LINE_MESSAGE
-  const Item *const *photos;                                  // more than one: sent together, shown as one
-  int photo_count;
   bool grouped, tail;                                         // it goes on from the one before; none goes on from it
   bool dm, in_thread, highlighted, pinned, for_you, latest_mine;
   int seen;                                                   // latest_mine: by how many

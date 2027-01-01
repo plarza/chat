@@ -86,13 +86,8 @@ static void all_lines(void) {
   m = message("small photo", SAID_IMAGE, NULL, false, NULL), m->media = SMALL;
   m = message("photo on its way", SAID_IMAGE, NULL, true, NULL), m->media = PHOTO, m->sending = true, m->gone = .4;
   m = message("video", SAID_VIDEO, NULL, false, NULL), m->media = (Media){.source = "mxc://a/film", .w = 1920, .h = 1080}, m->thumb = PHOTO, m->lasts = 64000;
-  for (int k = 0; k < 4; k++) {
-    int many = (int[]){2, 3, 5, 8}[k];
-    m = message(((const char *[]){"two photos", "three photos", "five photos", "eight photos"})[k], SAID_IMAGE, k == 2 ? "All of them" : NULL, k & 1, &l), m->media = PHOTO;
-    const Item **all = calloc((size_t)many, sizeof *all);
-    for (int i = 0; i < many; i++) all[i] = KEEP(Item, {.kind = ITEM_MESSAGE, .m = {.event = "$p", .who = m->who, .said = i == 1 ? SAID_VIDEO : SAID_IMAGE, .media = i & 1 ? TALL : PHOTO, .thumb = i == 1 ? PHOTO : (Media){}, .gone = -1}});
-    l->photos = all, l->photo_count = many;
-  }
+  m = message("video with words", SAID_VIDEO, "All of them", false, NULL), m->media = (Media){.source = "mxc://a/film", .w = 1920, .h = 1080}, m->thumb = TALL;
+  m = message("small photo with long words, mine", SAID_IMAGE, LONG, true, NULL), m->media = SMALL;
   m = message("file", SAID_FILE, NULL, false, NULL), m->file = "The timetable for the winter.pdf", m->bytes = 1843200, m->media.source = "mxc://a/file";
   m = message("file on its way, with words", SAID_FILE, "Here it is", true, NULL), m->file = "notes.zip", m->bytes = 120000, m->sending = true, m->gone = .7, m->media.source = "mxc://a/file2";
   m = message("audio", SAID_AUDIO, NULL, false, NULL), m->file = "song.flac", m->lasts = 212000, m->media.source = "mxc://a/song";
@@ -284,16 +279,16 @@ static void check(void) {
     for (int w = 0; w < N(widths); w++)
       for (int t = 0; t < N(scales); t++)
         for (int how = 0; how < 4; how++) check_one(lines[i], names[i], (BubbleLook){how & 1, widths[w], scales[t], how >> 1});
-  // The second photo of a grid is where a touch of it says it is.
-  for (int i = 0; i < count; i++) {
-    if (lines[i]->photo_count < 2) continue;
-    Bubble *b = bubble_new(lines[i], (BubbleLook){false, 402, 1, false});
-    for (int j = 0; j < lines[i]->photo_count; j++) {
-      AzCorners c;
-      AzRect r = bubble_photo(b, j, &c);
-      if (bubble_part(b, HIT_MEDIA, r.x + r.w / 2, r.y + r.h / 2) != j) wrong(names[i], (BubbleLook){}, "another photo than the one that was touched");
-    }
-    bubble_drop(b);
+  // What is written with a photo stands in a bubble of its own under it: the photo is as large as without, and they don't touch.
+  for (int i = 0; i < 2; i++) {
+    Line *alone, *with;
+    message("alone", SAID_IMAGE, NULL, i, &alone)->media = PHOTO, message("with", SAID_IMAGE, "Ok", i, &with)->media = PHOTO;
+    Bubble *a = bubble_new(alone, (BubbleLook){false, 402, 1, false}), *b = bubble_new(with, (BubbleLook){false, 402, 1, false});
+    AzCorners c;
+    Vec2 at = {};
+    AzRect p = bubble_photo(a, NULL), q = bubble_photo(b, &c);
+    if (p.w != q.w || p.h != q.h || p.x != q.x || c.bl != c.tl || !bubble_words(b, &at) || at.y < q.y + q.h + 8) wrong("with words", (BubbleLook){}, "the photo isn't one by itself");
+    bubble_drop(a), bubble_drop(b);
   }
   // What stands beside a bubble must not be what makes it move: seen, or followed by another, it is as high as before.
   Line *l;

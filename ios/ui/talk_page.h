@@ -22,15 +22,14 @@ enum { HIT_CHOOSE = IN_TALK + 64, HIT_DOWN, HIT_DAY, HIT_CANCEL, HIT_MANY, HIT_F
 typedef enum { DO_REPLY, DO_THREAD, DO_COPY, DO_FORWARD, DO_EDIT, DO_SELECT, DO_COPY_PHOTO, DO_SAVE, DO_PIN, DO_UNPIN, DO_LINK, DO_SEVERAL, DO_RETRY, DO_DELETE, DO_REACT, DO_MORE, DO_OTHERS } Do;   // OTHERS: what is done seldom, asked for by itself
 typedef struct {
   const Line *line;
-  const Item *item;                                           // the message, or the photo of several
-  int photo;                                                  // which; -1: all of it
+  const Item *item;                                           // the message
   Bubble *bubble;                                             // of the line
   BubbleLook look;
   Rect at;                                                    // where it lies on the screen, and its corners
   AzCorners round;
   bool in_thread, can_pin;
   void (*did)(void *of, uint64_t key, const Item *item, Do what, const char *with);   // with: DO_REACT's
-  bool (*where)(void *of, uint64_t key, int photo, Rect *r);  // where it is by now, to go back to; or NULL
+  bool (*where)(void *of, uint64_t key, Rect *r);  // where it is by now, to go back to; or NULL
   void *of;
 } Held;
 void held_open(const Held *h, const AzHand *hand);

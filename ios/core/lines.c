@@ -5,7 +5,6 @@
 
 enum {
   TOGETHER = 300 * 1000,                                      // said within so long of the one before by the same person: it goes on from it
-  PHOTOS_TOGETHER = 64 * 1000,                                // photos within so long of each other were sent together
   FOLDS_AT = 3,                                               // so many notices are one row
   SAW = 5,                                                    // the faces under yours
   LINKS_ASKED = 64,                                           // the links of the last so many messages are fetched
@@ -18,7 +17,7 @@ static bool same_link(const LinkInfo *a, const LinkInfo *b) {
   return a && b && a->w == b->w && a->h == b->h && same_text(a->url, b->url) && same_text(a->title, b->title) && same_text(a->detail, b->detail) && same_text(a->site, b->site) && same_text(a->image, b->image);
 }
 static bool same_rest(const Line *a, const Line *b) {
-  if (a->key != b->key || a->kind != b->kind || a->photo_count != b->photo_count || a->grouped != b->grouped || a->tail != b->tail || a->dm != b->dm || a->in_thread != b->in_thread
+  if (a->key != b->key || a->kind != b->kind || a->grouped != b->grouped || a->tail != b->tail || a->dm != b->dm || a->in_thread != b->in_thread
       || a->highlighted != b->highlighted || a->pinned != b->pinned || a->for_you != b->for_you || a->latest_mine != b->latest_mine || a->seen != b->seen || a->each_count != b->each_count
       || a->more != b->more || a->typing_count != b->typing_count || !a->each != !b->each || !same_text(a->text, b->text) || !same_link(a->link, b->link)) return false;
   for (int i = 0; i < a->each_count; i++) if (!same_text(a->each[i], b->each[i])) return false;
@@ -29,7 +28,6 @@ static bool same_rest(const Line *a, const Line *b) {
 bool line_same(const Line *a, const Line *b) {
   if (a == b) return true;
   if (!a || !b || !same_rest(a, b) || !a->item != !b->item) return false;
-  for (int i = 0; i < a->photo_count; i++) if (a->photos[i] != b->photos[i] && !message_same(&a->photos[i]->m, &b->photos[i]->m, true)) return false;
   return a->item == b->item || message_same(&a->item->m, &b->item->m, true);
 }
 bool lines_differ(const Lines *a, const Lines *b) {
@@ -38,11 +36,7 @@ bool lines_differ(const Lines *a, const Lines *b) {
 }
 uint64_t line_with(const Lines *all, const Item *i) {
   uint64_t key = made(i)->key;
-  for (int n = all ? all->count : 0; n--;) {
-    const Line *l = all->of[n];
-    if (l->key == key) return key;
-    for (int k = 0; k < l->photo_count; k++) if (l->photos[k] == i || made(l->photos[k])->key == key) return l->key;
-  }
+  for (int n = all ? all->count : 0; n--;) if (all->of[n]->key == key) return key;
   return 0;
 }
 
@@ -51,24 +45,20 @@ uint64_t line_with(const Lines *all, const Item *i) {
 static void line_ends(void *snap) {
   Line *l = snap;
   aza_snap_drop(l->item), aza_snap_drop(l->link);
-  for (int i = 0; i < l->photo_count; i++) aza_snap_drop(l->photos[i]);
 }
 static const Line *line_new(const Line *p) {
-  size_t photos = (size_t)p->photo_count * sizeof *p->photos, typing = (size_t)p->typing_count * sizeof *p->typing, each = (size_t)p->each_count * sizeof *p->each, words = p->text ? strlen(p->text) + 1 : 0;
+  size_t typing = (size_t)p->typing_count * sizeof *p->typing, each = (size_t)p->each_count * sizeof *p->each, words = p->text ? strlen(p->text) + 1 : 0;
   for (int i = 0; i < p->each_count; i++) words += strlen(p->each[i]) + 1;
   for (int i = 0; i < p->typing_count; i++) words += strlen(p->typing[i].who) + (p->typing[i].name ? strlen(p->typing[i].name) : 0) + (p->typing[i].face ? strlen(p->typing[i].face) : 0) + 3;
-  Line *l = aza_snap_new(sizeof *l + photos + typing + each + words, line_ends);
-  char *at = (char *)(l + 1), *text = at + photos + typing + each;
+  Line *l = aza_snap_new(sizeof *l + typing + each + words, line_ends);
+  char *at = (char *)(l + 1), *text = at + typing + each;
 #define TEXT(s) ({ const char *s_ = (s), *put_ = NULL; if (s_) { size_t n_ = strlen(s_) + 1; put_ = memcpy(text, s_, n_); text += n_; } put_; })
   *l = *p;
   aza_snap_hold(l->item), aza_snap_hold(l->link);
-  const Item **all = (const Item **)at;
-  for (int i = 0; i < p->photo_count; i++) all[i] = aza_snap_hold(p->photos[i]);
-  l->photos = p->photo_count ? all : NULL;
-  Reader *who = (Reader *)(at + photos);
+  Reader *who = (Reader *)at;
   for (int i = 0; i < p->typing_count; i++) who[i] = (Reader){.who = TEXT(p->typing[i].who), .name = TEXT(p->typing[i].name), .face = TEXT(p->typing[i].face)};
   l->typing = p->typing_count ? who : NULL;
-  const char **said = (const char **)(at + photos + typing);
+  const char **said = (const char **)(at + typing);
   for (int i = 0; i < p->each_count; i++) said[i] = TEXT(p->each[i]);
   l->each = p->each_count ? said : NULL;
   l->text = TEXT(p->text);
@@ -92,7 +82,6 @@ typedef struct {
   AZA_LIST(const Line *) out;
   Line line;                                                  // the last one, to which more may come
   bool has;
-  AZA_LIST(const Item *) photos;
   const char *who;                                            // who spoke last, and when: NULL after anything that isn't a message
   int64_t when;
   AZA_LIST(const Item *) notices;
@@ -128,49 +117,6 @@ static const Line *line_before(Make *k, uint64_t key) {
   return NULL;
 }
 
-// Photos sent together as one message: when the last went, who read any of them, what was given to any of them.
-static const Item *joined(const Item *const *all, int n) {
-  Message m = all[0]->m;
-  int readers = 0, reactions = 0, who = 0;
-  double gone = 0;
-  m.sending = false;
-  for (int i = 0; i < n; i++) {
-    const Message *o = &all[i]->m;
-    readers += o->reader_count, reactions += o->reaction_count;
-    for (int r = 0; r < o->reaction_count; r++) who += o->reactions[r].count;
-    m.sending |= o->sending;
-    gone += o->sending ? (o->gone > 0 ? o->gone : 0) : 1;
-  }
-  m.at = all[n - 1]->m.at;
-  m.gone = m.sending ? gone / n : -1;
-  Reader *read = AZA_ARRAY(Reader, (size_t)readers + 1);
-  Reaction *given = AZA_ARRAY(Reaction, (size_t)reactions + 1);
-  const char **names = AZA_ARRAY(const char *, (size_t)who + 1);
-  m.readers = read, m.reader_count = readers;
-  m.reactions = given, m.reaction_count = 0;
-  for (int i = 0, at = 0; i < n; i++) for (int r = 0; r < all[i]->m.reader_count; r++) read[at++] = all[i]->m.readers[r];
-  int named = 0;
-  for (int i = 0; i < n; i++) for (int r = 0; r < all[i]->m.reaction_count; r++) {
-    const char *key = all[i]->m.reactions[r].key;
-    int g = 0;
-    while (g < m.reaction_count && !same_text(given[g].key, key)) g++;
-    if (g < m.reaction_count) continue;
-    Reaction one = {.key = key, .who = names + named};
-    for (int j = i; j < n; j++) for (int q = 0; q < all[j]->m.reaction_count; q++) {
-      const Reaction *o = all[j]->m.reactions + q;
-      if (!same_text(o->key, key)) continue;
-      one.mine |= o->mine;
-      for (int w = 0; w < o->count; w++) names[named++] = o->who[w];
-      one.count += o->count;
-    }
-    given[m.reaction_count++] = one;
-  }
-  const Item *out = item_new(all[0]->id, ITEM_MESSAGE, &m, all, n);
-  ((Made *)made(out))->key = made(all[0])->key;
-  free(read), free(given), free(names);
-  return out;
-}
-
 // In everything, not only its looks: a page that was read again has other objects that say the same.
 static bool same_item(const Item *a, const Item *b) { return a == b || (a && b && message_same(&a->m, &b->m, false)); }
 
@@ -179,18 +125,9 @@ static void line_ready(Make *k) {                             // nothing comes t
   k->has = false;
   Line *l = &k->line;
   const Line *was = line_before(k, l->key);
-  const Item *together = NULL;
-  if (k->photos.count > 1) {
-    l->photos = k->photos.items, l->photo_count = (int)k->photos.count;
-    bool same = was && was->photo_count == l->photo_count && !memcmp(was->photos, l->photos, k->photos.count * sizeof *l->photos);
-    l->item = same ? was->item : (together = joined(l->photos, l->photo_count));
-  }
   bool keeps = was && same_rest(was, l) && same_item(was->item, l->item);
-  for (int i = 0; keeps && i < l->photo_count; i++) keeps = same_item(was->photos[i], l->photos[i]);
   const Line *out = keeps ? aza_snap_hold(was) : line_new(l);
   AZA_PUSH(&k->out, out);
-  aza_snap_drop(together);
-  k->photos.count = 0;
 }
 static void line_put(Make *k, Line l) {
   line_ready(k);
@@ -221,13 +158,6 @@ static void new_put(Make *k) {
   notices_put(k);
   k->who = NULL;
   line_put(k, (Line){.key = NEW_KEY, .kind = LINE_NEW, .tail = true});
-}
-
-static bool picture(const Message *m) { return m->said == SAID_IMAGE || m->said == SAID_VIDEO; }
-static bool joins(const Make *k, const Item *i, bool grouped) {
-  if (!grouped || !k->has || k->line.kind != LINE_MESSAGE) return false;
-  const Message *e = &k->line.item->m, *n = &i->m, *last = k->photos.count ? &k->photos.items[k->photos.count - 1]->m : e;
-  return picture(e) && picture(n) && n->at - last->at < PHOTOS_TOGETHER && !n->reply && !n->text && !e->failed && !n->failed && !e->thread_count && !n->thread_count && !e->edited && !n->edited;
 }
 
 static Line message_line(Make *k, const Item *i, bool root) {
@@ -305,15 +235,6 @@ static void item_put(Make *k, const Item *i, bool beside) {
   if (grouped && k->has) k->line.tail = false;
   k->who = m->who, k->when = i->at;
   if (beside) return;
-  if (joins(k, i, grouped)) {
-    if (!k->photos.count) AZA_PUSH(&k->photos, k->line.item);
-    AZA_PUSH(&k->photos, i);
-    Line n = message_line(k, i, false);
-    k->line.highlighted |= n.highlighted, k->line.pinned |= n.pinned, k->line.for_you |= n.for_you, k->line.latest_mine |= n.latest_mine;
-    if (n.seen > k->line.seen) k->line.seen = n.seen, k->line.typing = n.typing, k->line.typing_count = n.typing_count;
-    k->line.tail = true;                                      // until something goes on from this one
-    return;
-  }
   Line l = message_line(k, i, false);
   l.grouped = grouped;
   line_put(k, l);
@@ -326,7 +247,7 @@ static const Lines *made_of(Make *k, bool *thin) {
   Lines *all = aza_snap_new(sizeof *all + k->out.count * sizeof *all->of, lines_end);
   all->count = (int)k->out.count;
   if (all->count) memcpy(all->of, k->out.items, k->out.count * sizeof *all->of);
-  free(k->out.items), free(k->slots), free(k->photos.items), free(k->notices.items);
+  free(k->out.items), free(k->slots), free(k->notices.items);
   *thin = k->thin;
   return all;
 }

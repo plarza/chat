@@ -80,7 +80,7 @@ static void unpick(int i) {
   memmove(at.to.items + i, at.to.items + i + 1, (--at.to.count - (size_t)i) * sizeof *at.to.items);
 }
 
-// Which of them it was, by how it begins: a photo of several by all of them.
+// Which of them it was, by how it begins.
 typedef struct { uint64_t nth, chat; char *id, *name; const Item **items; int item_count; } Going;
 static const Item *item_with(const Going *g, const char *event) {
   for (int i = 0; i < g->item_count; i++)

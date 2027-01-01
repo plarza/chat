@@ -635,20 +635,11 @@ static void plain_world(Plain *p, uint32_t live) {
       continue;
     }
     bool grouped = last && last->who == m->who && m->at - last->at < 300000;
-    size_t n = 1;
-    const Msg *end = m;
-#define ALONE(m) ((m)->deleted || (m)->kind != SAID_IMAGE || (m)->thread || (m)->version)
-#define CAPTION(m) ((m)->text && *(m)->text)
-    if (!ALONE(m)) while (s + n < seen.count) {
-      const Msg *o = AT(seen.items[s + n]);
-      if (ALONE(o) || CAPTION(o) || o->who != m->who || o->at - end->at >= 64000 || !same_day(o->at, end->at) || BORDER(i, seen.items[s + n])) break;
-      end = o, n++;
-    }
-    const Msg *next = s + n < seen.count ? AT(seen.items[s + n]) : NULL;
-    bool tail = !next || EVENT(next) || next->who != m->who || next->at - end->at >= 300000 || !same_day(next->at, end->at);
+    const Msg *next = s + 1 < seen.count ? AT(seen.items[s + 1]) : NULL;
+    bool tail = !next || EVENT(next) || next->who != m->who || next->at - m->at >= 300000 || !same_day(next->at, m->at);
     words_of(m, i, text);
-    plain_add(p, "message %s%s%s x%zu%s%s", m->deleted ? "deleted" : m->kind == SAID_IMAGE ? "photo" : text, grouped ? " grouped" : "", tail ? " tail" : "", n, m->reacted ? " reacted" : "", end->state == 0 ? " sending" : "");
-    last = end, s += n - 1;
+    plain_add(p, "message %s%s%s%s%s", m->deleted ? "deleted" : m->kind == SAID_IMAGE ? "photo" : text, grouped ? " grouped" : "", tail ? " tail" : "", m->reacted ? " reacted" : "", m->state == 0 ? " sending" : "");
+    last = m;
   }
   free(seen.items);
 }
@@ -660,20 +651,14 @@ static void plain_lines(Plain *p, const Line *const *all, int n) {
     else if (l->kind == LINE_RUN) plain_add(p, "run");
     else if (l->kind == LINE_MESSAGE) {
       const Message *m = &l->item->m;
-      bool any = m->reaction_count;
-      for (int k = 0; k < l->photo_count; k++) any |= l->photos[k]->m.reaction_count > 0;
-      const Message *end = l->photo_count ? &l->photos[l->photo_count - 1]->m : m;
-      plain_add(p, "message %s%s%s x%d%s%s", m->said == SAID_DELETED ? "deleted" : m->said == SAID_IMAGE ? "photo" : m->text, l->grouped ? " grouped" : "", l->tail ? " tail" : "", l->photo_count ? l->photo_count : 1,
-                any ? " reacted" : "", end->sending ? " sending" : "");
+      plain_add(p, "message %s%s%s%s%s", m->said == SAID_DELETED ? "deleted" : m->said == SAID_IMAGE ? "photo" : m->text, l->grouped ? " grouped" : "", l->tail ? " tail" : "",
+                m->reaction_count ? " reacted" : "", m->sending ? " sending" : "");
     }
   }
 }
-// Reactions of any photo of several count in one, only the first's in the other: compared for single ones alone.
 static bool same_row(const char *a, const char *b) {
   if (!strncmp(a, "day ", 4)) return !strncmp(b, "day ", 4);
   if (!strncmp(a, "run ", 4)) return !strncmp(b, "run", 3);
-  const char *x = strstr(a, " x"), *y = strstr(b, " x");
-  if (!strncmp(a, "message photo", 13) && x && y && strncmp(x, " x1 ", 4) && strcmp(x, " x1")) return (x - a) == (y - b) && !strncmp(a, b, (size_t)(x - a) + strcspn(x + 2, " ") + 2);
   return !strcmp(a, b);
 }
 static bool same_world(Talk *t, bool tells) {                 // with the lock
@@ -924,7 +909,7 @@ static void check_sending(void) {
   SOON((l = line_saying(t, "one more")) && !l->item->m.txn);
   az_lock(), CHECK(line_saying(t, "one more")->key == key), az_unlock();
 
-  // A photo that takes long, and words behind it: both stand there at once, in order; and photos keep their line when the engine names them.
+  // A photo that takes long, and words behind it: all stand there at once, in order, each photo on a line of its own; and they keep it when the engine names them.
   slow_ms = 64;
   az_lock();
   draft_attach(d, photo("P1")), draft_attach(d, photo("P2"));
@@ -934,14 +919,14 @@ static void check_sending(void) {
   draft_set(d, "and then", 8, 8);
   draft_send(d, t);
   all = talk_lines(t, LIVE, &n);
-  CHECK(all[n - 1]->item && !strcmp(all[n - 1]->item->m.text, "and then") && all[n - 2]->photo_count == 2 && !strcmp(all[n - 2]->item->m.text, "look") && all[n - 2]->item->m.gone == 0);
-  CHECK(!strcmp(all[n - 2]->photos[0]->m.media.source, "attach:P1"));
-  uint64_t photos = all[n - 2]->key, words = all[n - 1]->key;
-  CHECK(photos == key_local("P1"));
+  CHECK(all[n - 1]->item && !strcmp(all[n - 1]->item->m.text, "and then") && !strcmp(all[n - 3]->item->m.text, "look") && !all[n - 2]->item->m.text && all[n - 3]->item->m.gone == 0);
+  CHECK(!strcmp(all[n - 3]->item->m.media.source, "attach:P1") && !strcmp(all[n - 2]->item->m.media.source, "attach:P2"));
+  uint64_t first = all[n - 3]->key, second = all[n - 2]->key, words = all[n - 1]->key;
+  CHECK(first == key_local("P1") && second == key_local("P2"));
   az_unlock();
-  SOON((all = talk_lines(t, LIVE, &n), all[n - 1]->key == words && all[n - 2]->key == photos && all[n - 2]->photo_count == 2));   // at every moment, not only at the end
+  SOON((all = talk_lines(t, LIVE, &n), all[n - 1]->key == words && all[n - 2]->key == second && all[n - 3]->key == first));   // at every moment, not only at the end
   SOON(!locals_of(ROOM, NULL) && busy_now == 0);
-  SOON((all = talk_lines(t, LIVE, &n), all[n - 1]->key == words && all[n - 2]->key == photos && all[n - 2]->photos[1]->m.txn && all[n - 2]->photo_count == 2));
+  SOON((all = talk_lines(t, LIVE, &n), all[n - 1]->key == words && all[n - 2]->key == second && all[n - 3]->key == first && all[n - 2]->item->m.txn));
   pthread_mutex_lock(&W.lock);
   char *order = strstr(W.did.at, "file {");
   CHECK(order && strstr(order, "P2") && strstr(strstr(order, "P2"), "and then") && strstr(order, "\"caption\":\"look\"") && !strstr(strstr(order, "P2"), "caption"));
@@ -971,7 +956,7 @@ static void check_sending(void) {
   // Editing: names are names again, the words underneath wait.
   Message m = {.event = "$e5", .who = ME, .name = "Jules", .mine = true, .said = SAID_TEXT, .text = "hi [Mira](https://matrix.to/#/@mira:example.org)!",
                .html = "hi <img data-mx-emoticon src=\"mxc://a/b\" alt=\":wave:\" />"};
-  const Item *mine = item_new("$e5", ITEM_MESSAGE, &m, NULL, 0);
+  const Item *mine = item_new("$e5", ITEM_MESSAGE, &m);
   draft_edit(d, mine);
   CHECK(!strcmp(draft_text(d), "hi @Mira!") && d->mention_count == 1 && d->emote_count == 1);
   draft_set(d, "hi @Mira, again", 0, 0);
@@ -1010,11 +995,11 @@ static void check_deleting(void) {
   draft_send(d, t);
   draft_set(d, "never", 5, 5), draft_send(d, t);              // and words that wait behind it
   const Line *const *all = talk_lines(t, LIVE, &n);
-  CHECK(all[n - 2]->photo_count == 2);
-  talk_delete(t, all[n - 2]->photos[0]);
+  CHECK(!strcmp(all[n - 3]->item->m.media.source, "attach:X1"));
+  talk_delete(t, all[n - 3]->item);
   talk_delete(t, line_saying(t, "never")->item);
   all = talk_lines(t, LIVE, &n);
-  CHECK(all[n - 1]->item->m.sending && !all[n - 1]->photo_count && !strcmp(all[n - 1]->item->m.media.source, "attach:X2") && !line_saying(t, "never"));
+  CHECK(all[n - 1]->item->m.sending && !strcmp(all[n - 1]->item->m.media.source, "attach:X2") && !line_saying(t, "never"));
   talk_delete(t, all[n - 1]->item);
   az_unlock();
   hold(false);
@@ -1029,7 +1014,7 @@ static void check_deleting(void) {
   usleep(16000);
   az_lock();
   all = talk_lines(t, LIVE, &n);
-  talk_delete(t, all[n - 1]->photo_count ? all[n - 1]->photos[0] : all[n - 1]->item);
+  for (int i = 0; i < n; i++) if (all[i]->item && all[i]->item->m.media.source && !strcmp(all[i]->item->m.media.source, "attach:Y1")) { talk_delete(t, all[i]->item); break; }
   az_unlock();
   SOON(ALL_WENT && did("Z2"));
   CHECK(!did("Y1") && !did("redact {"));
@@ -1110,7 +1095,7 @@ static void check_drafts(void) {
   SOON(!kept_json[0] && words_have("in a thread"));           // moved, and gone from where they were
   az_lock();
   Message m = {.event = "$e7", .who = "@mira:example.org", .name = "Mira", .said = SAID_TEXT, .text = "a question"};
-  const Item *i = item_new("$e7", ITEM_MESSAGE, &m, NULL, 0);
+  const Item *i = item_new("$e7", ITEM_MESSAGE, &m);
   draft_reply(d, i);
   aza_snap_drop(i);
   draft_mention(d, "@Mira", "@mira:example.org");
@@ -1379,7 +1364,7 @@ static void check_more(void) {
   az_lock();
   const Item *two[2] = {};
   all = talk_lines(t, LIVE, &n);
-  for (int i = 0; i < n; i++) if (all[i]->kind == LINE_MESSAGE && !all[i]->photo_count && all[i]->item->m.said == SAID_TEXT) two[0] = two[1], two[1] = all[i]->item;
+  for (int i = 0; i < n; i++) if (all[i]->kind == LINE_MESSAGE && all[i]->item->m.said == SAID_TEXT) two[0] = two[1], two[1] = all[i]->item;
   const char *pin[1] = {strdup(two[1]->m.event)};
   chat.pinned = pin, chat.pinned_count = 1, chats_turn++;
   all = talk_lines(t, LIVE, &n);

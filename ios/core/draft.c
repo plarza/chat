@@ -340,7 +340,7 @@ static const Item *item_at(const AzaJson *o) {
                .at = aza_json_int(aza_json_get(o, "at"), 0), .said = said >= 0 && said <= SAID_UNKNOWN ? (Said)said : SAID_UNKNOWN, .mine = int_at(o, "mine"), .can_reply = true, .gone = -1,
                .media = media_at(aza_json_get(o, "media")), .thumb = media_at(aza_json_get(o, "thumb"))};
   if (!m.name && who) m.name = short_name(who);
-  return item_new(event, ITEM_MESSAGE, &m, NULL, 0);
+  return item_new(event, ITEM_MESSAGE, &m);
 }
 static void pairs_at(const AzaJson *o, const char *(**list)[2], int *count) {
   AZA_EACH(one, o) if (one->kind == AZA_STRING) pair_put(list, count, one->key.at, one->text.at, true);

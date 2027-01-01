@@ -76,12 +76,7 @@ static void open_others(void) {
   open_choices(&(AzChoices){.title = "Message", .count = others.count, .at = other, .did = other_did});
 }
 static void thing(void *of, Rect r, float alpha) {
-  if (up.h.photo < 0) return bubble_draw_lifted(up.bubble, r, alpha);
-  const Message *m = &up.h.item->m;
-  const Media *still = m->said == SAID_VIDEO && m->thumb.source ? &m->thumb : &m->media;
-  if (still->source) az_photo(say("media:%s", still->source), r, &(AzPhoto){.round = up.h.round, .alpha = alpha, .blur = still->blur, .ground = theme.raised});
-  else az_fill(r, up.h.round.tl, fade(theme.raised, alpha));
-  if (m->said == SAID_VIDEO) kit_play(r.x + r.w / 2, r.y + r.h / 2, 40, alpha);
+  bubble_draw_lifted(up.bubble, r, alpha);
 }
 static bool has(const char *key) {
   const Message *m = &up.h.item->m;
@@ -121,7 +116,7 @@ static void faces(void *of, Rect r, float in) {
     az_hot((Rect){x - wide / 2, r.y, wide, r.h}, HIT_LISTED, i, say(has(key) ? "Remove %s" : "React %s", strncmp(key, "mxc://", 6) ? key : "with an emoji of yours"));
   }
 }
-static bool where(void *of, Rect *r) { return up.on && up.h.where(up.h.of, up.h.line->key, up.h.photo, r); }
+static bool where(void *of, Rect *r) { return up.on && up.h.where(up.h.of, up.h.line->key, r); }
 static void did(void *of, int i) {
   if (i >= 0 && i < up.count && up.choices[i] == DO_OTHERS) return open_others();
   if (i >= 0 && i < up.count) up.h.did(up.h.of, up.h.line->key, up.h.item, up.choices[i], NULL);
