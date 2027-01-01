@@ -3,7 +3,7 @@
 set -e; export LC_ALL=C
 cd "$(dirname "$0")/.."; E=.deps/std/engine; K=$1 P=web/build/$1; rm -rf "$P"; mkdir -p "$P"
 cp "web/build/$K.wasm" "$P/app.wasm"; cp $E/hosts/web.js $E/hosts/letters.js $E/hosts/index.html $E/assets/SF.ttf "$P/"
-"$E/web-shaders.sh" "$P"
+sh "$E/web-shaders.sh" "$P"
 cp ios/Chat/Resources/Pictures/*.png "$P/"
 bun web/bundle.ts "$P" "$K"
 if [ "$K" = fake ]; then
