@@ -7,10 +7,10 @@
 <p align="center"><img src="docs/showcase.webp" alt="The chat list and a conversation on web and iPhone"></p>
 
 All of it is C: the [engine](core/) that syncs, encrypts and keeps your chats, every [screen](ios/ui/), and
-what draws them, [aza's own](https://git.aza.network/aza/ui), with its glass and its springs. The web app is the same
+what draws them, [aza std](https://git.aza.network/aza/std), with its glass and its springs. The web app is the same
 code in Chrome, not another app that looks like it.
 
-Nothing in it is somebody else's library. The [database, compression, cryptography, TLS and HTTP/2](https://git.aza.network/aza/protocol)
+Nothing in it is somebody else's library. The [database, compression, cryptography, TLS and HTTP/2](https://git.aza.network/aza/std)
 are ours, and so is all that reads and writes photos, films and sound; decoding and encoding is the chip's or Chrome's. Only what
 builds it comes from elsewhere: TypeScript, Bun and Nix, and FTLC, the compiler of the web's C.
 
@@ -106,7 +106,7 @@ Only Chat itself can join, not other Matrix apps. In a room whose settings keep 
 | `include/chat_engine.h`, `capi.c` | All an app sees of it. Whoever calls never waits |
 | `engine.h` | How it works inside: one turn at a time, given away while something waits |
 | `sync.c`, `live.c`, `timeline.c`, `history.c`, `send.c` | Messages, as they come, as they are shown, back to the first, and out |
-| `archive*.c` | The account's store, on [a database of our own](https://git.aza.network/aza/protocol): encrypted, whole whenever the power goes, and opening a chat doesn't wait for history being written. A search looks through pages as they're shown |
+| `archive*.c` | The account's store, on [a database of our own](https://git.aza.network/aza/std): encrypted, whole whenever the power goes, and opening a chat doesn't wait for history being written. A search looks through pages as they're shown |
 | `old_sqlite.c`, `archive_import.c` | Takes over what the app kept when it was on SQLite. Goes when nobody has that any more |
 | `olm.c`, `machine*.c`, `verify.c`, `secrets.c` | End-to-end encryption: Olm and Megolm, devices and trust, verifying, recovery |
 | `machine_import.c` | Takes over what the engine before this one left. Goes when nobody has that any more |

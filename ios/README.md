@@ -1,6 +1,6 @@
 # Chat for iPhone
 
-[Chat](../README.md) on iPhone is C, drawn by [aza's engine](https://git.aza.network/aza/ui), over the same engine as the web app.
+[Chat](../README.md) on iPhone is C, drawn by [aza's engine](https://git.aza.network/aza/std), over the same engine as the web app.
 
 | | |
 |---|---|
