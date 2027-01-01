@@ -57,7 +57,7 @@ static bool from_here(Engine *e, AzaStr local, Media *out, Problem *p) {  // bei
   return problem(p, INVALID, "That file has gone");
 }
 
-bool media_small(Engine *e, AzaStr source, uint32_t side, AzaCancel *cancel, Media *out, Problem *p) {
+static bool media_small(Engine *e, AzaStr source, uint32_t side, AzaCancel *cancel, Media *out, Problem *p) {
   AzaArena arena = {0};
   const AzaJson *v = source_json(&arena, source), *file = aza_json_get(v, "file");
   AzaStr path, local = str_at(v, "local"), url = str_at(file ? file : v, "url");
@@ -74,21 +74,67 @@ bool media_small(Engine *e, AzaStr source, uint32_t side, AzaCancel *cancel, Med
   return good;
 }
 
-bool media_get(Engine *e, AzaStr source, uint32_t side, bool animated, bool again, AzaCancel *cancel, Media *out, Problem *p) {
+// What it is kept under: what it is, and not how the message that has it was written down, which is another way live than out of the store. With its keys, as
+// whoever says the wrong ones of somebody's file mustn't have it kept wrong for the others.
+static AzaStr kept_as(AzaArena *arena, const AzaJson *v, uint32_t side, bool animated) {
+  const AzaJson *file = aza_json_get(v, "file");
+  if (file) return CAT(arena, str_at(file, "url"), S(" "), str_at(aza_json_get(file, "key"), "k"), S(" "), str_at(file, "iv"), S(" "), str_at(aza_json_get(file, "hashes"), "sha256"));
+  return side ? aza_put_format(arena, "%.*s %u%s", AZA_ARG(str_at(v, "url")), side, animated ? " moves" : "") : str_at(v, "url");
+}
+static bool kept_under(Engine *e, AzaArena *arena, AzaStr key, Media *out) {
+  AzaStr bytes, type;
+  if (!key.length || !archive_media(e->store, arena, key, &bytes, &type, NULL) || !bytes.at) return false;
+  return aza_add(&out->bytes, bytes), out->type = aza_text(type), true;
+}
+// Without the turn.
+static bool kept_here(Engine *e, AzaArena *arena, const AzaJson *v, AzaStr source, uint32_t side, bool animated, Media *out) {
+  if (kept_under(e, arena, kept_as(arena, v, side, animated), out)) return true;
+  // As it was kept until January 2027. Goes when nobody has any of that.
+  AzaStr was = side ? aza_put_format(arena, "%.*s|Some((%u, %u, %s))", AZA_ARG(source), side, side, animated ? "true" : "false") : CAT(arena, source, S("|None"));
+  if (kept_under(e, arena, was, out)) return true;
+  static const uint32_t sizes[] = {128, 256, 320, 640, 1024};  // what the apps ask for: a larger one does
+  for (size_t i = 0; side && i < sizeof sizes / sizeof *sizes; i++) if (sizes[i] > side && kept_under(e, arena, kept_as(arena, v, sizes[i], animated), out)) return true;
+  // The whole of it does for a small one, but where that is to stand still and this may move.
+  if (!side || !kept_under(e, arena, kept_as(arena, v, 0, false), out)) return false;
+  if (animated || text_is(aza_str(out->type), "image/jpeg") || text_is(aza_str(out->type), "image/avif")) return true;
+  return media_free(out), false;
+}
+
+// A file that went out from here, asked for by the name it had until then, as by who opened it meanwhile.
+static const AzaJson *went_as(Engine *e, AzaArena *arena, const AzaJson *v) {
+  AzaStr local = str_at(v, "local");
+  const char *as = local.at ? map_get(&e->went, local) : NULL;
+  return as ? aza_json_read(arena, aza_put_str(arena, aza_str(as)), NULL) : v;
+}
+
+// One fetches, and whoever wants the same meanwhile waits for it and has it out of the store.
+static bool look(Engine *e, AzaStr source, uint32_t side, bool animated, bool again, bool keep, AzaCancel *cancel, Media *out, Problem *p) {
   AzaArena arena = {0};
-  const AzaJson *v = source_json(&arena, source);
+  const AzaJson *was = source_json(&arena, source), *v = went_as(e, &arena, was);
+  if (v != was) source = json_text(&arena, v);
   if (aza_json_get(v, "file")) side = 0;
-  // As the Rust engine named them, so that what it kept is found.
-  AzaStr key = side ? aza_put_format(&arena, "%.*s|Some((%u, %u, %s))", AZA_ARG(source), side, side, animated ? "true" : "false") : CAT(&arena, source, S("|None"));
-  bool good = false, here = str_at(v, "local").at;
-  if (!here && !again) {
-    AzaStr bytes, type;
-    AWAY(e) if (archive_media(e->store, &arena, key, &bytes, &type, NULL) && bytes.at) aza_add(&out->bytes, bytes), out->type = aza_text(type), good = true;
+  bool good = false, here = str_at(v, "local").at, mine = false;
+  AzaStr key = here ? AZA_NONE : kept_as(&arena, v, side, animated);
+  int waiting = 0;
+  while (!here && !again) {
+    AWAY(e) good = kept_here(e, &arena, v, source, side, animated, out);
+    if (good || engine_over(e, p) || (cancel && aza_cancelled(cancel))) break;
+    int *others = map_get(&e->looking, key);
+    if (!others) { map_put(&e->looking, key, &waiting), mine = true; break; }
+    ++*others;
+    UNTIL(e, 1024, !map_has(&e->looking, key));               // asked again each second whether it's still wanted
+    if (map_get(&e->looking, key) == others) --*others;
   }
-  if (!good && (good = media_small(e, source, side | (uint32_t)(animated && side) << 31, cancel, out, p)) && !here) AWAY(e) archive_keep_media(e->store, key, aza_all(&out->bytes), aza_str(out->type), NULL);
+  if (!good && !e->closed) {
+    good = media_small(e, source, side | (uint32_t)(animated && side) << 31, cancel, out, p);
+    if (good && !here && (keep || waiting)) AWAY(e) archive_keep_media(e->store, key, aza_all(&out->bytes), aza_str(out->type), NULL);
+  }
+  if (mine) map_take(&e->looking, key), engine_news(e);
   aza_arena_free(&arena);
   return good;
 }
+bool media_get(Engine *e, AzaStr source, uint32_t side, bool animated, bool again, AzaCancel *cancel, Media *out, Problem *p) { return look(e, source, side, animated, again, true, cancel, out, p); }
+bool media_glance(Engine *e, AzaStr source, uint32_t side, Media *out, Problem *p) { return look(e, source, side, false, false, false, NULL, out, p); }
 
 // ---- into a file
 
@@ -129,15 +175,15 @@ static bool into_piece(void *of, AzaStr piece) {
 
 bool media_file(Engine *e, AzaStr source, const char *path, AzaCancel *cancel, void (*got)(void *of, uint64_t so_far, uint64_t length), void *of, Problem *p) {
   AzaArena arena = {0};
-  const AzaJson *v = source_json(&arena, source), *file = aza_json_get(v, "file");
+  const AzaJson *was = source_json(&arena, source), *v = went_as(e, &arena, was), *file = aza_json_get(v, "file");
+  if (v != was) source = json_text(&arena, v);
   AzaStr url = str_at(file ? file : v, "url"), from = AZA_NONE;
   Into t = {.file = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600), .got = got, .of = of};
   bool good = t.file >= 0 || (errno == ENOSPC || errno == EDQUOT ? problem(p, FULL, "This device has no room left") : problem(p, STORE, "%s", strerror(errno)));
   Media kept = {0};
   if (good && str_at(v, "local").at) good = from_here(e, str_at(v, "local"), &kept, p);
   else if (good) {
-    AzaStr bytes, type;
-    AWAY(e) if (archive_media(e->store, &arena, CAT(&arena, source, S("|None")), &bytes, &type, NULL) && bytes.at) aza_add(&kept.bytes, bytes);
+    AWAY(e) kept_here(e, &arena, v, source, 0, false, &kept);
   }
   if (good && kept.bytes.length) {
     AWAY(e) good = write_all(&t, (const uint8_t *)kept.bytes.at, kept.bytes.length);
@@ -243,6 +289,14 @@ static bool put_up_growing(Engine *e, AzaArena *arena, FilmFlow *flow, AzaStr ty
   return true;
 }
 
+// What went out is here already: nobody who sent a picture waits for it to come back.
+static void keep_sent(Engine *e, AzaArena *arena, const AzaJson *is, bool encrypted, AzaStr local, AzaStr bytes, AzaStr type) {
+  if (!is || !bytes.length) return;
+  const AzaJson *source = json_with(arena, NULL, encrypted ? "file" : "url", is);
+  AWAY(e) archive_keep_media(e->store, kept_as(arena, source, 0, false), bytes, type, NULL);
+  free(map_take(&e->went, local)), map_put(&e->went, local, aza_text(json_text(arena, source)));
+}
+
 bool media_send(Engine *e, AzaArena *arena, const Echo *echo, bool encrypted, const AzaJson **content, Problem *p) {
   const Upload *u = aza_snap_hold(echo->upload);
   Going going = {.e = e, .txn = aza_put_str(arena, echo->txn).at};
@@ -256,6 +310,8 @@ bool media_send(Engine *e, AzaArena *arena, const Echo *echo, bool encrypted, co
     if (u->flow) c = json_with(arena, c, "info", json_with(arena, aza_json_get(c, "info"), "size", aza_json_read(arena, aza_put_format(arena, "%llu", (unsigned long long)size), NULL)));
     if (small) c = json_with(arena, c, "info", json_with(arena, aza_json_get(c, "info"), encrypted ? "thumbnail_file" : "thumbnail_url", small));
     *content = c;
+    keep_sent(e, arena, small, encrypted, CAT(arena, u->local, S("#thumb")), u->small, u->small_type);
+    if (!u->flow) keep_sent(e, arena, whole, encrypted, u->local, u->bytes, u->type);
   }
   upload_drop(u);
   return good;

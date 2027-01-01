@@ -13,7 +13,7 @@ bool media_upload(Engine *e, AzaArena *arena, AzaStr bytes, AzaStr type, AzaStr 
 typedef struct { AzaBuf bytes; char *type; } Media;
 void media_free(Media *m);
 bool media_get(Engine *e, AzaStr source, uint32_t side, bool animated, bool again, AzaCancel *cancel, Media *out, Problem *p);
-bool media_small(Engine *e, AzaStr source, uint32_t side, AzaCancel *cancel, Media *out, Problem *p);  // kept nowhere
+bool media_glance(Engine *e, AzaStr source, uint32_t side, Media *out, Problem *p);  // for a moment: it isn't kept, unless somebody else wants it just then
 // Into a file as it arrives, opened, for what plays before all of it is here. `got`: how much of the file can be read by now, and of how much, 0 when
 // that isn't known.
 bool media_file(Engine *e, AzaStr source, const char *path, AzaCancel *cancel, void (*got)(void *of, uint64_t so_far, uint64_t length), void *of, Problem *p);

@@ -157,6 +157,8 @@ struct Engine {
   Map views;             // key → View *
   uint64_t openings;
   Map fetched;           // events that aren't in a room's own: id → const Event *, or NULL: it isn't there
+  Map looking;           // media being fetched: how many others wait for it
+  Map went;              // files sent from here: what each is since, by the name it had
   Map fetching;
   Map threads;           // root → Thread *
 

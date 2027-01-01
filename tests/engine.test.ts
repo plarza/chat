@@ -559,7 +559,7 @@ test('over a slow link, a reaction shows at once and stays, and taken back, stay
 	}
 }, 120_000);
 
-test('an encrypted preview and its full-size media need only one download', async () => {
+test('a photo sent from here is never downloaded, not for its preview, whole, or after the store was closed', async () => {
 	const { account } = await import('../bench/matrix.ts');
 	const me = await account('photographer');
 	const roomId = await me.createRoom({
@@ -593,7 +593,7 @@ test('an encrypted preview and its full-size media need only one download', asyn
 		await view.run('close');
 		await view.open(false);
 		expect((await view.run('media', source)).bytes).toBe(data.length);
-		expect(downloads).toBe(1);
+		expect(downloads).toBe(0);
 	} finally {
 		view.stop();
 		proxy.stop();

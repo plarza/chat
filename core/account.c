@@ -110,7 +110,7 @@ static void let_go(Engine *e) {
   MAP_EACH(k, &e->threads) thread_free(k->value);
   while (e->sends.count) send_drop(e, e->sends.count - 1);
   map_free(&e->views, NULL), map_free(&e->chats, NULL), map_free(&e->fetched, NULL), map_free(&e->threads, NULL), free(e->sends.items);
-  map_free(&e->account, free), map_free(&e->states, free), map_free(&e->account_turns, NULL), map_free(&e->fetching, NULL), map_free(&e->sending, NULL);
+  map_free(&e->account, free), map_free(&e->states, free), map_free(&e->account_turns, NULL), map_free(&e->fetching, NULL), map_free(&e->looking, NULL), map_free(&e->went, free), map_free(&e->sending, NULL);
   map_free(&e->taken_back, NULL), map_free(&e->stored_files, NULL), map_free(&e->pages, met_free);
   if (e->derived) aza_snap_drop(e->derived);
   row_list_free(&e->list);

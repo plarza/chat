@@ -367,7 +367,7 @@ static bool shrink_one(Engine *e, AzaStr source, const Texts *ended, AzaBuf *out
   if (texts_have(ended, source)) return true;
   Media m = {0};
   Problem p = {0};
-  bool good = media_small(e, source, SIDE, NULL, &m, &p);
+  bool good = media_glance(e, source, SIDE, &m, &p);
   if (!good) {
     bool none = p.is == INVALID || p.is == CRYPTO || (p.is == SERVER && ((p.status >= 400 && p.status <= 404) || p.status == 410 || p.status == 413 || p.status == 415 || p.status == 501));
     *skip = p.is == SERVER && p.status == 500;  // it fails at this one: the others don't wait for it
