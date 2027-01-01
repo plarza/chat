@@ -256,7 +256,7 @@ bool az_film_draw(AzFilm *f, Rect r, const AzPhoto *how) {
   if (n.playing) az_wake_in(1 / 60.f);
   Vec4 uv;
   Rect to = photo_place(r, how, n.w, n.h, 0, &uv);
-  draw_photo(to, how->round, how->turn, 0, uv, (uint32_t)f->slot, true, how->alpha, NULL);
+  draw_photo(to, how->round, how->turn, 0, uv, (uint32_t)f->slot, true, how->alpha, how->gray, NULL);
   return true;
 }
 
