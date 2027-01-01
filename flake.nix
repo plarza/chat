@@ -111,7 +111,7 @@
               mkdir -p web/build
               ONLY_C=1 web/make.sh
             '';
-            installPhase = "mkdir $out && cp web/build/page.wasm web/build/core.wasm $out/";
+            installPhase = "mkdir $out && cp web/build/page.wasm web/build/core.wasm web/build/film.wasm $out/";
             dontFixup = true;
           };
           site =

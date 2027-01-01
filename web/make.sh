@@ -10,4 +10,4 @@ F=; ours=../web/engine.c; [ "$K" = fake ] && F=-DWEB_FAKE ours=tests/fake.c
 "$E/ftlc/all.sh" "../web/build/$K" "-Os -std=gnu23 $F -I../web/shim -include ../web/shim/web.h -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src -I$E/hosts" \
   $(ls ui/*.c core/*.c host/opens.c host/qr_read.c "$B"/*.c "$E"/src/*.c "$E"/hosts/web.c "$E"/hosts/letters.c ../web/*.c | grep -v -e /task.c -e /http.c -e web/engine.c) "$ours"
 wait $!; wait $film
-[ -n "${ONLY_C:-}" ] || ../web/build.sh "$K"                  # ONLY_C=1: only web/build/page.wasm and core.wasm
+[ -n "${ONLY_C:-}" ] || ../web/build.sh "$K"                  # ONLY_C=1: only web/build/page.wasm, core.wasm and film.wasm
