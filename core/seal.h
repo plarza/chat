@@ -1,7 +1,7 @@
 // A file sealed piece by piece, as it's made.
 #pragma once
-#include "../.deps/protocol/c/crypto/aes.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
+#include "../.deps/std/c/crypto/aes.h"
+#include "../.deps/std/c/crypto/sha2.h"
 #include "engine.h"
 
 typedef struct { uint8_t key[32], counter[16]; AzaCtr ctr; AzaSha256 hash; bool on; } Sealer;

@@ -21,7 +21,7 @@ settings:
     CLANG_ENABLE_MODULES: NO
     # A comma between two short things is how all of it is written.
     CLANG_WARN_COMMA: NO
-    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/core", "$(SRCROOT)/ui", "$(SRCROOT)/host", "$(SRCROOT)/../core/include", "$(SRCROOT)/../.deps/protocol/c/base", "$(SRCROOT)/../.deps/ui/engine/src", "$(SRCROOT)/../.deps/ui/engine/hosts"]
+    HEADER_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/core", "$(SRCROOT)/ui", "$(SRCROOT)/host", "$(SRCROOT)/../core/include", "$(SRCROOT)/../.deps/std/c/base", "$(SRCROOT)/../.deps/std/engine/src", "$(SRCROOT)/../.deps/std/engine/hosts"]
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     DEAD_CODE_STRIPPING: YES
     GCC_OPTIMIZATION_LEVEL[config=Release]: "2"
@@ -44,7 +44,7 @@ targets:
         basedOnDependencyAnalysis: false
     postCompileScripts:
       - name: Shaders
-        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/../.deps/ui/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
+        script: 'env -i PATH="$PATH" HOME="$HOME" DEVELOPER_DIR="$DEVELOPER_DIR" "$SRCROOT/../.deps/std/engine/shaders.sh" "$PLATFORM_NAME" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"'
         basedOnDependencyAnalysis: false
     sources:
       - path: Chat/Resources
@@ -55,20 +55,20 @@ targets:
         includes: ["*.c", "*.m"]
       - path: host
         includes: ["*.c", "*.m"]
-      - path: ../.deps/protocol/c/base
+      - path: ../.deps/std/c/base
         includes: ["*.c", "*.m"]
       # Films as AV1: every step of it is worth its speed.
-      - path: ../.deps/protocol/c/film
+      - path: ../.deps/std/c/film
         includes: ["*.c"]
         compilerFlags: ["-O3"]
-      - path: ../.deps/protocol/c/av1
+      - path: ../.deps/std/c/av1
         includes: ["*.c"]
         compilerFlags: ["-O3"]
-      - path: ../.deps/ui/engine/src
+      - path: ../.deps/std/engine/src
         includes: ["*.c"]
-      - path: ../.deps/ui/engine/hosts
+      - path: ../.deps/std/engine/hosts
         includes: ["*.m"]
-      - path: ../.deps/ui/engine/assets/SF.ttf
+      - path: ../.deps/std/engine/assets/SF.ttf
         buildPhase: resources
     dependencies:
       # Chat's engine, the C in core/: a framework inside the app, which the notification extension uses too (core/apple.sh).
@@ -162,7 +162,7 @@ targets:
       - path: notifications
         includes: ["*.c", "*.m"]
       - path: host/keychain.m
-      - path: ../.deps/protocol/c/base
+      - path: ../.deps/std/c/base
         includes: [base.c, json.c]
     dependencies:
       # The app's own copy of the engine: it opens the app's store while the app is closed.

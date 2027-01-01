@@ -6,8 +6,8 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/crypto/curve25519.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
+#include "../.deps/std/c/crypto/curve25519.h"
+#include "../.deps/std/c/crypto/sha2.h"
 #include "base64.h"
 #include "machine.h"
 #include "old_sqlite.h"

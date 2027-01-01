@@ -2,7 +2,7 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "ops.h"
 
 static AzaStr server_of(AzaStr id) { aza_split(&id, S(":")); return text_or(id, S("")); }

@@ -1,4 +1,4 @@
-// The account's own store: one encrypted file (chat.keep) in its folder, of tables of our own (../.deps/protocol/c/keep). Whoever reads never waits
+// The account's own store: one encrypted file (chat.keep) in its folder, of tables of our own (../.deps/std/c/keep). Whoever reads never waits
 // for who writes, so opening a chat doesn't wait for history being stored. Everything here blocks: never with the engine's lock held (engine.h).
 // archive_inside.h says what is in it. In short:
 //
@@ -9,7 +9,7 @@
 // Pictures seen before are in a file of their own (media.keep): they can be fetched again, and storing them never holds up a message.
 #pragma once
 
-#include "../.deps/protocol/c/keep/keep.h"
+#include "../.deps/std/c/keep/keep.h"
 #include "lists.h"
 #include "room.h"
 #include "says.h"

@@ -2,7 +2,7 @@
 // may turn out to be a link, code or emphasis is only marked; then, as it's written out, each run of marks becomes what it is. Exactly what
 // the Rust engine wrote, letter for letter: the same words must look the same whoever sent them.
 
-#include "../.deps/protocol/c/base/unicode.h"
+#include "../.deps/std/c/base/unicode.h"
 #include "message.h"
 
 #include <stdio.h>

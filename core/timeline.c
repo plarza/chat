@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "engine.h"
 
 // ---- the rows of one

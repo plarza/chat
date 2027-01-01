@@ -2,7 +2,7 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "engine.h"
 
 enum { LIST_COLUMNS = 21, PREVIEW_COLUMNS = 7, SPACE_COLUMNS = 7 };

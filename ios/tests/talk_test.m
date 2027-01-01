@@ -398,7 +398,7 @@ static void several(void) {
 int main(void) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    NSData *font = [NSData dataWithContentsOfFile:@".deps/ui/engine/assets/SF.ttf"];
+    NSData *font = [NSData dataWithContentsOfFile:@".deps/std/engine/assets/SF.ttf"];
     az_init(font.bytes, font.length);
     az_system_letters();                                      // what the font lacks costs what it does on a phone
     az_keyboard_stand_in = keys;

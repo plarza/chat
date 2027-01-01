@@ -3,8 +3,8 @@
 #include <pthread.h>
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/crypto/sha2.h"
 
 enum { TIMEOUT_MS = 30000 };
 

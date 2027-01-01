@@ -4,7 +4,7 @@
 #   tests/bubble_test.sh OUT [LOOK…]   draws those looks (0 to 10, see shots) into OUT, and leaves `check` and `bench` there as text
 set -eu
 cd "$(dirname "$0")/.."
-E=../.deps/ui/engine; B=../.deps/protocol/c/base
+E=../.deps/std/engine; B=../.deps/std/c/base
 if [ "${1:-}" != inside ]; then exec tests/build.sh with "$PWD/tests/bubble_test.sh" inside "$@"; fi
 OUT="$2"; shift 2; mkdir -p "$OUT"
 clang -Qunused-arguments -std=gnu23 -g -O2 ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer} -Wall -Wextra -Wno-unused-parameter -DTEST_BUBBLE -fobjc-arc -Icore -Iui -Ihost -I../core/include -I$B -I$E/src -I$E/hosts tests/bubble_test.m ui/bubble.c ui/html.c \

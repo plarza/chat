@@ -3,7 +3,7 @@
 #   web/make.sh          with the engine (engine.c, engine.ts, src/lib/worker, and in there core/ as core.ts and worker/ have it)
 #   web/make.sh fake     with the tests' made-up account
 set -eu; export LC_ALL=C                                      # files in one order wherever it is built: the same bytes come out
-cd "$(dirname "$0")/.."; ./deps.sh; export CC="$(.deps/ui/engine/ftlc/get.sh)"; cd ios; E=../.deps/ui/engine B=../.deps/protocol/c/base K=${1:-page}
+cd "$(dirname "$0")/.."; ./deps.sh; export CC="$(.deps/std/engine/ftlc/get.sh)"; cd ios; E=../.deps/std/engine B=../.deps/std/c/base K=${1:-page}
 F=; ours=../web/engine.c; [ "$K" = fake ] && F=-DWEB_FAKE ours=tests/fake.c
 ../web/film/make.sh & film=$!
 [ "$K" = fake ] || ../web/worker/make.sh & 

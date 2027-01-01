@@ -3,9 +3,9 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/fold.h"
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/base/unicode.h"
+#include "../.deps/std/c/base/fold.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/base/unicode.h"
 #include "archive_inside.h"
 
 // ---- words

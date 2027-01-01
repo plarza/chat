@@ -23,7 +23,7 @@ Words words_of(AzaArena *arena, const AzaJson *n) {
 }
 
 #ifdef TEST_WORDS
-// clang -std=gnu23 -fsanitize=address,undefined -DTEST_WORDS -I../.deps/protocol/c/base notifications/words.c ../.deps/protocol/c/base/{base,json}.c
+// clang -std=gnu23 -fsanitize=address,undefined -DTEST_WORDS -I../.deps/std/c/base notifications/words.c ../.deps/std/c/base/{base,json}.c
 #include <assert.h>
 #include <stdio.h>
 static void is(const char *json, const char *title, const char *body, const char *group) {

@@ -1,10 +1,9 @@
 #!/bin/sh
-# Unpacks our shared repositories, protocol and ui, at the commits in deps.lock into .deps/ (ignored): azalab-1 gets
-# only this folder. From the checkouts beside this one, or from the forge. Usage: ./deps.sh [latest]
+# Unpacks aza std, what our apps share, at the commit in deps.lock into .deps/std (ignored): azalab-1 gets only this folder. From the checkout beside this one, or from the forge. Usage: ./deps.sh [latest]
 set -eu
 cd "$(dirname "$0")"
 [ ! -L .deps ] || exit 0                                    # laid out already, by Nix
-repos=..
+repos=${AZA_REPOS:-..}
 if [ "${1:-}" = latest ]; then
   while read -r name _; do echo "$name $(git -C "$repos/$name" rev-parse main)"; done < deps.lock > .deps.new; mv .deps.new deps.lock
 fi
@@ -18,11 +17,9 @@ unpack() { # repo, commit, folder
   # Only what is another is written, stamped now: builds go by time, and what stayed as it was needn't be compiled again.
   new=$3.new; rm -rf "$new"; mkdir -p "$new" "$3"
   git -C "$from" archive "$2" | tar -xm -C "$new"
-  (cd "$3" && find . ! -type d ! -path ./.rev) | while IFS= read -r f; do [ -e "$new/$f" ] || [ -L "$new/$f" ] || rm -f "$3/$f"; done
-  (cd "$new" && find . ! -type d) | while IFS= read -r f; do
-    [ ! -L "$new/$f" ] && [ ! -L "$3/$f" ] && cmp -s "$new/$f" "$3/$f" && continue
-    mkdir -p "$3/${f%/*}"; rm -rf "${3:?}/$f"; mv "$new/$f" "$3/$f"
-  done
+  rsync -rlpc --delete --exclude=/.rev "$new/" "$3/"
   rm -rf "$new"; echo "$2" > "$3/.rev"
 }
 while read -r name rev; do unpack "$name" "$rev" ".deps/$name"; done < deps.lock
+# AzaUI takes a package called `protocol` for its AzaKit: here that is the one in C.
+mkdir -p .deps/kit && ln -sfn ../std/c/swift .deps/kit/protocol

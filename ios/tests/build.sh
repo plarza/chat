@@ -9,7 +9,7 @@
 set -u
 from=$PWD; case "$0" in /*) ;; *) exec "$PWD/$0" "$@";; esac
 cd "$(dirname "$0")/.."
-ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"
+ENGINE="${ENGINE:-$PWD/../.deps/std/engine}"; BASE="${BASE:-$PWD/../.deps/std/c/base}"
 mkdir -p build/mac
 if [ "${1:-}" != inside ]; then turn=turn; if [ "${1:-}" = with ]; then
     # The first of three lanes that is free; where none is, the one that is next. What was asked for says itself how it ended, so whether it began is noted.

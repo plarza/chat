@@ -7,8 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/film/flow.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/film/flow.h"
 #include "engine.h"
 #include "media.h"
 #include "pack.h"

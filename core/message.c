@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/unicode.h"
+#include "../.deps/std/c/base/unicode.h"
 
 static void add_escaped(AzaBuf *out, AzaStr s) {
   for (size_t i = 0; i < s.length; i++) switch (s.at[i]) {

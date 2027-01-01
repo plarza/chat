@@ -50,26 +50,27 @@
           depsC = on: on.runCommand "chat-deps-c" { } (
             lib.concatMapStrings (
               o:
-              let
-                at = if o.name == "ui" then "engine" else "c";
-              in
-              "mkdir -p $out/${o.name}; ln -s ${
-                builtins.path {
-                  name = "${o.name}-c";
-                  path = "${o.from}/${at}";
-                  filter =
-                    path: type:
-                    type == "directory" || lib.any (e: lib.hasSuffix e path) [ ".c" ".h" ".inc" ] || lib.hasInfix "/ftlc/" path;
-                }
-              } $out/${o.name}/${at}\n"
+              "mkdir -p $out/${o.name}; "
+              + lib.concatMapStrings (
+                at:
+                "ln -s ${
+                  builtins.path {
+                    name = "${o.name}-${at}";
+                    path = "${o.from}/${at}";
+                    filter =
+                      path: type:
+                      type == "directory" || lib.any (e: lib.hasSuffix e path) [ ".c" ".h" ".inc" ] || lib.hasInfix "/ftlc/" path;
+                  }
+                } $out/${o.name}/${at}\n"
+              ) [ "engine" "c" ]
             ) ours
           );
-          # The compiler of the app and its engine, as ui's engine/ftlc/get.sh has it: its version and sums are read from there.
+          # The compiler of the app and its engine, as std's engine/ftlc/get.sh has it: its version and sums are read from there.
           ftlc =
             let
               at = builtins.path {
                 name = "ftlc-ours";
-                path = "${(lib.findFirst (o: o.name == "ui") null ours).from}/engine/ftlc";
+                path = "${(lib.findFirst (o: o.name == "std") null ours).from}/engine/ftlc";
               };
               get = builtins.readFile "${at}/get.sh";
               find = pattern: builtins.head (builtins.match ".*${pattern}.*" (lib.replaceStrings [ "\n" ] [ " " ] get));

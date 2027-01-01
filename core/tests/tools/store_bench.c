@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../../../.deps/protocol/c/base/snap.h"
+#include "../../../.deps/std/c/base/snap.h"
 #include "../../archive.h"
 
 enum { ROOMS = 64, PART = 256, WORDS_ = 1 << 14 };

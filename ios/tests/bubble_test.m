@@ -441,7 +441,7 @@ static int longest(void) {
 int main(int argc, char **argv) {
   @autoreleasepool {
     setvbuf(stdout, NULL, _IOLBF, 0);
-    NSString *here = NSProcessInfo.processInfo.environment[@"ENGINE"] ?: @"../.deps/ui/engine";
+    NSString *here = NSProcessInfo.processInfo.environment[@"ENGINE"] ?: @"../.deps/std/engine";
     NSData *font = [NSData dataWithContentsOfFile:[here stringByAppendingPathComponent:@"assets/SF.ttf"]];
     if (!font) return fprintf(stderr, "run it from ios/, or say ENGINE=…/ui/engine\n"), 2;
     az_init(font.bytes, font.length);

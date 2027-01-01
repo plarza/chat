@@ -2,7 +2,7 @@
 // nothing else. Goes when nobody has such a file any more.
 #pragma once
 
-#include "../.deps/protocol/c/base/base.h"
+#include "../.deps/std/c/base/base.h"
 
 typedef struct { enum { OLD_NULL, OLD_INT, OLD_REAL, OLD_BYTES } kind; int64_t n; double real; AzaStr s; } OldValue;
 typedef struct OldFile OldFile;

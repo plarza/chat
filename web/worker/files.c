@@ -1,6 +1,6 @@
-// What the store needs of a disk (../../.deps/protocol/c/keep/disk.h), in Chrome's private files (OPFS), which a worker reads and writes at once. Only this
+// What the store needs of a disk (../../.deps/std/c/keep/disk.h), in Chrome's private files (OPFS), which a worker reads and writes at once. Only this
 // worker has them, so there's no other process to tell of anything.
-#include "../../.deps/protocol/c/keep/disk.h"
+#include "../../.deps/std/c/keep/disk.h"
 
 JS_CALL(file_open) int js_open(const char *path, int make);   // waits. Below 0: there is none, or it can't be had
 JS_CALL(file_delete) int js_delete(const char *path);         // waits

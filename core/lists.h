@@ -2,7 +2,7 @@
 // next. A row is its cells, and two rows are the same when their bytes are.
 #pragma once
 
-#include "../.deps/protocol/c/base/base.h"
+#include "../.deps/std/c/base/base.h"
 
 // Cells of one row after the other. A list within a row (its reactions) is a buffer of the same kind in a cell.
 typedef struct { uint32_t columns; AzaBuf kinds, cells, text, blobs; } Cells;

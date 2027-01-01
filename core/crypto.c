@@ -6,8 +6,8 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/crypto/curve25519.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/crypto/curve25519.h"
 #include "base64.h"
 #include "engine.h"
 #include "pack.h"

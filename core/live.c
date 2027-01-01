@@ -6,7 +6,7 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "engine.h"
 
 enum { LIVE = 128 };  // of the newest events are live: more than a screenful, so opening reads no page

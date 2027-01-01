@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 which=$1 from=$2 to=$3 how=${4:-sim} updates=${5:-400}
-B=../.deps/protocol/c/base E=../.deps/ui/engine
+B=../.deps/std/c/base E=../.deps/std/engine
 S=${SAN:+-$(echo "$SAN" | tr , -)}; O=build/mac/order-$which$S; mkdir -p "$O"
 case $which in
   talk) D=TEST_TALK; files="tests/talk_core_test.c"; for f in items talk pages lines send draft links engine rows format; do files="$files core/$f.c"; done;;

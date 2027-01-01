@@ -6,7 +6,7 @@
 # Never a real account: each has a store, a Keychain and preferences of its own in a temporary folder.
 set -eu
 cd "$(dirname "$0")/.."
-ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"; S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; export CHAT_REAL="$PWD/build/mac/chat-real$S"; P="$CHAT_REAL"
+ENGINE="${ENGINE:-$PWD/../.deps/std/engine}"; BASE="${BASE:-$PWD/../.deps/std/c/base}"; S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; export CHAT_REAL="$PWD/build/mac/chat-real$S"; P="$CHAT_REAL"
 if [ "${1:-}" = link ]; then
   clang -std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -DCHAT_REAL -Icore -Iui -Ihost -Itests -I../core/include -I"$BASE" -I"$ENGINE/src" -I"$ENGINE/hosts" -I"$ENGINE/tests" -c tests/main.m -o "$P.o"
   exec clang ${SAN:+-fsanitize=$SAN} -o "$P" "$P.o" $(ls "$O"/*.o | grep -v -e '/tests-main\.m\.o$' -e '/tests-fake\.c\.o$') build/mac/libchat_engine.dylib -Wl,-rpath,"$PWD/build/mac" -Wl,-no_warn_duplicate_libraries -lz -licucore \

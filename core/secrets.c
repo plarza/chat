@@ -1,7 +1,7 @@
 #include "secrets.h"
 
-#include "../.deps/protocol/c/crypto/aes.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
+#include "../.deps/std/c/crypto/aes.h"
+#include "../.deps/std/c/crypto/sha2.h"
 #include "base64.h"
 
 enum { ROUNDS = 500000 };

@@ -8,7 +8,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "pack.h"
 
 enum { TIMEOUT_MS = 30000, SOON_MS = 60000, MOST_WAIT_MS = 30000 };

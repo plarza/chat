@@ -2,8 +2,8 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/crypto/curve25519.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
+#include "../.deps/std/c/crypto/curve25519.h"
+#include "../.deps/std/c/crypto/sha2.h"
 #include "base64.h"
 
 enum { MOST_ONCE = 50, QUERY_AT_ONCE = 256, SEND_AT_ONCE = 256, BACKUP_AT_ONCE = 128 };

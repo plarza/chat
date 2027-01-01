@@ -142,7 +142,7 @@ void prefs_save(void) {
 }
 
 #ifdef TEST_KEEP
-// clang -std=gnu23 -fobjc-arc -fsanitize=address,undefined -DTEST_KEEP -Icore -I../core/include -I../.deps/protocol/c/base -I../.deps/ui/engine/src core/keep.m ../.deps/protocol/c/base/{base,json}.c -framework Foundation
+// clang -std=gnu23 -fobjc-arc -fsanitize=address,undefined -DTEST_KEEP -Icore -I../core/include -I../.deps/std/c/base -I../.deps/std/engine/src core/keep.m ../.deps/std/c/base/{base,json}.c -framework Foundation
 #include <assert.h>
 int main(void) {
   @autoreleasepool {

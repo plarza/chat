@@ -5,7 +5,7 @@
 // What it decides, it decides as the Rust library did (matrix-sdk-crypto 0.21).
 #pragma once
 
-#include "../.deps/protocol/c/keep/keep.h"
+#include "../.deps/std/c/keep/keep.h"
 #include "map.h"
 #include "olm.h"
 #include "problem.h"

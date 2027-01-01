@@ -5,7 +5,7 @@
 set -eu
 set -o pipefail
 cd "$(dirname "$0")/.."
-O=build/fake; B=../.deps/protocol/c/base; APP=build/dd/Build/Products/Debug-iphonesimulator/Chat.app
+O=build/fake; B=../.deps/std/c/base; APP=build/dd/Build/Products/Debug-iphonesimulator/Chat.app
 F=$O/ChatEngine.framework; mkdir -p "$F"
 xcrun -sdk iphonesimulator clang -target arm64-apple-ios27.0-simulator -std=gnu23 -O1 -g -w -fobjc-arc -dynamiclib -install_name @rpath/ChatEngine.framework/ChatEngine \
   -DFAKE_HERE="\"$PWD\"" -Icore -Itests -I../core/include -I$B tests/fake.c tests/sim_fake.m core/rows.c $B/task.c $B/base.c $B/json.c -framework Foundation -framework Security -o "$F/ChatEngine"

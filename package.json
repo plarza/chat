@@ -5,9 +5,9 @@
   "type": "module",
   "imports": {
     "#lib/*": "./web/lib/*",
-    "#store": "./.deps/protocol/store/web/src/index.ts",
-    "#store/rows": "./.deps/protocol/store/web/src/rows.ts",
-    "#store/serve": "./.deps/protocol/store/web/src/serve.ts"
+    "#store": "./.deps/std/protocol/store/web/src/index.ts",
+    "#store/rows": "./.deps/std/protocol/store/web/src/rows.ts",
+    "#store/serve": "./.deps/std/protocol/store/web/src/serve.ts"
   },
   "packageManager": "bun@1.5.0",
   "repository": {

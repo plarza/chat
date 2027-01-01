@@ -13,9 +13,9 @@
 #include <math.h>
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/base/unicode.h"
-#include "../.deps/protocol/c/press/press.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/base/unicode.h"
+#include "../.deps/std/c/press/press.h"
 #include "archive_inside.h"
 #include "pack.h"
 

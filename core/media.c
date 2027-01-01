@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "seal.h"
 
 enum { UPLOAD_MS = 600000, DOWNLOAD_MS = 120000 };

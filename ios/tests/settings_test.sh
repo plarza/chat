@@ -3,7 +3,7 @@
 # After tests/build.sh:   tests/build.sh with tests/settings_test.sh [colors|looks|cost|notifies|sessions|again|voice|keys|verifying|signing|qr]     SAN=address,undefined: under that
 set -eu
 cd "$(dirname "$0")/.."
-ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"; BASE="${BASE:-$PWD/../.deps/protocol/c/base}"
+ENGINE="${ENGINE:-$PWD/../.deps/std/engine}"; BASE="${BASE:-$PWD/../.deps/std/c/base}"
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; T="$PWD/build/mac/settings_test$S"
 F="-std=gnu23 -g ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../core/include -I$BASE -I$ENGINE/src -I$ENGINE/hosts"
 if [ "${1:-qr}" = qr ]; then

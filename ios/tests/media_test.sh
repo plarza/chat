@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 S="${SAN:+-$(echo "$SAN" | tr , -)}"; OBJECTS="build/mac/objects$S"; O="build/mac/media_test$S"; mkdir -p "$O"; rm -f "$O/failed"
-F="-std=gnu23 -g -O1 -DTEST_MEDIA -Wall -Wextra -Wno-unused-parameter -fobjc-arc -Icore -I../core/include -I../.deps/protocol/c/base -I../.deps/ui/engine/src ${SAN:+-fsanitize=$SAN}"
+F="-std=gnu23 -g -O1 -DTEST_MEDIA -Wall -Wextra -Wno-unused-parameter -fobjc-arc -Icore -I../core/include -I../.deps/std/c/base -I../.deps/std/engine/src ${SAN:+-fsanitize=$SAN}"
 clang $F -c tests/media_test.m -o "$O/test.o"
 FILM="$OBJECTS/core-film.m.o"
 clang ${SAN:+-fsanitize=$SAN} -o "$O/media_test" "$O/test.o" "$FILM" $(for p in media attach avif voice; do echo "$OBJECTS/core-$p.m.o"; done) "$OBJECTS/core-attach_says.c.o" "$OBJECTS/engine-stranger.m.o" "$OBJECTS"/base-*.o -licucore -lz \

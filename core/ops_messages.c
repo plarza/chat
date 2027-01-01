@@ -2,7 +2,7 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "media.h"
 #include "message.h"
 #include "ops.h"

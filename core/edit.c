@@ -3,7 +3,7 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "engine.h"
 
 bool set_state(Engine *e, AzaStr room, const char *kind, AzaStr key, AzaStr content, Problem *p) {

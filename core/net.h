@@ -2,7 +2,7 @@
 // engine's lock held.
 #pragma once
 
-#include "../.deps/protocol/c/base/http.h"
+#include "../.deps/std/c/base/http.h"
 #include "problem.h"
 
 // Who we are to the server. Counted (snap.h), never changed: a new token is another one.

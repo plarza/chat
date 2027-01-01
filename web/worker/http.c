@@ -1,5 +1,5 @@
 // http.h by Chrome's fetch: the thread that asks waits for each piece, and takes it itself.
-#include "../../.deps/protocol/c/base/http.h"
+#include "../../.deps/std/c/base/http.h"
 
 typedef struct { int32_t status; double length; char *headers; } Began;   // headers: name, 0, value, 0, …, 0; from malloc
 enum { NONE = -1, ENDED = 0 };

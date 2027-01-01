@@ -10,8 +10,8 @@
 
 #include <unistd.h>
 
-#include "../../../.deps/protocol/c/base/task.h"
-#include "../../../.deps/protocol/c/crypto/sha2.h"
+#include "../../../.deps/std/c/base/task.h"
+#include "../../../.deps/std/c/crypto/sha2.h"
 #include "../../include/chat_engine.h"
 #include "../../engine.h"
 

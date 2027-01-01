@@ -12,7 +12,7 @@
 
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "engine.h"
 
 enum { MOST_EVENTS = 4096 };  // kept for a watcher that isn't looking: a call's, and the end of the session

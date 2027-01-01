@@ -3,7 +3,7 @@
 # SAN=address,undefined or thread: under that. What everybody's build has made already is linked as it is.
 set -eu
 cd "$(dirname "$0")/.."
-BASE="${BASE:-$PWD/../.deps/protocol/c/base}"; ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}"
+BASE="${BASE:-$PWD/../.deps/std/c/base}"; ENGINE="${ENGINE:-$PWD/../.deps/std/engine}"
 S="${SAN:+-$(echo "$SAN" | tr , -)}"; O=build/mac/session$S; mkdir -p "$O"
 F="-std=gnu23 -g -O1 -DTEST_SESSION -Wall -Wextra -Wno-unused-parameter -Icore -Ihost -I../core/include -I$BASE -I$ENGINE/src ${SAN:+-fsanitize=$SAN -fno-omit-frame-pointer}"
 fresh() { [ -f "$1" ] && [ -z "$(find "$2" core/*.h host/*.h ../core/include/*.h -newer "$1" -print -quit)" ]; }

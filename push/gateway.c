@@ -19,11 +19,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../.deps/protocol/c/base/json.h"
-#include "../.deps/protocol/c/crypto/big.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
-#include "../.deps/protocol/c/tls/h2.h"
-#include "../.deps/protocol/c/tls/tls.h"
+#include "../.deps/std/c/base/json.h"
+#include "../.deps/std/c/crypto/big.h"
+#include "../.deps/std/c/crypto/sha2.h"
+#include "../.deps/std/c/tls/h2.h"
+#include "../.deps/std/c/tls/tls.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -72,7 +72,7 @@ static Apple apples[2] = {{.host = "api.push.apple.com", .port = "443", .fd = -1
 static Client clients[CLIENTS];
 static int top;                                               // none is in use from here on
 static Request *requests;
-static AzaBuf roots;
+static AzaRoots roots;                                        // whom Apple has to be vouched for by
 static uint8_t key[32];
 static const char *key_id, *team, *topic = "network.aza.chat";
 static volatile sig_atomic_t stops;
@@ -208,6 +208,27 @@ static void apple_says(void *of, uint32_t stream, int status, int64_t wait, AzaS
   request_over(r);
 }
 static bool blocks(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR || errno == EINPROGRESS; }
+// What the TLS wants said goes behind what is still to be sent.
+static void says(Apple *a) {
+  AzaBuf *out = aza_tls_out(a->tls);
+  aza_add(&a->out, aza_all(out)), aza_clear(out);
+}
+// What came from Apple, opened. False: the connection is over; `why` says it, or is empty if Apple ended it as it should.
+static bool opens(Apple *a, AzaStr in, AzaBuf *plain, AzaError *why) {
+  for (bool first = true; first || in.length; first = false) {
+    size_t room;
+    void *to = aza_tls_room(a->tls, &room);
+    AzaStr piece = aza_upto(in, room), text;
+    if (piece.length) memcpy(to, piece.at, piece.length);
+    aza_tls_came(a->tls, piece.length), in = aza_from(in, piece.length);
+    do {
+      if (!aza_tls_next(a->tls, &text, why)) return false;
+      aza_add(plain, text);
+    } while (text.length);
+    if (aza_tls_over(a->tls)) return false;
+  }
+  return true;
+}
 static void apple_begins(Apple *a) {
   struct addrinfo how = {.ai_socktype = SOCK_STREAM, .ai_family = AF_UNSPEC}, *all = NULL;
   int bad = getaddrinfo(a->host, a->port, &how, &all);
@@ -225,20 +246,21 @@ static void apple_begins(Apple *a) {
   if (all) freeaddrinfo(all);
   if (fd < 0) { a->tries++, a->not_before = t + (1000 << (a->tries < 5 ? a->tries : 5)); SAY("Apple can't be reached: %s", bad ? gai_strerror(bad) : strerror(errno)); return; }
   a->fd = fd;
-  if (!a->plain) a->tls = aza_tls_new(a->host, "h2", aza_all(&roots), &a->out);
+  if (!a->plain) a->tls = aza_tls_new(&roots, aza_str(a->host), AZA_STR("h2"), (int64_t)time(NULL)), says(a);
   else a->open = true, a->h2 = aza_h2_new(apple_says, a, &a->out);
 }
 static void apple_take(Apple *a, AzaStr in) {
   AzaBuf plain = {0}, out = {0};
   bool good = true;
+  AzaError why = {0};
   if (a->tls) {
-    good = aza_tls_take(a->tls, in, &plain, &a->out);
+    good = opens(a, in, &plain, &why), says(a);
     if (aza_tls_ready(a->tls) && !a->h2) a->open = true, a->tries = 0, a->h2 = aza_h2_new(apple_says, a, &out);
     in = aza_all(&plain);
   }
   if (a->h2 && in.length && !aza_h2_take(a->h2, in, &out) && good) good = false;
-  if (a->tls) aza_tls_say(a->tls, aza_all(&out), &a->out); else aza_add(&a->out, aza_all(&out));
-  if (!good) apple_ends(a, a->tls ? aza_tls_problem(a->tls) : NULL);
+  if (a->tls && out.length) aza_tls_say(a->tls, aza_all(&out)), says(a); else if (!a->tls) aza_add(&a->out, aza_all(&out));
+  if (!good) apple_ends(a, *why.message ? why.message : NULL);
   aza_free(&plain), aza_free(&out);
 }
 
@@ -255,7 +277,7 @@ static void ask(Apple *apple, Request *r, Attempt *a) {
   uint32_t stream = aza_h2_post(apple->h2, apple->host, !apple->plain, aza_all(&path), headers, count, aza_all(&body), &out);
   if (stream) {
     a->state = ASKED, a->stream = stream, a->at = now();
-    if (apple->tls) aza_tls_say(apple->tls, aza_all(&out), &apple->out); else aza_add(&apple->out, aza_all(&out));
+    if (apple->tls) aza_tls_say(apple->tls, aza_all(&out)), says(apple); else aza_add(&apple->out, aza_all(&out));
   }
   aza_free(&path), aza_free(&body), aza_free(&out);
 }
@@ -386,7 +408,10 @@ int main(void) {
   if (!file || !key_id || !team) return SAY("APNS_KEY_FILE, APNS_KEY_ID and APNS_TEAM_ID have to be set"), 1;
   if (!take_key(file)) return SAY("the push key isn't a .p8 file"), 1;
   if (production && sandbox && (!take_address(&apples[0], production) || !take_address(&apples[1], sandbox))) return SAY("APNS_PRODUCTION and APNS_SANDBOX aren't addresses"), 1;
-  if (!apples[0].plain && !aza_read_file(&roots, trust && *trust ? trust : "/etc/ssl/certs/ca-certificates.crt", NULL)) return SAY("there are no certificates to trust: SSL_CERT_FILE"), 1;
+  static AzaArena kept;                                       // for good
+  AzaBuf pem = {0};
+  if (!apples[0].plain && !(aza_read_file(&pem, trust && *trust ? trust : "/etc/ssl/certs/ca-certificates.crt", NULL) && (roots = aza_roots_read(&kept, aza_all(&pem))).count)) return SAY("there are no certificates to trust: SSL_CERT_FILE"), 1;
+  aza_free(&pem);
   int ear = listens(where ? where : "127.0.0.1:8080");
   if (ear < 0) return SAY("it can't listen at %s", where), 1;
   signal(SIGPIPE, SIG_IGN), signal(SIGTERM, stop), signal(SIGINT, stop);

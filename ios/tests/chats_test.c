@@ -1,5 +1,5 @@
 // The list of chats and what is reached from it, as somebody goes through it: the real core and interface on the made-up account, without a window or a GPU.
-//   ios/tests/build.sh; cd ios; O=build/mac/objects; B=../.deps/protocol/c/base; E=../.deps/ui/engine
+//   ios/tests/build.sh; cd ios; O=build/mac/objects; B=../.deps/std/c/base; E=../.deps/std/engine
 //   tests/build.sh with sh -c "clang -std=gnu23 -g -DTEST_CHATS -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src tests/chats_test.c $(ls $O/*.o | grep -v main.m) -Wl,-undefined,dynamic_lookup -lsqlite3 -lz -licucore -framework … -o build/mac/chats_test"
 //   build/mac/chats_test [N more chats]
 #ifdef TEST_CHATS
@@ -107,7 +107,7 @@ static void all_on_the_screen(int line) {                     // and none so sma
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IOLBF, 0);
   AzaBuf font = {};
-  if (!aza_read_file(&font, "../.deps/ui/engine/assets/SF.ttf", NULL)) return puts("run it from ios/"), 2;
+  if (!aza_read_file(&font, "../.deps/std/engine/assets/SF.ttf", NULL)) return puts("run it from ios/"), 2;
   fake_more_chats = argc > 1 ? (uint32_t)atoi(argv[1]) : 1000;
   keychain_set("account", "{\"folder\":\"chat/made-up\",\"key\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=\"}");
   az_init(font.at, font.length);

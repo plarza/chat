@@ -4,9 +4,9 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
-#include "../.deps/protocol/c/press/press.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/crypto/sha2.h"
+#include "../.deps/std/c/press/press.h"
 #include "pack.h"
 
 enum { MOST_PACK = 1 << 28 };  // nothing of ours is anywhere near this

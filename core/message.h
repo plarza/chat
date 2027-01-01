@@ -1,7 +1,7 @@
 // What a message says: its Markdown, as Matrix's content.
 #pragma once
 
-#include "../.deps/protocol/c/base/json.h"
+#include "../.deps/std/c/base/json.h"
 
 // Markdown to HTML, a single paragraph without its <p>.
 void message_render(AzaBuf *out, AzaStr text);

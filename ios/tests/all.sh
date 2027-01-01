@@ -5,10 +5,10 @@
 # Left out, for they need more: engine_real.ts, real.sh, two_real.ts (a homeserver), over_old.sh, out_of_time.sh (a simulator), bench (a quiet Mac).
 set -u; me="$(cd "$(dirname "$0")" && pwd)/all.sh"
 cd "$(dirname "$0")/.."
-export ENGINE="${ENGINE:-$PWD/../.deps/ui/engine}" HERE="$PWD"
+export ENGINE="${ENGINE:-$PWD/../.deps/std/engine}" HERE="$PWD"
 S="${SAN:+-$(echo "${SAN:-}" | tr , -)}"; O="$PWD/build/mac/objects$S"; L="$PWD/build/mac/all$S"; export O L S
 if [ "${1:-}" = one ]; then
-  B=../.deps/protocol/c/base E="$ENGINE"; T="$L/$2.d"; rm -rf "$T"; mkdir -p "$T"; export TMPDIR="$T"
+  B=../.deps/std/c/base E="$ENGINE"; T="$L/$2.d"; rm -rf "$T"; mkdir -p "$T"; export TMPDIR="$T"
   F="-std=gnu23 -g -O1 ${SAN:+-fsanitize=$SAN} -Wall -Wextra -Wno-unused-parameter -Icore -Iui -Ihost -Itests -I../core/include -I$B -I$E/src -I$E/hosts"
   K="-Wl,-undefined,dynamic_lookup -Wl,-no_warn_duplicate_libraries -lz -licucore $(for f in Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers AVFoundation CoreMedia CoreVideo VideoToolbox Accelerate Security CoreImage AudioToolbox MapKit CoreLocation; do printf ' -framework %s' $f; done)"
   app() { ls "$O"/*.o | grep -v tests-main; }

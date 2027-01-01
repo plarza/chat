@@ -1,7 +1,7 @@
 // A push's message in words, for the iPhone's notification extension: who sent what, where. The push names the event; this fetches and opens it. A
 // key the device doesn't have yet (the app was in the background) is fetched first, with all that was sent to it since.
 
-#include "../.deps/protocol/c/base/snap.h"
+#include "../.deps/std/c/base/snap.h"
 #include "engine.h"
 
 static void take_it(void *of, Room *r) {

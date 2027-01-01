@@ -5,9 +5,9 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-#include "../.deps/protocol/c/base/snap.h"
-#include "../.deps/protocol/c/keep/disk.h"
-#include "../.deps/protocol/c/press/press.h"
+#include "../.deps/std/c/base/snap.h"
+#include "../.deps/std/c/keep/disk.h"
+#include "../.deps/std/c/press/press.h"
 #include "archive_inside.h"
 #include "old_sqlite.h"
 #include "pack.h"

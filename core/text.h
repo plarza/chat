@@ -1,7 +1,7 @@
 // Small things about texts and JSON that every part of the core asks for.
 #pragma once
 
-#include "../.deps/protocol/c/base/json.h"
+#include "../.deps/std/c/base/json.h"
 
 // Several texts in one, in the arena.
 AzaStr text_join(AzaArena *arena, const AzaStr *parts, size_t count);

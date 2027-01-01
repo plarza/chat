@@ -1,8 +1,8 @@
 #include "olm.h"
 
-#include "../.deps/protocol/c/crypto/aes.h"
-#include "../.deps/protocol/c/crypto/curve25519.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
+#include "../.deps/std/c/crypto/aes.h"
+#include "../.deps/std/c/crypto/curve25519.h"
+#include "../.deps/std/c/crypto/sha2.h"
 #include "base64.h"
 
 void pair_curve(Pair *p) { aza_random(p->secret, 32), aza_x25519_public(p->secret, p->public); }

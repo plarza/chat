@@ -8,10 +8,10 @@
 #define Rect AzRect
 #include "make.h"
 #undef Rect
-#include "../../.deps/protocol/c/av1/av1.h"
-#include "../../.deps/protocol/c/film/flow.h"
-#include "../../.deps/protocol/c/film/mp4.h"
-#include "../../.deps/protocol/c/film/pace.h"
+#include "../../.deps/std/c/av1/av1.h"
+#include "../../.deps/std/c/film/flow.h"
+#include "../../.deps/std/c/film/mp4.h"
+#include "../../.deps/std/c/film/pace.h"
 #include <os/lock.h>
 #include <stdatomic.h>
 #include <time.h>

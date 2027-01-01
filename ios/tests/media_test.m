@@ -8,7 +8,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #define Rect AzRect
-#include "../../.deps/protocol/c/film/flow.h"
+#include "../../.deps/std/c/film/flow.h"
 #include "engine.h"
 #include "make.h"
 #include "media.h"

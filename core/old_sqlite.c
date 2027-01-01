@@ -3,9 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "../.deps/protocol/c/crypto/aes.h"
-#include "../.deps/protocol/c/crypto/sha2.h"
-#include "../.deps/protocol/c/keep/disk.h"
+#include "../.deps/std/c/crypto/aes.h"
+#include "../.deps/std/c/crypto/sha2.h"
+#include "../.deps/std/c/keep/disk.h"
 
 enum { MOST_COLUMNS = 32, DEEP = 32, SEALED = 80 };           // of an encrypted page: 16 bytes it was begun with, 64 that vouch for it
 

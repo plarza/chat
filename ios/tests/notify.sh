@@ -2,7 +2,7 @@
 # notify_run.m: the notification extension by hand. SIM: in that simulator, else on this Mac. ENGINE_LIB: with that engine in place of the made-up account.
 set -eu
 cd "$(dirname "$0")/.."
-B=../.deps/protocol/c/base; O=build/mac/host; mkdir -p "$O"
+B=../.deps/std/c/base; O=build/mac/host; mkdir -p "$O"
 C="-std=gnu23 -O1 -g -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Icore -Ihost -Itests -Inotifications -I../core/include -I$B"
 F="tests/notify_run.m notifications/notify.m notifications/words.c $B/base.c $B/json.c -framework Foundation -framework UserNotifications -framework Intents"
 [ -n "${ENGINE_LIB:-}" ] && F="$F $ENGINE_LIB -Wl,-rpath,$(dirname "$ENGINE_LIB")" || F="$F -DLEAVE_S=1 tests/fake.c core/rows.c $B/task.c"

@@ -3,7 +3,7 @@
 #   tests/build.sh with tests/talk_core_test.sh [bench | UPDATES [CHECK [CHANCE]]]        SAN=address,undefined or thread: under that, both times
 set -eu
 cd "$(dirname "$0")/.."
-BASE=../.deps/protocol/c/base ENGINE=../.deps/ui/engine/src
+BASE=../.deps/std/c/base ENGINE=../.deps/std/engine/src
 S=${SAN:+-$(echo "$SAN" | tr , -)}; O=build/mac/objects$S; P=build/mac/talk_core_test$S
 of=; for f in items talk pages lines send draft links engine rows format; do of="$of $O/core-$f.c.o"; done
 for f in base json snap task unicode; do of="$of $O/base-$f.c.o"; done

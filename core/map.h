@@ -1,7 +1,7 @@
 // Texts to anything, in the order they were put in. A key is copied; a value is whoever's it was.
 #pragma once
 
-#include "../.deps/protocol/c/base/base.h"
+#include "../.deps/std/c/base/base.h"
 
 typedef struct { AzaStr key; uint64_t hash; void *value; } MapEntry;  // `key.at` NULL: taken out
 typedef struct {
