@@ -123,6 +123,8 @@ bun run check
 core/tests/tools/store_bench.sh        # what the store costs
 bun run test                           # the engine against a homeserver of its own, on azalab-1
 bun web/tests/real.ts                  # the web app, two people in a Chrome driven by web/tests/chrome.ts
+bun web/tests/pictures.ts              # pictures of every kind: drawn, opened whole, never fetched twice. PLAIN=1: not encrypted
+core/tests/tools/pictures.sh           # the pictures' store once it is full
 ios/tests/build.sh && ios/tests/all.sh # the iPhone app on this Mac, without a phone
 ios/tests/real.sh                      # and against a homeserver
 ios/scripts/deploy.sh                  # onto the iPhone

@@ -66,7 +66,10 @@ export function host({ core, text, wake, photoPut }: At) {
 	// ---- what is picked, dropped or pasted
 	const pick = (most: number, photos: number, read: number) => {
 		const field = Object.assign(document.createElement('input'), { type: 'file', multiple: most > 1, accept: photos ? (read ? 'image/*' : 'image/*,video/*') : '' });
+		// On the page until it has answered: Chrome lets go of a field nobody holds, and what was picked with it.
+		field.hidden = true, document.body.append(field);
 		field.onchange = async () => {
+			field.remove();
 			const all = [...(field.files ?? [])].slice(0, most);
 			for (const [i, f] of all.entries()) {
 				const path = place(f);
@@ -75,7 +78,7 @@ export function host({ core, text, wake, photoPut }: At) {
 			}
 			if (!all.length) void tell('web_picked', null, null, 1);
 		};
-		field.oncancel = () => void tell('web_picked', null, null, 1);
+		field.oncancel = () => { field.remove(); void tell('web_picked', null, null, 1); };
 		field.click();
 	};
 	const drops = async (all: Iterable<File>) => { for (const f of all) await tell('web_dropped', place(f)); };

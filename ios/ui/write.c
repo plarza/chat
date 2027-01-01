@@ -1096,6 +1096,10 @@ void write_focus(bool on) {
   if (!on) w->panel.to = 0;
   az_editor_focus(ID, on);
 }
+bool write_enter(void) {                                     // a photo that was dropped or picked waits for no more than that
+  if (!top || (!draft_can_send(its(top)) && !its(top)->reading)) return false;
+  return send(top), true;
+}
 bool write_words_at(Rect *r) {
   const Writing *w = top ? top : top_was;
   if (!w || w->away > 1) return false;

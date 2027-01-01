@@ -486,12 +486,13 @@ static void pinch(AzPhase phase, float scale, float x, float y) {
   if (over.pinch) over.pinch(phase, scale, x, y);
 }
 
-// The keys, where there are any. Letters typed anywhere are written into the chat that is open.
+// The keys, where there are any. Letters typed anywhere are written into the chat that is open, and Enter sends what waits there.
 static bool key(int k, bool command) {
   if (over.draw) return !command && over.key && over.key(k);
   AzLayer all[32];
   int pages = az_stack_count(stack) - (ui_beside() ? 2 : 1) + (detail_beside() ? 1 : 0) + (ui_beside() && chats_seeks());
-  if (k != '?' || command || shows != CHATS || !on_top() || az_layers(all, COUNT(all)) > pages) return false;
+  if ((k != '?' && k != '\n') || command || shows != CHATS || !on_top() || az_layers(all, COUNT(all)) > pages) return false;
+  if (k == '\n' && !write_enter()) return false;
   write_focus(true);
   return true;
 }
